@@ -1,27 +1,27 @@
-# Trình tự onSubscribe, onNext, onError và onComplete
+# Sequence of onSubscribe, onNext, onError, and onComplete
 
-Java 9 đưa Reactive Streams interfaces vào JDK dưới package `java.util.concurrent.Flow`. Mô hình này mô tả cách một Publisher phát dữ liệu đến Subscriber thông qua một Subscription. Bốn callback `onSubscribe`, `onNext`, `onError` và `onComplete` tạo thành vòng đời tín hiệu của một subscription.
+Java 9 brings Reactive Streams interfaces into the JDK under the `java.util.concurrent.Flow` package. This model describes how a Publisher emits data to a Subscriber through a Subscription. The four callbacks `onSubscribe`, `onNext`, `onError`, and `onComplete` form the signal lifecycle of a subscription.
 
-Hiểu đúng thứ tự callback giúp tránh xử lý dữ liệu trước khi đăng ký, phát vượt nhu cầu, gửi tín hiệu sau khi đã kết thúc hoặc xử lý lỗi như một lần hoàn tất bình thường.
+Understanding the exact callback ordering prevents processing data before registration, emitting beyond demand, sending signals after termination, or treating an error as a normal completion.
 
-## 1. Các thành phần của Flow
+## 1. Components of Flow
 
-Flow định nghĩa bốn interface chính:
+Flow defines four main interfaces:
 
-| Interface | Vai trò |
+| Interface | Role |
 |---|---|
-| `Flow.Publisher<T>` | Nguồn phát các phần tử kiểu T đến Subscriber |
-| `Flow.Subscriber<T>` | Nhận subscription, dữ liệu và tín hiệu kết thúc |
-| `Flow.Subscription` | Cầu nối điều khiển nhu cầu và hủy đăng ký |
-| `Flow.Processor<T,R>` | Vừa là Subscriber đầu vào vừa là Publisher đầu ra |
+| `Flow.Publisher<T>` | Source emitting items of type T to Subscribers |
+| `Flow.Subscriber<T>` | Receives subscription, data, and terminal signals |
+| `Flow.Subscription` | Control bridge for demand and unsubscribing |
+| `Flow.Processor<T,R>` | Both an input Subscriber and an output Publisher |
 
-Publisher đăng ký Subscriber bằng:
+Publisher registers a Subscriber using:
 
 ~~~java
 void subscribe(Flow.Subscriber<? super T> subscriber)
 ~~~
 
-Subscriber nhận bốn callback:
+Subscriber receives four callbacks:
 
 ~~~java
 void onSubscribe(Flow.Subscription subscription);
@@ -30,48 +30,48 @@ void onError(Throwable throwable);
 void onComplete();
 ~~~
 
-Subscription cung cấp hai thao tác điều khiển:
+Subscription provides two control operations:
 
 ~~~java
 void request(long n);
 void cancel();
 ~~~
 
-Publisher quyết định khi nào có dữ liệu, còn Subscriber thông báo số lượng phần tử mình sẵn sàng nhận thông qua `request(n)`. Đây là cơ chế backpressure của Flow.
+Publisher decides when data is available, while Subscriber signals how many items it is ready to receive via `request(n)`. This is Flow's backpressure mechanism.
 
-## 2. Trình tự tín hiệu chuẩn
+## 2. Standard Signal Sequence
 
-Với mỗi subscription, trình tự tổng quát là:
+For each subscription, the general sequence is:
 
 ~~~text
 onSubscribe(subscription)
         |
         v
-   onNext(item) 0..N lần
+   onNext(item) 0..N times
         |
         +--------------------+
         |                    |
         v                    v
    onComplete()           onError(error)
-      (hoặc)                 (hoặc)
+       (or)                 (or)
 ~~~
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. `onSubscribe` phải được gọi trước mọi callback khác của subscription đó.
-2. Sau `onSubscribe`, Publisher có thể gửi 0 hoặc nhiều lần `onNext`, tùy nhu cầu đã được request.
-3. Subscription kết thúc bằng tối đa một tín hiệu terminal: `onComplete` hoặc `onError`.
-4. `onComplete` và `onError` loại trừ nhau; một subscription không được gửi cả hai như hai tín hiệu kết thúc liên tiếp.
-5. Sau tín hiệu terminal, không được gửi thêm `onNext` hoặc tín hiệu terminal khác.
-6. Các callback của cùng một Subscriber phải được tuần tự hóa: một callback trước phải hoàn tất trước khi callback tiếp theo được gọi.
+1. `onSubscribe` must be called before any other callback of that subscription.
+2. After `onSubscribe`, Publisher can send 0 or more `onNext` calls, depending on requested demand.
+3. Subscription ends with at most one terminal signal: `onComplete` or `onError`.
+4. `onComplete` and `onError` are mutually exclusive; a subscription must not send both as two consecutive terminal signals.
+5. After a terminal signal, no more `onNext` or another terminal signal may be sent.
+6. Callbacks for the same Subscriber must be serialized: a preceding callback must finish before the next callback is invoked.
 
-Do đó, một subscription có thể kết thúc bình thường mà không phát phần tử nào: `onSubscribe` rồi `onComplete`. Nó cũng có thể kết thúc lỗi trước khi phát bất kỳ `onNext` nào: `onSubscribe` rồi `onError`.
+Therefore, a subscription can complete normally without emitting any items: `onSubscribe` then `onComplete`. It can also terminate with an error before emitting any `onNext`: `onSubscribe` then `onError`.
 
-## 3. onSubscribe: bắt đầu subscription
+## 3. onSubscribe: Starting the Subscription
 
-`onSubscribe` thông báo Publisher đã tạo một subscription và trao cho Subscriber đối tượng điều khiển đó.
+`onSubscribe` notifies that the Publisher has created a subscription and hands that control object to the Subscriber.
 
-Đây là nơi thường lưu Subscription và yêu cầu dữ liệu:
+This is where the Subscription is typically saved and data is requested:
 
 ~~~java
 @Override
@@ -81,7 +81,7 @@ public void onSubscribe(Flow.Subscription subscription) {
 }
 ~~~
 
-Nếu Subscriber không gọi `request`, Publisher không có nhu cầu dương để phát `onNext`. Subscriber cũng có thể hủy ngay trong callback:
+If the Subscriber does not call `request`, the Publisher has no positive demand to emit `onNext`. The Subscriber can also cancel directly inside the callback:
 
 ~~~java
 @Override
@@ -90,13 +90,13 @@ public void onSubscribe(Flow.Subscription subscription) {
 }
 ~~~
 
-Sau khi hủy, Publisher được yêu cầu ngừng phát tín hiệu cho subscription đó. Việc dừng có thể không xảy ra ngay lập tức nếu một tín hiệu đã được gửi hoặc đang được xử lý.
+After cancellation, the Publisher is requested to stop emitting signals for that subscription. Stopping may not occur immediately if a signal has already been sent or is being processed.
 
-Không giả định `onSubscribe` luôn chạy trên thread gọi `subscribe`. Publisher có thể thực thi callback trên executor riêng; hãy tuân theo hợp đồng đồng bộ hóa của Publisher.
+Do not assume `onSubscribe` always runs on the thread calling `subscribe`. The Publisher may execute callbacks on its own executor; follow the Publisher's synchronization contract.
 
-## 4. onNext: nhận một phần tử
+## 4. onNext: Receiving an Item
 
-`onNext(T item)` được gọi khi Publisher phát một phần tử. Mỗi lần gọi tương ứng một phần tử được chuyển đến Subscriber.
+`onNext(T item)` is called when the Publisher emits an item. Each call corresponds to one item delivered to the Subscriber.
 
 ~~~java
 @Override
@@ -105,15 +105,15 @@ public void onNext(Integer item) {
 }
 ~~~
 
-Publisher chỉ được phát số phần tử phù hợp với demand mà Subscriber đã yêu cầu và chưa tiêu thụ. Nếu Subscriber gọi `request(3)`, Publisher có thể phát tối đa ba phần tử theo nhu cầu đó trước khi cần thêm request.
+Publisher may only emit items consistent with the demand that the Subscriber has requested and not yet consumed. If Subscriber calls `request(3)`, Publisher can emit up to three items under that demand before needing more requests.
 
-Không giả định một lần `request(n)` luôn tạo ra đúng n lần `onNext`: Publisher có thể hoàn tất, gặp lỗi hoặc không còn phần tử trước khi phát đủ số lượng.
+Do not assume a single `request(n)` always produces exactly n `onNext` calls: Publisher may complete, encounter an error, or run out of items before emitting the full amount.
 
-`onNext` nên xử lý nhanh và không chặn không cần thiết. Nếu xử lý tốn thời gian, có thể chuyển công việc sang executor riêng, nhưng cần kiểm soát thứ tự và bộ nhớ đệm để không làm mất backpressure.
+`onNext` should process quickly and avoid unnecessary blocking. If processing is time-consuming, work can be offloaded to a separate executor, provided ordering and buffering are controlled so backpressure is not lost.
 
-## 5. onError: tín hiệu kết thúc do lỗi
+## 5. onError: Error Terminal Signal
 
-`onError(Throwable throwable)` thông báo Publisher không thể tiếp tục phát dữ liệu bình thường. Đây là tín hiệu terminal.
+`onError(Throwable throwable)` notifies that the Publisher cannot continue emitting data normally. This is a terminal signal.
 
 ~~~java
 @Override
@@ -122,15 +122,15 @@ public void onError(Throwable throwable) {
 }
 ~~~
 
-Sau `onError`, Publisher không được tiếp tục gọi `onNext` hoặc `onComplete` cho subscription đó.
+After `onError`, Publisher must not continue calling `onNext` or `onComplete` for that subscription.
 
-Subscriber nên xử lý lỗi tại đây: ghi log, hoàn tất tài nguyên, thông báo trạng thái thất bại hoặc chuyển lỗi đến tầng điều phối. Không xem `onError` như một callback thông thường có thể theo sau bằng dữ liệu mới trên cùng subscription.
+Subscriber should handle the error here: log it, finalize resources, report failure status, or forward the error to an orchestration layer. Do not treat `onError` as an ordinary callback that can be followed by new data on the same subscription.
 
-Nếu cần thử lại, ứng dụng thường tạo subscription hoặc pipeline mới theo chính sách retry. Không yêu cầu Publisher tiếp tục phát trên subscription đã kết thúc lỗi.
+If retrying is needed, applications typically create a new subscription or pipeline per retry policy. Do not ask the Publisher to resume emitting on a subscription that has terminated with an error.
 
-## 6. onComplete: kết thúc bình thường
+## 6. onComplete: Normal Completion
 
-`onComplete()` thông báo Publisher đã phát xong dữ liệu và không còn phần tử nào cho subscription đó.
+`onComplete()` notifies that the Publisher has finished emitting data and there are no more items for that subscription.
 
 ~~~java
 @Override
@@ -139,27 +139,27 @@ public void onComplete() {
 }
 ~~~
 
-Đây cũng là tín hiệu terminal. Sau `onComplete`, Subscriber không được chờ thêm `onNext` trên cùng subscription.
+This is also a terminal signal. After `onComplete`, Subscriber must not expect any further `onNext` on the same subscription.
 
-Một Publisher có thể gọi `onComplete` ngay sau `onSubscribe` nếu nguồn rỗng. Nếu nguồn có dữ liệu, nó thường phát các `onNext` đã được request rồi mới phát `onComplete`.
+A Publisher can call `onComplete` right after `onSubscribe` if the source is empty. If the source has data, it typically emits the requested `onNext` items before emitting `onComplete`.
 
-Phân biệt hai trường hợp:
+Distinguish the two cases:
 
-- `onComplete`: nguồn kết thúc bình thường.
-- `onError`: nguồn kết thúc do lỗi.
+- `onComplete`: source terminated normally.
+- `onError`: source terminated due to error.
 
-Không suy luận thành công chỉ từ việc không còn thấy `onNext`; hãy đợi tín hiệu terminal hoặc quản lý timeout ở tầng ứng dụng.
+Do not infer success merely from no longer seeing `onNext`; wait for the terminal signal or manage timeouts at the application layer.
 
-## 7. Backpressure: request và cancel
+## 7. Backpressure: request and cancel
 
-Flow dùng `Subscription.request(long n)` để Subscriber điều khiển số phần tử muốn nhận.
+Flow uses `Subscription.request(long n)` for the Subscriber to control how many items it wants to receive.
 
 ~~~java
 subscription.request(1);
 subscription.request(4);
 ~~~
 
-Hai lời gọi cộng dồn demand chưa được đáp ứng. Subscriber có thể request thêm trong `onNext` sau khi xử lý một phần tử:
+Two calls accumulate onto unfulfilled demand. Subscriber can request more inside `onNext` after processing an item:
 
 ~~~java
 @Override
@@ -169,41 +169,41 @@ public void onNext(Item item) {
 }
 ~~~
 
-Một số quy tắc:
+Some rules:
 
-- `n` phải lớn hơn 0.
-- Request với số không dương vi phạm hợp đồng; Subscriber sẽ nhận tín hiệu `onError` với `IllegalArgumentException` theo đặc tả Flow.
-- Demand có thể cộng dồn; implementation cần xử lý tràn khi cộng nhu cầu và thường bão hòa ở `Long.MAX_VALUE`.
-- `request(Long.MAX_VALUE)` thể hiện nhu cầu không giới hạn thực tế; chỉ dùng khi Subscriber có khả năng tiếp nhận và xử lý tốc độ phát.
+- `n` must be greater than 0.
+- Requesting with a non-positive number violates the contract; Subscriber will receive an `onError` signal with `IllegalArgumentException` per the Flow specification.
+- Demand can accumulate; implementations must handle overflow when adding demand and typically saturate at `Long.MAX_VALUE`.
+- `request(Long.MAX_VALUE)` represents effectively unbounded demand; use only when Subscriber can absorb and handle the publishing rate.
 
-`cancel()` yêu cầu Publisher ngừng phát dữ liệu cho subscription:
+`cancel()` requests the Publisher to stop emitting data for the subscription:
 
 ~~~java
 subscription.cancel();
 ~~~
 
-Cancel không phải tín hiệu terminal gửi đến Subscriber. Sau cancel, Subscriber không được trông chờ `onComplete` hoặc `onError` như một xác nhận hủy. Publisher có thể đã có tín hiệu đang được gửi tại thời điểm hủy, nên không coi cancel là một hàng rào đồng bộ tức thời.
+Cancel is not a terminal signal sent to the Subscriber. After canceling, Subscriber must not expect `onComplete` or `onError` as a cancellation confirmation. Publisher may already have a signal in flight at cancellation time, so do not treat cancel as an instantaneous synchronization barrier.
 
-## 8. Thứ tự callback và xử lý đồng thời
+## 8. Callback Ordering and Concurrency
 
-Flow yêu cầu các tín hiệu gửi đến cùng một Subscriber được tuần tự hóa. Một callback trước phải hoàn tất trước khi callback kế tiếp bắt đầu; thứ tự tín hiệu được duy trì ngay cả khi Publisher dùng nhiều thread nội bộ.
+Flow requires signals sent to the same Subscriber to be serialized. A preceding callback must finish before the next callback starts; signal order is preserved even if the Publisher uses multiple internal threads.
 
-Điều đó không có nghĩa mọi callback luôn chạy trên cùng một thread. Publisher có thể đổi thread giữa các lần gọi nhưng vẫn phải giữ thứ tự và quan hệ happens-before cần thiết.
+That does not mean every callback always runs on the same thread. Publisher may switch threads between calls while still maintaining ordering and necessary happens-before relationships.
 
-Subscriber nên tránh:
+Subscriber should avoid:
 
-- Giữ khóa lâu trong `onNext` khiến Publisher bị chặn.
-- Gọi xử lý đồng bộ nặng trong callback.
-- Giả định callback luôn chạy trên UI thread hoặc thread gọi subscribe.
-- Tự tạo nhiều thread xử lý item rồi hoàn tất không theo thứ tự khi nghiệp vụ cần thứ tự nguồn.
+- Holding locks for a long time in `onNext` causing the Publisher to block.
+- Performing heavy synchronous processing inside callbacks.
+- Assuming callbacks always run on the UI thread or the thread calling `subscribe`.
+- Spawning multiple threads to process items and finishing out of order when business logic requires source order.
 
-Nếu chuyển xử lý sang executor riêng, cần giới hạn queue hoặc điều chỉnh request theo khả năng tiêu thụ. Nếu request toàn bộ nhưng đưa mọi item vào một queue không giới hạn, backpressure ở ranh giới Flow sẽ không còn bảo vệ được bộ nhớ của ứng dụng.
+If offloading processing to a separate executor, bound the queue or adjust requests to consumption capacity. If requesting everything while putting every item into an unbounded queue, backpressure at the Flow boundary will no longer protect application memory.
 
-## 9. SubmissionPublisher: Publisher có sẵn trong JDK
+## 9. SubmissionPublisher: Built-in Publisher in the JDK
 
-Java 9 cung cấp `SubmissionPublisher<T>`, một triển khai Publisher có thể phát dữ liệu bất đồng bộ đến các Subscriber.
+Java 9 provides `SubmissionPublisher<T>`, a Publisher implementation that can emit data asynchronously to Subscribers.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (SubmissionPublisher<Integer> publisher =
@@ -215,16 +215,16 @@ try (SubmissionPublisher<Integer> publisher =
 }
 ~~~
 
-- `subscribe` đăng ký Subscriber.
-- `submit` gửi phần tử đến các Subscriber đã đăng ký; lời gọi có thể chờ khi buffer bị đầy.
-- `close()` kết thúc Publisher bình thường; Subscriber nhận `onComplete` sau khi dữ liệu đã được xử lý theo hợp đồng.
-- `closeExceptionally(error)` kết thúc Publisher với lỗi và dẫn đến `onError`.
+- `subscribe` registers a Subscriber.
+- `submit` sends an item to registered Subscribers; the call may wait when the buffer is full.
+- `close()` closes the Publisher normally; Subscriber receives `onComplete` after data has been processed per contract.
+- `closeExceptionally(error)` terminates the Publisher with an error and leads to `onError`.
 
-SubmissionPublisher sử dụng executor để phân phối tín hiệu. Subscriber phải request để nhận dữ liệu; nếu không có demand, dữ liệu có thể nằm trong buffer cho đến khi được yêu cầu hoặc chính sách buffer được áp dụng.
+SubmissionPublisher uses an executor to dispatch signals. Subscriber must request to receive data; without demand, data may sit in the buffer until requested or buffer policies apply.
 
-## 10. Ví dụ chạy được với Java 17+
+## 10. Runnable Example with Java 17+
 
-Tạo file **FlowSignalOrderDemo.java**:
+Create file **FlowSignalOrderDemo.java**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -286,14 +286,14 @@ public class FlowSignalOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac FlowSignalOrderDemo.java
 java FlowSignalOrderDemo
 ~~~
 
-Kết quả stdout:
+Stdout result:
 
 ~~~text
 onSubscribe
@@ -303,13 +303,13 @@ onNext: 30
 onComplete
 ~~~
 
-Subscriber request ba phần tử trong `onSubscribe`, vì vậy Publisher có thể phát ba lần `onNext`. Sau khi Publisher đóng bình thường, Subscriber nhận `onComplete`. CountDownLatch giữ thread main chờ tín hiệu terminal thay vì kết thúc chương trình quá sớm.
+Subscriber requests three items in `onSubscribe`, so Publisher can emit three `onNext` calls. After Publisher closes normally, Subscriber receives `onComplete`. CountDownLatch keeps the main thread waiting for the terminal signal instead of terminating the program prematurely.
 
-Ví dụ dùng executor trực tiếp `Runnable::run` để làm thứ tự callback dễ quan sát. Trong ứng dụng thực tế, SubmissionPublisher thường chạy bất đồng bộ trên executor phù hợp.
+The example uses the direct executor `Runnable::run` to make callback ordering easy to observe. In real applications, SubmissionPublisher typically runs asynchronously on an appropriate executor.
 
-## 11. Ví dụ kết thúc bằng onError
+## 11. Example Terminating with onError
 
-SubmissionPublisher có thể kết thúc bất thường:
+SubmissionPublisher can terminate abnormally:
 
 ~~~java
 publisher.closeExceptionally(
@@ -317,38 +317,38 @@ publisher.closeExceptionally(
 );
 ~~~
 
-Subscriber nhận `onError` thay cho `onComplete`. Với subscription đó, sau khi `onError` được gửi thì không còn `onNext` hoặc terminal signal nào khác.
+Subscriber receives `onError` instead of `onComplete`. For that subscription, once `onError` is sent, there are no further `onNext` or other terminal signals.
 
-Không gọi `close()` sau `closeExceptionally()` để mong có thêm `onComplete`; subscription đã đi vào trạng thái terminal do lỗi.
+Do not call `close()` after `closeExceptionally()` expecting an additional `onComplete`; the subscription has entered the error terminal state.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-**Không request trong onSubscribe:** Subscriber không tạo demand nên không nhận được phần tử. Hãy lưu Subscription và request số lượng phù hợp.
+**Not requesting in onSubscribe:** Subscriber creates no demand and receives no items. Store the Subscription and request an appropriate count.
 
-**Nhầm onError với onComplete:** đây là hai terminal signal loại trừ nhau. Lỗi không phải kết thúc bình thường.
+**Confusing onError with onComplete:** these are two mutually exclusive terminal signals. An error is not a normal completion.
 
-**Gửi hoặc xử lý dữ liệu sau terminal signal:** sau onError hoặc onComplete, subscription đã kết thúc; không được phát thêm onNext.
+**Sending or processing data after a terminal signal:** after `onError` or `onComplete`, the subscription has ended; no more `onNext` may be emitted.
 
-**Request số không hoặc số âm:** request phải dương; giá trị không hợp lệ dẫn đến onError theo hợp đồng Flow.
+**Requesting zero or a negative number:** request must be positive; invalid values lead to `onError` per the Flow contract.
 
-**Cho rằng cancel sẽ gọi onComplete:** cancel yêu cầu dừng subscription, không phải yêu cầu Publisher phát tín hiệu hoàn tất bình thường.
+**Assuming cancel will invoke onComplete:** cancel requests stopping the subscription, not asking the Publisher to emit a normal completion signal.
 
-**Cho rằng callback luôn chạy trên cùng thread:** Flow đảm bảo thứ tự và tuần tự hóa tín hiệu, không bắt buộc một thread cố định.
+**Assuming callbacks always run on the same thread:** Flow guarantees ordering and serialization of signals, not a fixed thread.
 
-**Request không giới hạn nhưng xử lý chậm:** demand lớn không tự làm consumer nhanh hơn. Kiểm soát số lượng yêu cầu và bộ nhớ đệm theo khả năng xử lý.
+**Unbounded requests with slow processing:** large demand does not automatically make the consumer faster. Control request counts and buffer sizes according to processing capacity.
 
-**Chuyển item sang queue không giới hạn:** queue có thể tăng vô hạn dù Publisher tuân thủ backpressure. Giới hạn queue và điều phối request theo lượng công việc đang chờ.
+**Forwarding items to an unbounded queue:** the queue can grow infinitely even if the Publisher respects backpressure. Bound the queue and coordinate requests with pending work.
 
-## 13. Checklist đọc vòng đời Subscriber
+## 13. Subscriber Lifecycle Reading Checklist
 
-- Xác nhận `onSubscribe` xuất hiện đầu tiên.
-- Trong `onSubscribe`, lưu Subscription và request nhu cầu phù hợp hoặc cancel.
-- Xử lý mỗi `onNext` như một phần tử dữ liệu; không giả định luôn nhận đủ số đã request.
-- Xử lý `onError` như kết thúc lỗi.
-- Xử lý `onComplete` như kết thúc bình thường.
-- Không chờ thêm tín hiệu sau terminal callback.
-- Giữ callback ngắn và duy trì backpressure khi chuyển xử lý sang executor khác.
-- Không giả định callback chạy trên cùng một thread.
-- Dùng `SubmissionPublisher` hoặc một Publisher tuân thủ Flow để phát tín hiệu đúng hợp đồng.
+- Verify `onSubscribe` appears first.
+- In `onSubscribe`, store the Subscription and request appropriate demand or cancel.
+- Handle each `onNext` as a data item; do not assume you will always receive the full requested count.
+- Handle `onError` as an error termination.
+- Handle `onComplete` as a normal termination.
+- Do not expect further signals after a terminal callback.
+- Keep callbacks short and preserve backpressure when offloading work to another executor.
+- Do not assume callbacks run on the same thread.
+- Use `SubmissionPublisher` or a Flow-compliant Publisher to emit signals according to the contract.
 
-Flow định nghĩa vòng đời rõ ràng: `onSubscribe` mở đầu, `onNext` truyền dữ liệu theo demand, và đúng một trong hai tín hiệu `onError` hoặc `onComplete` kết thúc subscription. Nắm chắc trình tự này là nền tảng để xây dựng Publisher, Subscriber và pipeline bất đồng bộ an toàn.
+Flow defines a clear lifecycle: `onSubscribe` opens, `onNext` delivers data according to demand, and exactly one of `onError` or `onComplete` terminates the subscription. Mastering this sequence is the foundation for building safe Publishers, Subscribers, and asynchronous pipelines.

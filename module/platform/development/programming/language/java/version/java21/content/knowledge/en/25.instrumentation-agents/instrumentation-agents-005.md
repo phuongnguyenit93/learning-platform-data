@@ -1,28 +1,28 @@
-# jdk.instrument.traceUsage để truy tìm việc dùng Instrumentation
+# jdk.instrument.traceUsage for Tracing Instrumentation Usage
 
-`jdk.instrument.traceUsage` là system property của JDK dùng để chẩn đoán việc sử dụng API `java.lang.instrument`. Khi bật property này, các lần sử dụng API Instrumentation tạo trace message và stack trace. Stack trace giúp lần ngược từ lời gọi như đăng ký transformer hoặc retransformation về agent, thư viện hay công cụ đã thực hiện thao tác.
+`jdk.instrument.traceUsage` is a JDK system property used for diagnosing usage of the `java.lang.instrument` API. When this property is enabled, calls to the Instrumentation API generate trace messages and stack traces. The stack traces help trace backward from operations such as transformer registration or retransformation to the agent, library, or tool that performed the action.
 
-Trong Java 21, property này đặc biệt hữu ích khi điều tra cảnh báo agent được nạp động theo JEP 451. Ví dụ, một thư viện kiểm thử hoặc công cụ profiling có thể dùng Attach API để nạp agent vào JVM đang chạy. `jdk.instrument.traceUsage` giúp tìm đoạn mã sử dụng Instrumentation và xác định agent đó có thể được cấu hình khởi chạy ngay từ đầu bằng `-javaagent` hay không.
+In Java 21, this property is especially useful when investigating dynamically loaded agent warnings under JEP 451. For example, a testing library or profiling tool may use the Attach API to load an agent into a running JVM. `jdk.instrument.traceUsage` helps locate the code using Instrumentation and determine whether that agent can be configured to start at launch via `-javaagent`.
 
-Property này chỉ quan sát việc sử dụng `java.lang.instrument`; nó không bật hoặc tắt việc nạp agent, không phải danh sách đầy đủ mọi agent trong JVM và không thay thế các biện pháp kiểm soát dynamic loading.
+This property only observes usage of `java.lang.instrument`; it does not enable or disable agent loading, is not a complete inventory of all agents in the JVM, and does not replace dynamic loading controls.
 
-## 1. Instrumentation API và Java agent
+## 1. Instrumentation API and Java agents
 
-Instrumentation cho phép agent làm việc với bytecode của lớp Java đang được JVM nạp hoặc đã được nạp. Các công cụ như profiler, coverage tool, mocking framework và runtime monitoring có thể dùng API này để đăng ký transformer hoặc thay đổi định nghĩa lớp trong giới hạn JVM cho phép.
+Instrumentation allows an agent to work with the bytecode of Java classes being loaded or already loaded by the JVM. Tools such as profilers, coverage tools, mocking frameworks, and runtime monitoring can use this API to register transformers or modify class definitions within the limits allowed by the JVM.
 
-Agent Java nhận một đối tượng `Instrumentation` theo một trong hai cách phổ biến:
+A Java agent receives an `Instrumentation` object in one of two common ways:
 
-- **Agent khởi chạy cùng JVM:** JVM nạp agent qua `-javaagent:<jar>` và gọi phương thức `premain`.
-- **Agent nạp vào JVM đang chạy:** công cụ attach nạp agent JAR và JVM gọi phương thức `agentmain`.
+- **Agent started with the JVM:** the JVM loads the agent via `-javaagent:<jar>` and calls the `premain` method.
+- **Agent loaded into a running JVM:** an attach tool loads the agent JAR and the JVM calls the `agentmain` method.
 
-Hai cách khởi chạy dùng manifest attribute khác nhau:
+The two launch mechanisms use different manifest attributes:
 
-| Cách khởi chạy | Manifest attribute | Entry method |
+| Launch mechanism | Manifest attribute | Entry method |
 |---|---|---|
-| Startup agent qua `-javaagent` | `Premain-Class` | `premain(String, Instrumentation)` hoặc `premain(String)` |
-| Dynamic agent qua Attach API | `Agent-Class` | `agentmain(String, Instrumentation)` hoặc `agentmain(String)` |
+| Startup agent via `-javaagent` | `Premain-Class` | `premain(String, Instrumentation)` or `premain(String)` |
+| Dynamic agent via Attach API | `Agent-Class` | `agentmain(String, Instrumentation)` or `agentmain(String)` |
 
-Ví dụ cấu trúc một startup agent:
+Example structure of a startup agent:
 
 ```java
 import java.lang.instrument.Instrumentation;
@@ -36,7 +36,7 @@ public final class ExampleAgent {
 }
 ```
 
-Ví dụ cấu trúc một dynamic agent:
+Example structure of a dynamic agent:
 
 ```java
 import java.lang.instrument.Instrumentation;
@@ -51,39 +51,39 @@ public final class ExampleAgent {
 }
 ```
 
-Hai ví dụ minh họa entry method và đăng ký một transformer không thay đổi bytecode (trả về `null`). Transformer thực tế phải triển khai logic xử lý bytecode đúng quy tắc; không nên dùng transformer rỗng này như mã instrument production.
+Both examples illustrate the entry method and registering a no-op transformer that does not modify bytecode (returning `null`). A real-world transformer must implement proper bytecode-processing logic; this empty transformer should not be used as production instrumentation code.
 
-## 2. Property jdk.instrument.traceUsage làm gì?
+## 2. What does the jdk.instrument.traceUsage property do?
 
-Khi bật `jdk.instrument.traceUsage`, JDK in thông báo trace và stack trace khi API `java.lang.instrument` được sử dụng. Ví dụ, stack trace có thể giúp tìm nơi gọi các phương thức như:
+When `jdk.instrument.traceUsage` is enabled, the JDK prints trace messages and stack traces whenever the `java.lang.instrument` API is used. For example, the stack trace can help locate calls to methods such as:
 
 - `Instrumentation.addTransformer(...)`.
 - `Instrumentation.removeTransformer(...)`.
 - `Instrumentation.retransformClasses(...)`.
 - `Instrumentation.redefineClasses(...)`.
-- Các API Instrumentation khác được agent sử dụng.
+- Other Instrumentation APIs used by the agent.
 
-Stack trace cho thấy đường gọi dẫn tới thao tác Instrumentation. Từ đó có thể tìm tên package, lớp agent, thư viện phụ thuộc hoặc framework thực hiện lời gọi.
+The stack trace reveals the call path leading to the Instrumentation operation. From there, you can identify the package name, agent class, dependent library, or framework making the call.
 
-Property này không chỉ dành cho dynamic agent. Một startup agent được nạp bằng `-javaagent` cũng có thể tạo trace khi gọi Instrumentation API. Vì vậy, hãy đọc stack trace để phân biệt ngữ cảnh `premain` với `agentmain` hoặc một luồng xử lý khác.
+This property is not limited to dynamic agents. A startup agent loaded with `-javaagent` can also generate traces when calling the Instrumentation API. Therefore, read the stack trace to distinguish `premain` context from `agentmain` or another execution thread.
 
-`jdk.instrument.traceUsage` là property chẩn đoán riêng của JDK, không phải API Java SE mà ứng dụng có thể dựa vào như một hợp đồng portable giữa mọi JVM vendor. Hành vi và định dạng trace cần được kiểm tra trên JDK thực tế.
+`jdk.instrument.traceUsage` is a JDK-specific diagnostic property, not a Java SE API that applications can rely on as a portable contract across all JVM vendors. Trace behavior and output format should be verified on the actual JDK in use.
 
-## 3. Bật traceUsage khi khởi chạy JVM
+## 3. Enabling traceUsage at JVM startup
 
-Cách trực tiếp nhất là truyền system property bằng `-D` khi khởi chạy ứng dụng:
+The most direct way is to pass the system property using `-D` when launching the application:
 
 ```bash
 java -Djdk.instrument.traceUsage -jar application.jar
 ```
 
-Có thể ghi giá trị `true` tường minh:
+You can specify the value `true` explicitly:
 
 ```bash
 java -Djdk.instrument.traceUsage=true -jar application.jar
 ```
 
-Nếu ứng dụng khởi chạy startup agent, đặt property cùng với `-javaagent`:
+If the application launches a startup agent, place the property alongside `-javaagent`:
 
 ```bash
 java \
@@ -92,21 +92,21 @@ java \
   -jar application.jar
 ```
 
-Các JVM option phải nằm trước `-jar` hoặc tên main class. Bật property trong lần khởi chạy chẩn đoán để ghi lại các lần sử dụng Instrumentation ngay từ đầu vòng đời ứng dụng.
+JVM options must appear before `-jar` or the main class name. Enable the property during a diagnostic run to record Instrumentation usage from the beginning of the application lifecycle.
 
-Với ứng dụng được khởi chạy bởi service manager, container hoặc test runner, cần đặt option vào cấu hình JVM của đúng tiến trình Java cần quan sát. Đặt property cho tiến trình Maven/Gradle điều phối không bảo đảm nó được truyền sang JVM fork riêng để chạy test.
+For applications launched by a service manager, container, or test runner, set the option in the JVM configuration of the exact Java process you want to observe. Setting the property on the orchestrating Maven/Gradle process does not guarantee it will be forwarded to a separate forked test JVM.
 
-## 4. Đọc trace để xác định agent hoặc thư viện
+## 4. Reading traces to identify the agent or library
 
-Khi trace xuất hiện, lần theo stack trace từ lời gọi Instrumentation về phía caller:
+When a trace appears, follow the stack trace from the Instrumentation call toward the caller:
 
-1. Tìm frame thuộc `java.lang.instrument` hoặc implementation của JDK để xác định API được gọi.
-2. Tìm frame đầu tiên thuộc package không phải JDK; đây thường là lớp agent hoặc thư viện gọi API.
-3. Kiểm tra các frame phía trên để tìm entrypoint, chẳng hạn `premain`, `agentmain`, mã khởi tạo framework hoặc mã attach.
-4. Xác định JAR và phiên bản dependency sở hữu lớp đó bằng classpath, dependency report hoặc thông tin triển khai.
-5. Kiểm tra cấu hình để biết agent được khai báo qua `-javaagent` hay được nạp sau khi JVM đã chạy.
+1. Find frames belonging to `java.lang.instrument` or JDK implementation classes to identify which API was invoked.
+2. Find the first frame belonging to a non-JDK package; this is usually the agent class or library calling the API.
+3. Inspect the frames above it to find the entry point, such as `premain`, `agentmain`, framework initialization code, or attach code.
+4. Identify the JAR and dependency version owning that class using the classpath, dependency report, or deployment metadata.
+5. Check configurations to determine whether the agent was declared via `-javaagent` or loaded after the JVM was already running.
 
-Ví dụ minh họa một stack trace rút gọn (tên lớp và thứ tự thực tế phụ thuộc agent/JDK):
+Illustrative abridged stack trace (actual class names and order depend on the agent/JDK):
 
 ```text
 java.lang.instrument.Instrumentation.addTransformer(...)
@@ -114,42 +114,42 @@ com.vendor.agent.TransformerInstaller.install(...)
 com.vendor.agent.AgentMain.agentmain(...)
 ```
 
-Frame `agentmain` gợi ý agent được khởi tạo qua cơ chế dynamic attach. Nếu stack trace đi qua `premain`, agent đang thực hiện thao tác từ đường khởi chạy lúc JVM start. Đây là manh mối để điều tra; cần xác nhận với cấu hình launch và dependency thực tế.
+The `agentmain` frame suggests the agent was initialized via dynamic attach. If the stack trace goes through `premain`, the agent is performing the operation from the JVM startup path. This is an investigative clue; confirm it against the actual launch configuration and dependencies.
 
-Không chỉ nhìn tên thư viện trong stack trace rồi kết luận thư viện đó tự attach agent. Một framework có thể gọi một adapter, plugin hoặc service provider khác; hãy lần tiếp qua các frame và cấu hình để xác định thành phần thực sự chịu trách nhiệm.
+Do not simply look at a library name in the stack trace and conclude that library self-attaches agents. A framework may call an adapter, plugin, or another service provider; trace further up the frames and configuration to identify the component truly responsible.
 
-## 5. Kết hợp với cảnh báo dynamic agent của JEP 451
+## 5. Combining with JEP 451 dynamic agent warnings
 
-JEP 451 được đưa vào JDK 21 để chuẩn bị cho việc tăng cường integrity của JVM. Khi Java agent hoặc JVM TI agent được nạp động vào một JVM đang chạy, HotSpot phát cảnh báo. Agent khởi chạy ngay từ đầu qua option dòng lệnh như `-javaagent` hoặc `-agentlib` không tạo cảnh báo dynamic loading này.
+JEP 451 was introduced in JDK 21 to prepare for strengthening JVM integrity. When a Java agent or JVM TI agent is loaded dynamically into a running JVM, HotSpot emits a warning. Agents started from the beginning via command-line options such as `-javaagent` or `-agentlib` do not trigger this dynamic loading warning.
 
-Cảnh báo của JDK 21 hướng người vận hành đến hai hành động khác nhau:
+The JDK 21 warning directs operators toward two different actions:
 
-- Nếu agent được nạp động là cần thiết và đó là hành vi đã được chấp thuận, có thể chủ động opt in bằng `-XX:+EnableDynamicAgentLoading` trên HotSpot. Trong JDK 21, option này cho phép dynamic loading và suppress cảnh báo.
-- Nếu không biết vì sao agent được nạp động, bật `-Djdk.instrument.traceUsage` để thu thập stack trace và tìm thành phần sử dụng Instrumentation.
+- If the dynamically loaded agent is necessary and approved behavior, you can explicitly opt in with `-XX:+EnableDynamicAgentLoading` on HotSpot. In JDK 21, this option allows dynamic loading and suppresses the warning.
+- If you do not know why an agent was loaded dynamically, enable `-Djdk.instrument.traceUsage` to collect stack traces and find the component using Instrumentation.
 
-Property và VM option có vai trò khác nhau:
+The property and VM options serve different roles:
 
-| Cấu hình | Loại | Tác dụng |
+| Configuration | Type | Effect |
 |---|---|---|
-| `-Djdk.instrument.traceUsage` | System property | Trace việc sử dụng `java.lang.instrument` API và in stack trace |
-| `-Djdk.instrument.traceUsage=true` | System property | Bật cùng chức năng, ghi giá trị rõ ràng |
-| `-XX:+EnableDynamicAgentLoading` | HotSpot VM option | Cho phép dynamic agent loading; trong JDK 21 suppress cảnh báo |
-| `-XX:-EnableDynamicAgentLoading` | HotSpot VM option | Từ chối dynamic agent loading trên HotSpot để kiểm tra ứng dụng có phụ thuộc cơ chế này không |
-| `-javaagent:<jar>` | JVM launch option | Nạp agent ngay lúc JVM khởi động |
+| `-Djdk.instrument.traceUsage` | System property | Traces usage of the `java.lang.instrument` API and prints stack traces |
+| `-Djdk.instrument.traceUsage=true` | System property | Enables the same feature with an explicit value |
+| `-XX:+EnableDynamicAgentLoading` | HotSpot VM option | Permits dynamic agent loading; suppresses the warning in JDK 21 |
+| `-XX:-EnableDynamicAgentLoading` | HotSpot VM option | Rejects dynamic agent loading on HotSpot to test whether the application depends on this mechanism |
+| `-javaagent:<jar>` | JVM launch option | Loads the agent at JVM startup |
 
-`traceUsage` không phải cách suppress warning, cũng không phải cách bật dynamic loading. Ngược lại, `EnableDynamicAgentLoading` không cung cấp stack trace về nơi gọi Instrumentation.
+`traceUsage` is neither a way to suppress warnings nor a way to enable dynamic loading. Conversely, `EnableDynamicAgentLoading` does not provide stack traces showing where Instrumentation is called.
 
-## 6. Phân biệt startup agent và dynamic agent trong điều tra
+## 6. Distinguishing startup agents and dynamic agents during investigation
 
-Startup agent được khai báo trực tiếp trong command line hoặc cấu hình launcher:
+A startup agent is declared directly on the command line or in the launcher configuration:
 
 ```bash
 java -javaagent:observability-agent.jar -jar application.jar
 ```
 
-JVM gọi `premain` trước khi gọi `main` của ứng dụng. Với cách này, agent và thứ tự khởi chạy có thể được kiểm tra từ script, service definition, container command hoặc cấu hình runtime.
+The JVM calls `premain` before calling the application's `main`. With this approach, agents and startup ordering can be inspected from scripts, service definitions, container commands, or runtime configurations.
 
-Dynamic agent được nạp sau khi JVM đã chạy. Một công cụ bên ngoài có thể dùng Attach API để kết nối đến JVM và gọi `loadAgent`:
+A dynamic agent is loaded after the JVM is already running. An external tool can use the Attach API to connect to the JVM and call `loadAgent`:
 
 ```java
 import com.sun.tools.attach.VirtualMachine;
@@ -164,72 +164,72 @@ static void attachAgent(String pid, String agentJar) throws Exception {
 }
 ```
 
-Đây là mã của tiến trình attach bên ngoài, không phải mã chạy bên trong agent. API thuộc module JDK `jdk.attach`; cơ chế attach phụ thuộc nền tảng, quyền của người dùng và cấu hình JVM đích. Agent JAR cần khai báo `Agent-Class` và có `agentmain` phù hợp.
+This is code in the external attach process, not code running inside the agent. The API belongs to the JDK module `jdk.attach`; the attach mechanism depends on the platform, user permissions, and target JVM configuration. The agent JAR must declare `Agent-Class` and have an appropriate `agentmain`.
 
-Khi điều tra, kết hợp trace với command line và cấu hình triển khai:
+During investigation, combine traces with command lines and deployment configurations:
 
-- Nếu tìm thấy `-javaagent`, kiểm tra agent có đang khởi chạy đúng cách dự kiến không.
-- Nếu stack trace cho thấy `agentmain`, tìm công cụ hoặc dependency gọi Attach API.
-- Nếu không tìm thấy frame Java tương ứng, kiểm tra liệu thành phần đang dùng native JVM TI agent hoặc cơ chế khác ngoài phạm vi trace của `java.lang.instrument`.
+- If `-javaagent` is found, verify whether the agent is starting in the expected manner.
+- If the stack trace shows `agentmain`, locate the tool or dependency calling the Attach API.
+- If no matching Java frames are found, check whether the component uses a native JVM TI agent or another mechanism outside the scope of `java.lang.instrument` tracing.
 
-## 7. Quy trình truy tìm Instrumentation trong ứng dụng
+## 7. Workflow for tracing Instrumentation in an application
 
-Một quy trình thực tế có thể thực hiện theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Xác nhận cảnh báo:** ghi lại JVM version, warning đầy đủ và thời điểm xuất hiện.
-2. **Bật trace:** khởi chạy lại môi trường chẩn đoán với `-Djdk.instrument.traceUsage=true`.
-3. **Tái hiện:** chạy test, khởi động service hoặc thực hiện thao tác thường làm xuất hiện cảnh báo.
-4. **Thu thập output:** lưu log có trace message và stack trace, kèm thời gian và phiên bản runtime.
-5. **Xác định caller:** tìm agent class, `agentmain`/`premain`, package và JAR trong stack.
-6. **Truy nguồn dependency:** kiểm tra dependency tree, plugin, test framework, profiler, APM agent hoặc công cụ phát triển.
-7. **Chọn cách khởi chạy:** nếu agent cần thiết, ưu tiên cấu hình khởi chạy rõ ràng bằng `-javaagent` khi agent hỗ trợ; nếu không cần, cập nhật hoặc cấu hình lại thư viện gây attach.
-8. **Kiểm tra lại:** chạy lại với cấu hình mới và xác nhận trace/warning không còn xuất hiện ngoài dự kiến.
+1. **Confirm the warning:** record the JVM version, full warning text, and timestamp of occurrence.
+2. **Enable tracing:** relaunch the diagnostic environment with `-Djdk.instrument.traceUsage=true`.
+3. **Reproduce:** run tests, start the service, or perform the action that normally triggers the warning.
+4. **Collect output:** save logs containing trace messages and stack traces, along with timestamps and runtime version.
+5. **Identify the caller:** locate the agent class, `agentmain`/`premain`, package, and JAR in the stack.
+6. **Trace the dependency source:** inspect dependency trees, plugins, test frameworks, profilers, APM agents, or developer tools.
+7. **Choose a launch method:** if the agent is needed, prefer explicit startup configuration with `-javaagent` when the agent supports it; if unneeded, update or reconfigure the library causing the attach.
+8. **Re-verify:** rerun with the new configuration and confirm unexpected traces/warnings no longer appear.
 
-Trong môi trường test, các mocking framework hoặc công cụ bytecode generation có thể nạp agent để hỗ trợ một số tính năng. Không nên xóa dependency ngay khi thấy trace; trước tiên xác định tính năng nào cần agent và cách cấu hình chính thức của thư viện đó.
+In test environments, mocking frameworks or bytecode generation tools may load an agent to support certain features. Do not immediately remove a dependency upon seeing a trace; first determine which feature needs the agent and the library's official configuration method.
 
-## 8. Những gì traceUsage không làm
+## 8. What traceUsage does not do
 
-`jdk.instrument.traceUsage` là công cụ chẩn đoán hẹp. Không nên xem nó như audit log hoàn chỉnh hoặc cơ chế bảo vệ JVM.
+`jdk.instrument.traceUsage` is a narrow diagnostic tool. It should not be treated as a complete audit log or a JVM protection mechanism.
 
-- **Không liệt kê toàn bộ agent đã nạp:** nó trace API usage, không phải một API truy vấn registry agent.
-- **Không chỉ trace dynamic agent:** startup agent cũng có thể tạo trace khi gọi Instrumentation API.
-- **Không thay thế trace cho toàn bộ JVM TI:** property mô tả việc dùng `java.lang.instrument`, không phải bộ trace mọi lời gọi native JVM TI.
-- **Không ngăn agent nạp:** property không thay đổi quyền dynamic loading.
-- **Không xác thực độ tin cậy của agent:** người triển khai vẫn phải kiểm tra nguồn gốc và nội dung agent JAR.
-- **Không chứng minh không có agent khi không thấy trace:** agent có thể chưa gọi API được trace, dùng JVM TI native hoặc không chạy trong khoảng thời gian quan sát.
+- **Does not list all loaded agents:** it traces API usage, not an agent registry query API.
+- **Does not trace only dynamic agents:** startup agents can also produce traces when calling the Instrumentation API.
+- **Does not replace tracing for all of JVM TI:** the property covers `java.lang.instrument` usage, not a trace of every native JVM TI call.
+- **Does not prevent agent loading:** the property does not alter dynamic loading permissions.
+- **Does not verify agent trustworthiness:** deployers must still verify the origin and contents of agent JARs.
+- **Does not prove no agent exists when no trace appears:** an agent may not have called traced APIs yet, may use native JVM TI, or may not have run during the observation window.
 
-Để có bức tranh đầy đủ hơn, kết hợp trace với command line, cấu hình service, dependency inventory, log cảnh báo và kiểm soát quyền attach.
+For a fuller picture, combine traces with command lines, service configurations, dependency inventories, warning logs, and attach permission controls.
 
-## 9. Ảnh hưởng vận hành và bảo vệ log
+## 9. Operational impact and log protection
 
-Trace có thể tạo nhiều output nếu agent gọi Instrumentation API thường xuyên. Stack trace cũng làm tăng chi phí chẩn đoán so với chạy bình thường. Vì vậy:
+Tracing can generate substantial output if an agent calls the Instrumentation API frequently. Capturing stack traces also adds diagnostic overhead compared to normal execution. Therefore:
 
-- Bật trong môi trường phát triển, kiểm thử hoặc một khoảng chẩn đoán có kiểm soát.
-- Chỉ giữ trace trong thời gian cần tìm nguyên nhân; tắt property sau khi điều tra nếu không còn nhu cầu.
-- Theo dõi dung lượng log và tránh để output tăng không giới hạn.
-- Bảo vệ log vì stack trace có thể tiết lộ tên class nội bộ, package, đường dẫn JAR và cấu trúc triển khai.
-- Không đưa log chẩn đoán chứa đường dẫn hoặc thông tin nội bộ lên hệ thống công khai.
+- Enable it in development, testing, or a controlled diagnostic window.
+- Keep tracing active only as long as needed to find the root cause; disable the property after investigation if no longer required.
+- Monitor log volume and prevent unbounded output growth.
+- Protect logs because stack traces can reveal internal class names, packages, JAR paths, and deployment structure.
+- Do not expose diagnostic logs containing internal paths or details to public systems.
 
-Nếu cần giám sát liên tục agent đang hoạt động, hãy dùng cơ chế quản lý cấu hình và inventory phù hợp; không giữ `traceUsage` bật như một giải pháp audit dài hạn.
+If continuous monitoring of active agents is required, use proper configuration management and inventory mechanisms; do not leave `traceUsage` enabled as a long-term auditing solution.
 
-## 10. Lưu ý theo phiên bản JDK
+## 10. JDK version notes
 
-`jdk.instrument.traceUsage` được ghi nhận trong JDK 21 Release Notes cùng thay đổi JEP 451. Nội dung cốt lõi vẫn hữu ích khi chẩn đoán các ứng dụng sử dụng `java.lang.instrument`, nhưng đây là property triển khai của JDK chứ không phải cam kết API Java SE cho mọi JVM.
+`jdk.instrument.traceUsage` was documented in the JDK 21 Release Notes alongside the JEP 451 change. The core behavior remains useful when diagnosing applications using `java.lang.instrument`, though this is a JDK implementation property rather than a Java SE API guarantee across all JVMs.
 
-JEP 451 mô tả hướng thay đổi chính sách dynamic agent loading trong các bản phát hành tương lai. Không nên suy luận rằng chỉ vì chạy trên Java 21 thì dynamic loading đã bị tắt: trong HotSpot JDK 21, dynamic loading vẫn được cho phép mặc định nhưng phát cảnh báo; `-XX:-EnableDynamicAgentLoading` có thể dùng để kiểm tra khả năng chạy khi không cho phép dynamic attach.
+JEP 451 outlines the direction of future dynamic agent loading policy changes in upcoming releases. Do not assume that merely running on Java 21 disables dynamic loading: on HotSpot JDK 21, dynamic loading remains allowed by default while emitting warnings; `-XX:-EnableDynamicAgentLoading` can be used to test running when dynamic attach is disallowed.
 
-Khi ứng dụng chạy trên JDK mới hơn hoặc JVM vendor khác, kiểm tra release notes và tài liệu của đúng runtime về `jdk.instrument.traceUsage`, `EnableDynamicAgentLoading` và Attach API. Hãy tách riêng ba câu hỏi: API có được trace không, dynamic agent có được phép nạp không, và agent được khởi chạy ở thời điểm nào.
+When running an application on newer JDKs or other JVM vendors, check the release notes and documentation for that exact runtime regarding `jdk.instrument.traceUsage`, `EnableDynamicAgentLoading`, and the Attach API. Separate three questions: whether API usage is traced, whether dynamic agents are allowed to load, and when the agent is started.
 
-## 11. Tổng kết
+## 11. Summary
 
-`-Djdk.instrument.traceUsage` hoặc `-Djdk.instrument.traceUsage=true` bật trace message và stack trace cho việc sử dụng API `java.lang.instrument`. Khi một agent hoặc thư viện gọi Instrumentation, stack trace giúp tìm package, lớp và đường gọi chịu trách nhiệm. Đây là công cụ hữu ích để điều tra agent được nạp động sau cảnh báo JEP 451 hoặc để hiểu hoạt động của startup agent.
+`-Djdk.instrument.traceUsage` or `-Djdk.instrument.traceUsage=true` enables trace messages and stack traces for `java.lang.instrument` API usage. When an agent or library calls Instrumentation, the stack trace helps locate the responsible package, class, and call path. This is a useful tool for investigating dynamically loaded agents after a JEP 451 warning or for understanding startup agent activity.
 
-Hãy phân biệt property này với `-XX:+/-EnableDynamicAgentLoading` và `-javaagent`: một bên quan sát API usage, một bên kiểm soát dynamic loading trên HotSpot, còn một bên nạp agent lúc JVM khởi động. Dùng trace trong khoảng chẩn đoán có kiểm soát, bảo vệ log và xác nhận lại cấu hình sau khi tìm được agent hoặc dependency liên quan.
+Distinguish this property from `-XX:+/-EnableDynamicAgentLoading` and `-javaagent`: one observes API usage, one controls dynamic loading on HotSpot, and one loads an agent at JVM startup. Use tracing within a controlled diagnostic window, protect logs, and re-verify configurations after identifying the relevant agent or dependency.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 21 Release Notes — Warning Printed When an Agent Is Loaded into a Running VM](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html) — mô tả `jdk.instrument.traceUsage`, dynamic agent warning và `EnableDynamicAgentLoading`.
-- [JEP 451: Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451) — mục tiêu, cảnh báo và hướng thay đổi chính sách dynamic agent loading.
-- [Java SE 21 API — java.lang.instrument package](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html) — startup agent, dynamic agent, manifest attributes và entry methods.
-- [Java SE 21 API — Instrumentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) — các thao tác Instrumentation mà agent có thể gọi.
-- [Java SE 21 API — Attach API VirtualMachine](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html) — attach vào JVM đang chạy và nạp agent.
+- [JDK 21 Release Notes — Warning Printed When an Agent Is Loaded into a Running VM](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html) — describes `jdk.instrument.traceUsage`, dynamic agent warnings, and `EnableDynamicAgentLoading`.
+- [JEP 451: Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451) — goals, warnings, and policy direction for dynamic agent loading.
+- [Java SE 21 API — java.lang.instrument package](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html) — startup agents, dynamic agents, manifest attributes, and entry methods.
+- [Java SE 21 API — Instrumentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) — Instrumentation operations an agent can invoke.
+- [Java SE 21 API — Attach API VirtualMachine](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html) — attaching to a running JVM and loading agents.

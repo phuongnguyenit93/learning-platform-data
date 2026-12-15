@@ -1,28 +1,28 @@
-# Kiểm tra đường dẫn làm việc và vị trí cấu hình ghi được sau cài đặt
+# Checking Working Paths and Writable Configuration Locations After Installation
 
-## 1. Vì sao ứng dụng không nên ghi file vào thư mục cài đặt?
+## 1. Why Should an Application Not Write Files to the Installation Directory?
 
-Khi chạy từ IDE hoặc terminal, ứng dụng Java thường có thể tạo file ngay trong thư mục project. Sau khi đóng gói bằng `jpackage` và cài đặt cho người dùng, thư mục ứng dụng có thể nằm trong `Program Files` trên Windows, `/opt` trên Linux hoặc `/Applications` trên macOS. Những vị trí này thường do installer hoặc quản trị viên quản lý và người dùng chạy ứng dụng không có quyền ghi.
+When running from an IDE or terminal, a Java application can often create files right inside the project directory. After packaging with `jpackage` and installing for users, the application directory may reside under `Program Files` on Windows, `/opt` on Linux, or `/Applications` on macOS. Those locations are usually managed by the installer or administrators, and the user running the application does not have write permission.
 
-Nếu ứng dụng lưu cấu hình, log, cache hoặc dữ liệu người dùng cạnh file JAR/runtime, các tình huống sau có thể xảy ra:
+If an application stores configuration, logs, cache, or user data alongside JARs/runtime files, the following situations can occur:
 
-- Ứng dụng chạy được khi phát triển nhưng lỗi `AccessDeniedException` sau cài đặt.
-- Cập nhật hoặc gỡ cài đặt làm mất file cấu hình người dùng.
-- Hai tài khoản dùng chung một file cấu hình, ghi đè lựa chọn của nhau.
-- Shortcut, service hoặc tác vụ nền khởi chạy với working directory khác dự kiến.
-- Ứng dụng vô tình ghi đè resource đi kèm bản cài đặt.
+- The application runs during development yet fails with `AccessDeniedException` after installation.
+- Updating or uninstalling deletes user configuration files.
+- Two accounts share a single configuration file, overwriting each other's preferences.
+- A shortcut, service, or background task launches with a different working directory than expected.
+- The application accidentally overwrites resources bundled with the installation.
 
-Hãy tách rõ ba loại vị trí:
+Keep three types of locations clearly separated:
 
-1. **Working directory:** thư mục hiện hành của tiến trình, nơi đường dẫn tương đối được phân giải.
-2. **Application/install directory:** nơi chứa launcher, runtime, JAR và resource bất biến được cài cùng ứng dụng.
-3. **User data/config directory:** vị trí riêng có thể ghi cho tài khoản đang chạy ứng dụng.
+1. **Working directory:** the process's current directory, where relative paths are resolved.
+2. **Application/install directory:** where the launcher, runtime, JARs, and immutable resources installed with the application live.
+3. **User data/config directory:** a separate writable location for the account running the application.
 
-Đường dẫn của ba loại này có thể khác nhau. Một ứng dụng đóng gói tốt không phụ thuộc vào việc người dùng khởi chạy nó từ thư mục nào.
+The paths of these three categories can differ. A well-packaged application does not depend on which directory the user launches it from.
 
-## 2. Working directory không phải thư mục cài đặt
+## 2. The Working Directory Is Not the Installation Directory
 
-Java cung cấp system property `user.dir` để biểu thị working directory của JVM:
+Java provides the `user.dir` system property to represent the JVM's working directory:
 
 ~~~java
 import java.nio.file.Path;
@@ -35,21 +35,21 @@ public class WorkingDirectoryProbe {
 }
 ~~~
 
-Hai giá trị trên thường tương ứng với thư mục hiện hành khi JVM được khởi chạy. Đường dẫn tương đối như `Path.of("config/app.properties")` được phân giải dựa trên working directory, không tự động dựa trên vị trí JAR hay thư mục cài đặt.
+Both values above typically correspond to the current directory when the JVM was launched. A relative path such as `Path.of("config/app.properties")` is resolved against the working directory, not automatically against the JAR location or installation directory.
 
-Working directory có thể thay đổi theo cách khởi chạy:
+The working directory can vary depending on how the application is launched:
 
-- Terminal: thường là thư mục mà người dùng đang đứng khi gọi lệnh.
-- IDE: thường được cấu hình trong Run Configuration.
-- Shortcut/launcher: phụ thuộc launcher và môi trường desktop.
-- Windows Task Scheduler, systemd hoặc service manager: phụ thuộc cấu hình của tác vụ/service.
-- Container: phụ thuộc `WORKDIR` hoặc thiết lập của runtime container.
+- Terminal: usually the directory the user is currently in when invoking the command.
+- IDE: usually configured in the Run Configuration.
+- Shortcut/launcher: depends on the launcher and desktop environment.
+- Windows Task Scheduler, systemd, or service manager: depends on the task/service configuration.
+- Container: depends on `WORKDIR` or container runtime settings.
 
-Không dùng `user.dir` làm vị trí lưu cấu hình lâu dài. Nó hữu ích để hiển thị thông tin chẩn đoán, xử lý file đầu vào do người dùng chỉ định hoặc xác định cách phân giải đường dẫn tương đối theo hợp đồng của lệnh.
+Do not use `user.dir` as a long-term configuration storage location. It is useful for displaying diagnostic information, processing user-specified input files, or resolving relative paths according to a command's contract.
 
-## 3. Đường dẫn tương đối và tuyệt đối trong Java NIO
+## 3. Relative and Absolute Paths in Java NIO
 
-Một đường dẫn tương đối không có gốc độc lập. Java phân giải nó theo thư mục hiện hành:
+A relative path has no independent root. Java resolves it against the current directory:
 
 ~~~java
 import java.nio.file.Path;
@@ -67,42 +67,42 @@ public class PathResolution {
 }
 ~~~
 
-`toAbsolutePath()` làm rõ đường dẫn đang được phân giải ở đâu; `normalize()` loại bỏ các thành phần dư thừa như `.` và `..` về mặt cú pháp. Nó không bảo đảm file tồn tại, có quyền truy cập hoặc đã được canonicalize qua symbolic link.
+`toAbsolutePath()` makes explicit where the path resolves; `normalize()` syntactically removes redundant elements such as `.` and `..`. It does not guarantee the file exists, is accessible, or has been canonicalized across symbolic links.
 
-Nếu file là đầu vào do người dùng chọn, có thể giữ nguyên đường dẫn đã chọn hoặc chuyển thành absolute path trước khi đưa vào tác vụ nền. Nếu ứng dụng tự tạo file cấu hình, hãy xây đường dẫn từ user config directory đã xác định, không nối thêm vào working directory.
+If a file is user-selected input, you can retain the chosen path or convert it to an absolute path before passing it to a background task. If the application creates a configuration file itself, construct the path from a determined user config directory rather than appending to the working directory.
 
-## 4. Thư mục cài đặt do jpackage tạo
+## 4. Installation Directories Created by jpackage
 
-`jpackage` tạo application image gồm launcher, file ứng dụng và Java runtime. Cấu trúc chi tiết thay đổi theo nền tảng:
+`jpackage` creates an application image containing the launcher, application files, and Java runtime. Exact layouts vary by platform:
 
-| Nền tảng | Vị trí cài đặt mặc định thường gặp | Thành phần trong application image |
+| Platform | Typical default installation location | Components inside the application image |
 | --- | --- | --- |
-| Windows | `C:\Program Files\<application>`; cài per-user có thể nằm dưới `AppData\Local` | Launcher `.exe`, thư mục `app` và `runtime` |
-| Linux | `/opt/<application>` | Thư mục `bin`, `lib/app` và `lib/runtime` |
-| macOS | `/Applications/<application>.app` | App bundle với `Contents/MacOS`, `Contents/app` và `Contents/runtime` |
+| Windows | `C:\Program Files\<application>`; per-user installs may reside under `AppData\Local` | `.exe` launcher, `app` and `runtime` directories |
+| Linux | `/opt/<application>` | `bin`, `lib/app`, and `lib/runtime` directories |
+| macOS | `/Applications/<application>.app` | App bundle with `Contents/MacOS`, `Contents/app`, and `Contents/runtime` |
 
-Đây là bố cục tham khảo; đường dẫn thực tế phụ thuộc loại installer, tùy chọn cài đặt và cấu hình của hệ điều hành. Người dùng hoặc quản trị viên có thể chọn vị trí khác.
+These are reference layouts; actual paths depend on installer type, installation options, and OS configuration. Users or administrators may choose different locations.
 
-Thư mục cài đặt chủ yếu chứa file do nhà phát hành quản lý:
+The installation directory primarily holds publisher-managed files:
 
-- Launcher và runtime image.
-- JAR/module của ứng dụng.
-- Resource mặc định chỉ đọc.
-- Native library và tài nguyên cần thiết để chạy ứng dụng.
+- Launcher and runtime image.
+- Application JARs/modules.
+- Read-only default resources.
+- Native libraries and resources required to run the application.
 
-Không coi thư mục cài đặt là nơi lưu cấu hình hoặc dữ liệu thay đổi trong quá trình sử dụng. Trên Windows, thư mục dưới `Program Files` thường yêu cầu quyền quản trị để ghi. Trên Linux/macOS, thư mục hệ thống cũng thường không cho tài khoản thông thường ghi.
+Do not treat the installation directory as a place to store configuration or data modified during usage. On Windows, directories under `Program Files` usually require administrator rights to write. On Linux/macOS, system directories are also generally non-writable by normal accounts.
 
-## 5. Dùng APPDIR, BINDIR và ROOTDIR để tham chiếu resource đã đóng gói
+## 5. Using APPDIR, BINDIR, and ROOTDIR to Reference Packaged Resources
 
-Launcher do `jpackage` tạo hỗ trợ các token runtime:
+Launchers generated by `jpackage` support runtime tokens:
 
-- `$APPDIR`: thư mục chứa application payload.
-- `$BINDIR`: thư mục chứa launcher executable.
-- `$ROOTDIR`: thư mục gốc của application image.
+- `$APPDIR`: the directory containing the application payload.
+- `$BINDIR`: the directory containing the launcher executable.
+- `$ROOTDIR`: the root directory of the application image.
 
-Các token có thể được dùng trong `--arguments` và `--java-options`. Launcher mở rộng token khi ứng dụng chạy. Chúng giúp tham chiếu resource đã đóng gói mà không hard-code đường dẫn cài đặt của từng hệ điều hành.
+These tokens can be used inside `--arguments` and `--java-options`. The launcher expands the tokens when the application runs. They help reference packaged resources without hard-coding OS-specific installation paths.
 
-Ví dụ đóng gói resource mặc định trong thư mục input:
+Example packaging default resources in the input directory:
 
 ~~~text
 input/
@@ -113,13 +113,13 @@ input/
     report-template.json
 ~~~
 
-Tạo application image:
+Create the application image:
 
 ~~~powershell
 jpackage --type app-image --name SampleApp --input input --main-jar app.jar --main-class com.example.app.Main --java-options '-Dapp.resources=$APPDIR' --dest dist
 ~~~
 
-Trong Java, đọc resource mặc định qua system property:
+In Java, read default resources via the system property:
 
 ~~~java
 import java.nio.file.Path;
@@ -130,31 +130,31 @@ Path defaultConfig =
         resourceDirectory.resolve("defaults").resolve("app.properties");
 ~~~
 
-`$APPDIR` ở đây chỉ tới resource được đóng gói cùng application payload. Dùng đường dẫn này để đọc file mặc định hoặc template; không dùng nó để ghi cấu hình người dùng. Tài liệu launcher cho phép macro được mở rộng trong `--java-options` và `--arguments`; tên macro phân biệt hoa thường trên Unix và không phân biệt hoa thường trên Windows.
+Here `$APPDIR` points to resources packaged alongside the application payload. Use this path to read default files or templates; do not use it to write user configuration. Launcher documentation allows macros to be expanded in `--java-options` and `--arguments`; macro names are case-sensitive on Unix and case-insensitive on Windows.
 
-Với resource nằm bên trong JAR, ưu tiên đọc bằng `Class.getResourceAsStream` hoặc `ClassLoader.getResourceAsStream`. Không cần chuyển resource classpath thành file chỉ để đọc nội dung.
+For resources inside a JAR, prefer reading via `Class.getResourceAsStream` or `ClassLoader.getResourceAsStream`. There is no need to convert classpath resources into files just to read their contents.
 
-## 6. Chọn vị trí cấu hình theo từng hệ điều hành
+## 6. Choosing Configuration Locations by Operating System
 
-Java SE không cung cấp một API chuẩn duy nhất trả về thư mục cấu hình ứng dụng theo quy ước của mọi hệ điều hành. Ứng dụng desktop thường cần áp dụng quy ước nền tảng:
+Java SE does not provide a single standard API returning the application config directory according to every OS's conventions. Desktop applications typically need to follow platform conventions:
 
-| Hệ điều hành | Vị trí cấu hình người dùng thường dùng | Biến môi trường liên quan |
+| Operating system | Common user configuration location | Related environment variables |
 | --- | --- | --- |
-| Windows | `%APPDATA%\<App>` cho cấu hình roaming; `%LOCALAPPDATA%\<App>` cho dữ liệu cục bộ/cache | `APPDATA`, `LOCALAPPDATA` |
-| Linux | `$XDG_CONFIG_HOME/<app>`; mặc định `~/.config/<app>` | `XDG_CONFIG_HOME` |
-| macOS | `~/Library/Application Support/<App>` | Thường dựa trên `user.home` |
+| Windows | `%APPDATA%\<App>` for roaming config; `%LOCALAPPDATA%\<App>` for local data/cache | `APPDATA`, `LOCALAPPDATA` |
+| Linux | `$XDG_CONFIG_HOME/<app>`; defaults to `~/.config/<app>` | `XDG_CONFIG_HOME` |
+| macOS | `~/Library/Application Support/<App>` | Usually based on `user.home` |
 
-Với Linux, dữ liệu trạng thái và cache thường tách riêng theo XDG:
+On Linux, state and cache data are typically separated per XDG:
 
-- `XDG_STATE_HOME`, mặc định `~/.local/state`: log hoặc trạng thái có ý nghĩa lâu dài.
-- `XDG_DATA_HOME`, mặc định `~/.local/share`: dữ liệu do ứng dụng tạo.
-- `XDG_CACHE_HOME`, mặc định `~/.cache`: dữ liệu có thể tái tạo.
+- `XDG_STATE_HOME`, defaulting to `~/.local/state`: logs or persistent meaningful state.
+- `XDG_DATA_HOME`, defaulting to `~/.local/share`: application-created data.
+- `XDG_CACHE_HOME`, defaulting to `~/.cache`: regenerable data.
 
-Với macOS, cache thường đặt dưới `~/Library/Caches/<App>`. Trên Windows, dữ liệu cục bộ và cache thường phù hợp với `LOCALAPPDATA`. Chọn vị trí theo loại dữ liệu và chính sách sản phẩm; không dùng chung một file cho cấu hình, cache và dữ liệu nghiệp vụ.
+On macOS, cache typically goes under `~/Library/Caches/<App>`. On Windows, local data and cache usually belong in `LOCALAPPDATA`. Pick locations according to data type and product policy; do not mix configuration, cache, and business data in one file.
 
-## 7. Tạo config directory và xác nhận có thể ghi
+## 7. Creating the Config Directory and Verifying Writability
 
-Ví dụ resolver đơn giản cho thư mục cấu hình người dùng:
+A simple resolver example for the user configuration directory:
 
 ~~~java
 import java.io.IOException;
@@ -204,29 +204,29 @@ public final class AppDirectories {
 }
 ~~~
 
-`APP_ID` là định danh cố định do ứng dụng chọn; trong sản phẩm thực tế, có thể dùng một tên thư mục đơn giản không chứa dấu phân cách nếu muốn có cùng cấu trúc trên mọi nền tảng. Ví dụ trên minh họa quy ước đường dẫn; cần điều chỉnh tên thư mục, chính sách roaming và quyền truy cập theo sản phẩm.
+`APP_ID` is a stable identifier chosen by the application; in a real product, you can use a simple directory name without separators if you want the same structure across platforms. The example above illustrates path conventions; adjust directory naming, roaming policy, and permissions to match the product.
 
-`Files.createDirectories` tạo các thư mục cha còn thiếu. `Files.isWritable` là bước kiểm tra hữu ích nhưng không bảo đảm thao tác ghi tiếp theo chắc chắn thành công: ACL, quota, mount hoặc quyền có thể thay đổi giữa lúc kiểm tra và lúc ghi. Luôn xử lý `IOException` từ thao tác ghi thực tế.
+`Files.createDirectories` creates any missing parent directories. `Files.isWritable` is a useful check, though it does not guarantee a subsequent write will succeed: ACLs, quotas, mounts, or permissions can change between the check and the write. Always handle `IOException` from actual write operations.
 
-Không fallback sang thư mục cài đặt nếu user config directory không ghi được. Hãy báo lỗi rõ ràng hoặc dùng fallback có chủ đích như thư mục tạm chỉ cho dữ liệu có thể tái tạo.
+Do not fall back to the installation directory if the user config directory is not writable. Report a clear error or use an intentional fallback such as a temporary directory strictly for regenerable data.
 
-## 8. Phân biệt config, state, data, cache và log
+## 8. Distinguishing Config, State, Data, Cache, and Logs
 
-Các loại file có vòng đời và mức độ quan trọng khác nhau:
+Different file types have different lifecycles and importance:
 
-| Loại dữ liệu | Ví dụ | Đặc tính | Vị trí phù hợp |
+| Data type | Examples | Characteristics | Appropriate location |
 | --- | --- | --- | --- |
-| Config | Endpoint, lựa chọn người dùng, tùy chọn giao diện | Nhỏ, cần tồn tại qua lần chạy | User config directory hoặc Preferences API |
-| State | Trạng thái đồng bộ, checkpoint, lịch sử tác vụ | Có ý nghĩa giữa các lần chạy | User state/data directory |
-| Data | Cơ sở dữ liệu local, tài liệu người dùng tạo | Có giá trị, cần backup/migrate | User data directory hoặc vị trí người dùng chọn |
-| Cache | Ảnh thumbnail, kết quả tính toán có thể tạo lại | Có thể xóa và tạo lại | Cache directory của người dùng |
-| Log | Log ứng dụng, diagnostic report | Có thể tăng liên tục, cần rotation | Log/state directory hoặc logging service |
+| Config | Endpoints, user preferences, UI options | Small, must persist across runs | User config directory or Preferences API |
+| State | Sync status, checkpoints, task history | Meaningful across runs | User state/data directory |
+| Data | Local databases, user-created documents | Valuable, needs backup/migration | User data directory or user-chosen path |
+| Cache | Thumbnails, recomputable calculation results | Can be deleted and rebuilt | User cache directory |
+| Log | Application logs, diagnostic reports | Can grow continuously, needs rotation | Log/state directory or logging service |
 
-Không đặt dữ liệu nghiệp vụ quan trọng trong cache. Không xóa config hoặc data khi cập nhật phiên bản nếu không có chính sách migration rõ ràng. Log không nên chứa mật khẩu, access token hoặc dữ liệu nhạy cảm không cần thiết.
+Do not place critical business data inside a cache. Do not delete config or data during version upgrades without an explicit migration policy. Logs should not contain passwords, access tokens, or unnecessary sensitive data.
 
-## 9. Dùng Preferences API cho thiết lập nhỏ
+## 9. Using the Preferences API for Small Settings
 
-Nếu chỉ cần lưu lựa chọn người dùng như theme, ngôn ngữ, kích thước cửa sổ hoặc tùy chọn hiển thị, có thể dùng `java.util.prefs.Preferences` thay vì tự quản lý file:
+If you only need to store user preferences such as theme, language, window size, or display options, you can use `java.util.prefs.Preferences` instead of managing files manually:
 
 ~~~java
 import java.util.prefs.Preferences;
@@ -245,9 +245,9 @@ public class UserSettings {
 }
 ~~~
 
-Preferences lưu dữ liệu vào backing store do implementation của nền tảng quyết định; ứng dụng không cần tự suy ra file hoặc registry path. Thay đổi có thể được ghi bất đồng bộ. Nếu một thao tác cần xác nhận lưu bền vững trước khi báo thành công, có thể gọi `flush()` và xử lý `BackingStoreException`.
+Preferences stores data in a backing store chosen by the platform implementation; the application does not have to derive file or registry paths manually. Changes may be persisted asynchronously. If an operation must confirm durable persistence before reporting success, call `flush()` and handle `BackingStoreException`.
 
-Với ứng dụng modular, module descriptor cần:
+For modular applications, the module descriptor needs:
 
 ~~~java
 module com.example.app {
@@ -255,36 +255,36 @@ module com.example.app {
 }
 ~~~
 
-Preferences phù hợp với các cặp key/value nhỏ. Không dùng nó thay thế database hoặc kho file cho dữ liệu lớn, và không lưu secret nhạy cảm như mật khẩu/token nếu không có cơ chế bảo vệ phù hợp.
+Preferences fits small key/value pairs. Do not use it to replace a database or file store for large data, and do not store sensitive secrets such as passwords/tokens without appropriate protection.
 
-## 10. Đọc cấu hình mặc định và ghi override của người dùng
+## 10. Reading Default Configuration and Writing User Overrides
 
-Một cách triển khai dễ cập nhật là giữ cấu hình mặc định ở resource bất biến và cấu hình override trong user config directory:
+An update-friendly design keeps default settings in immutable resources and user overrides in the user config directory:
 
-1. Đóng gói `defaults/app.properties` cùng ứng dụng.
-2. Khi khởi động, đọc giá trị mặc định từ classpath hoặc `APPDIR`.
-3. Nếu user config directory có file `app.properties`, đọc và ghi đè các khóa được phép.
-4. Khi người dùng thay đổi thiết lập, chỉ ghi file override của họ.
-5. Khi nâng cấp ứng dụng, resource mặc định được cập nhật theo phiên bản mới; file override của người dùng được giữ lại và migrate nếu schema thay đổi.
+1. Package `defaults/app.properties` with the application.
+2. On startup, read default values from the classpath or `APPDIR`.
+3. If `app.properties` exists in the user config directory, read it and override allowed keys.
+4. When the user changes settings, write only their override file.
+5. When upgrading the application, default resources are updated with the new version; the user override file is preserved and migrated if the schema changes.
 
-Ví dụ kiểm tra file override:
+Example checking for an override file:
 
 ~~~java
 Path configFile =
         AppDirectories.configDirectory().resolve("app.properties");
 
 if (Files.exists(configFile)) {
-    // Đọc cấu hình override của người dùng.
+    // Read user override configuration.
 } else {
-    // Dùng cấu hình mặc định đã đóng gói trong ứng dụng.
+    // Use default configuration packaged with the application.
 }
 ~~~
 
-Không sửa trực tiếp file mặc định trong application image. Installer/update có thể thay file đó và người dùng có thể không có quyền ghi.
+Do not edit default files directly inside the application image. Installers/updates can replace those files and users may lack write permissions.
 
-## 11. Ghi file cấu hình an toàn và tránh file dở dang
+## 11. Writing Configuration Files Safely and Avoiding Partial Files
 
-Khi cập nhật config, tránh ghi đè trực tiếp file đang dùng nếu ứng dụng có thể bị dừng giữa chừng. Có thể ghi file tạm trong cùng thư mục rồi đổi tên:
+When updating config, avoid overwriting an active file directly in case the application is interrupted mid-write. Write to a temporary file in the same directory and rename it:
 
 ~~~java
 import java.io.IOException;
@@ -328,11 +328,11 @@ public final class ConfigWriter {
 }
 ~~~
 
-Atomic move chỉ được bảo đảm khi filesystem/provider hỗ trợ. Khi dùng `ATOMIC_MOVE`, các tùy chọn move khác có thể bị bỏ qua và hành vi nếu file đích đã tồn tại phụ thuộc implementation; hãy kiểm thử trên filesystem mục tiêu hoặc dùng chiến lược versioned file nếu cần bảo đảm thay thế nhất quán. Fallback vẫn cần xử lý lỗi ghi. Với dữ liệu có nhiều writer hoặc nhiều tiến trình, cần thêm chiến lược khóa, versioning hoặc transaction phù hợp. Khi lưu secret, cần thiết kế quyền file/ACL và mã hóa theo threat model; ghi vào thư mục người dùng không tự động làm dữ liệu bí mật an toàn.
+Atomic moves are guaranteed only when supported by the filesystem/provider. When using `ATOMIC_MOVE`, other move options may be ignored and behavior if the destination file already exists is implementation-dependent; test on the target filesystem or use a versioned-file strategy if consistent replacement guarantees are needed. The fallback still requires handling write errors. For data with multiple writers or multiple processes, add appropriate locking, versioning, or transaction strategies. When storing secrets, design file permissions/ACLs and encryption according to your threat model; writing to a user directory does not automatically secure confidential data.
 
-## 12. Chẩn đoán quyền ghi sau cài đặt
+## 12. Diagnosing Write Permissions After Installation
 
-Khi ứng dụng không tạo được file, ghi lại các thông tin không nhạy cảm:
+When an application fails to create files, log non-sensitive diagnostics:
 
 ~~~java
 import java.nio.file.Files;
@@ -354,64 +354,64 @@ public class StorageDiagnostics {
 }
 ~~~
 
-Không ghi ra log nội dung cấu hình, token hoặc đường dẫn chứa thông tin riêng tư nếu không cần. Trong môi trường production, nên có diagnostic mode để người dùng hoặc đội hỗ trợ lấy thông tin cần thiết mà không làm lộ dữ liệu.
+Do not log configuration contents, tokens, or paths containing private information unnecessarily. In production environments, provide a diagnostic mode so users or support staff can gather needed details without exposing sensitive data.
 
-Nếu ghi file thất bại:
+If file writing fails:
 
-- Xác nhận đường dẫn tuyệt đối mà ứng dụng thực sự sử dụng.
-- Kiểm tra directory có tồn tại và có phải directory không.
-- Kiểm tra quyền người dùng chạy ứng dụng, ACL, quota và filesystem read-only.
-- Xác nhận launcher/service chạy dưới tài khoản nào.
-- Kiểm tra file đã bị process khác khóa hay chưa.
-- Không khắc phục bằng cách chạy toàn bộ ứng dụng với quyền administrator/root nếu chỉ cần sửa vị trí lưu file.
+- Confirm the exact absolute path the application is using.
+- Verify the directory exists and is actually a directory.
+- Check the permissions of the user running the app, ACLs, quotas, and read-only filesystems.
+- Confirm which account the launcher/service runs under.
+- Check whether the file is locked by another process.
+- Do not fix this by running the entire application with administrator/root privileges when only the storage location needs to be fixed.
 
-## 13. Kiểm thử application image và installer trên máy sạch
+## 13. Testing Application Images and Installers on a Clean Machine
 
-Nên kiểm tra theo hai giai đoạn:
+Test in two phases:
 
-**Giai đoạn A — application image**
+**Phase A — application image**
 
-1. Tạo app image bằng `jpackage --type app-image`.
-2. Chạy launcher từ terminal với working directory khác thư mục image.
-3. Chạy launcher bằng shortcut hoặc cách khởi chạy thực tế.
-4. Kiểm tra resource mặc định đọc được từ `APPDIR`.
-5. Kiểm tra config directory được tạo ở vùng người dùng và file override được lưu.
+1. Create an app image using `jpackage --type app-image`.
+2. Run the launcher from a terminal with a working directory different from the image directory.
+3. Run the launcher via a shortcut or the actual launch method.
+4. Verify default resources are readable from `APPDIR`.
+5. Verify the config directory is created in user space and override files are saved.
 
-Ví dụ PowerShell chạy từ thư mục khác:
+PowerShell example running from a different directory:
 
 ~~~powershell
 Set-Location $env:TEMP
 & "C:\build\dist\SampleApp\SampleApp.exe"
 ~~~
 
-**Giai đoạn B — installer đã cài**
+**Phase B — installed installer**
 
-1. Cài ứng dụng bằng tài khoản người dùng thông thường.
-2. Khởi chạy từ shortcut/menu, không chạy từ thư mục build.
-3. Xác nhận ứng dụng không ghi vào thư mục cài đặt.
-4. Thay đổi thiết lập, thoát và mở lại để kiểm tra persistence.
-5. Cập nhật ứng dụng và xác nhận config/data người dùng còn nguyên.
-6. Gỡ cài đặt theo chính sách sản phẩm và xác nhận dữ liệu người dùng được giữ hoặc xóa đúng lựa chọn đã công bố.
+1. Install the application using a standard user account.
+2. Launch from the shortcut/menu, not from the build directory.
+3. Confirm the application does not write into the installation directory.
+4. Change settings, exit, and reopen to verify persistence.
+5. Update the application and confirm user config/data remain intact.
+6. Uninstall per product policy and verify user data is preserved or removed according to the published choice.
 
-Lặp lại trên Windows, Linux và macOS nếu sản phẩm hỗ trợ các nền tảng đó. Test bằng tài khoản không có quyền quản trị để phát hiện lỗi quyền ghi bị che khuất trên máy phát triển.
+Repeat on Windows, Linux, and macOS if the product supports those platforms. Test using non-administrative accounts to uncover write-permission issues hidden on development machines.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- Không dùng `user.dir` làm thư mục cài đặt hoặc vị trí lưu config lâu dài.
-- Không ghi config/data/log/cache vào application image hoặc thư mục cài đặt.
-- Dùng `APPDIR`/`BINDIR`/`ROOTDIR` chỉ để tham chiếu resource hoặc vị trí launcher phù hợp.
-- Tách config, state, data, cache và log theo vòng đời.
-- Chọn thư mục người dùng theo quy ước Windows, XDG Linux và macOS.
-- Tạo directory bằng `Files.createDirectories` và xử lý lỗi ghi thực tế.
-- Dùng Preferences API cho thiết lập nhỏ nếu phù hợp.
-- Giữ file mặc định bất biến; ghi override của người dùng ở user config directory.
-- Dùng cập nhật file an toàn và có chiến lược xử lý nhiều writer.
-- Test launcher từ working directory khác và test installer bằng tài khoản thường.
-- Kiểm tra cập nhật/gỡ cài đặt không làm mất dữ liệu người dùng ngoài chính sách đã công bố.
+- Do not use `user.dir` as the install directory or long-term config storage location.
+- Do not write config/data/logs/cache into the application image or installation directory.
+- Use `APPDIR`/`BINDIR`/`ROOTDIR` only to reference packaged resources or appropriate launcher locations.
+- Separate config, state, data, cache, and logs by lifecycle.
+- Choose user directories following Windows, Linux XDG, and macOS conventions.
+- Create directories with `Files.createDirectories` and handle actual write errors.
+- Use the Preferences API for small settings when suitable.
+- Keep default files immutable; write user overrides in the user config directory.
+- Use safe file updates and a strategy for handling concurrent writers.
+- Test the launcher from a different working directory and test the installer under a standard user account.
+- Verify updates/uninstalls do not lose user data outside published policy.
 
-**Ghi nhớ:** `user.dir` là working directory của tiến trình, không phải thư mục cài đặt. Application image do `jpackage` tạo chứa launcher, app payload và runtime; vị trí cài đặt thường không phù hợp để ghi dữ liệu người dùng. Dùng `APPDIR` để đọc resource đã đóng gói, còn config/data cần nằm trong thư mục người dùng theo quy ước nền tảng hoặc Preferences API. Luôn kiểm thử bằng launcher và installer trên tài khoản không có quyền quản trị.
+**Remember:** `user.dir` is the process working directory, not the installation directory. An application image generated by `jpackage` contains the launcher, app payload, and runtime; the install location is generally inappropriate for writing user data. Use `APPDIR` to read packaged resources, while config/data belong in platform-standard user directories or the Preferences API. Always test with the launcher and installer using a non-privileged account.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [The jpackage Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
 - [Packaging Overview — JDK 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)

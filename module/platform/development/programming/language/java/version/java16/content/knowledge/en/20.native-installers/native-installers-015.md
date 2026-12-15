@@ -1,44 +1,44 @@
-# Build matrix theo hệ điều hành và kiến trúc cho quy trình CI
+# OS and Architecture Build Matrix for CI Pipelines
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Bộ cài ứng dụng. `jpackage` trở thành công cụ đóng gói production-ready từ Java 16, tạo application image và bộ cài native cho Windows, macOS và Linux. Khi phát hành nhiều hệ điều hành hoặc kiến trúc CPU, pipeline cần tạo package trên môi trường đích tương ứng. Bài học hướng dẫn thiết kế build matrix theo cặp OS/architecture, tách build ứng dụng khỏi packaging, chọn runner và toolchain, đặt tên artifact ổn định, chạy smoke test và quản lý ký số trong CI hiện đại.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Native Installers. `jpackage` became a production-ready packaging tool in Java 16, creating self-contained application images and native installers for Windows, macOS, and Linux. When releasing for multiple operating systems or CPU architectures, pipelines must build packages on the matching target environment. This lesson guides designing a build matrix by OS/architecture pair, separating application builds from packaging, selecting runners and toolchains, naming artifacts consistently, running smoke tests, and managing code signing in modern CI.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao native installer phải được tạo trên nền tảng đích.
-- Phân biệt OS, architecture, JDK distribution và package format trong build matrix.
-- Chọn runner phù hợp cho Windows, macOS, Linux, x64 và ARM64.
-- Dùng matrix `include` để chỉ tạo các tổ hợp được hỗ trợ.
-- Tách build/test dùng chung khỏi job đóng gói theo nền tảng.
-- Dùng `jpackage` để tạo application image và native installer.
-- Xác minh runtime được đóng gói phù hợp với kiến trúc đích.
-- Đặt tên artifact, lưu checksum và kiểm tra package sau khi tạo.
-- Tổ chức signing, notarization và release credentials an toàn.
+- Explain why native installers must be built on the target platform.
+- Distinguish OS, architecture, JDK distribution, and package format in a build matrix.
+- Choose appropriate runners for Windows, macOS, Linux, x64, and ARM64.
+- Use matrix `include` to build only supported combinations.
+- Separate shared build/test jobs from platform-specific packaging jobs.
+- Use `jpackage` to create application images and native installers.
+- Verify that the bundled runtime matches the target architecture.
+- Name artifacts, store checksums, and verify packages after creation.
+- Securely organize signing, notarization, and release credentials.
 
-## 1. Vì sao cần build matrix?
+## 1. Why Is a Build Matrix Needed?
 
-Ứng dụng Java có thể chạy trên nhiều hệ điều hành nhờ JVM, nhưng native installer gắn với nền tảng cụ thể. Người dùng Windows mong đợi MSI hoặc EXE; người dùng macOS có thể nhận DMG hoặc PKG; người dùng Linux thường nhận DEB hoặc RPM.
+Java applications can run across operating systems thanks to the JVM, yet native installers are bound to specific platforms. Windows users expect MSI or EXE; macOS users may receive DMG or PKG; Linux users typically receive DEB or RPM.
 
-`jpackage` nhận ứng dụng Java và runtime image để tạo application image tự chứa, sau đó có thể tạo package native theo hệ điều hành. Công cụ sử dụng `jlink` để tạo runtime nếu bạn không truyền runtime image có sẵn. `jpackage` được chuẩn hóa thành công cụ production-ready trong Java 16 qua JEP 392. [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392)
+`jpackage` takes a Java application and a runtime image to build a self-contained application image, which can then produce an OS-native package. The tool invokes `jlink` to create a runtime if you do not supply an existing runtime image. `jpackage` was standardized as a production-ready tool in Java 16 via JEP 392. [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392)
 
-Một build matrix mô tả nhiều cấu hình CI cần chạy. Mỗi cấu hình thường chứa:
+A build matrix describes multiple CI configurations to run. Each configuration typically specifies:
 
-- **OS:** Windows, macOS hoặc Linux.
-- **Architecture:** x64 hoặc ARM64.
-- **Runner:** máy thực thi job có OS và CPU phù hợp.
-- **JDK:** distribution, version và architecture của JDK dùng để build/package.
-- **Package format:** MSI, EXE, DMG, PKG, DEB hoặc RPM.
-- **Toolchain:** công cụ hệ thống cần thiết cho định dạng package.
-- **Artifact identity:** tên file hoặc artifact phản ánh đúng target.
+- **OS:** Windows, macOS, or Linux.
+- **Architecture:** x64 or ARM64.
+- **Runner:** job execution machine with matching OS and CPU.
+- **JDK:** distribution, version, and architecture of the JDK used for building/packaging.
+- **Package format:** MSI, EXE, DMG, PKG, DEB, or RPM.
+- **Toolchain:** system tools required for the package format.
+- **Artifact identity:** filenames or artifacts accurately reflecting the target.
 
-Không nên tạo mọi tổ hợp bằng tích Descartes một cách máy móc. Một runner có thể không tồn tại cho một tổ hợp, JDK vendor có thể chưa cung cấp build cho kiến trúc đó, hoặc package format có thể yêu cầu toolchain chỉ có trên một số hệ điều hành. Matrix nên liệt kê rõ các target thực sự được hỗ trợ.
+Do not mechanically generate a full Cartesian product of combinations. A runner might not exist for a given combination, a JDK vendor might not provide builds for that architecture, or a package format might require tools available only on certain operating systems. The matrix should explicitly list genuinely supported targets.
 
-## 2. jpackage và nguyên tắc build trên nền tảng đích
+## 2. jpackage and the Build-on-Target-Platform Principle
 
-Tài liệu `jpackage` quy định mỗi package format phải được build trên nền tảng mà package đó chạy; công cụ không hỗ trợ cross-platform packaging. Muốn phát hành cho nhiều nền tảng, phải chạy `jpackage` trên từng nền tảng tương ứng. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) · [The jpackage Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
+The `jpackage` documentation specifies that each package format must be built on the platform where that package runs; the tool does not support cross-platform packaging. To release for multiple platforms, `jpackage` must run on each corresponding platform. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) · [The jpackage Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
 
-| Target | Package format thường dùng | Môi trường đóng gói |
+| Target | Common Package Formats | Packaging Environment |
 |---|---|---|
 | Windows x64 | `msi`, `exe` | Windows x64 |
 | macOS Intel x64 | `dmg`, `pkg` | macOS Intel |
@@ -46,26 +46,26 @@ Tài liệu `jpackage` quy định mỗi package format phải được build tr
 | Linux x64 | `deb`, `rpm` | Linux x64 |
 | Linux ARM64 | `deb`, `rpm` | Linux ARM64 |
 
-Với runtime đi kèm ứng dụng, nên dùng JDK và toolchain có kiến trúc phù hợp target. Cách này giúp runtime image, native launcher và package được tạo, chạy thử trên cùng kiến trúc. Cross-compiling hoặc tạo runtime cho kiến trúc khác là một bài toán toolchain riêng; đừng giả định rằng đổi tên artifact hoặc đặt biến `arch=arm64` trên runner x64 sẽ tạo ra package ARM64.
+For the bundled runtime, use a JDK and toolchain matching the target architecture. This ensures the runtime image, native launcher, and package are built and smoke-tested on the same architecture. Cross-compiling or producing runtimes for another architecture is a separate toolchain problem; never assume renaming an artifact or setting `arch=arm64` on an x64 runner yields an ARM64 package.
 
-### 2.1. Phân biệt build JAR và native packaging
+### 2.1. Distinguishing JAR Building from Native Packaging
 
-Một pipeline thường có hai loại công việc:
+A pipeline typically has two types of work:
 
-1. **Build ứng dụng:** compile, test và tạo JAR/module artifact. Phần này có thể chạy một lần trên runner build chung nếu output độc lập với OS/architecture.
-2. **Native packaging:** lấy artifact ứng dụng, chạy `jpackage` trên runner phù hợp, tạo runtime và installer cho target cụ thể.
+1. **Application build:** compile, test, and produce JAR/module artifacts. This can run once on a shared build runner if outputs are OS/architecture-independent.
+2. **Native packaging:** take the application artifact, run `jpackage` on a matching runner, and build the runtime and installer for that specific target.
 
-Nếu ứng dụng có native library, JNI, JavaFX native components hoặc dependency chứa binary theo OS/architecture, bước build đầu tiên có thể cũng cần matrix. Trong trường hợp đó, artifact đầu vào cho packaging phải chứa đúng native dependency của từng target.
+If the application includes native libraries, JNI, JavaFX native components, or OS/architecture-specific binary dependencies, the initial build step may also require a matrix. In that case, packaging inputs must contain the right native dependencies for each target.
 
-Đừng gom mọi bước vào một job Linux rồi kỳ vọng job đó tạo được MSI, DMG và DEB. Việc build JAR trên Linux có thể dùng chung; native packaging cần runner đích.
+Do not put everything into a single Linux job expecting it to produce MSI, DMG, and DEB. Building a JAR on Linux can be shared; native packaging requires target runners.
 
-## 3. Chọn runner và architecture
+## 3. Selecting Runners and Architectures
 
-Runner là máy thực thi job CI. Với GitHub Actions, `runs-on` chọn runner label. GitHub duy trì runner image cho nhiều OS và kiến trúc; danh sách label thay đổi theo thời gian, vì vậy cần kiểm tra tài liệu runner trước khi cố định matrix. [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+A runner is the machine executing a CI job. In GitHub Actions, `runs-on` picks the runner label. GitHub maintains runner images across multiple OSes and architectures; label lists evolve over time, so consult runner documentation before locking down a matrix. [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
-Một số label hosted runner được tài liệu GitHub công bố tại thời điểm viết bài:
+Examples of hosted runner labels documented by GitHub at the time of writing:
 
-| Nền tảng | Kiến trúc | Ví dụ runner label |
+| Platform | Architecture | Example Runner Label |
 |---|---|---|
 | Ubuntu 24.04 | x64 | `ubuntu-24.04` |
 | Ubuntu 24.04 | ARM64 | `ubuntu-24.04-arm` |
@@ -74,22 +74,22 @@ Một số label hosted runner được tài liệu GitHub công bố tại th�
 | macOS 15 | Intel x64 | `macos-15-intel` |
 | macOS 15 | Apple Silicon ARM64 | `macos-15` |
 
-Các label và tình trạng preview/availability phụ thuộc loại repository, khu vực và chính sách dịch vụ. Đặc biệt, runner Windows ARM có thể có trạng thái preview hoặc điều kiện cung cấp riêng. Chỉ thêm target vào release matrix sau khi xác minh runner, JDK distribution, kiến trúc native dependencies và khả năng cài đặt package.
+Labels and preview/availability status depend on repository type, region, and service policies. Windows ARM runners in particular may carry preview status or specific provisioning terms. Only add a target to a release matrix after verifying runner availability, JDK distribution, native dependency architecture, and package installation.
 
-### 3.1. Dùng self-hosted runner khi hosted runner chưa đáp ứng
+### 3.1. Using Self-Hosted Runners When Hosted Runners Fall Short
 
-Có thể dùng self-hosted runner khi cần:
+Self-hosted runners can be used when needing:
 
-- Một Linux distribution cụ thể để tạo RPM.
-- Kiến trúc CPU chưa có hosted runner phù hợp.
-- Toolchain ký số hoặc thiết bị phần cứng được quản lý nội bộ.
-- Môi trường kiểm thử tích hợp với hệ thống nội bộ.
+- A specific Linux distribution to build RPMs.
+- A CPU architecture lacking suitable hosted runners.
+- Internally managed signing toolchains or hardware devices.
+- Integration test environments tied to internal systems.
 
-Gắn label có ý nghĩa cho runner, ví dụ `linux`, `x64`, `rpm`, `release`. Trong workflow, yêu cầu tất cả label cần thiết để job chỉ chạy trên runner đúng loại. Không dùng một self-hosted runner dùng chung tùy tiện cho package release nếu job từ pull request không đáng tin cậy có thể chạy trên nó.
+Assign meaningful labels to runners, such as `linux`, `x64`, `rpm`, `release`. In workflows, require all needed labels so jobs run exclusively on the right runner type. Never use an arbitrary shared self-hosted runner for release packaging if untrusted pull request jobs can execute on it.
 
-### 3.2. Xác minh kiến trúc thực tế
+### 3.2. Verifying the Actual Architecture
 
-Không chỉ tin vào tên matrix. Trong job, ghi lại OS, architecture và JDK đang chạy:
+Do not rely solely on matrix names. Inside jobs, log the running OS, architecture, and JDK:
 
 ```bash
 uname -s
@@ -98,7 +98,7 @@ java -version
 jpackage --version
 ```
 
-Trên Windows, dùng PowerShell để kiểm tra môi trường:
+On Windows, use PowerShell to inspect the environment:
 
 ```powershell
 $env:PROCESSOR_ARCHITECTURE
@@ -106,47 +106,47 @@ java -version
 jpackage --version
 ```
 
-Có thể lưu các thông tin này trong build log hoặc metadata của artifact. Khi có lỗi chỉ xảy ra trên ARM64, dữ liệu runner/JDK giúp phân biệt lỗi ứng dụng với lỗi packaging toolchain.
+Save this information in build logs or artifact metadata. When a failure occurs only on ARM64, runner/JDK telemetry helps distinguish application bugs from packaging toolchain issues.
 
-## 4. Chọn package format và toolchain theo OS
+## 4. Selecting Package Formats and Toolchains by OS
 
-`jpackage` hỗ trợ các kiểu package native sau:
+`jpackage` supports the following native package types:
 
-| OS | `--type` | Ghi chú toolchain |
+| OS | `--type` | Toolchain Notes |
 |---|---|---|
-| Windows | `msi`, `exe` | Cần WiX Toolset theo yêu cầu của JDK đang dùng |
-| macOS | `dmg`, `pkg` | Xcode command line tools cần cho một số thao tác như signing hoặc tùy chỉnh DMG |
-| Linux | `deb` | Trên Ubuntu cần `fakeroot` theo tài liệu packaging |
-| Linux | `rpm` | Cần công cụ tạo RPM như `rpm-build`; chọn runner/distribution có toolchain phù hợp |
+| Windows | `msi`, `exe` | Requires WiX Toolset as specified by the active JDK |
+| macOS | `dmg`, `pkg` | Xcode command line tools needed for operations like signing or DMG customization |
+| Linux | `deb` | On Ubuntu, requires `fakeroot` per packaging docs |
+| Linux | `rpm` | Requires RPM build tools such as `rpm-build`; pick a runner/distribution with suitable toolchain |
 
-Danh sách định dạng và prerequisite cần kiểm tra theo JDK được chọn. Tài liệu Oracle nêu các yêu cầu Windows WiX, Linux `fakeroot`/`rpm-build` và Xcode command line tools cho các thao tác macOS liên quan. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
+Verify supported formats and prerequisites for the chosen JDK. Oracle documentation details Windows WiX, Linux `fakeroot`/`rpm-build`, and Xcode command line tools for relevant macOS operations. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 
-### 4.1. Linux: DEB và RPM không nhất thiết cùng một runner
+### 4.1. Linux: DEB and RPM Do Not Have to Share One Runner
 
-Ubuntu runner là lựa chọn tự nhiên để tạo DEB. Với RPM, nên chọn runner Linux có công cụ RPM phù hợp, thường là một runner dựa trên distribution họ RHEL/Fedora hoặc self-hosted image đã cài sẵn `rpm-build`.
+An Ubuntu runner is a natural choice for creating DEBs. For RPMs, pick a Linux runner with proper RPM tools—usually a runner based on RHEL/Fedora-family distributions or a self-hosted image preinstalled with `rpm-build`.
 
-Một workflow có thể dùng cùng matrix job nhưng hai target Linux khác nhau:
+A workflow can use the same matrix job for two distinct Linux targets:
 
 - Linux x64 + Ubuntu runner + `deb`.
-- Linux x64 + runner RPM chuyên dụng + `rpm`.
+- Linux x64 + dedicated RPM runner + `rpm`.
 
-Nếu cần hỗ trợ nhiều distribution, hãy test installer trên distribution mục tiêu và các phiên bản được hỗ trợ. Một file DEB được tạo thành công không chứng minh nó cài được trên mọi Debian-based distribution.
+If supporting multiple distributions, test the installer on target distributions and supported versions. A DEB file that builds cleanly does not prove it installs on every Debian-based distribution.
 
-### 4.2. Windows: chuẩn bị WiX
+### 4.2. Windows: Preparing WiX
 
-Để tạo `msi` hoặc `exe`, runner phải có WiX Toolset phù hợp với phiên bản JDK `jpackage` đang sử dụng và executable cần thiết phải nằm trong `PATH`. Nếu job báo thiếu WiX, kiểm tra toolchain trước khi thay đổi câu lệnh `jpackage`.
+To produce `msi` or `exe`, the runner must have a WiX Toolset compatible with the active JDK's `jpackage`, and required executables must be on `PATH`. If a job reports WiX is missing, inspect the toolchain before changing the `jpackage` command.
 
-Không nên cài toolchain mới nhất một cách mù quáng trong mọi job release. Pin phiên bản đã được kiểm thử và ghi nhận trong workflow image hoặc provisioning script để các lần build có thể tái lập.
+Do not blindly install the latest toolchain in every release job. Pin tested versions and record them in workflow images or provisioning scripts so builds stay reproducible.
 
-### 4.3. macOS: build, signing và notarization
+### 4.3. macOS: Building, Signing, and Notarization
 
-Có thể tạo application image hoặc package trên runner macOS. Khi phát hành cho người dùng bên ngoài, quy trình phân phối thường còn cần ký code, ký package và notarize tùy cách phân phối/chính sách bảo mật của macOS.
+You can create application images or packages on macOS runners. When releasing to external users, distribution workflows usually also require code signing, package signing, and notarization depending on distribution channel/macOS security policy.
 
-Signing cần certificate, private key và credentials. Chỉ đưa secrets vào job phát hành đáng tin cậy, chẳng hạn workflow chạy từ protected branch hoặc release tag sau khi được phê duyệt. Không đưa certificate hoặc private key vào repository, log, artifact trung gian hay job chạy code pull request không tin cậy.
+Signing requires certificates, private keys, and credentials. Expose secrets only to trusted release jobs, such as workflows running on protected branches or release tags after approval. Never put certificates or private keys in repositories, logs, intermediate artifacts, or jobs executing untrusted pull request code.
 
-## 5. Thiết kế matrix bằng include
+## 5. Designing a Matrix with `include`
 
-Với các target không tạo thành tích Descartes đầy đủ, dùng `matrix.include` để khai báo từng cấu hình hợp lệ:
+For targets that do not form a full Cartesian product, use `matrix.include` to declare each valid configuration:
 
 ```yaml
 jobs:
@@ -184,13 +184,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
 ```
 
-Mỗi object trong `include` là một target hoàn chỉnh. Không cần tạo Windows ARM64 chỉ vì Linux ARM64 có runner; chỉ thêm khi JDK, native dependencies và `jpackage` trên target đó đã được xác minh.
+Each object in `include` is a complete target. Do not add Windows ARM64 just because Linux ARM64 has a runner; add it only after verifying JDK, native dependencies, and `jpackage` on that target.
 
-`fail-fast: false` giúp các target khác tiếp tục chạy khi một target lỗi. `max-parallel` giới hạn số job chạy đồng thời, giúp kiểm soát chi phí, giới hạn runner và tải lên dịch vụ ký số.
+`fail-fast: false` lets remaining targets finish when one target fails. `max-parallel` caps concurrent jobs, helping control costs, runner quotas, and signing service load.
 
-### 5.1. Khi nào dùng matrix axis và khi nào dùng include?
+### 5.1. When to Use Matrix Axes vs. `include`
 
-Dùng axis khi mọi giá trị kết hợp được với nhau. Ví dụ, nếu một test Java thuần chạy giống nhau trên mọi OS và JDK version, có thể dùng:
+Use axes when all values combine cleanly. For instance, if pure Java tests run identically across every OS and JDK version, you can use:
 
 ```yaml
 strategy:
@@ -199,13 +199,13 @@ strategy:
     java: ['21', '25']
 ```
 
-Dùng `include` khi cần ghép OS, architecture, runner và package format thành các cặp cụ thể. Với native packaging, `include` thường dễ kiểm soát hơn vì không phải mọi OS đều có cùng package type hoặc architecture.
+Use `include` when pairing OS, architecture, runner, and package format into specific tuples. For native packaging, `include` is usually easier to control because not all OSes share the same package types or architectures.
 
-## 6. Tách build/test dùng chung khỏi packaging matrix
+## 6. Separating Shared Build/Test from the Packaging Matrix
 
-Pipeline nên tạo artifact ứng dụng một lần, kiểm thử nó, sau đó chuyển artifact tới từng job packaging. Điều này giúp mọi package được tạo từ cùng một phiên bản JAR và tránh mỗi runner tự build ra binary khác nhau ngoài ý muốn.
+A pipeline should build the application artifact once, test it, and then pass the artifact to each packaging job. This ensures every package is built from the exact same JAR and avoids each runner inadvertently producing different binaries.
 
-Ví dụ dưới đây dùng Maven và GitHub Actions. Hãy thay tên JAR, main class, version và action version theo dự án của bạn.
+The example below uses Maven and GitHub Actions. Replace JAR name, main class, version, and action versions for your project.
 
 ```yaml
 name: native-installers
@@ -342,48 +342,48 @@ jobs:
           retention-days: 14
 ```
 
-Đây là skeleton cần điều chỉnh theo runner image, toolchain, đường dẫn output và yêu cầu ứng dụng. Đặc biệt:
+This is a skeleton to adapt for your runner images, toolchains, output paths, and application needs. Specifically:
 
-- Runner Windows phải có WiX phù hợp; runner Linux phải có prerequisite cho DEB/RPM.
-- Lệnh `--self-test` là giao diện ví dụ của ứng dụng. Hãy triển khai chế độ tự kiểm tra thoát nhanh hoặc thay bằng lệnh smoke test tương ứng.
-- Nếu ứng dụng cần resource ngoài JAR, hãy đưa chúng vào `staging` và kiểm tra chúng có được đóng gói.
-- Nếu `main-class` đã có trong manifest, vẫn nên khai báo rõ ràng trong pipeline để cấu hình dễ đọc và tái lập.
-- Pin action theo commit SHA trong pipeline release được bảo vệ nếu chính sách supply-chain của tổ chức yêu cầu; tag major trong ví dụ chỉ để dễ đọc.
+- Windows runners must have compatible WiX; Linux runners must have DEB/RPM prerequisites.
+- `--self-test` is an illustrative application interface. Implement a fast-exiting self-test mode or substitute a matching smoke test command.
+- If the application requires resources outside the JAR, place them in `staging` and verify they get packaged.
+- Even if `main-class` is in the manifest, declaring it explicitly in the pipeline keeps configuration readable and reproducible.
+- Pin actions by commit SHA in protected release pipelines if required by your organization's supply-chain policy; major tags are used in the example for readability.
 
-### 6.1. Vì sao job package cần setup JDK riêng?
+### 6.1. Why Packaging Jobs Need Their Own JDK Setup
 
-Mỗi job matrix thường chạy trên runner mới, không chia sẻ filesystem với job build. Vì vậy job package cần cài JDK riêng để có `jpackage` và `jlink`. Artifact JAR được truyền qua artifact storage của CI, không dựa vào thư mục `target` của job build.
+Each matrix job usually runs on a fresh runner without sharing a filesystem with the build job. Thus, packaging jobs must set up their own JDK to access `jpackage` and `jlink`. JAR artifacts pass through CI artifact storage rather than relying on the build job's `target` directory.
 
-Nên thống nhất JDK vendor/version giữa các target để runtime image và hành vi packaging dễ dự đoán. Nếu mục tiêu là tương thích bytecode với Java cũ, cấu hình compiler `--release` riêng; không nhầm compiler target với version runtime được `jpackage` đóng gói. Ứng dụng compile bằng `--release 16` nhưng đóng gói với JDK 25 sẽ đi kèm runtime JDK 25 nếu `jpackage` tạo runtime từ JDK đó.
+Keep JDK vendor/version aligned across targets so runtime images and packaging behavior remain predictable. If bytecode compatibility with older Java is desired, configure compiler `--release` separately; do not confuse the compiler target with the runtime version packaged by `jpackage`. An app compiled with `--release 16` but packaged with JDK 25 will bundle a JDK 25 runtime if `jpackage` builds the runtime from that JDK.
 
-## 7. Dùng app-image làm bước kiểm thử trước installer
+## 7. Using `app-image` as a Pre-Installer Test Step
 
-`--type app-image` tạo cấu trúc ứng dụng có launcher và runtime mà không cần tạo installer cuối cùng. Đây là artifact tốt để kiểm tra nhanh trên đúng OS/architecture trước khi chạy bước package. Tài liệu Oracle cũng khuyến nghị application image như cách kiểm tra ứng dụng trước khi tạo installable package. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
+`--type app-image` creates the application structure with launcher and runtime without creating the final installer. This is a good artifact for fast verification on the exact target OS/architecture before running the installer packaging step. Oracle documentation also recommends application images for verifying applications prior to building installable packages. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 
-Smoke test nên xác minh:
+Smoke tests should verify:
 
-- Launcher chạy được trên runner target.
-- Runtime đi kèm có thể khởi động ứng dụng.
-- Module/JAR và resource được đưa vào image.
-- JVM options và application arguments được truyền đúng.
-- Ứng dụng có thể chạy một thao tác đơn giản rồi thoát.
-- Không cần `JAVA_HOME` hoặc JDK cài toàn cục của runner để launch.
+- Launcher executes on the target runner.
+- Bundled runtime can start the application.
+- Modules/JARs and resources are included in the image.
+- JVM options and application arguments pass properly.
+- The application can perform a simple operation and exit.
+- Launching does not require `JAVA_HOME` or a globally installed JDK on the runner.
 
-Không chỉ kiểm tra file package tồn tại. Một MSI hoặc DMG được tạo thành công vẫn có thể chứa launcher sai đường dẫn, thiếu resource hoặc runtime không tương thích.
+Do not check only that the package file exists. A successfully built MSI or DMG can still have misconfigured launcher paths, missing resources, or an incompatible runtime.
 
-### 7.1. Kiểm thử installer thực tế
+### 7.1. Testing the Actual Installer
 
-Smoke test application image chưa chứng minh installer cài đặt đúng. Trên mỗi OS, nên có bước cài thử trong môi trường sạch:
+Smoke testing the application image does not prove the installer installs properly. On each OS, include a test installation step in a clean environment:
 
-- Windows: cài MSI/EXE, kiểm tra shortcut/uninstall và chạy launcher đã cài.
-- macOS: mount DMG hoặc cài PKG, kiểm tra app bundle, signature và khả năng launch.
-- Linux: cài DEB/RPM trong VM hoặc container phù hợp, kiểm tra dependency, launcher và uninstall.
+- Windows: install MSI/EXE, verify shortcuts/uninstall, and run the installed launcher.
+- macOS: mount DMG or install PKG, inspect app bundle, signatures, and launchability.
+- Linux: install DEB/RPM in a suitable VM or container, checking dependencies, launcher, and uninstallation.
 
-Việc cài package có thể yêu cầu quyền hệ thống. Dùng VM/container dùng một lần hoặc runner test riêng để tránh làm thay đổi máy runner được tái sử dụng.
+Installing packages may require system privileges. Use ephemeral VMs/containers or dedicated test runners to avoid mutating reusable build runners.
 
-## 8. Artifact naming và metadata
+## 8. Artifact Naming and Metadata
 
-Khi matrix chạy song song, artifact name phải phân biệt được OS, architecture, format và version. Một mẫu dễ đọc:
+When a matrix runs in parallel, artifact names must distinguish OS, architecture, format, and version. A readable pattern:
 
 ```text
 AcmeDesk-1.4.0-windows-x64-msi
@@ -393,57 +393,57 @@ AcmeDesk-1.4.0-linux-x64-deb
 AcmeDesk-1.4.0-linux-arm64-deb
 ```
 
-Không đặt mọi output thành `installer.zip` hoặc `app.zip` rồi upload cùng tên. Tùy CI provider, artifact trùng tên có thể bị ghi đè, ghép hoặc gây lỗi.
+Do not name every output `installer.zip` or `app.zip` and upload under the same name. Depending on the CI provider, colliding artifact names may overwrite, merge, or fail.
 
-Mỗi artifact nên đi kèm metadata có thể truy vết:
+Each artifact should be accompanied by traceable metadata:
 
-- Version ứng dụng và commit SHA.
-- OS, architecture và package format.
+- Application version and commit SHA.
+- OS, architecture, and package format.
 - JDK vendor/version/architecture.
-- Phiên bản `jpackage` và toolchain native.
-- Thời gian build và workflow run ID.
-- Checksum SHA-256.
-- Trạng thái smoke test và signing.
+- `jpackage` and native toolchain versions.
+- Build timestamp and workflow run ID.
+- SHA-256 checksum.
+- Smoke test and signing status.
 
-Ví dụ tạo checksum trên Linux/macOS:
+Example checksum generation on Linux/macOS:
 
 ```bash
 sha256sum dist/*
 ```
 
-Trên Windows có thể dùng PowerShell:
+On Windows, PowerShell can be used:
 
 ```powershell
 Get-FileHash .\dist\* -Algorithm SHA256
 ```
 
-Lưu checksum cạnh artifact hoặc trong manifest phát hành. Checksum giúp phát hiện file thay đổi trong quá trình lưu trữ/phân phối; nó không tự xác minh danh tính người phát hành. Để xác minh nguồn gốc, kết hợp signing và provenance theo chính sách tổ chức.
+Store checksums next to artifacts or in a release manifest. Checksums detect file modifications during storage/distribution; they do not by themselves authenticate publisher identity. To prove origin, combine signing and provenance per organizational policy.
 
-## 9. Quản lý signing và notarization trong CI
+## 9. Managing Signing and Notarization in CI
 
-Native installer có thể cần ký số để người dùng xác minh nhà phát hành và giảm cảnh báo bảo mật. Quy trình cụ thể khác theo nền tảng:
+Native installers may need code signing so users can verify the publisher and reduce security warnings. Exact steps differ by platform:
 
-| OS | Việc thường cần | Bí mật/credential |
+| OS | Typical Requirements | Secrets/Credentials |
 |---|---|---|
-| Windows | Ký executable và installer | Code-signing certificate, private key hoặc signing service token |
-| macOS | Code signing, package signing và notarization tùy kênh phân phối | Developer ID certificate, keychain credentials, App Store Connect API key |
-| Linux | Ký repository/package metadata tùy phương thức phân phối | GPG/private signing key hoặc signing service |
+| Windows | Sign executables and installers | Code-signing certificate, private key, or signing service token |
+| macOS | Code signing, package signing, and notarization depending on distribution channel | Developer ID certificate, keychain credentials, App Store Connect API key |
+| Linux | Sign repository/package metadata depending on distribution method | GPG/private signing key or signing service |
 
-Không lưu private key trong source repository. Dùng CI secret store hoặc signing service; giới hạn quyền đọc secret cho protected release workflow. Pull request từ fork không được nhận credential phát hành.
+Never store private keys in source repositories. Use CI secret stores or signing services; restrict secret access to protected release workflows. Pull requests from forks must never receive release credentials.
 
-Nên tách pipeline thành:
+Pipelines should be separated into:
 
-1. Pull request: build, test, app-image smoke test, không signing.
-2. Merge vào protected branch: tạo package thử nghiệm không ký hoặc ký bằng certificate test.
-3. Release tag được bảo vệ: tạo package release, ký, notarize nếu cần, xác minh signature và upload artifact cuối.
+1. Pull request: build, test, `app-image` smoke test, no signing.
+2. Merge to protected branch: build unsigned test packages or sign with a test certificate.
+3. Protected release tag: build release packages, sign, notarize if needed, verify signatures, and upload final artifacts.
 
-Signing thường làm artifact thay đổi nội dung; vì vậy checksum phát hành phải được tạo sau bước ký/notarize cuối cùng. Lưu cả log signing và kết quả xác minh.
+Signing typically alters artifact bytes; therefore, release checksums must be computed after the final signing/notarization step. Retain both signing logs and verification results.
 
-## 10. Build matrix cho package format bổ sung
+## 10. Build Matrix for Additional Package Formats
 
-Một OS có thể tạo nhiều định dạng. Ví dụ Linux có DEB và RPM; Windows có MSI và EXE; macOS có DMG và PKG. Không nên mặc định mọi format dùng chung toolchain.
+One OS can produce multiple formats. For example, Linux has DEB and RPM; Windows has MSI and EXE; macOS has DMG and PKG. Do not assume all formats share the same toolchain.
 
-Có thể mở rộng matrix bằng một trường `type`:
+You can extend the matrix with a `type` field:
 
 ```yaml
 matrix:
@@ -479,105 +479,105 @@ matrix:
       type: pkg
 ```
 
-`rocky-linux-x64` trong ví dụ là tên runner tự quản lý, không phải GitHub-hosted label mặc định. Hãy thay bằng label của self-hosted runner có `rpm-build` và JDK đúng kiến trúc.
+`rocky-linux-x64` in the example is a self-managed runner name, not a default GitHub-hosted label. Replace it with the label of a self-hosted runner having `rpm-build` and a matching-architecture JDK.
 
-Nếu cùng một runner cần tạo hai format, có thể dùng hai matrix entry hoặc một job chạy `jpackage` hai lần. Hai entry độc lập dễ quan sát lỗi và retry riêng; một job có thể tiết kiệm thời gian cài JDK/toolchain. Chọn theo khả năng tái sử dụng toolchain và yêu cầu tách biệt release artifact.
+If one runner builds two formats, you can use two matrix entries or one job running `jpackage` twice. Two independent entries make error inspection and isolated retries easier; one job can save JDK/toolchain setup time. Choose based on toolchain reuse and release artifact isolation needs.
 
-## 11. Tối ưu thời gian, cache và tính tái lập
+## 11. Optimizing Build Time, Caching, and Reproducibility
 
-Build matrix có thể tiêu tốn nhiều phút runner. Tối ưu bằng cách phân tách phần tốn kém:
+Build matrices can consume significant runner minutes. Optimize by separating expensive work:
 
-- Chỉ build/test JAR một lần nếu output portable.
-- Cache dependency Maven/Gradle theo lockfile hoặc cấu hình dependency.
-- Truyền artifact đã build thay vì checkout/build lại trong mọi job.
-- Chỉ chạy packaging matrix đầy đủ trên protected branch hoặc release tag nếu pull request không cần mọi installer.
-- Dùng `max-parallel` để tránh quá tải runner hoặc signing service.
-- Giữ toolchain version ổn định và ghi nhận trong metadata.
-- Dùng `fail-fast: false` để có báo cáo của tất cả target khi cần chẩn đoán matrix.
+- Build/test the JAR only once if output is portable.
+- Cache Maven/Gradle dependencies keyed by lockfiles or dependency configs.
+- Pass built artifacts instead of checking out and rebuilding in every job.
+- Run the full packaging matrix only on protected branches or release tags if pull requests do not need every installer.
+- Use `max-parallel` to avoid overloading runners or signing services.
+- Keep toolchain versions pinned and recorded in metadata.
+- Use `fail-fast: false` to get reports from all targets when diagnosing matrix issues.
 
-Không cache output native installer một cách thiếu điều kiện. Cache key cần bao gồm OS, architecture, JDK version, package type và các yếu tố ảnh hưởng output. Nếu không, artifact tạo cho Linux x64 có thể bị dùng nhầm cho ARM64 hoặc package format khác.
+Do not cache native installer outputs unconditionally. Cache keys must include OS, architecture, JDK version, package type, and all factors affecting output. Otherwise, an artifact built for Linux x64 could accidentally be served for ARM64 or another package format.
 
-Với release quan trọng, ưu tiên runner sạch và tái lập. Cache dependency có thể tăng tốc; không nên tái sử dụng thư mục cài đặt, file signing hoặc output cũ không xác định nguồn gốc.
+For critical releases, prefer clean, reproducible runners. Dependency caches speed up builds; never reuse installation directories, signing files, or stale outputs of uncertain origin.
 
-## 12. Kiểm tra tính tương thích của runtime
+## 12. Verifying Runtime Compatibility
 
-`jpackage` có thể tạo runtime image bằng `jlink` từ JDK đang chạy. Runtime image chứa các module cần thiết theo ứng dụng và dependency. Với ứng dụng modular, runtime được tạo từ main module cùng closure dependency; với ứng dụng classpath, cách chọn module runtime khác. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
+`jpackage` can generate a runtime image using `jlink` from the active JDK. The runtime image contains modules needed by the application and its dependencies. For modular apps, the runtime is built from the main module and its dependency closure; for classpath apps, runtime module selection differs. [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 
-Các câu hỏi cần xác minh trong mỗi target:
+Questions to verify for every target:
 
-- JDK distribution có cung cấp build cho OS/architecture này không?
-- Runtime image có đúng kiến trúc với runner và máy người dùng không?
-- Native library có đúng định dạng và kiến trúc không?
-- Có module JDK nào cần thêm vào runtime image không?
-- Ứng dụng có dùng reflection/service loading cần cấu hình bổ sung không?
-- Runtime có hỗ trợ đúng hệ điều hành tối thiểu mà bạn công bố không?
+- Does the JDK distribution provide builds for this OS/architecture?
+- Does the runtime image match the architecture of the runner and user machines?
+- Are native libraries in the right format and architecture?
+- Do any JDK modules need adding to the runtime image?
+- Does the app use reflection/service loading needing extra configuration?
+- Does the runtime support the declared minimum operating system?
 
-Nếu ứng dụng dùng `ServiceLoader` hoặc service binding, kiểm tra hành vi `jlink`/`jpackage` của JDK đang dùng và cấu hình binding theo tài liệu phiên bản đó. Không sao chép cấu hình từ một JDK cũ mà không xác minh trên JDK hiện tại.
+If the application uses `ServiceLoader` or service binding, verify `jlink`/`jpackage` behavior on the active JDK and configure binding per that version's documentation. Do not copy configurations from an older JDK without verifying on the current JDK.
 
-### 12.1. Java 16 là mốc tính năng, không phải lựa chọn runtime mặc định
+### 12.1. Java 16 Is a Feature Milestone, Not the Default Runtime Choice
 
-`jpackage` được đưa thành công cụ production-ready trong Java 16, nhưng Java 16 là bản phát hành không phải LTS và đã hết vòng hỗ trợ thông thường. Với pipeline sản xuất hiện nay, nên dùng JDK còn được vendor hỗ trợ, thường là một bản LTS phù hợp với ứng dụng. Nếu cần tương thích bytecode, cấu hình compiler release riêng; đừng buộc runtime đóng gói phải là Java 16 chỉ vì đang học tính năng được giới thiệu ở Java 16.
+`jpackage` became a production-ready tool in Java 16, but Java 16 was a non-LTS release and has reached end of regular support. For current production pipelines, use a vendor-supported JDK, typically an LTS release suited to the application. If bytecode compatibility is needed, configure compiler release separately; do not force the bundled runtime to be Java 16 simply because you are studying a feature introduced in Java 16.
 
-Kiểm tra chính sách hỗ trợ của JDK vendor và hệ điều hành mục tiêu trước mỗi chu kỳ phát hành. Việc một installer được tạo thành công không chứng minh runtime bên trong còn được cập nhật bảo mật.
+Check JDK vendor and target OS support policies before every release cycle. Successfully generating an installer does not prove the bundled runtime still receives security updates.
 
-## 13. Lỗi thường gặp khi xây dựng matrix
+## 13. Common Mistakes When Building a Matrix
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tạo mọi tổ hợp OS × architecture | Matrix sinh target không có runner/JDK | Khai báo từng cặp bằng `include` |
-| Chạy mọi `jpackage` trên Linux | Không tạo được installer native cho Windows/macOS | Đóng gói trên runner của target |
-| Chỉ đổi tên artifact thành ARM64 | Runtime vẫn có thể là x64 | Dùng runner và JDK đúng kiến trúc |
-| Build JAR riêng trong từng job | Package có thể đến từ source/build khác nhau | Build một lần và truyền artifact |
-| Không cài prerequisite native | `jpackage` thất bại khi tạo package | Kiểm tra WiX, fakeroot, rpm-build, Xcode tools |
-| Chỉ kiểm tra installer file tồn tại | Package có thể cài nhưng launcher không chạy | Smoke test app-image và install test |
-| Dùng chung artifact name | Output matrix bị trùng hoặc ghi đè | Đưa OS/arch/type/version vào tên |
-| Đưa signing secret vào PR job | Credential có thể bị lộ qua code không tin cậy | Chỉ ký trong protected release workflow |
-| Không ghi nhận JDK/toolchain | Khó tái hiện lỗi của một target | Lưu version và runner metadata |
-| Dùng JDK 16 làm runtime sản xuất mặc định | Runtime không còn nhận cập nhật bảo mật thông thường | Chọn JDK còn được hỗ trợ |
+| Generating all OS × architecture combinations | Matrix produces targets without runners/JDKs | Declare each pair explicitly with `include` |
+| Running all `jpackage` steps on Linux | Cannot produce native Windows/macOS installers | Package on each target's runner |
+| Renaming artifact to ARM64 only | Bundled runtime may still be x64 | Use runner and JDK of the matching architecture |
+| Building JAR separately in each job | Packages may come from different sources/builds | Build once and pass artifact |
+| Missing native prerequisites | `jpackage` fails when creating package | Check WiX, `fakeroot`, `rpm-build`, Xcode tools |
+| Checking only that installer file exists | Package may install yet launcher fails | Smoke test `app-image` and run install tests |
+| Sharing artifact names | Matrix outputs collide or overwrite | Include OS/arch/type/version in names |
+| Passing signing secrets to PR jobs | Credentials exposed via untrusted code | Sign only in protected release workflows |
+| Not recording JDK/toolchain | Hard to reproduce target-specific bugs | Save version and runner metadata |
+| Using JDK 16 as default production runtime | Runtime no longer receives regular security patches | Pick a supported JDK |
 
-## 14. Checklist trước khi phát hành bộ cài đa nền tảng
+## 14. Pre-Release Checklist for Multi-Platform Installers
 
-Trước khi tạo release:
+Before creating a release:
 
-1. Đã xác định danh sách OS và architecture người dùng cần chưa?
-2. Mỗi target có runner thật sự phù hợp không?
-3. JDK distribution có hỗ trợ OS/architecture đó không?
-4. `jpackage` chạy trên target platform tương ứng chưa?
-5. Package format có prerequisite đúng phiên bản chưa?
-6. Ứng dụng đã build/test một lần và artifact được truyền rõ ràng chưa?
-7. Application image có chạy được trên runner target không?
-8. Installer đã được cài thử trên môi trường sạch chưa?
-9. Runtime đi kèm có đúng kiến trúc và module cần thiết không?
-10. Artifact name có OS, architecture, format và version không?
-11. Checksum được tạo sau bước signing cuối cùng chưa?
-12. Signing/notarization secret chỉ có trong protected release job không?
-13. Runner/JDK/toolchain version đã được ghi nhận chưa?
-14. Có kế hoạch loại bỏ artifact hoặc runner không còn được hỗ trợ không?
+1. Identified the exact list of OSes and architectures users require?
+2. Does every target have an actually suitable runner?
+3. Does the JDK distribution support that OS/architecture?
+4. Does `jpackage` run on the corresponding target platform?
+5. Are package format prerequisites at the right versions?
+6. Was the app built/tested once and the artifact passed cleanly?
+7. Does the application image run on the target runner?
+8. Was the installer test-installed in a clean environment?
+9. Does the bundled runtime have the right architecture and required modules?
+10. Do artifact names include OS, architecture, format, and version?
+11. Were checksums generated after the final signing step?
+12. Are signing/notarization secrets restricted to protected release jobs?
+13. Were runner/JDK/toolchain versions recorded?
+14. Is there a plan to retire unsupported artifacts or runners?
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Matrix tối thiểu:** Tạo matrix gồm Windows x64, macOS ARM64 và Linux x64. Gắn runner label, package format và artifact name riêng cho từng target.
+**Exercise 1 — Minimal Matrix:** Create a matrix covering Windows x64, macOS ARM64, and Linux x64. Assign distinct runner labels, package formats, and artifact names to each target.
 
-**Bài 2 — Include và exclude:** Tạo một matrix có OS và JDK version. Thêm `exclude` cho tổ hợp không hỗ trợ, sau đó viết lại bằng `include` để chỉ giữ target thực sự phát hành.
+**Exercise 2 — Include and Exclude:** Create a matrix with OS and JDK version. Add `exclude` for unsupported combinations, then rewrite using `include` to retain only genuinely released targets.
 
-**Bài 3 — Tách build/package:** Tạo job build Maven một lần, upload JAR, sau đó tạo ba job package độc lập. Xác minh tất cả package nhận cùng commit và cùng JAR checksum.
+**Exercise 3 — Separating Build/Package:** Create a single Maven build job, upload the JAR, and then create three independent packaging jobs. Verify all packages receive the same commit and identical JAR checksum.
 
-**Bài 4 — Smoke test:** Tạo app-image cho mỗi OS/architecture và chạy một lệnh `--self-test` thoát nhanh. Sau đó mới tạo installer.
+**Exercise 4 — Smoke Test:** Create an `app-image` for each OS/architecture and run a fast-exiting `--self-test` command. Only then create the installer.
 
-**Bài 5 — Release signing:** Thiết kế workflow chỉ chạy signing khi release tag được bảo vệ. Tạo checksum sau khi ký và lưu metadata JDK/runner cùng artifact.
-
----
-
-## Tài liệu tham khảo
-
-- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` trở thành công cụ production-ready trong Java 16.
-- [Packaging Overview — Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/packaging-overview.html): prerequisite và quy tắc build trên nền tảng đích.
-- [The jpackage Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): package type, runtime image và các tùy chọn hiện hành.
-- [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): application image, native package và toolchain theo nền tảng.
-- [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): runner labels, hệ điều hành và architecture.
-- [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): matrix include, exclude, fail-fast và max-parallel.
-- [Choosing the runner for a job](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job): lựa chọn runner hosted/self-hosted và kiến trúc.
+**Exercise 5 — Release Signing:** Design a workflow that runs signing only on protected release tags. Generate checksums after signing and store JDK/runner metadata alongside artifacts.
 
 ---
 
-**Ghi nhớ:** Build matrix native installer phải phản ánh các target thật sự được hỗ trợ, không phải mọi tổ hợp OS/CPU có thể tưởng tượng. Hãy build ứng dụng một lần nếu artifact portable, sau đó chạy `jpackage` trên runner có OS và architecture phù hợp, smoke test application image, tạo installer, ký số trong release job được bảo vệ và lưu artifact với metadata truy vết rõ ràng.
+## References
+
+- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` became a production-ready tool in Java 16.
+- [Packaging Overview — Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/packaging-overview.html): prerequisites and target-platform build rules.
+- [The jpackage Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): package types, runtime images, and current options.
+- [Packaging Overview — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): application images, native packages, and platform toolchains.
+- [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): runner labels, operating systems, and architectures.
+- [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): matrix `include`, `exclude`, `fail-fast`, and `max-parallel`.
+- [Choosing the runner for a job](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job): selecting hosted/self-hosted runners and architectures.
+
+---
+
+**Key Takeaway:** A native installer build matrix must reflect genuinely supported targets, not every imaginable OS/CPU combination. Build the application once if the artifact is portable, then run `jpackage` on runners with matching OS and architecture, smoke-test the application image, build the installer, sign in protected release jobs, and store artifacts with clear traceable metadata.

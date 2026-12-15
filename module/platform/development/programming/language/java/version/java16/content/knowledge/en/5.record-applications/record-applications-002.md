@@ -1,36 +1,36 @@
-# Chọn `class` khi cần vòng đời mutable, kế thừa hoặc trạng thái ẩn
+# Choosing `class` When Mutable Lifecycle, Inheritance, or Hidden State Is Needed
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Java 16 đã chuẩn hóa `record`, tạo thêm một lựa chọn tốt cho dữ liệu theo giá trị. Bài này tập trung vào những trường hợp **`class` thông thường vẫn phù hợp hơn**, dựa trên các quy tắc Java ổn định và tiếp tục áp dụng ở Java hiện đại.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Java 16 standardized `record`, adding a strong option for value-based data. This lesson focuses on cases where a **regular `class` remains a better fit**, based on stable Java rules that continue to apply in modern Java.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đối tượng có vòng đời và danh tính riêng** với **giá trị/snapshot**.
-2. Thiết kế một `class` có trạng thái mutable nhưng chỉ cho phép chuyển trạng thái hợp lệ.
-3. Chọn `class` khi thực sự cần kế thừa, và phân biệt kế thừa với việc triển khai interface.
-4. Bảo vệ **trạng thái triển khai nội bộ** khi không muốn công khai nó thành một phần hợp đồng API.
-5. Nhận diện các trường hợp `record` vẫn tốt dù đối tượng chứa phương thức, có collection hoặc được dùng cùng class.
+1. Distinguish **objects with their own lifecycle and identity** from **values/snapshots**.
+2. Design a `class` with mutable state that only permits valid state transitions.
+3. Choose `class` when inheritance is genuinely needed, and distinguish inheritance from implementing an interface.
+4. Protect **internal implementation state** when you do not want to expose it as part of the API contract.
+5. Recognize cases where `record` is still a good fit even when the type has methods, collections, or is used alongside classes.
 
-## 1. Hiểu đúng giới hạn của `record`
+## 1. Understanding the Intentional Limits of `record`
 
-Một `record` mô tả đối tượng chủ yếu bằng **các component đã khai báo**:
+A `record` describes an object primarily through **its declared components**:
 
 ```java
 public record OrderSummary(long id, String status, int itemCount) {}
 ```
 
-Với record trên, Java sinh canonical constructor, accessor `id()`/`status()`/`itemCount()`, `equals()`, `hashCode()` và `toString()` theo các component. Mỗi component tương ứng với một trường instance `private final`. Vì vậy, record là lựa chọn thuận tiện cho **DTO, kết quả truy vấn, snapshot và value object** có cấu trúc dữ liệu rõ ràng.
+For the record above, Java generates a canonical constructor, `id()`/`status()`/`itemCount()` accessors, `equals()`, `hashCode()`, and `toString()` based on the components. Each component corresponds to a `private final` instance field. Therefore, a record is a convenient choice for **DTOs, query results, snapshots, and value objects** with an explicit data structure.
 
-Tuy nhiên, record đặt ra những ràng buộc có chủ đích:
+However, records impose intentional constraints:
 
-- Record ngầm là `final`, trực tiếp kế thừa `java.lang.Record`; không thể `extends` một class do ứng dụng định nghĩa và không thể là lớp cha của một class khác.
-- Record không được khai báo thêm trường instance ngoài những trường gắn với component; không thích hợp để giữ trạng thái instance phụ trợ ẩn như bộ đếm, cache nội bộ hoặc trạng thái được thêm sau khi tạo.
-- Component không thể được gán lại sau khi đối tượng đã khởi tạo. Tuy nhiên, đối tượng mutable được tham chiếu bởi component **vẫn có thể thay đổi** nếu không được phòng vệ.
-- Tên, kiểu, thứ tự component có ý nghĩa như một phần của API cấu trúc. Các accessor tương ứng là thành phần của giao diện công khai.
-- Record **vẫn có thể** triển khai interface, khai báo phương thức, constructor phù hợp, trường/phương thức `static` và kiểm tra tính hợp lệ của dữ liệu. Nó không chỉ là “một struct không có hành vi”.
+- A record is implicitly `final` and directly extends `java.lang.Record`; it cannot `extends` an application-defined class and cannot be the superclass of another class.
+- A record cannot declare additional instance fields beyond those tied to its components; it is not suited for holding hidden auxiliary instance state such as counters, internal caches, or state added after creation.
+- Components cannot be reassigned after the object is initialized. However, mutable objects referenced by a component **can still change** if not defensively handled.
+- Component names, types, and order form part of the structural API. The corresponding accessors are part of the public interface.
+- A record **can still** implement interfaces, declare methods, define appropriate constructors, have `static` fields/methods, and validate data. It is not merely a "behaviorless struct."
 
-Ví dụ, record này hợp lệ và hữu ích:
+For example, this record is valid and useful:
 
 ```java
 public record Rectangle(int width, int height) {
@@ -46,13 +46,13 @@ public record Rectangle(int width, int height) {
 }
 ```
 
-`area()` chỉ tính toán từ component nên không cần trạng thái thay đổi. **Không nên chọn class chỉ vì kiểu dữ liệu có phương thức**. Hãy chọn class khi hành vi của đối tượng yêu cầu một trong các năng lực mà record không biểu diễn tốt: vòng đời mutable, kế thừa thực sự hoặc đóng kín trạng thái triển khai.
+`area()` computes its result purely from components, so no mutable state is required. **Do not choose a class simply because a type has methods.** Choose a class when the object's behavior requires one of the capabilities a record does not model well: a mutable lifecycle, true inheritance, or encapsulated implementation state.
 
-## 2. Khi đối tượng có vòng đời mutable và quy tắc chuyển trạng thái
+## 2. When an Object Has a Mutable Lifecycle and State Transition Rules
 
-Đơn hàng, phiên làm việc, giỏ hàng đang sửa, tài khoản có số dư hoặc tiến trình xử lý thường tồn tại lâu hơn một thao tác đọc dữ liệu. Chúng có **danh tính ổn định** và **trạng thái thay đổi theo các sự kiện**.
+Orders, sessions, active shopping carts, accounts with balances, or processing workflows typically outlive a single data read. They have a **stable identity** and **state that changes in response to events**.
 
-Ví dụ, một đơn hàng có thể đi qua:
+For example, an order might transition through:
 
 ```mermaid
 stateDiagram-v2
@@ -63,9 +63,9 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Ở mô hình minh họa này, hai trạng thái `CONFIRMED` và `CANCELLED` là trạng thái kết thúc. Không có đường chuyển trực tiếp `CONFIRMED → CANCELLED`; nếu nghiệp vụ có hủy sau xác nhận, cần thiết kế thêm quy tắc hoàn tiền, hoàn tồn kho và trạng thái riêng. Sơ đồ chính là **quy tắc nghiệp vụ**, không phải giới hạn của Java.
+In this illustrative model, `CONFIRMED` and `CANCELLED` are terminal states. There is no direct transition `CONFIRMED → CANCELLED`; if business rules require cancellation after confirmation, separate refund, inventory restocking, and state rules must be designed. The diagram represents **business rules**, not a Java limitation.
 
-### 2.1. Dùng class để bảo vệ chuyển trạng thái
+### 2.1. Using a Class to Guard State Transitions
 
 File `Order.java`:
 
@@ -92,7 +92,7 @@ public final class Order {
     private final UUID id;
     private final List<OrderLine> lines;
 
-    // Trạng thái được thay đổi có kiểm soát trong vòng đời đơn hàng.
+    // State changes in a controlled manner throughout the order's lifecycle.
     private Status status = Status.DRAFT;
     private Instant confirmedAt;
 
@@ -139,9 +139,9 @@ public final class Order {
 }
 ```
 
-Ở đây, `final class` là lựa chọn có chủ đích: đối tượng **cần thay đổi trạng thái**, nhưng không cần là lớp cha. Dùng `class` **không có nghĩa** phải dùng kế thừa.
+Here, `final class` is a deliberate choice: the object **needs to change state**, yet does not need to be subclassed. Using `class` **does not imply** using inheritance.
 
-Ví dụ sử dụng, từ một class cùng package:
+Example usage, from a class in the same package:
 
 ```java
 Order order = new Order(
@@ -154,22 +154,22 @@ order.confirm(Clock.systemUTC());
 System.out.println(order.status());                 // CONFIRMED
 System.out.println(order.confirmedAt().isPresent()); // true
 
-// order.cancel(); // IllegalStateException theo quy tắc minh họa
+// order.cancel(); // IllegalStateException per the illustrative rules
 ```
 
-Thiết kế trên có các lợi ích:
+Benefits of this design:
 
-- `id` không đổi khi trạng thái thay đổi: danh tính đơn hàng được giữ nguyên.
-- `status` và `confirmedAt` không có setter công khai. Mọi thay đổi đi qua `confirm()`/`cancel()` để kiểm tra điều kiện.
-- `List.copyOf` chặn sửa danh sách dòng đơn hàng qua tham chiếu gốc hoặc accessor. Vì `OrderLine` chỉ chứa `String` và `int` nên các phần tử cũng bất biến.
-- Truyền `Clock` vào thao tác xác nhận giúp kiểm thử thời gian xác định mà không phụ thuộc đồng hồ hệ thống.
-- Các trường được cập nhật bên trong cùng một đối tượng. Không cần tạo một đơn hàng khác với mỗi thay đổi.
+- `id` does not change when state changes: the order's identity is preserved.
+- `status` and `confirmedAt` have no public setters. All transitions go through `confirm()`/`cancel()` to enforce preconditions.
+- `List.copyOf` prevents modifying the order lines via the original reference or the accessor. Because `OrderLine` contains only `String` and `int`, its elements are also immutable.
+- Passing a `Clock` into the confirmation operation enables deterministic time testing without relying on the system clock.
+- Fields are updated within the same object. There is no need to create a new order for each change.
 
-**Lưu ý:** Class này minh họa quy tắc nghiệp vụ trong một luồng thực thi; nó **chưa bảo đảm an toàn khi nhiều luồng cùng thay đổi**. Ở ứng dụng thực, xử lý đồng thời có thể cần đồng bộ hóa, transaction hoặc optimistic locking ở tầng lưu trữ. `final` chỉ ngăn kế thừa, không làm đối tượng trở thành immutable hoặc thread-safe.
+**Note:** This class demonstrates business rules within a single execution thread; it **does not guarantee safety under concurrent mutations**. In real applications, concurrency may require synchronization, transactions, or optimistic locking at the persistence layer. `final` only prevents subclassing; it does not make an object immutable or thread-safe.
 
-### 2.2. Vì sao không biểu diễn đơn hàng mutable bằng record?
+### 2.2. Why Not Represent a Mutable Order as a Record?
 
-Có thể viết một record như sau:
+One could write a record like this:
 
 ```java
 import java.util.UUID;
@@ -177,19 +177,19 @@ import java.util.UUID;
 public record OrderSnapshot(UUID id, String status) {}
 ```
 
-`OrderSnapshot` là **một ảnh chụp tại thời điểm** và hoàn toàn hợp lý khi trả ra API hoặc ghi sự kiện. Nhưng mỗi lần chuyển từ `DRAFT` sang `CONFIRMED`, ta phải tạo một `OrderSnapshot` mới. Chúng có cùng `id` nhưng không phải cùng một instance và không quản lý các quy tắc chuyển trạng thái.
+`OrderSnapshot` is **a point-in-time snapshot** and makes total sense when returning data from an API or emitting an event. However, every time an order transitions from `DRAFT` to `CONFIRMED`, you would have to create a new `OrderSnapshot`. They share the same `id`, yet are not the same instance and do not manage transition rules.
 
-Có thể mô hình hóa toàn bộ ứng dụng theo cách cập nhật bất biến, tạo trạng thái mới sau mỗi lệnh; đó là lựa chọn kiến trúc hợp lệ. Tuy nhiên, khi yêu cầu là **một thực thể có danh tính, vòng đời và trạng thái nội tại thay đổi có kiểm soát**, `class` biểu diễn tự nhiên hơn. Hai kiểu có thể cùng tồn tại: `Order` quản lý vòng đời; `OrderSnapshot` hoặc một DTO record truyền dữ liệu ra ngoài.
+It is possible to model an entire application using immutable updates that produce a new state after every command; that is a valid architectural choice. However, when the requirement is **an entity with identity, lifecycle, and controlled internal state mutation**, `class` expresses it more naturally. Both types can coexist: `Order` manages the lifecycle, while `OrderSnapshot` or a DTO record carries data outward.
 
-## 3. Khi cần kế thừa một class
+## 3. When Class Inheritance Is Needed
 
-Java chỉ cho phép một class kế thừa trực tiếp **một class cha**. Record không thể là class con hoặc class cha trong mô hình kế thừa class. Nếu thiết kế thực sự cần `extends`, hãy dùng class.
+Java allows a class to directly extend only **one superclass**. A record cannot be a subclass or a superclass in a class inheritance hierarchy. If the design genuinely requires `extends`, use a class.
 
-Kế thừa phù hợp khi tồn tại một quan hệ **“là một loại của” (is-a)** bền vững, các lớp con dùng chung **hợp đồng và một phần triển khai/trạng thái**, đồng thời lớp cha kiểm soát những bất biến chung.
+Inheritance is appropriate when there is a stable **"is-a"** relationship, subclasses share **both a contract and part of the implementation/state**, and the superclass enforces shared invariants.
 
-### 3.1. Ví dụ template method với chính sách phí giao hàng
+### 3.1. Template Method Example with Shipping Fee Policies
 
-Các chính sách phí có chung bước kiểm tra đầu vào/đầu ra, nhưng mỗi chính sách có cách tính riêng.
+Shipping policies share input/output validation steps, while each policy has its own fee calculation.
 
 ```java
 import java.math.BigDecimal;
@@ -249,7 +249,7 @@ final class FreeShippingOverThreshold extends ShippingPolicy {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 ShippingPolicy policy = new FreeShippingOverThreshold(
@@ -261,11 +261,11 @@ BigDecimal fee = policy.quote(new BigDecimal("600000"));
 System.out.println(fee); // 0
 ```
 
-`quote()` là `final` để mọi chính sách đi qua cùng quy tắc kiểm tra. Mỗi lớp con chỉ triển khai `computeFee()`. Mô hình này có ích khi ta **muốn cố định thuật toán khung** trong class cha.
+`quote()` is `final` so all policies pass through the same validation rules. Each subclass only implements `computeFee()`. This pattern is useful when you **want to lock down the skeleton algorithm** in the superclass.
 
-### 3.2. Không nhầm kế thừa class với đa hình qua interface
+### 3.2. Do Not Confuse Class Inheritance with Interface Polymorphism
 
-Nếu chỉ cần một hợp đồng hành vi mà không có trạng thái hoặc triển khai chung bắt buộc, một interface thường đơn giản hơn:
+If you only need a behavioral contract without mandatory shared state or shared implementation, an interface is usually simpler:
 
 ```java
 import java.math.BigDecimal;
@@ -292,32 +292,32 @@ public record FixedShipping(BigDecimal fee)
 }
 ```
 
-Đây là **hai file** riêng (`ShippingCalculator.java` và `FixedShipping.java`), vì Java chỉ cho phép tối đa một public top-level type trong mỗi file nguồn. Ví dụ cho thấy một record **vẫn triển khai interface** được và vẫn tham gia đa hình. Vì vậy, “cần polymorphism” tự nó **chưa đủ** để chọn class.
+These are **two separate files** (`ShippingCalculator.java` and `FixedShipping.java`), because Java allows at most one public top-level type per source file. The example shows that a record **can implement an interface** and participate in polymorphism. Therefore, "needing polymorphism" by itself is **not enough** reason to choose a class.
 
-| Nhu cầu | Lựa chọn gợi ý |
+| Need | Suggested choice |
 |---|---|
-| Chỉ triển khai hợp đồng phương thức, dữ liệu của từng đối tượng là giá trị | `record implements Interface` có thể phù hợp |
-| Cần class cha giữ triển khai, invariant hoặc trạng thái chung | `abstract class` và class con |
-| Không muốn cho class bị kế thừa | `final class` |
-| Cần giới hạn tập lớp được phép kế thừa trên Java 17+ | Có thể cân nhắc `sealed class`, tính năng đã được chuẩn hóa từ Java 17 |
-| Các kiểu chỉ cần tái sử dụng logic, không thật sự có quan hệ is-a | Ưu tiên composition (chứa/delegate tới một đối tượng khác) |
+| Only implementing a method contract, where each instance's data is a value | `record implements Interface` may fit |
+| Need a superclass holding shared implementation, invariants, or shared state | `abstract class` and subclasses |
+| Do not want the class to be subclassed | `final class` |
+| Need to restrict allowed subclasses in Java 17+ | Can consider `sealed class`, standardized in Java 17 |
+| Types only need to reuse logic without a true is-a relationship | Prefer composition (holding/delegating to another object) |
 
-**Phạm vi Java 16:** `sealed class` vẫn ở trạng thái preview trong Java 16, nên bài này không dùng cú pháp đó như một tính năng Java 16 ổn định. Với dự án chạy JDK 17 trở lên, `sealed` là lựa chọn hiện đại khi cần phân cấp được kiểm soát.
+**Java 16 scope:** `sealed class` was still a preview feature in Java 16, so this lesson does not use that syntax as a stable Java 16 feature. For projects running JDK 17 or newer, `sealed` is a modern option when a controlled hierarchy is needed.
 
-## 4. Khi trạng thái triển khai phải được giữ kín
+## 4. When Implementation State Must Stay Hidden
 
-Khác với record vốn tuyên bố cấu trúc component, class có thể **giấu hoàn toàn cách biểu diễn nội bộ** và chỉ lộ hành vi mà người dùng thực sự cần.
+Unlike a record, which advertises its component structure, a class can **completely hide its internal representation** and expose only the behavior callers actually need.
 
-Một kiểu có thể:
+A type can:
 
-- Giữ trường `private` mà không cung cấp accessor.
-- Thêm/xóa cache, bộ đếm hoặc thuật toán mà không đổi public API.
-- Cho phép cập nhật có kiểm soát thông qua phương thức nghiệp vụ.
-- Tránh công khai một đối tượng mutable như `Map`, `List` hoặc mảng.
+- Keep fields `private` without providing accessors.
+- Add or remove caches, counters, or algorithms without changing the public API.
+- Allow controlled updates through business methods.
+- Avoid exposing mutable objects such as `Map`, `List`, or arrays.
 
-### 4.1. Ví dụ: kho tồn với hai bộ đếm nội bộ
+### 4.1. Example: Inventory with Two Internal Counters
 
-Người sử dụng chỉ cần biết “còn bao nhiêu hàng bán được?” và có thể giữ hoặc trả hàng. Việc lưu riêng `physicalStock` và `reserved` là chi tiết triển khai.
+Callers only need to know "how much stock is available to sell?" and be able to reserve or release units. Storing `physicalStock` and `reserved` separately is an implementation detail.
 
 ```java
 public final class Inventory {
@@ -364,7 +364,7 @@ public final class Inventory {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Inventory inventory = new Inventory(10);
@@ -375,13 +375,13 @@ inventory.release(1);
 System.out.println(inventory.availableToSell()); // 8
 ```
 
-Class không cung cấp `setReserved()` hay `setPhysicalStock()`: người dùng không thể trực tiếp tạo trạng thái vô lý, chẳng hạn “đã giữ 20 sản phẩm khi kho chỉ có 10”. Nếu sau này chuyển từ hai bộ đếm sang cấu trúc khác (ví dụ lưu từng lô hàng), public API `reserve()`/`release()`/`availableToSell()` vẫn có thể giữ nguyên.
+The class provides no `setReserved()` or `setPhysicalStock()`: callers cannot directly put it into an invalid state, such as "20 units reserved when only 10 are in stock." If the implementation later switches from two counters to a different structure (such as tracking individual batches), the public API `reserve()`/`release()`/`availableToSell()` can remain unchanged.
 
-Đây là mô hình đơn giản chạy trong một luồng và chưa có thao tác xuất kho thực tế; ở ứng dụng đồng thời hay hệ quản trị cơ sở dữ liệu, ràng buộc tồn kho còn cần được bảo vệ tại ranh giới transaction.
+This is a simple single-threaded model without physical stock dispatch; in concurrent applications or database-backed systems, inventory constraints must also be protected at transaction boundaries.
 
-### 4.2. Class cũng cần thiết khi dữ liệu **bất biến** nhưng biểu diễn phải ẩn
+### 4.2. Classes Are Also Needed When Data Is **Immutable** but Representation Must Stay Hidden
 
-Không phải chỉ đối tượng mutable mới cần class. Đôi khi một đối tượng bất biến có **private constructor**, factory và API hành vi mà không muốn lộ cấu trúc dữ liệu.
+Not only mutable objects require classes. Sometimes an immutable object has a **private constructor**, factories, and a behavioral API without wanting to expose its data structure.
 
 ```java
 import java.util.Objects;
@@ -411,15 +411,15 @@ public final class Eligibility {
 }
 ```
 
-Điểm chính không nằm ở công thức điểm minh họa; đó là một cách giữ `riskScore` như chi tiết nội bộ. Người gọi biết hành vi `assess(...)`/`canApply()`, không bị ràng buộc vào một component `riskScore()` hoặc constructor công khai. Cách này cho phép thay đổi công thức và cấu trúc lưu điểm mà không phải giữ nguyên các trường được công khai. Đừng xem ví dụ chấm điểm là chính sách ra quyết định thực tế.
+The main point is not the illustrative scoring formula; it is a way to keep `riskScore` as an internal detail. Callers know the `assess(...)`/`canApply()` behavior without being coupled to a `riskScore()` component or a public constructor. This approach lets you change the formula and how the score is stored without having to preserve exposed fields. Do not treat the scoring example as a real-world decision policy.
 
-Nếu cần mã hóa dữ liệu sang JSON, ánh xạ ORM hoặc truyền qua một ranh giới API, có thể tạo **DTO record riêng** để công khai đúng trường cần trao đổi, thay vì biến class nghiệp vụ thành hợp đồng serialization.
+If you need to encode data to JSON, map it in an ORM, or send it across an API boundary, you can create a **separate DTO record** that exposes only the required fields rather than turning the domain class into a serialization contract.
 
-## 5. Một số nhầm lẫn cần tránh
+## 5. Common Misconceptions to Avoid
 
-### 5.1. “Record là immutable hoàn toàn”
+### 5.1. "Records Are Completely Immutable"
 
-Sai: record ngăn gán lại component **reference**, nhưng không tự sao chép nội dung mutable.
+False: a record prevents reassigning component **references**, but does not automatically copy mutable contents.
 
 ```java
 import java.util.ArrayList;
@@ -434,7 +434,7 @@ source.add("changed");
 System.out.println(snapshot.tags()); // [new, changed]
 ```
 
-Nếu dữ liệu là snapshot, record vẫn có thể dùng, nhưng phải phòng vệ:
+If the data represents a snapshot, a record can still be used, but it must defend itself:
 
 ```java
 import java.util.List;
@@ -447,21 +447,21 @@ record SafeSnapshot(List<String> tags) {
 }
 ```
 
-`List.copyOf` tạo danh sách không sửa được qua accessor, nhưng **không sao chép sâu** các phần tử mutable. Ví dụ an toàn vì phần tử là `String` bất biến. Lựa chọn giữa record và class phụ thuộc nhu cầu hành vi/vòng đời, không phải sự hiện diện của một `List` đơn thuần.
+`List.copyOf` creates a list that cannot be modified via the accessor, though it **does not deep-copy** mutable elements. This example is safe because the elements are immutable `String`s. Choosing between a record and a class depends on behavior/lifecycle needs, not merely the presence of a `List`.
 
-### 5.2. “Class có thể mutable thì cứ tạo public setter”
+### 5.2. "If a Class Is Mutable, Just Add Public Setters"
 
-Không nên. Một class có vòng đời thường cần các **lệnh nghiệp vụ cụ thể** (`confirm()`, `cancel()`, `reserve()`), chứ không phải setter cho mọi trường. Setter rộng mở có thể bỏ qua quy tắc và tạo trạng thái không hợp lệ.
+Avoid doing so. A class with a lifecycle typically needs **specific business commands** (`confirm()`, `cancel()`, `reserve()`), not setters for every field. Wide-open setters can bypass rules and create invalid states.
 
-### 5.3. “Muốn có phương thức thì phải dùng class”
+### 5.3. "If a Type Needs Methods, You Must Use a Class"
 
-Sai: record có thể có phương thức instance, static method, kiểm tra dữ liệu và triển khai interface. Chỉ những phương thức đòi hỏi **trạng thái instance bổ sung hoặc thay đổi trạng thái theo vòng đời** mới là tín hiệu mạnh để chọn class.
+False: records can have instance methods, static methods, data validation, and implement interfaces. Only methods requiring **additional instance state or lifecycle-driven state mutation** are strong signals to choose a class.
 
-### 5.4. “Class mặc định so sánh theo giá trị”
+### 5.4. "Classes Compare by Value by Default"
 
-Không. Nếu không override, `equals()` của class kế thừa từ `Object` so sánh theo **danh tính đối tượng**. Record tự sinh `equals()`/`hashCode()` theo component. Với entity mutable có danh tính nghiệp vụ, phải chủ động xác định quy tắc bằng nhau. Tránh đưa trường mutable vào `hashCode()` của đối tượng đang nằm trong `HashSet` hoặc dùng làm khóa `HashMap`, vì thay đổi hash có thể khiến việc tìm kiếm thất bại.
+No. If not overridden, a class's `equals()` inherited from `Object` compares by **object identity**. A record automatically generates `equals()`/`hashCode()` from its components. For mutable entities with business identity, you must explicitly define equality rules. Avoid using mutable fields in `hashCode()` for objects placed in a `HashSet` or used as `HashMap` keys, since changing the hash can cause lookups to fail.
 
-Ví dụ:
+Example:
 
 ```java
 record Point(int x, int y) {}
@@ -471,60 +471,60 @@ Point b = new Point(2, 3);
 System.out.println(a.equals(b)); // true
 ```
 
-Với class, dù hai đối tượng có cùng trường, chúng vẫn không tự động bằng nhau nếu chưa cài đặt quy tắc so sánh tương ứng.
+With a class, even if two objects have identical fields, they are not automatically equal unless the corresponding comparison rules are implemented.
 
-### 5.5. “Mọi domain object nên là JPA entity class hoặc record”
+### 5.5. "Every Domain Object Should Be Either a JPA Entity Class or a Record"
 
-Không có một kiểu áp dụng cho mọi lớp:
+There is no single type that fits every layer:
 
-- **JPA entity:** thông thường là class phù hợp yêu cầu vòng đời, constructor và proxy của persistence framework. Record là `final` và không có no-arg constructor chuẩn cho entity, nên thường **không phù hợp làm entity JPA chuẩn**.
-- **DTO/projection:** record có thể biểu diễn kết quả truy vấn hoặc dữ liệu trao đổi. Khả năng ánh xạ tự động phụ thuộc phiên bản thư viện/framework.
-- **Value object:** record phù hợp khi public components là cấu trúc giá trị mong muốn; class bất biến cũng hợp lý nếu cần ẩn cách biểu diễn hoặc kiểm soát factory.
+- **JPA entity:** typically a class matching the lifecycle, constructor, and proxy requirements of the persistence framework. Because a record is `final` and lacks a standard entity no-arg constructor, it is usually **unsuitable as a standard JPA entity**.
+- **DTO/projection:** records can represent query results or exchanged data. Automatic mapping support depends on the library/framework version.
+- **Value object:** a record fits when public components match the desired value structure; an immutable class is also reasonable if representation hiding or factory control is needed.
 
-## 6. Bảng quyết định nhanh
+## 6. Quick Decision Matrix
 
-| Câu hỏi thiết kế | Nghiêng về `record` | Nghiêng về `class` |
+| Design question | Favors `record` | Favors `class` |
 |---|---|---|
-| Cùng component có nghĩa là cùng giá trị? | Có | Không nhất thiết; có danh tính riêng |
-| Đối tượng đổi trạng thái trong vòng đời? | Chủ yếu tạo snapshot mới | Có chuyển trạng thái nội tại |
-| Cần extends class cha hoặc làm class cha? | Không hỗ trợ | Hỗ trợ nếu phù hợp thiết kế |
-| Chỉ cần implements interface? | Có thể | Cũng có thể |
-| Có trạng thái instance phụ ngoài dữ liệu công khai? | Không hỗ trợ trực tiếp | Có thể giữ `private` |
-| Muốn không lộ cấu trúc bên trong API? | Không phải điểm mạnh | Có factory và phương thức hành vi |
-| Muốn giá trị ngắn gọn, sinh accessor/equality? | Rất tiện | Phải cài đặt nếu cần |
-| Muốn entity do ORM quản lý với lifecycle? | Thường không phù hợp | Thường phù hợp |
-| Có collection cần giữ snapshot? | Dùng được sau khi sao chép phòng vệ | Cũng cần sao chép nếu muốn bất biến |
-| Muốn sửa một phần dữ liệu bằng setter? | Không hỗ trợ | Có thể, nhưng ưu tiên lệnh có bất biến |
+| Do matching components mean the same value? | Yes | Not necessarily; has its own identity |
+| Does the object change state over its lifecycle? | Mainly creates a new snapshot | Mutates internal state |
+| Need to extend a superclass or act as a superclass? | Not supported | Supported when design fits |
+| Only need to implement an interface? | Possible | Also possible |
+| Auxiliary instance state beyond exposed data? | Not directly supported | Can keep `private` |
+| Want to hide internal structure from the API? | Not its strength | Has factories and behavioral methods |
+| Want concise values with generated accessors/equality? | Very convenient | Must be implemented manually if needed |
+| Need an ORM-managed entity with lifecycle? | Usually unsuitable | Usually suitable |
+| Have a collection that must be kept as a snapshot? | Usable with defensive copying | Also needs copying if immutability is desired |
+| Want partial mutation via setters? | Not supported | Possible, though invariant-preserving commands are preferred |
 
-### Quy trình ra quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Thiết kế một kiểu dữ liệu"] --> B{"Có vòng đời với trạng thái instance thay đổi?"}
-    B -- "Có" --> C["Ưu tiên class, đóng gói các lệnh chuyển trạng thái"]
-    B -- "Không" --> D{"Cần kế thừa class hoặc trạng thái instance ẩn?"}
-    D -- "Có" --> E["Ưu tiên class, cân nhắc final/abstract theo nhu cầu"]
-    D -- "Không" --> F{"Các component công khai có đúng là API mong muốn?"}
-    F -- "Có" --> G["Cân nhắc record"]
-    F -- "Không" --> H["Cân nhắc class bất biến với factory và API hành vi"]
+    A["Design a data type"] --> B{"Has a lifecycle with mutable instance state?"}
+    B -- "Yes" --> C["Prefer class, encapsulate state transition commands"]
+    B -- "No" --> D{"Needs class inheritance or hidden instance state?"}
+    D -- "Yes" --> E["Prefer class, consider final/abstract as needed"]
+    D -- "No" --> F{"Are public components the exact desired API?"}
+    F -- "Yes" --> G["Consider record"]
+    F -- "No" --> H["Consider immutable class with factories and behavioral API"]
 ```
 
-Sơ đồ là **gợi ý thiết kế**, không phải quy tắc bắt buộc: cùng một chức năng có thể được triển khai theo các kiến trúc mutable hay immutable khác nhau.
+This diagram is a **design guide**, not a mandatory rule: the same functionality can be implemented using different mutable or immutable architectures.
 
-## 7. Bài tập và tình huống thực tế
+## 7. Exercises and Practical Scenarios
 
-**Bài tập 1 — Vòng đời:** Viết `Ticket` có trạng thái `OPEN`, `IN_PROGRESS`, `RESOLVED`. Chỉ cho phép `start()` từ `OPEN` và `resolve()` từ `IN_PROGRESS`. Giữ `id` cố định, không có setter cho `status`. Viết thử tình huống gọi sai thứ tự và mô tả ngoại lệ mong muốn.
+**Exercise 1 — Lifecycle:** Write a `Ticket` with states `OPEN`, `IN_PROGRESS`, `RESOLVED`. Allow `start()` only from `OPEN` and `resolve()` only from `IN_PROGRESS`. Keep `id` fixed, with no setter for `status`. Write a test case calling transitions out of order and describe the expected exceptions.
 
-**Bài tập 2 — Bảo vệ trạng thái ẩn:** Viết `ShoppingCart` giữ `Map<String, Integer>` riêng tư, cung cấp `addItem(sku, quantity)`, `removeItem(sku)` và `snapshot()` trả về một record chứa danh sách dòng hàng bất biến. Giải thích vì sao không trả trực tiếp `Map` nội bộ.
+**Exercise 2 — Protecting hidden state:** Write a `ShoppingCart` holding a private `Map<String, Integer>`, providing `addItem(sku, quantity)`, `removeItem(sku)`, and `snapshot()` returning a record containing an immutable list of line items. Explain why you should not return the internal `Map` directly.
 
-**Bài tập 3 — Phân biệt interface/kế thừa:** Với bộ xử lý thanh toán có hai chiến lược, một dùng API bên ngoài và một chạy cục bộ, thử thiết kế bằng interface trước. Chỉ dùng abstract class khi phát hiện logic chung cần bảo vệ bằng một phương thức `final` hoặc có trạng thái chung thực sự.
+**Exercise 3 — Interface vs. inheritance:** For a payment processor with two strategies, one calling an external API and one running locally, design with an interface first. Only introduce an abstract class if you identify shared logic that must be guarded by a `final` method or genuinely shared state.
 
-**Bài tập 4 — Snapshot:** Thiết kế `OrderView` là record cho `Order` ở phần 2. Hãy giải thích vì sao `OrderView` có thể giống đơn hàng tại thời điểm đọc nhưng không được xem là entity có vòng đời.
+**Exercise 4 — Snapshot:** Design `OrderView` as a record for `Order` in section 2. Explain why `OrderView` can mirror an order at read time yet must not be treated as a lifecycle entity.
 
-**Tự kiểm tra:** Trước khi kết luận nên dùng class hay record, hãy trả lời: “Đối tượng này *là* một giá trị được khai báo qua component, hay *sở hữu* danh tính, luật chuyển trạng thái và chi tiết triển khai phải giữ kín?”
+**Self-check:** Before concluding whether to use a class or a record, answer: "Does this object *represent* a value declared by its components, or does it *own* an identity, state transition rules, and implementation details that must stay hidden?"
 
 ---
 
-## Kết luận
+## Conclusion
 
-`record` là bổ sung ổn định từ Java 16 cho những mô hình thiên về **dữ liệu theo giá trị**. `class` vẫn là công cụ phù hợp cho thực thể **có vòng đời mutable**, cho **quan hệ kế thừa class** có chủ đích và cho kiểu cần **giữ kín trạng thái triển khai**. Một ứng dụng Java hiện đại thường dùng **cả hai**: class quản lý nghiệp vụ và vòng đời, còn record biểu diễn DTO, projection, snapshot hoặc value object. Chọn đúng theo ngữ nghĩa của đối tượng giúp API rõ ràng và giảm rủi ro phá vỡ bất biến.
+`record` is a stable addition since Java 16 for models centered on **value-based data**. `class` remains the right tool for entities **with a mutable lifecycle**, for intentional **class inheritance**, and for types that must **hide implementation state**. A modern Java application often uses **both**: classes manage business logic and lifecycles, while records represent DTOs, projections, snapshots, or value objects. Choosing according to the object's semantics keeps APIs clear and reduces the risk of breaking invariants.

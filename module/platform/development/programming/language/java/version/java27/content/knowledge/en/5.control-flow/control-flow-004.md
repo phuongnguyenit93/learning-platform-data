@@ -1,39 +1,39 @@
-# Switch statement và switch expression
+# Switch Statement and Switch Expression
 
-## 1. Vai trò của switch trong điều khiển luồng
+## 1. The role of switch in control flow
 
-**switch** dùng để chọn một nhánh thực thi dựa trên giá trị hoặc dạng của một biểu thức. Cấu trúc này phù hợp khi một biến có nhiều trường hợp rời rạc, chẳng hạn mã trạng thái HTTP, loại giao dịch, lệnh CLI, ngày trong tuần hoặc trạng thái đơn hàng.
+**switch** is used to select an execution branch based on the value or form of an expression. This construct fits well when a variable has multiple discrete cases, such as HTTP status codes, transaction types, CLI commands, days of the week, or order statuses.
 
-Java hiện có hai cách dùng chính:
+Java currently has two main forms:
 
-- **Switch statement** là câu lệnh điều khiển luồng. Nó thực thi nhánh phù hợp nhưng không tạo ra giá trị để gán trực tiếp cho biến.
-- **Switch expression** là biểu thức có kết quả. Nó chọn một nhánh và tạo ra một giá trị có thể gán, trả về hoặc kết hợp trong biểu thức khác.
+- **Switch statement**: a control-flow statement. It executes the matching branch but does not produce a value to assign directly to a variable.
+- **Switch expression**: an expression that evaluates to a result. It selects a branch and produces a value that can be assigned, returned, or combined within another expression.
 
 ~~~mermaid
 flowchart TD
-    A[Bieu thuc selector] --> B{Chon case phu hop}
-    B -->|switch statement| C[Thuc thi nhanh]
-    B -->|switch expression| D[Danh gia nhanh va tao gia tri]
-    C --> E[Tiep tuc luong chuong trinh]
-    D --> F[Gan, return hoac ket hop gia tri]
+    A[Selector expression] --> B{Select matching case}
+    B -->|switch statement| C[Execute branch]
+    B -->|switch expression| D[Evaluate branch and produce value]
+    C --> E[Continue program flow]
+    D --> F[Assign, return, or combine value]
 ~~~
 
-Switch expression được chuẩn hóa từ Java 14. Pattern matching trong switch được chuẩn hóa từ Java 21, cho phép kiểm tra kiểu và xử lý null trực tiếp trong các nhánh. Đây là những khả năng hiện hành có thể sử dụng trong Java 27 mà không cần bật preview.
+Switch expressions were standardized in Java 14. Pattern matching in switch was standardized in Java 21, allowing type checks and null handling directly in branches. These are standard capabilities available in Java 27 without enabling preview features.
 
-## 2. Các kiểu selector và nhãn case
+## 2. Selector types and case labels
 
-Với switch dùng nhãn hằng truyền thống, selector thường là một trong các kiểu:
+For traditional constant-label switches, the selector is typically one of these types:
 
-- Kiểu nguyên thủy **byte**, **short**, **char** hoặc **int**.
-- Kiểu bao tương ứng **Byte**, **Short**, **Character** hoặc **Integer**.
+- Primitive types **byte**, **short**, **char**, or **int**.
+- Corresponding wrapper types **Byte**, **Short**, **Character**, or **Integer**.
 - **String**.
-- Một kiểu **enum**.
+- An **enum** type.
 
-Các kiểu **long**, **float**, **double** và **boolean** không dùng được với switch hằng truyền thống. Java hiện cũng có switch dùng pattern matching cho các kiểu tham chiếu rộng hơn; phần sau trình bày cách dùng này.
+The types **long**, **float**, **double**, and **boolean** cannot be used with traditional constant switches. Java now also provides switches using pattern matching for broader reference types; a later section covers this usage.
 
-Nhãn **case** truyền thống phải là hằng số hợp lệ tại thời điểm biên dịch, chẳng hạn số nguyên, ký tự, chuỗi literal hoặc tên hằng enum. Không thể dùng một biến thông thường làm nhãn case. Các nhãn trong cùng switch không được trùng nhau.
+Traditional **case** labels must be valid compile-time constants, such as integer literals, character literals, string literals, or enum constant names. Ordinary variables cannot be used as case labels. Labels within the same switch must not be duplicated.
 
-Ví dụ với số nguyên:
+Example with integers:
 
 ~~~java
 int priority = 2;
@@ -53,7 +53,7 @@ switch (priority) {
 }
 ~~~
 
-Với **String**, việc so khớp phân biệt chữ hoa và chữ thường. Nhãn **"start"** không khớp với **"START"**. Với enum, viết tên hằng mà không cần tiền tố tên enum:
+With **String**, matching is case-sensitive. The label **"start"** does not match **"START"**. With enums, write the constant name without the enum type prefix:
 
 ~~~java
 enum OrderStatus {
@@ -64,23 +64,23 @@ OrderStatus status = OrderStatus.PAID;
 
 switch (status) {
     case NEW:
-        System.out.println("Đơn hàng mới");
+        System.out.println("New order");
         break;
     case PAID:
-        System.out.println("Đã thanh toán");
+        System.out.println("Paid");
         break;
     case SHIPPED:
-        System.out.println("Đang giao hàng");
+        System.out.println("Shipping");
         break;
     case CANCELLED:
-        System.out.println("Đã hủy");
+        System.out.println("Cancelled");
         break;
 }
 ~~~
 
-## 3. Switch statement với nhãn dấu hai chấm
+## 3. Switch statement with colon labels
 
-Cú pháp truyền thống dùng dấu hai chấm sau nhãn **case**:
+The traditional syntax uses a colon after the **case** label:
 
 ~~~java
 switch (statusCode) {
@@ -99,15 +99,15 @@ switch (statusCode) {
 }
 ~~~
 
-Sau khi tìm thấy nhãn phù hợp, chương trình bắt đầu thực thi từ vị trí đó và tiếp tục các câu lệnh phía sau cho đến khi gặp **break**, **return**, **throw** hoặc kết thúc cấu trúc switch. Nếu không có **break**, luồng có thể đi xuyên qua các nhánh kế tiếp. Hành vi này được gọi là *fall-through*.
+After finding a matching label, the program begins executing from that point and continues through subsequent statements until it encounters **break**, **return**, **throw**, or the end of the switch construct. Without **break**, control flow can pass into subsequent branches. This behavior is called *fall-through*.
 
-Trong ví dụ trên, hai nhãn **400** và **422** cùng dẫn đến một phần xử lý. Đây là fall-through có chủ đích vì giữa hai nhãn không có câu lệnh. Nếu quên **break** sau một nhánh có nội dung, chương trình có thể thực thi nhầm cả nhánh tiếp theo.
+In the example above, both labels **400** and **422** lead to the same processing block. This is intentional fall-through because there are no statements between the two labels. If you forget **break** after a branch that has statements, the program may inadvertently execute the next branch as well.
 
-Một switch statement không bắt buộc phải xử lý mọi giá trị selector. Nếu không nhãn nào khớp và không có **default**, switch kết thúc mà không thực thi nhánh nào. Điều này có thể phù hợp khi bỏ qua một số trường hợp là chủ đích; với dữ liệu nghiệp vụ, thường nên có nhánh xử lý rõ ràng cho giá trị không dự kiến.
+A switch statement is not required to handle every selector value. If no label matches and there is no **default**, the switch ends without executing any branch. This can be appropriate when ignoring certain cases is intentional; for business data, there should usually be an explicit branch handling unexpected values.
 
-## 4. Switch statement với arrow rules
+## 4. Switch statement with arrow rules
 
-Java hỗ trợ nhãn dạng mũi tên **->**. Mỗi nhánh có thể chứa một biểu thức lệnh, một khối lệnh hoặc một lệnh ném ngoại lệ. Nhánh arrow không tự động rơi xuống nhánh kế tiếp, vì vậy không cần viết **break** để ngăn fall-through.
+Java supports arrow-form labels **->**. Each branch can contain an expression statement, a block of statements, or a throw statement. Arrow branches do not automatically fall through to the next branch, so there is no need to write **break** to prevent fall-through.
 
 ~~~java
 switch (statusCode) {
@@ -118,7 +118,7 @@ switch (statusCode) {
 }
 ~~~
 
-Có thể gom nhiều nhãn vào cùng một nhánh bằng dấu phẩy. Cách viết này làm rõ các giá trị có cùng hành vi:
+Multiple labels can be grouped into a single branch using commas. This style clarifies values that share the same behavior:
 
 ~~~java
 switch (command) {
@@ -129,7 +129,7 @@ switch (command) {
 }
 ~~~
 
-Nếu một nhánh cần nhiều câu lệnh, dùng block:
+If a branch needs multiple statements, use a block:
 
 ~~~java
 switch (status) {
@@ -146,24 +146,24 @@ switch (status) {
 }
 ~~~
 
-Trong block của switch statement, có thể dùng **break** để kết thúc switch sớm, **return** để trả về từ phương thức chứa switch hoặc **throw** để ném ngoại lệ. Arrow rule tự ngăn việc thực thi tiếp sang nhánh khác sau khi nhánh hoàn thành bình thường.
+Inside a switch statement block, you can use **break** to exit the switch early, **return** to return from the enclosing method, or **throw** to throw an exception. Arrow rules automatically prevent execution from continuing into another branch once the branch completes normally.
 
-## 5. Switch expression tạo ra giá trị
+## 5. Switch expression producing a value
 
-Switch expression được dùng khi kết quả của việc chọn nhánh cần trở thành một giá trị. Thay vì khai báo biến rồi gán trong từng nhánh, có thể viết trực tiếp:
+A switch expression is used when the outcome of branch selection needs to become a value. Instead of declaring a variable and assigning to it in each branch, you can write directly:
 
 ~~~java
 String label = switch (status) {
-    case NEW -> "Mới tạo";
-    case PAID -> "Đã thanh toán";
-    case SHIPPED -> "Đang giao";
-    case CANCELLED -> "Đã hủy";
+    case NEW -> "Newly created";
+    case PAID -> "Paid";
+    case SHIPPED -> "Shipping";
+    case CANCELLED -> "Cancelled";
 };
 ~~~
 
-Biểu thức switch phải tạo ra một giá trị trên mọi đường thực thi bình thường thuộc miền giá trị mà trình biên dịch kiểm tra tính đầy đủ. Với enum, trình biên dịch có thể xác nhận tính đầy đủ khi tất cả hằng enum được liệt kê. Nếu selector là một miền giá trị rộng hơn, có thể dùng **default** để xử lý phần còn lại. Giá trị **null** vẫn cần được xử lý riêng bằng **case null** hoặc kiểm tra trước; **default** không tự khớp với null.
+A switch expression must produce a value on every normal execution path within the value domain for which the compiler checks exhaustiveness. With an enum, the compiler can confirm exhaustiveness when all enum constants are listed. If the selector belongs to a broader value domain, **default** can be used to handle the remainder. A **null** value still needs to be handled explicitly with **case null** or checked beforehand; **default** does not match null automatically.
 
-Ví dụ phân loại mã kết quả:
+Example classifying result codes:
 
 ~~~java
 String category = switch (statusCode) {
@@ -174,24 +174,24 @@ String category = switch (statusCode) {
 };
 ~~~
 
-Kết quả của switch expression có thể được trả về trực tiếp:
+The result of a switch expression can be returned directly:
 
 ~~~java
 static String describe(OrderStatus status) {
     return switch (status) {
-        case NEW -> "Đơn hàng đang chờ xử lý";
-        case PAID -> "Đơn hàng đã thanh toán";
-        case SHIPPED -> "Đơn hàng đã được gửi";
-        case CANCELLED -> "Đơn hàng đã bị hủy";
+        case NEW -> "Order is awaiting processing";
+        case PAID -> "Order has been paid";
+        case SHIPPED -> "Order has been shipped";
+        case CANCELLED -> "Order has been cancelled";
     };
 }
 ~~~
 
-Cũng có thể dùng switch expression trong phép gán, câu lệnh **return**, đối số của lời gọi phương thức hoặc một biểu thức lớn hơn. Hãy ưu tiên biểu thức khi mỗi nhánh chỉ cần tính ra một kết quả; cách viết này giúp giá trị được xác định tại một điểm và giảm lỗi quên gán.
+A switch expression can also be used in assignments, **return** statements, method call arguments, or larger expressions. Prefer an expression when each branch only needs to compute a result; this style determines the value in one place and reduces bugs from forgetting an assignment.
 
-## 6. Dùng block và yield trong switch expression
+## 6. Using blocks and yield in switch expressions
 
-Khi một nhánh cần khai báo biến cục bộ hoặc thực hiện nhiều bước trước khi tạo kết quả, dùng block và **yield**:
+When a branch needs to declare local variables or perform multiple steps before producing a result, use a block and **yield**:
 
 ~~~java
 int shippingFee = switch (region) {
@@ -208,12 +208,12 @@ int shippingFee = switch (region) {
 };
 ~~~
 
-**yield** kết thúc nhánh hiện tại và cung cấp giá trị cho switch expression. Nó khác **return**, vì **return** kết thúc phương thức chứa nó. Nó cũng khác **break**, vốn được dùng để kết thúc một cấu trúc điều khiển như switch statement hoặc vòng lặp.
+**yield** ends the current branch and supplies the value to the switch expression. It differs from **return**, because **return** exits the enclosing method. It also differs from **break**, which is used to exit a control construct such as a switch statement or loop.
 
-Trong một block của switch expression, mọi đường thực thi bình thường phải tạo ra giá trị bằng **yield**; đường thực thi cũng có thể kết thúc đột ngột bằng lệnh như **throw** hoặc **return**. Ví dụ sau không hợp lệ vì nhánh block có đường đi đến cuối block mà không tạo ra giá trị:
+Inside a switch expression block, every normal execution path must produce a value via **yield**; an execution path can also complete abruptly with a statement such as **throw** or **return**. The following example is invalid because the block branch has a path that reaches the end of the block without producing a value:
 
 ~~~java
-// Khong hop le: block khong yield gia tri tren moi duong
+// Invalid: block does not yield a value on every path
 int result = switch (mode) {
     case "A" -> {
         if (enabled) {
@@ -224,7 +224,7 @@ int result = switch (mode) {
 };
 ~~~
 
-Có thể sửa bằng cách cung cấp kết quả cho mọi nhánh của điều kiện:
+This can be fixed by providing a result for every branch of the condition:
 
 ~~~java
 int result = switch (mode) {
@@ -239,13 +239,13 @@ int result = switch (mode) {
 };
 ~~~
 
-Khi block chỉ có một phép tính đơn giản, không cần tạo block hoặc dùng **yield**; arrow expression trực tiếp dễ đọc hơn.
+When a branch has only a simple calculation, there is no need to create a block or use **yield**; a direct arrow expression is more readable.
 
-## 7. Tính đầy đủ và default
+## 7. Exhaustiveness and default
 
-Tính đầy đủ (*exhaustiveness*) là yêu cầu quan trọng của switch expression. Trình biên dịch phải xác định được rằng mọi giá trị có thể đi vào biểu thức đều dẫn đến một nhánh tạo kết quả hoặc ném ngoại lệ.
+*Exhaustiveness* is an important requirement of switch expressions. The compiler must be able to verify that every possible value entering the expression leads to a branch that produces a result or throws an exception.
 
-Với enum, có thể liệt kê toàn bộ hằng:
+With an enum, all constants can be listed:
 
 ~~~java
 enum PaymentState {
@@ -255,15 +255,15 @@ enum PaymentState {
 PaymentState paymentState = PaymentState.PENDING;
 
 String message = switch (paymentState) {
-    case PENDING -> "Đang chờ";
-    case APPROVED -> "Đã duyệt";
-    case REJECTED -> "Bị từ chối";
+    case PENDING -> "Pending";
+    case APPROVED -> "Approved";
+    case REJECTED -> "Rejected";
 };
 ~~~
 
-Nếu thêm một hằng enum mới, mã nguồn switch không có nhánh tương ứng có thể không biên dịch khi được biên dịch lại. Đây là lợi ích của việc liệt kê đầy đủ các trạng thái mà ứng dụng cần xử lý.
+If a new enum constant is added, switch code lacking a corresponding branch may fail to compile upon recompilation. This is the benefit of exhaustively listing the states an application must handle.
 
-Khi selector đến từ một miền mở hoặc có thể nhận giá trị mới mà mã nguồn không biết trước, **default** là cách xử lý phần còn lại:
+When the selector comes from an open domain or may receive new values unknown to the source code in advance, **default** handles the remainder:
 
 ~~~java
 String description = switch (externalCode) {
@@ -273,24 +273,24 @@ String description = switch (externalCode) {
 };
 ~~~
 
-Có một quyết định thiết kế cần cân nhắc với enum. Nếu muốn trình biên dịch nhắc khi enum được mở rộng, hãy liệt kê từng hằng và không thêm **default** một cách máy móc. Nếu dữ liệu có thể đến từ hệ thống bên ngoài, phiên bản khác hoặc nguồn không kiểm soát, hãy có nhánh dự phòng thích hợp. **default** giúp switch expression đầy đủ nhưng có thể khiến mã nguồn không còn cảnh báo rõ khi enum được bổ sung giá trị mới.
+There is a design decision to weigh with enums. If you want the compiler to remind you when the enum is extended, list each constant and do not add **default** mechanically. If data can arrive from an external system, a different version, or an uncontrolled source, include an appropriate fallback branch. **default** makes a switch expression exhaustive, but it can prevent the code from clearly flagging when a new enum value is added.
 
-## 8. Xử lý null trong switch hiện đại
+## 8. Handling null in modern switch
 
-Với switch hằng truyền thống trên kiểu tham chiếu như **String** hoặc enum, selector là **null** sẽ gây **NullPointerException**. Nhãn **default** không tự động khớp với null.
+With a traditional constant switch on reference types like **String** or enum, a **null** selector causes a **NullPointerException**. The **default** label does not automatically match null.
 
-Từ Java 21, switch có pattern matching được chuẩn hóa và hỗ trợ nhãn **case null**. Có thể xử lý rõ ràng trường hợp thiếu dữ liệu:
+Since Java 21, switch with pattern matching has been standardized and supports the **case null** label. Missing data can be handled explicitly:
 
 ~~~java
 String message = switch (command) {
-    case null -> "Chưa cung cấp lệnh";
-    case "start" -> "Đang khởi động";
-    case "stop" -> "Đang dừng";
-    default -> "Lệnh không được hỗ trợ";
+    case null -> "No command provided";
+    case "start" -> "Starting";
+    case "stop" -> "Stopping";
+    default -> "Unsupported command";
 };
 ~~~
 
-Cú pháp này cũng dùng được trong switch statement:
+This syntax also works in a switch statement:
 
 ~~~java
 switch (command) {
@@ -301,95 +301,95 @@ switch (command) {
 }
 ~~~
 
-Nhãn **case null** làm switch trở thành pattern switch. Không nên giả định rằng **default** thay thế được nhánh null; nếu null là đầu vào hợp lệ cần xử lý, hãy khai báo tường minh. Nếu null là dữ liệu vi phạm hợp đồng, có thể kiểm tra sớm bằng **Objects.requireNonNull** hoặc trả lỗi xác thực phù hợp.
+The **case null** label turns the switch into a pattern switch. Do not assume **default** replaces a null branch; if null is a valid input that needs handling, declare it explicitly. If null violates the contract, you can check early with **Objects.requireNonNull** or return an appropriate validation error.
 
-## 9. Kết hợp switch với pattern matching
+## 9. Combining switch with pattern matching
 
-Pattern matching trong switch cho phép chọn nhánh theo kiểu của đối tượng và gắn biến mẫu để sử dụng ngay trong nhánh. Tính năng này đã là ngôn ngữ Java chính thức từ Java 21.
+Pattern matching in switch allows selecting a branch by an object's type and binding a pattern variable for immediate use inside the branch. This feature has been a standard Java language feature since Java 21.
 
 ~~~java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case String text when !text.isBlank() -> "Văn bản: " + text;
-        case String text -> "Văn bản rỗng";
-        case Integer number -> "Số nguyên: " + number;
-        default -> "Kiểu dữ liệu khác";
+        case null -> "No value";
+        case String text when !text.isBlank() -> "Text: " + text;
+        case String text -> "Blank text";
+        case Integer number -> "Integer: " + number;
+        default -> "Other data type";
     };
 }
 ~~~
 
-Trong ví dụ, **String text** kiểm tra đối tượng có kiểu String và tạo biến mẫu **text** có thể dùng trong nhánh. Guard **when** bổ sung điều kiện cho pattern; nếu chuỗi không rỗng, nhánh đầu tiên được chọn, còn chuỗi rỗng đi đến nhánh String tiếp theo. **default** xử lý các kiểu không được liệt kê.
+In the example, **String text** checks whether the object is of type String and creates a pattern variable **text** usable in the branch. The **when** guard adds a condition to the pattern; if the string is not blank, the first branch is chosen, while an empty/blank string proceeds to the next String branch. **default** handles unlisted types.
 
-Thứ tự nhánh có ý nghĩa. Một pattern tổng quát đặt trước có thể làm các pattern cụ thể phía sau không bao giờ được chọn; trình biên dịch sẽ phát hiện các trường hợp bị che khuất (*dominated labels*). Hãy đặt nhánh cụ thể trước nhánh tổng quát và chỉ dùng guard khi điều kiện thực sự cần thiết.
+Branch order matters. Placing a general pattern first can prevent specific patterns behind it from ever being selected; the compiler detects shadowed cases (*dominated labels*). Place specific branches before general branches and use guards only when the condition is genuinely needed.
 
-Pattern switch hữu ích khi mô hình dữ liệu gồm nhiều kiểu, chẳng hạn một hệ phân cấp sealed hoặc kết quả từ nhiều loại thông điệp. Với lựa chọn đơn giản giữa một số hằng số, switch truyền thống hoặc switch expression thường dễ đọc hơn.
+Pattern switch is useful when the data model consists of multiple types, such as a sealed hierarchy or results from different message types. For simple choices among a few constants, a traditional switch or constant switch expression is often easier to read.
 
-## 10. So sánh switch statement và switch expression
+## 10. Comparing switch statement and switch expression
 
-| Tiêu chí | Switch statement | Switch expression |
+| Criterion | Switch statement | Switch expression |
 |---|---|---|
-| Mục đích | Thực thi nhánh lệnh | Chọn và tạo ra một giá trị |
-| Cách dùng | Một câu lệnh độc lập | Trong phép gán, return hoặc biểu thức |
-| Tính đầy đủ | Có thể không có nhánh cho mọi giá trị | Bắt buộc có kết quả cho mọi trường hợp |
-| Arrow rule | Hỗ trợ, không fall-through | Hỗ trợ, mỗi nhánh tạo giá trị hoặc kết thúc bất thường |
-| Block nhiều câu lệnh | Thực thi các lệnh trong block | Dùng yield để cung cấp giá trị |
-| Default | Tùy yêu cầu nghiệp vụ | Cần khi chưa chứng minh được tính đầy đủ |
-| Kết thúc nhánh | Có thể dùng break, return, throw | Dùng giá trị biểu thức, yield hoặc throw |
+| Purpose | Execute statement branches | Select and produce a value |
+| Usage | Standalone statement | In assignment, return, or expression |
+| Exhaustiveness | May omit branches for some values | Must produce a result for every case |
+| Arrow rule | Supported, no fall-through | Supported, each branch produces a value or completes abruptly |
+| Multi-statement block | Executes statements in the block | Uses yield to supply the value |
+| Default | Depends on business requirements | Required when exhaustiveness is not otherwise proven |
+| Branch exit | Can use break, return, throw | Uses expression value, yield, or throw |
 
-Một ví dụ cùng bài toán theo hai cách:
+An example solving the same problem both ways:
 
 ~~~java
 // Switch statement
 String statementLabel;
 switch (status) {
-    case NEW -> statementLabel = "Mới";
-    case PAID -> statementLabel = "Đã thanh toán";
-    case SHIPPED -> statementLabel = "Đang giao";
-    case CANCELLED -> statementLabel = "Đã hủy";
-    default -> statementLabel = "Không xác định";
+    case NEW -> statementLabel = "New";
+    case PAID -> statementLabel = "Paid";
+    case SHIPPED -> statementLabel = "Shipping";
+    case CANCELLED -> statementLabel = "Cancelled";
+    default -> statementLabel = "Unknown";
 }
 
 // Switch expression
 String expressionLabel = switch (status) {
-    case NEW -> "Mới";
-    case PAID -> "Đã thanh toán";
-    case SHIPPED -> "Đang giao";
-    case CANCELLED -> "Đã hủy";
+    case NEW -> "New";
+    case PAID -> "Paid";
+    case SHIPPED -> "Shipping";
+    case CANCELLED -> "Cancelled";
 };
 ~~~
 
-Trong ví dụ thứ nhất, biến phải được khai báo trước và gán trong từng nhánh. Trong ví dụ thứ hai, toàn bộ giá trị được tính ngay tại nơi khai báo. Khi mục tiêu chỉ là tính một giá trị từ nhiều trường hợp, switch expression thường ngắn gọn và dễ kiểm tra hơn.
+In the first example, the variable must be declared beforehand and assigned in each branch. In the second example, the entire value is computed directly at the declaration site. When the goal is simply computing a value from multiple cases, a switch expression is usually more concise and easier to verify.
 
-## 11. Chọn cấu trúc phù hợp và lỗi thường gặp
+## 11. Choosing the right construct and common mistakes
 
-Dùng switch statement khi mỗi nhánh chủ yếu thực hiện hành động: gọi dịch vụ, ghi log, cập nhật trạng thái hoặc điều phối xử lý. Dùng switch expression khi mỗi nhánh tạo ra một giá trị: nhãn hiển thị, mức phí, chính sách, kết quả phân loại hoặc một đối tượng miền.
+Use a switch statement when each branch mainly performs actions: calling services, logging, updating state, or orchestrating work. Use a switch expression when each branch produces a value: display labels, fee tiers, policies, classification results, or domain objects.
 
-Một số lỗi phổ biến:
+Some common mistakes:
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Một nhánh thực thi tiếp nhánh sau | Dùng nhãn dấu hai chấm và thiếu break | Dùng arrow rule hoặc bổ sung break nếu thật sự cần |
-| Switch expression báo không đầy đủ | Thiếu case, default hoặc nhánh ném ngoại lệ | Liệt kê đủ miền giá trị hoặc thêm nhánh dự phòng |
-| Nhận NullPointerException | Selector là null trong switch không xử lý null | Kiểm tra đầu vào hoặc dùng case null trong pattern switch |
-| Không biên dịch khi thêm enum mới | Switch expression liệt kê toàn bộ enum nhưng chưa thêm hằng mới | Bổ sung nhánh cho trạng thái mới và kiểm tra nghiệp vụ |
-| Nhánh sau không thể tiếp cận | Pattern tổng quát đứng trước pattern cụ thể | Sắp xếp pattern cụ thể trước pattern tổng quát |
-| Biểu thức block không tạo được giá trị | Một đường đi trong block không yield hoặc throw | Bảo đảm mọi đường đi đều yield hoặc kết thúc bất thường |
-| Chuỗi không khớp dù nhìn giống nhau | String switch phân biệt hoa thường hoặc có khoảng trắng | Chuẩn hóa đầu vào theo quy tắc nghiệp vụ trước khi switch |
+| A branch executes into the next branch | Using colon labels and missing break | Use arrow rules or add break if truly needed |
+| Switch expression reports non-exhaustive | Missing case, default, or throwing branch | Cover the full value domain or add a fallback branch |
+| NullPointerException occurs | Selector is null in a switch that does not handle null | Validate input or use case null in a pattern switch |
+| Fails to compile when adding a new enum constant | Switch expression lists all enums and has not added the new constant | Add a branch for the new state and verify business logic |
+| Later branch is unreachable | General pattern precedes a specific pattern | Order specific patterns before general patterns |
+| Block expression fails to produce a value | A path in the block neither yields nor throws | Ensure every path yields or completes abruptly |
+| String fails to match despite looking identical | String switch is case-sensitive or whitespace differs | Normalize input per business rules before switching |
 
-Không nên thêm **default** chỉ để làm trình biên dịch im lặng khi đang xử lý một enum nội bộ có miền giá trị đóng. Ngược lại, khi đọc mã từ hệ thống ngoài, cần có nhánh dự phòng để tránh bỏ sót giá trị mới hoặc không hợp lệ. Lựa chọn này phải dựa trên quyền kiểm soát miền dữ liệu và cách ứng dụng muốn phát hiện thay đổi.
+Do not add **default** just to silence the compiler when handling an internal enum with a closed value domain. Conversely, when reading codes from external systems, include a fallback branch to avoid missing new or invalid values. This choice should depend on control over the data domain and how the application intends to detect changes.
 
-## 12. Checklist sử dụng switch
+## 12. Switch usage checklist
 
-- [ ] Chọn switch statement khi cần thực hiện hành động và switch expression khi cần tạo giá trị.
-- [ ] Ưu tiên arrow rules để tránh fall-through ngoài ý muốn.
-- [ ] Nếu dùng nhãn dấu hai chấm, xác định rõ nơi kết thúc nhánh.
-- [ ] Liệt kê đầy đủ hằng enum khi muốn trình biên dịch phát hiện trạng thái mới.
-- [ ] Dùng default cho miền dữ liệu mở hoặc đầu vào ngoài phạm vi kiểm soát.
-- [ ] Xử lý null tường minh khi null là trường hợp cần hỗ trợ.
-- [ ] Trong switch expression, mọi nhánh phải tạo giá trị hoặc ném ngoại lệ.
-- [ ] Dùng yield cho block cần tính toán nhiều bước trong switch expression.
-- [ ] Sắp xếp pattern cụ thể trước pattern tổng quát và tránh nhánh bị che khuất.
-- [ ] Kiểm thử các giá trị biên, giá trị không hợp lệ, null và các trạng thái mới.
+- [ ] Choose a switch statement when performing actions and a switch expression when producing a value.
+- [ ] Prefer arrow rules to avoid unintended fall-through.
+- [ ] If using colon labels, clearly identify where each branch terminates.
+- [ ] List all enum constants exhaustively when you want the compiler to detect new states.
+- [ ] Use default for open data domains or inputs outside your control.
+- [ ] Handle null explicitly when null is a supported case.
+- [ ] In a switch expression, every branch must produce a value or throw an exception.
+- [ ] Use yield for blocks requiring multi-step computation in a switch expression.
+- [ ] Order specific patterns before general patterns and avoid dominated branches.
+- [ ] Test boundary values, invalid values, null, and newly added states.
 
-Switch hiện đại cung cấp một cách diễn đạt rõ ràng cho cả điều phối hành động lẫn tính toán giá trị. Việc chọn đúng dạng switch, khai báo miền giá trị đầy đủ và xử lý null có chủ đích giúp mã điều khiển luồng dễ đọc, dễ kiểm tra và an toàn hơn khi mô hình nghiệp vụ thay đổi.
+Modern switch provides a clear way to express both action dispatch and value computation. Choosing the right switch form, declaring a complete value domain, and handling null intentionally make control-flow code easier to read, easier to test, and safer as the business model evolves.

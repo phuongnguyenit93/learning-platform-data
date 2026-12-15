@@ -1,97 +1,97 @@
-# Java 7 — Thuộc tính tệp: Thuộc tính mở rộng do người dùng định nghĩa
+# Java 7 — File Attributes: User-Defined Extended Attributes
 
-## 1. Thuộc tính mở rộng là gì và tại sao cần?
+## 1. What Are Extended Attributes and Why Are They Needed?
 
-Một tệp trên hệ thống thường có **nội dung** và **metadata**. Nội dung có thể là văn bản, hình ảnh, dữ liệu nhị phân. Metadata cơ bản gồm kích thước, thời điểm sửa đổi và loại tệp. Nhưng có lúc ứng dụng muốn gắn thêm một cặp thông tin như:
+A file on a system typically has **content** and **metadata**. Content may be text, images, or binary data. Basic metadata includes size, modification time, and file type. Sometimes, however, an application wants to attach extra pairs of information such as:
 
-- Nhãn nguồn nhập dữ liệu: `source=partner-a`.
-- Trạng thái đã xử lý: `processed=true`.
-- Phiên bản schema của tệp: `schema-version=2`.
-- Ghi chú loại nội dung do ứng dụng xác định: `content-type=application/json`.
+- Data import source tag: `source=partner-a`.
+- Processing status: `processed=true`.
+- File schema version: `schema-version=2`.
+- Application-defined content-type note: `content-type=application/json`.
 
-Nếu filesystem/provider hỗ trợ, một số dữ liệu như vậy có thể lưu thành **user-defined file attributes** (thuộc tính mở rộng do ứng dụng/người dùng định nghĩa), thường còn gọi là *extended attributes* hoặc *xattrs*.
+If supported by the file system/provider, some of that data can be stored as **user-defined file attributes** (application- or user-defined extended attributes), commonly called *extended attributes* or *xattrs*.
 
-Trong Java, API tương ứng là:
+In Java, the corresponding API is:
 
 ```java
 java.nio.file.attribute.UserDefinedFileAttributeView
 ```
 
-Đây là **tên interface**, không phải một câu lệnh Java độc lập. Interface này được đưa vào NIO.2 từ **Java 7**, tiếp tục có trong Java 17+ và vẫn là cơ chế chuẩn để truy cập một nhóm metadata mở rộng khi provider hỗ trợ.
+This is an **interface name**, not a standalone Java statement. This interface was introduced into NIO.2 in **Java 7**, continues in Java 17+, and remains the standard mechanism to access a group of extended metadata when supported by the provider.
 
-Về bản chất, mỗi tệp có thể có **những cặp tên/giá trị**:
+Essentially, each file can have **name/value pairs**:
 
 ```text
 File: report.csv
-    Nội dung:        các byte CSV
+    Content:         CSV bytes
     Basic metadata:  size, modified time, file type, ...
-    User attributes: "app.stage"       -> [các byte UTF-8 của "validated"]
-                     "app.schema"      -> [các byte UTF-8 của "v2"]
-                     "app.checksum"    -> [các byte nhị phân]
+    User attributes: "app.stage"       -> [UTF-8 bytes of "validated"]
+                     "app.schema"      -> [UTF-8 bytes of "v2"]
+                     "app.checksum"    -> [binary bytes]
 ```
 
-**Quan trọng:** Cặp tên/giá trị trên chỉ là ví dụ minh họa. Không phải mọi FileSystem lưu user-defined attributes, không phải mọi tên đều hợp lệ và không có bảo đảm metadata này sẽ tồn tại sau khi sao chép, tải xuống, giải nén hoặc chuyển tệp sang filesystem khác.
+**Important:** These name/value pairs are only illustrative examples. Not every `FileSystem` stores user-defined attributes, not every name is valid, and there is no guarantee this metadata survives copying, downloading, extracting, or moving files to another file system.
 
-Bài này tập trung vào cách **kiểm tra hỗ trợ, ghi, đọc, liệt kê, thay thế và xóa** những thuộc tính đó trong Java 17+, hiểu `ByteBuffer` và xử lý các giới hạn thực tế. Không nhầm với `BasicFileAttributes`, ACL hoặc POSIX permissions.
+This lesson focuses on how to **check support, write, read, list, replace, and delete** these attributes in Java 17+, understand `ByteBuffer`, and handle practical limitations. Do not confuse them with `BasicFileAttributes`, ACLs, or POSIX permissions.
 
-## 2. Khái niệm và mô hình dữ liệu
+## 2. Concepts and Data Model
 
-### 2.1. UserDefinedFileAttributeView là một attribute view tùy chọn
+### 2.1. `UserDefinedFileAttributeView` Is an Optional Attribute View
 
-Các view thường gặp trong `java.nio.file.attribute`:
+Common views in `java.nio.file.attribute`:
 
-| Loại view | Vai trò | Có bắt buộc hỗ trợ không? |
+| View Type | Role | Mandatory Support? |
 | --- | --- | --- |
-| `BasicFileAttributeView` | Kích thước, thời điểm, loại tệp | **Có** — mọi NIO FileSystem hỗ trợ basic |
-| `PosixFileAttributeView` | Quyền owner/group/others, owner, group | Không |
-| `DosFileAttributeView` | Các cờ hidden, readonly, system, archive | Không |
-| `AclFileAttributeView` | ACL access-control entries | Không |
-| `UserDefinedFileAttributeView` | Các cặp tên/giá trị do ứng dụng định nghĩa | **Không** |
+| `BasicFileAttributeView` | Size, timestamps, file type | **Yes** — every NIO `FileSystem` supports `basic` |
+| `PosixFileAttributeView` | Owner/group/others permissions, owner, group | No |
+| `DosFileAttributeView` | `hidden`, `readonly`, `system`, `archive` flags | No |
+| `AclFileAttributeView` | ACL access-control entries | No |
+| `UserDefinedFileAttributeView` | Application-defined name/value pairs | **No** |
 
-Không nên suy đoán dựa trên tên OS: một máy Linux có thể mount một volume không hỗ trợ user attributes; một máy Windows có thể có provider hỗ trợ; ZIP provider hoặc remote filesystem có khả năng khác. Ngay trên cùng máy, những `FileStore` khác nhau có thể khác nhau.
+Do not guess from the OS name: a Linux machine may mount a volume without user-attribute support; a Windows machine may have a supporting provider; ZIP providers or remote file systems have different capabilities. Even on the same machine, different `FileStore`s can differ.
 
-### 2.2. Tên là String, giá trị là byte
+### 2.2. Name Is `String`, Value Is Bytes
 
-Interface sử dụng:
+The interface uses:
 
-- **Tên thuộc tính:** `String`, ví dụ `"app.note"` hoặc `"demo.note"`.
-- **Giá trị thuộc tính:** dãy **byte** được đưa qua `ByteBuffer`; không có charset tự động và không phải một đối tượng Java được serialize tự động.
-- **Phạm vi:** metadata gắn với một đối tượng file trong một filesystem/provider cụ thể.
-- **Ý nghĩa:** do ứng dụng quy định; filesystem thường không diễn giải nội dung payload.
+- **Attribute name:** `String`, for example `"app.note"` or `"demo.note"`.
+- **Attribute value:** a sequence of **bytes** passed via `ByteBuffer`; there is no automatic charset and no automatic Java object serialization.
+- **Scope:** metadata attached to a file object within a specific file system/provider.
+- **Meaning:** defined by the application; file systems generally do not interpret payload contents.
 
-Ví dụ app lưu “Chào Java”:
+Example storing `"Chào Java"`:
 
 ```java
 ByteBuffer bytes = StandardCharsets.UTF_8.encode("Chào Java");
 view.write("app.note", bytes);
 ```
 
-Đây là **snippet trong phương thức** có một biến `UserDefinedFileAttributeView view` không null, import `java.nio.ByteBuffer` và `java.nio.charset.StandardCharsets`, xử lý `IOException`. Nó mã hóa String thành byte UTF-8 rồi chuyển cho provider.
+This is a **snippet inside a method** with a non-null `UserDefinedFileAttributeView view` variable, imports for `java.nio.ByteBuffer` and `java.nio.charset.StandardCharsets`, and `IOException` handling. It encodes the `String` into UTF-8 bytes and passes them to the provider.
 
-Nếu lưu số, JSON hoặc dữ liệu binary, **ứng dụng tự định nghĩa encoding/schema**. Không được tự xem mọi user attribute là văn bản có thể giải mã bằng UTF-8.
+If storing numbers, JSON, or binary data, **the application defines its own encoding/schema**. Never assume every user attribute is UTF-8 decodable text.
 
-### 2.3. Không biến metadata thành cơ sở dữ liệu nghiệp vụ
+### 2.3. Do Not Turn Metadata into a Business Database
 
-Extended attributes phù hợp với metadata nhỏ gắn chặt với file trong một môi trường được kiểm soát. Chúng **không thay thế** database, permission/ACL, cơ chế transaction hoặc storage bền vững có thể đồng bộ giữa nhiều máy.
+Extended attributes suit small metadata tightly coupled to files in a controlled environment. They **do not replace** databases, permissions/ACLs, transactions, or durable storage synchronized across multiple machines.
 
-Đặc biệt không dùng user-defined attributes như nơi duy nhất chứa dữ liệu kinh doanh quan trọng, bí mật truy cập hoặc trạng thái buộc phải tồn tại sau khi copy/export, nếu chưa có cam kết cụ thể của toàn bộ hệ thống lưu trữ/backup.
+In particular, do not use user-defined attributes as the sole store for critical business data, access secrets, or state that must survive copy/export unless the entire storage/backup pipeline explicitly guarantees preservation.
 
-## 3. Các phương thức của UserDefinedFileAttributeView
+## 3. Methods of `UserDefinedFileAttributeView`
 
-Trong Java SE 17, các phương thức chính:
+In Java SE 17, the primary methods are:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `name()` | Trả tên của view, cố định là `"user"` |
-| `list()` | Danh sách tên các user-defined attributes đang có |
-| `size(String name)` | Kích thước **giá trị** của attribute theo byte, kiểu `int` |
-| `read(String name, ByteBuffer dst)` | Đọc toàn bộ giá trị của attribute vào buffer đích |
-| `write(String name, ByteBuffer src)` | Tạo hoặc **thay thế giá trị** attribute bằng các byte trong source buffer |
-| `delete(String name)` | Xóa riêng attribute theo tên, **không xóa tệp** |
+| `name()` | Returns the view name, fixed as `"user"` |
+| `list()` | List of names of existing user-defined attributes |
+| `size(String name)` | Size of the attribute **value** in bytes, type `int` |
+| `read(String name, ByteBuffer dst)` | Reads the entire attribute value into the destination buffer |
+| `write(String name, ByteBuffer src)` | Creates or **replaces the value** of the attribute with bytes from source buffer |
+| `delete(String name)` | Deletes only the named attribute, **without deleting the file** |
 
-Các phương thức `list`, `size`, `read`, `write`, `delete` có thể ném `IOException`. Provider có thể giới hạn chiều dài tên, số attribute hoặc kích thước của mỗi giá trị.
+`list`, `size`, `read`, `write`, and `delete` can all throw `IOException`. Providers may impose limits on name length, attribute count, or each value's size.
 
-Những chữ ký tiêu biểu:
+Key signatures:
 
 ```java
 List<String> list() throws IOException;
@@ -101,48 +101,48 @@ int write(String name, ByteBuffer src) throws IOException;
 void delete(String name) throws IOException;
 ```
 
-Đây là **trích dẫn chữ ký rút gọn để học**, không phải những hàm cần tự định nghĩa trong chương trình. Một `UserDefinedFileAttributeView` là **giao diện tới metadata thực của file**; không phải một Map trong bộ nhớ. Các lời gọi có thể tương tác với file system và chịu tác động của quyền truy cập, symlink và tiến trình khác.
+These are **abbreviated signature excerpts for study**, not functions to define yourself in a program. A `UserDefinedFileAttributeView` is an **interface to real file metadata**, not an in-memory `Map`. Calls can interact with the file system and are subject to permissions, symlinks, and other processes.
 
-### 3.1. list() và size()
+### 3.1. `list()` and `size()`
 
-`view.list()` trả danh sách tên thuộc tính. Theo Javadoc, danh sách trả về là **unmodifiable**, và không có cam kết thứ tự cụ thể. Nếu cần in theo alphabet, sao chép thành `ArrayList` rồi sort.
+`view.list()` returns the list of attribute names. According to the Javadoc, the returned list is **unmodifiable**, with no guaranteed order. If alphabetical printing is needed, copy into an `ArrayList` and sort.
 
-`view.size(name)` trả **số byte**, không phải số ký tự hoặc UTF-16 code units. Nếu giá trị “Chào Java” dùng UTF-8, số byte có thể khác độ dài String vì chữ có dấu được mã hóa bằng nhiều byte.
+`view.size(name)` returns the **byte count**, not character count or UTF-16 code units. If the value `"Chào Java"` uses UTF-8, the byte count differs from `String.length()` because accented characters encode to multiple bytes.
 
-Không nên dùng `size()` như một phương tiện lập tức chứng minh dữ liệu sẽ không thay đổi: tiến trình khác có thể sửa attribute giữa `size` và `read`.
+Do not treat `size()` as proof the data will not change immediately afterward: another process can modify the attribute between `size` and `read`.
 
-### 3.2. write() là tạo hoặc thay thế
+### 3.2. `write()` Creates or Replaces
 
-Khi gọi `view.write(name, buffer)`:
+When calling `view.write(name, buffer)`:
 
-- Nếu tên chưa tồn tại, API tạo attribute mới nếu provider cho phép.
-- Nếu tên đã tồn tại, giá trị **bị thay thế** bằng các byte mới; không phải append vào giá trị cũ.
-- Hàm trả số byte đã chuyển, đồng thời cập nhật `ByteBuffer.position()`.
-- Javadoc không bảo đảm một bước kiểm tra-tồn tại rồi tạo attribute mới là atomic với mọi hoạt động khác trên filesystem.
+- If the name does not yet exist, the API creates a new attribute if permitted by the provider.
+- If the name already exists, the value **is replaced** by the new bytes; it does not append to the old value.
+- The method returns the number of bytes transferred and advances `ByteBuffer.position()`.
+- The Javadoc does not guarantee that checking existence and then creating a new attribute is atomic with other file-system activity.
 
-**Không xem `write` là transaction** hoặc cơ chế so-sánh-và-đổi (*compare-and-swap*) giữa nhiều tiến trình.
+**Do not treat `write` as a transaction** or a *compare-and-swap* mechanism across processes.
 
-### 3.3. read() đọc toàn bộ giá trị vào buffer
+### 3.3. `read()` Reads the Entire Value into the Buffer
 
-`view.read(name, dst)` không tự cấp phát đủ vùng nhớ. Buffer phải có **`remaining()` đủ lớn** để nhận **toàn bộ** giá trị. Nếu không đủ, API ném `IOException` theo hợp đồng.
+`view.read(name, dst)` does not allocate memory automatically. The buffer must have enough **`remaining()` space** to hold the **entire** value. If insufficient, the API throws `IOException` per contract.
 
-Cần dùng đúng ba bước:
+Follow three steps carefully:
 
-1. Tạo buffer có capacity phù hợp.
-2. Gọi `read`; vị trí buffer tăng theo số byte đã đọc.
-3. Gọi `flip()` trước khi giải mã/đọc lại dữ liệu vừa ghi vào buffer.
+1. Allocate a buffer with suitable capacity.
+2. Call `read`; the buffer's position advances by the number of bytes read.
+3. Call `flip()` before decoding/reading the data written into the buffer.
 
-### 3.4. delete() chỉ xóa metadata được chọn
+### 3.4. `delete()` Deletes Only the Selected Metadata
 
-`view.delete("app.note")` xóa **thuộc tính** theo tên, không xóa file hay nội dung file. Nếu thuộc tính đó không tồn tại, API có thể ném `IOException`; không ngầm giả định lệnh xóa luôn idempotent.
+`view.delete("app.note")` removes **the attribute** by name, not the file or file contents. If that attribute does not exist, the API can throw `IOException`; do not silently assume delete is always idempotent.
 
-Với workflow xóa theo danh sách, không tự xóa mọi attribute mà ứng dụng không sở hữu — có thể có metadata thuộc về phần mềm khác.
+In cleanup workflows iterating over attribute lists, never delete attributes the application does not own—metadata belonging to other software may be present.
 
-## 4. Kiểm tra hỗ trợ trước khi truy cập
+## 4. Checking Support Before Accessing
 
-Trước khi ghi một user attribute, nên có bước **feature detection**, nhất là với ứng dụng đa nền tảng.
+Before writing a user attribute, perform **feature detection**, especially in cross-platform applications.
 
-### 4.1. Cấp FileSystem: tên view `user`
+### 4.1. `FileSystem` Level: View Name `user`
 
 ```java
 Path file = Path.of("data", "report.csv");
@@ -150,9 +150,9 @@ boolean fileSystemOffersUser = file.getFileSystem()
         .supportedFileAttributeViews().contains("user");
 ```
 
-Đây là snippet trong phương thức với `Path file`. `supportedFileAttributeViews()` trả tập tên các view mà `FileSystem` công bố hỗ trợ. Sự có mặt của `"user"` là **tín hiệu cấp filesystem**, không phải bảo đảm rằng mọi mount/volume bên dưới đều có cùng khả năng.
+This is a snippet inside a method with `Path file`. `supportedFileAttributeViews()` returns the set of view names advertised by the `FileSystem`. Seeing `"user"` is a **file-system-level signal**, not a guarantee that every underlying mount or volume shares the capability.
 
-### 4.2. Cấp FileStore: có hỗ trợ cho nơi chứa file không?
+### 4.2. `FileStore` Level: Is It Supported Where the File Lives?
 
 ```java
 FileStore store = Files.getFileStore(file);
@@ -161,17 +161,17 @@ boolean storeOffersUser =
         store.supportsFileAttributeView(UserDefinedFileAttributeView.class);
 ```
 
-Đây là snippet trong phương thức có imports `Files`, `FileStore`, `UserDefinedFileAttributeView` và xử lý `IOException`. File được giả định **đã tồn tại**. Nếu file không tồn tại hoặc không truy cập được, lấy FileStore có thể lỗi.
+This is a snippet inside a method with imports `Files`, `FileStore`, `UserDefinedFileAttributeView`, and `IOException` handling. The file is assumed to **already exist**. If the file does not exist or is inaccessible, obtaining the `FileStore` can fail.
 
-Overload tương đương trong trường hợp dùng tên view:
+Equivalent overload using view name:
 
 ```java
 boolean supportedByName = store.supportsFileAttributeView("user");
 ```
 
-Đây là snippet có biến `FileStore store`. Provider có thể công bố khả năng khác nhau trên các FileStore. Javadoc cũng lưu ý default provider **không bảo đảm kết quả hoàn toàn chính xác** với một số file store **không phải local storage**. Vì vậy vẫn phải xử lý lỗi ở lúc đọc/ghi thật.
+This is a snippet with `FileStore store`. A provider can report different capabilities across `FileStore`s. The Javadoc also notes that the default provider **does not guarantee completely accurate results** for certain file stores **other than local storage**. Therefore, still handle errors during actual reads and writes.
 
-### 4.3. Cấp Path: lấy typed view có null hay không?
+### 4.3. `Path` Level: Does Getting the Typed View Return `null`?
 
 ```java
 UserDefinedFileAttributeView view = Files.getFileAttributeView(
@@ -184,19 +184,19 @@ if (view == null) {
 }
 ```
 
-Đây là snippet trong phương thức với import `java.nio.file.LinkOption`, `Files` và `UserDefinedFileAttributeView`. Khi view type không khả dụng, `Files.getFileAttributeView` trả `null`. Không gọi `view.list()` hay `view.write()` khi nó chưa được kiểm tra.
+This is a snippet inside a method with imports `java.nio.file.LinkOption`, `Files`, and `UserDefinedFileAttributeView`. When the view type is unavailable, `Files.getFileAttributeView` returns `null`. Never call `view.list()` or `view.write()` without checking it first.
 
-### 4.4. Có bắt buộc phải gọi cả ba tầng?
+### 4.4. Must All Three Levels Be Called Every Time?
 
-Không. Ba tầng có giá trị để **giải thích và chẩn đoán** khả năng, nhưng nếu một chương trình chỉ cần kiểm tra view trên Path cụ thể, có thể gọi `Files.getFileAttributeView(...)` rồi xử lý `null`. Khi quyết định hỗ trợ nghiệp vụ phụ thuộc file store, kiểm tra thêm `store.supportsFileAttributeView(...)`.
+No. The three levels are valuable for **explaining and diagnosing** capabilities, whereas if a program only needs to check the view on a specific `Path`, calling `Files.getFileAttributeView(...)` and checking `null` suffices. When business decisions depend on file-store capabilities, check `store.supportsFileAttributeView(...)` as well.
 
-Đừng biến ba phép thăm dò thành câu khẳng định “mọi thao tác sau đó chắc chắn thành công”. **Capability khác authorization và khác I/O success**. Ngay cả khi supported, file có thể bị xóa, provider mất kết nối hoặc người dùng không được phép sửa metadata.
+Never turn three probes into the assertion “every subsequent operation is guaranteed to succeed”. **Capability differs from authorization and differs from I/O success.** Even when supported, the file can be deleted, the provider disconnected, or the user denied permission to modify metadata.
 
-## 5. Java 17+: chương trình đầy đủ có kiểm tra và dọn file
+## 5. Java 17+: Complete Program with Checks and File Cleanup
 
-Chương trình sau tạo **tệp tạm riêng** rồi thử các thao tác quan trọng: kiểm tra view, ghi UTF-8, `size`, `read`, `list`, dynamic access, thay thế, xóa. Nó không chỉnh sửa file thật của người dùng.
+The following program creates an **isolated temporary file** and exercises the key operations: checking the view, writing UTF-8, `size`, `read`, `list`, dynamic access, replacing, and deleting. It does not touch real user files.
 
-Tạo tệp **`UserAttributesDemo.java`**:
+Create **`UserAttributesDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -264,14 +264,14 @@ public class UserAttributesDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or higher:
 
 ```bash
 javac --release 17 UserAttributesDemo.java
 java UserAttributesDemo
 ```
 
-**Stdout thực tế khi chạy trên máy Windows có user-defined attribute view (đã kiểm thử JDK 24):**
+**Actual stdout when run on a Windows machine with user-defined attribute view (verified on JDK 24):**
 
 ```text
 user view available = true
@@ -285,36 +285,36 @@ replaced length = 7
 deleted = true
 ```
 
-**Nếu FileSystem hoặc FileStore không hỗ trợ user view, hoặc typed view bằng null**, nhánh đầu tiên sẽ in:
+**If `FileSystem` or `FileStore` does not support the user view, or the typed view is `null`**, the first branch prints:
 
 ```text
 user view available = false
 user metadata demo = skipped
 ```
 
-Vì file system tùy nền tảng, **không khẳng định mọi máy đều in chín dòng đầu**. Khi API báo có hỗ trợ nhưng quá trình I/O thực thất bại (chẳng hạn không có quyền hoặc provider lỗi), chương trình có thể ném `IOException`; nó không giả vờ “thành công” hay tự đổi thành nhánh unsupported.
+Because file systems depend on the platform, **do not claim every machine prints the nine lines above**. When the API reports support yet actual I/O fails (e.g., lack of permission or provider error), the program can throw `IOException`; it does not pretend “success” or silently switch to the unsupported branch.
 
-### 5.1. Vì sao code chạy được với Java 17?
+### 5.1. Why Does This Code Work on Java 17?
 
-- `UserDefinedFileAttributeView`, `Files.getFileAttributeView` và `Files.getAttribute` có từ NIO.2/Java 7.
-- `Path` và `FileStore` vẫn là API chính thức của Java 17+.
-- Factory `Files.createTempFile` có từ Java 7.
-- `StandardCharsets.UTF_8` có từ Java 7, được dùng rõ ràng.
-- Code không phụ thuộc `Path.of` nên vẫn biên dịch dưới `--release 17` như công bố.
+- `UserDefinedFileAttributeView`, `Files.getFileAttributeView`, and `Files.getAttribute` date from NIO.2 / Java 7.
+- `Path` and `FileStore` remain official APIs in Java 17+.
+- The `Files.createTempFile` factory dates from Java 7.
+- `StandardCharsets.UTF_8` dates from Java 7 and is specified explicitly.
+- The code does not rely on `Path.of`, so it compiles cleanly under `--release 17` as stated.
 
-### 5.2. Tại sao cần `finally`?
+### 5.2. Why Is `finally` Needed?
 
-Ví dụ tạo một file tạm để học; `finally` gọi `Files.deleteIfExists(file)` cả khi gặp lỗi. Thao tác này cũng có thể thất bại nếu file bị khóa hoặc provider có lỗi I/O. Trong ứng dụng thật, cần chính sách cleanup phù hợp và không dùng code demo để xóa dữ liệu do người dùng sở hữu.
+The example creates a temp file for study; `finally` calls `Files.deleteIfExists(file)` even on error. That operation can also fail if the file is locked or the provider encounters an I/O error. In real applications, implement proper cleanup policies and never run demo code to delete user-owned data.
 
-### 5.3. Vì sao danh sách attribute không được in nguyên?
+### 5.3. Why Is the Entire Attribute List Not Printed?
 
-`view.list()` có thể trả những tên khác nhau tùy provider, nên chương trình chỉ kiểm tra `contains(name)` để có output ổn định. Khi triển khai công cụ liệt kê metadata, bạn có thể in tên nhưng nên cân nhắc khả năng tên/giá trị chứa thông tin nội bộ hoặc nhạy cảm.
+`view.list()` can return differing names depending on the provider, so the program checks `contains(name)` for stable output. When building metadata-listing tools, you can print names, keeping in mind that attribute names or values might contain internal or sensitive info.
 
-## 6. Hiểu ByteBuffer: position, limit, remaining, flip
+## 6. Understanding `ByteBuffer`: `position`, `limit`, `remaining`, `flip`
 
-Phần dễ nhầm nhất không phải `write` mà là vòng đời của `ByteBuffer`.
+The easiest part to get wrong is not `write` itself, but the `ByteBuffer` lifecycle.
 
-### 6.1. Khi ghi
+### 6.1. When Writing
 
 ```java
 String text = "Xin chào";
@@ -326,11 +326,11 @@ int written = view.write("app.note", source);
 System.out.println(written == expected);
 ```
 
-Đây là **snippet trong phương thức** với biến `UserDefinedFileAttributeView view` đã kiểm tra và xử lý `IOException`. Buffer có dãy byte UTF-8 từ `position` đến `limit`. `view.write` lấy những byte còn lại, cập nhật `position` theo số byte chuyển và trả số byte đã ghi.
+This is a **snippet inside a method** with a checked `UserDefinedFileAttributeView view` variable and `IOException` handling. The buffer holds the UTF-8 byte sequence from `position` to `limit`. `view.write` consumes remaining bytes, advances `position` by the bytes transferred, and returns the number of bytes written.
 
-**Không tính số byte bằng `text.length()`.** Trong Java, `String.length()` đo số UTF-16 code units; chuỗi có tiếng Việt hoặc emoji thường có số byte UTF-8 khác.
+**Do not measure byte count with `text.length()`.** In Java, `String.length()` counts UTF-16 code units; strings with Vietnamese characters or emojis generally have a different UTF-8 byte count.
 
-### 6.2. Khi đọc
+### 6.2. When Reading
 
 ```java
 int size = view.size("app.note");
@@ -342,32 +342,32 @@ destination.flip();
 String result = StandardCharsets.UTF_8.decode(destination).toString();
 ```
 
-Đây là snippet trong phương thức có `view` hợp lệ; cần xử lý `IOException`. `size` là số byte, `ByteBuffer.allocate(size)` tạo vùng nhớ, `read` ghi bytes và tăng `position`, rồi `flip` đưa buffer về chế độ đọc.
+This is a snippet inside a method with a valid `view`; `IOException` must be handled. `size` is the byte count, `ByteBuffer.allocate(size)` allocates memory, `read` writes bytes and advances `position`, and `flip` switches the buffer into reading mode.
 
-Nếu quên `flip()`, giải mã có thể nhìn thấy số byte còn lại bằng 0 và cho chuỗi rỗng hoặc kết quả sai. Đừng dùng `buffer.array()` mà không xét `position`/`limit` và việc buffer có backing array hay không.
+Forgetting `flip()` can leave `remaining()` at 0 during decoding, producing an empty string or wrong result. Never use `buffer.array()` without checking `position`/`limit` and whether the buffer even has a backing array.
 
-### 6.3. Không nhầm with InputStream/OutputStream
+### 6.3. Do Not Confuse with `InputStream`/`OutputStream`
 
-Các giá trị user-defined attributes được đọc/ghi bằng **ByteBuffer**, không tự động cung cấp `InputStream` / `OutputStream` để stream một attribute khổng lồ như file content. Interface cũng không dành cho giá trị có kích thước lớn hơn `Integer.MAX_VALUE`, và thực tế nhiều filesystem áp giới hạn thấp hơn rất nhiều.
+User-defined attribute values are read and written via **`ByteBuffer`**, without automatically providing `InputStream` / `OutputStream` to stream huge attributes like file content. The interface is also not designed for values exceeding `Integer.MAX_VALUE`, and in practice many file systems enforce much smaller limits.
 
-Nếu dữ liệu cần hàng megabyte, giao dịch hoặc streaming, nên lưu thành file/DB/object storage có schema rõ ràng thay vì cố nhét vào một extended attribute.
+If data requires megabytes, transactions, or streaming, store it in a file, database, or object storage with a clear schema instead of cramming it into an extended attribute.
 
-## 7. UTF-8 và dữ liệu nhị phân: encoding do ứng dụng quyết định
+## 7. UTF-8 and Binary Data: Encoding Is Decided by the Application
 
-Javadoc gọi giá trị user-defined attribute là **opaque content**: provider không biết nó là tiếng Việt, JSON, checksum hay binary. Vì vậy chương trình phải chọn cách encode/decode nhất quán.
+The Javadoc refers to user-defined attribute values as **opaque content**: the provider does not know whether it is Vietnamese text, JSON, a checksum, or binary bytes. Therefore the program must choose a consistent encoding/decoding convention.
 
-### 7.1. Văn bản
+### 7.1. Text
 
 ```java
 String value = "Đã kiểm tra";
 view.write("app.status", StandardCharsets.UTF_8.encode(value));
 ```
 
-Đây là snippet trong phương thức có view, import `StandardCharsets` và xử lý IOException. Đầu đọc cũng phải biết nó là UTF-8. Không dùng charset mặc định của môi trường một cách ngầm định khi metadata được trao đổi giữa các máy hoặc được đọc bởi nhiều chương trình.
+This is a snippet inside a method with `view`, import `StandardCharsets`, and `IOException` handling. Readers must also know it is UTF-8. Never rely implicitly on the platform's default charset when metadata is exchanged across machines or read by multiple programs.
 
-### 7.2. Số hoặc cấu trúc phức tạp
+### 7.2. Numbers or Complex Structures
 
-Một lựa chọn đơn giản là lưu số theo quy ước decimal UTF-8:
+A simple option is storing numbers as UTF-8 decimal text:
 
 ```java
 int version = 2;
@@ -375,13 +375,13 @@ view.write("app.schema-version",
         StandardCharsets.UTF_8.encode(Integer.toString(version)));
 ```
 
-Đây là snippet minh họa. Khi đọc, ứng dụng kiểm tra chuỗi và parse với xử lý lỗi, ví dụ `Integer.parseInt(text)` có thể ném `NumberFormatException` nếu metadata bị hỏng.
+This is an illustrative snippet. When reading, the application validates the string and parses with error handling, as `Integer.parseInt(text)` can throw `NumberFormatException` if metadata is corrupted.
 
-Đối với JSON, hãy dùng thư viện serializer/validator thay vì tự nối JSON khi giá trị chứa dữ liệu tùy ý. Với dữ liệu nhị phân, dùng `ByteBuffer.wrap(bytes)` và kiểm tra kích thước/format; không ép mọi payload vào String.
+For JSON, use a serializer/validator library rather than concatenating JSON manually when values contain arbitrary text. For binary data, use `ByteBuffer.wrap(bytes)` and validate length/format; do not force every payload into a `String`.
 
-### 7.3. Giải mã UTF-8 nghiêm ngặt khi cần
+### 7.3. Strict UTF-8 Decoding When Needed
 
-`StandardCharsets.UTF_8.decode(buffer)` dùng hành vi decoder tiện lợi; nếu dữ liệu bị lỗi byte, nó có thể thay thế ký tự không hợp lệ. Khi metadata bắt buộc đúng UTF-8, dùng decoder với `CodingErrorAction.REPORT`:
+`StandardCharsets.UTF_8.decode(buffer)` uses permissive decoder behavior; if bytes are malformed, it may replace invalid sequences. When metadata must strictly be valid UTF-8, configure a decoder with `CodingErrorAction.REPORT`:
 
 ```java
 String strictText = StandardCharsets.UTF_8
@@ -392,13 +392,13 @@ String strictText = StandardCharsets.UTF_8
         .toString();
 ```
 
-Đây là snippet trong phương thức có import `java.nio.charset.CodingErrorAction`, `StandardCharsets`, biến `ByteBuffer buffer` đang ở chế độ đọc, và xử lý `CharacterCodingException`. Không tự coi dữ liệu trong extended attribute là đáng tin chỉ vì được gắn vào file.
+This is a snippet inside a method with imports `java.nio.charset.CodingErrorAction`, `StandardCharsets`, a `ByteBuffer buffer` in read mode, and `CharacterCodingException` handling. Never assume data inside an extended attribute is trustworthy merely because it is attached to a file.
 
-## 8. Đọc/ghi động bằng Files.getAttribute và Files.setAttribute
+## 8. Dynamic Read/Write via `Files.getAttribute` and `Files.setAttribute`
 
-Nếu không cần cầm một typed view instance, Java NIO.2 cũng hỗ trợ cú pháp **`view-name:attribute-name`**.
+If you do not need to hold a typed view instance, Java NIO.2 also supports **`view-name:attribute-name`** syntax.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] original = "ready".getBytes(StandardCharsets.UTF_8);
@@ -411,31 +411,31 @@ byte[] restored = (byte[]) Files.getAttribute(
 System.out.println(Arrays.equals(original, restored));
 ```
 
-Đây là snippet Java trong phương thức có `Path file`, import `Files`, `StandardCharsets`, `Arrays` và xử lý IOException. API trả `byte[]` khi đọc một user-defined attribute qua `Files.getAttribute`, đúng theo Javadoc của `UserDefinedFileAttributeView`.
+This is a Java snippet inside a method with `Path file`, imports `Files`, `StandardCharsets`, `Arrays`, and `IOException` handling. The API returns `byte[]` when reading a user-defined attribute via `Files.getAttribute`, matching the `UserDefinedFileAttributeView` Javadoc.
 
-**Cú pháp cần phân biệt:**
+**Syntax to distinguish:**
 
-- Tên *view* là `"user"`.
-- Tên *attribute* ở đây là `"app.state"`.
-- Toàn bộ chuỗi dynamic là `"user:app.state"`.
+- The *view* name is `"user"`.
+- The *attribute* name here is `"app.state"`.
+- The full dynamic string is `"user:app.state"`.
 
-Không dùng `"basic:app.state"` hoặc `"posix:app.state"` rồi mong provider tự tìm user metadata. Đồng thời tên trong Java API và tên trong công cụ OS-native có thể khác cách trình bày/namespace; không tự nối thêm tiền tố OS khi chưa xác nhận hợp đồng provider.
+Do not write `"basic:app.state"` or `"posix:app.state"` expecting the provider to find user metadata automatically. Also, names in Java APIs and OS-native tools can differ in presentation or namespace; do not prepend OS prefixes yourself without confirming the provider contract.
 
-### 8.1. ByteBuffer và byte[] khi setAttribute
+### 8.1. `ByteBuffer` and `byte[]` with `setAttribute`
 
-`Files.setAttribute(path, "user:name", value)` cho user view có thể nhận `byte[]` hoặc `ByteBuffer` theo hợp đồng API. Typed view dùng `view.write(name, ByteBuffer)`. Đừng gửi String trực tiếp vào `setAttribute` rồi mặc định Java sẽ encode tự động.
+`Files.setAttribute(path, "user:name", value)` for the `user` view can accept `byte[]` or `ByteBuffer` per the API contract. The typed view uses `view.write(name, ByteBuffer)`. Never pass a `String` directly to `setAttribute` assuming Java will encode it automatically.
 
-### 8.2. Khi nào chọn typed view, khi nào chọn dynamic string?
+### 8.2. When to Choose Typed View vs. Dynamic String?
 
-**Typed view** phù hợp với code nghiệp vụ có thao tác list/size/read/write/delete nhiều lần, muốn IDE/compiler hỗ trợ. **Dynamic access** phù hợp với công cụ tổng quát thao tác một attribute theo tên. Cả hai đều cần kiểm tra hỗ trợ, xử lý lỗi I/O và xem xét namespace/tên hợp lệ.
+**Typed view** suits business code performing repeated `list`/`size`/`read`/`write`/`delete` calls that benefit from IDE/compiler support. **Dynamic access** suits generic tools manipulating a single attribute by name. Both require support checks, I/O error handling, and valid namespaces/names.
 
-Dynamic API không có nghĩa metadata trở thành portable. Nó chỉ là cách gọi khác của cùng cơ chế provider.
+The dynamic API does not make metadata portable. It is simply another way of invoking the same provider mechanism.
 
-## 9. Giới hạn kích thước, tên và lỗi thiếu buffer
+## 9. Size Limits, Name Limits, and Insufficient Buffer Errors
 
-### 9.1. Không cấp phát buffer vô hạn theo metadata
+### 9.1. Do Not Allocate Unbounded Buffers Based on Metadata
 
-Một cách đọc thường gặp là:
+A common reading pattern is:
 
 ```java
 int size = view.size(name);
@@ -444,9 +444,9 @@ view.read(name, buffer);
 buffer.flip();
 ```
 
-Đây là snippet trong phương thức có `view` và `String name`. Nó hoạt động cho trường hợp dữ liệu nhỏ, ổn định nhưng **chưa đủ cho đầu vào không tin cậy**. Nếu attribute có kích thước lớn, `allocate(size)` có thể dùng quá nhiều bộ nhớ. Javadoc còn có `ArithmeticException` nếu kích thước vượt `Integer.MAX_VALUE`.
+This is a snippet inside a method with `view` and `String name`. It works for small, trusted data, yet **is insufficient for untrusted input**. If an attribute is huge, `allocate(size)` can consume excessive memory. The Javadoc also documents `ArithmeticException` if size exceeds `Integer.MAX_VALUE`.
 
-Cần đặt giới hạn phù hợp với nghiệp vụ, chẳng hạn **4 KiB** cho một nhãn metadata nhỏ:
+Set an application-appropriate limit, such as **4 KiB** for a small metadata label:
 
 ```java
 static byte[] readSmallAttribute(
@@ -468,97 +468,97 @@ static byte[] readSmallAttribute(
 }
 ```
 
-Đây là phương thức minh họa, cần import `UserDefinedFileAttributeView`, `ByteBuffer` và `IOException`. `4096` là **giới hạn do ví dụ đặt ra**, không phải kích thước tối đa chuẩn của NIO. Provider có thể giới hạn thấp hơn hoặc cao hơn.
+This is an illustrative method requiring imports `UserDefinedFileAttributeView`, `ByteBuffer`, and `IOException`. `4096` is an **example-chosen limit**, not a standard NIO maximum. Providers may enforce smaller or larger limits.
 
-### 9.2. Race giữa size và read
+### 9.2. Race Between `size` and `read`
 
-Trong môi trường có nhiều tiến trình, giá trị của `name` có thể thay đổi sau `view.size(name)` nhưng trước `view.read(name, dst)`. Nếu attribute tăng kích thước, buffer không đủ; `read` có thể ném `IOException`. Nếu giá trị giảm, số byte thực đọc có thể nhỏ hơn size ban đầu.
+In multi-process environments, `name`'s value can change after `view.size(name)` and before `view.read(name, dst)`. If the attribute grows, the buffer is too small and `read` can throw `IOException`. If the value shrinks, the actual bytes read can be fewer than the initial `size`.
 
-Điều này có nghĩa:
+This means:
 
-- Không dựa vào `size` làm “khóa” giá trị.
-- Kiểm tra số byte thực đọc mà `read` trả về.
-- Có chính sách retry **có giới hạn** khi nghiệp vụ cho phép và lỗi được xác định rõ.
-- Nếu cần snapshot hoặc compare-and-swap, thiết kế một giao thức đồng bộ/storage khác; không tự suy ra tính nguyên tử từ hai lời gọi `size/read`.
+- Do not rely on `size` as a “lock” on the value.
+- Check the actual byte count returned by `read`.
+- Have a **bounded** retry policy when business rules permit and errors are clearly identified.
+- If snapshots or compare-and-swap are needed, design a separate synchronization/storage protocol; never infer atomicity across `size` and `read` calls.
 
-### 9.3. Nếu buffer quá nhỏ
+### 9.3. If the Buffer Is Too Small
 
-Theo Javadoc, `view.read` **phải thất bại** nếu số byte còn lại của destination buffer không đủ chứa toàn bộ giá trị. Nó có thể ném `IOException` thay vì “đọc một phần tùy ý rồi trả số byte”.
+According to the Javadoc, `view.read` **must fail** if the destination buffer's remaining bytes are insufficient to hold the entire value. It can throw `IOException` instead of “reading an arbitrary partial chunk and returning byte count”.
 
-Điều đó khác với API stream/file channel, vốn thường cho phép xử lý từng chunk. User-defined attributes không dành cho streaming dữ liệu lớn.
+This differs from stream or file-channel APIs, which normally allow chunked reads. User-defined attributes are not meant for streaming large data.
 
-### 9.4. Giới hạn tên và độ dài là provider-specific
+### 9.4. Name and Length Limits Are Provider-Specific
 
-Tên thuộc tính có thể chịu quy tắc giới hạn ký tự, độ dài, namespace, cấm một số ký tự hoặc chính sách ACL. Giá trị có thể chịu giới hạn số bytes. Không thể giả định `name` dài 1000 ký tự hoặc payload 10 MB chạy trên mọi filesystem.
+Attribute names may face character restrictions, length limits, namespaces, forbidden characters, or ACL policies. Values may face byte-size limits. Do not assume a 1000-character `name` or a 10 MB payload works across every file system.
 
-Hãy giữ tên **ngắn, ổn định, có prefix ứng dụng để tránh va chạm**, chẳng hạn `"myapp.stage"`. Prefix ở đây là quy ước nghiệp vụ trong tên Java; không tự giả định mọi OS dùng tiền tố `user.` theo cùng cách.
+Keep names **short, stable, and application-prefixed to avoid collisions**, such as `"myapp.stage"`. Here the prefix is an application naming convention in Java; do not assume every OS uses a `user.` prefix identically.
 
-## 10. Đặt tên và version hóa schema cho metadata
+## 10. Naming and Versioning Metadata Schemas
 
-Không có một schema chung mà Java áp đặt cho user-defined attributes. Nếu ứng dụng dùng lâu dài, hãy quy định:
+Java imposes no universal schema on user-defined attributes. For long-lived applications, define:
 
-1. **Namespace của ứng dụng:** ví dụ `"myapp.source"`, `"myapp.version"`.
-2. **Kiểu giá trị:** UTF-8 text, số decimal, JSON hoặc bytes nhị phân.
-3. **Version:** khi cấu trúc thay đổi, có tên mới hoặc trường version để reader biết cách parse.
-4. **Ý nghĩa khi không có attribute:** phải khác với giá trị rỗng nếu nghiệp vụ cần phân biệt.
-5. **Giới hạn kích thước:** bảo vệ memory và khả năng copy sang filesystem khác.
-6. **Ownership:** ứng dụng nào được phép ghi/xóa thuộc tính; không chạm vào namespace của chương trình khác.
-7. **Mức độ quan trọng:** metadata chỉ là cache/tối ưu hóa hay là dữ liệu nguồn chính cần lưu ở nơi khác.
+1. **Application namespace:** e.g., `"myapp.source"`, `"myapp.version"`.
+2. **Value type:** UTF-8 text, decimal number, JSON, or binary bytes.
+3. **Version:** when structure evolves, use a new name or version field so readers know how to parse it.
+4. **Absence semantics:** distinguish a missing attribute from an empty value if business logic requires it.
+5. **Size bounds:** protect memory and cross-filesystem copy compatibility.
+6. **Ownership:** which application is allowed to write/delete attributes; never touch another program's namespace.
+7. **Criticality:** whether metadata is merely a cache/optimization or primary source data that must live elsewhere.
 
-Một kiểu thiết kế ví dụ:
+Example schema design:
 
 ```text
 myapp.schema       = "2"              (UTF-8 decimal)
 myapp.processed    = "true"           (UTF-8 text)
 myapp.source       = "upload-service" (UTF-8 text)
-myapp.payload-hash = [binary bytes]   (định dạng do app quy định)
+myapp.payload-hash = [binary bytes]   (app-defined format)
 ```
 
-**Không** dựa vào thứ tự `view.list()` để suy luận quan hệ giữa các thuộc tính. Cần đọc theo **tên** và kiểm tra schema từng giá trị.
+**Do not** rely on the order of `view.list()` to infer relationships between attributes. Read by **name** and validate each value's schema.
 
-### 10.1. Khi attribute không tồn tại
+### 10.1. When an Attribute Does Not Exist
 
-Có ít nhất ba trạng thái cần phân biệt:
+Distinguish at least three states:
 
-- **Không hỗ trợ user view** trên filesystem/file store.
-- **Có hỗ trợ, nhưng tên attribute chưa tồn tại.**
-- **Attribute tồn tại nhưng giá trị rỗng** (0 byte), nếu provider cho phép.
+- **User view unsupported** on the file system/file store.
+- **Supported, but the attribute name does not exist yet.**
+- **Attribute exists with an empty value** (0 bytes), if allowed by the provider.
 
-Đừng gộp các trường hợp vào một giá trị `null` rồi tự cho rằng ý nghĩa giống nhau. Nếu `size`, `read` hoặc `delete` được gọi với tên chưa tồn tại, `IOException` có thể là kết quả đúng theo đặc tả.
+Do not collapse all cases into a `null` and pretend they mean the same thing. If `size`, `read`, or `delete` is called with a nonexistent name, `IOException` can be the spec-compliant result.
 
-## 11. Copy, move, backup và đồng bộ: metadata không tự đi theo tệp
+## 11. Copy, Move, Backup, and Sync: Metadata Does Not Automatically Travel with the File
 
-Vì user-defined attributes phụ thuộc provider, việc **sao chép nội dung file** không tự hứa mọi thuộc tính mở rộng sẽ đi theo file đích.
+Because user-defined attributes are provider-dependent, **copying file contents** does not guarantee extended attributes follow to the destination file.
 
-### 11.1. Files.copy và COPY_ATTRIBUTES
+### 11.1. `Files.copy` and `COPY_ATTRIBUTES`
 
-`Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES)` yêu cầu sao chép những thuộc tính file được hỗ trợ theo hợp đồng. Một số thuộc tính ngoài basic có thể được sao chép tùy implementation; không có bảo đảm chung rằng **mọi user-defined attributes** đều được giữ nguyên giữa các provider/volume.
+`Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES)` requests copying supported file attributes per contract. Some attributes beyond basic may be copied depending on the implementation; there is no general guarantee that **all user-defined attributes** are preserved across providers or volumes.
 
 ```java
 Files.copy(source, destination,
         StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Đây là snippet trong phương thức có `Path source`, `Path destination`, import `Files`, `StandardCopyOption` và xử lý `IOException`. Không dùng bản này như một “bản sao metadata đầy đủ chắc chắn”. Hãy kiểm tra sau copy trên filesystem đích.
+This is a snippet inside a method with `Path source`, `Path destination`, imports `Files`, `StandardCopyOption`, and `IOException` handling. Do not treat this as a “guaranteed full metadata copy”. Verify after copying on the destination file system.
 
-### 11.2. Các thao tác thường làm mất extended attributes
+### 11.2. Operations That Commonly Drop Extended Attributes
 
-Các thao tác truyền file qua HTTP, object storage, email attachment, ZIP, chương trình đồng bộ hoặc copy sang volume khác **có thể chỉ chuyển nội dung byte và một phần metadata chuẩn**. Thuộc tính mở rộng có thể bị mất, đổi namespace hoặc không được đối tác hỗ trợ.
+Transferring files over HTTP, object storage, email attachments, ZIP archives, sync tools, or copying across volumes **may transfer only content bytes and basic standard metadata**. Extended attributes can be stripped, re-namespaced, or unsupported by the counterparty.
 
-Vì vậy nếu một thuộc tính là **yêu cầu bắt buộc**, cần:
+Therefore, if an attribute is a **mandatory requirement**:
 
-- Kiểm tra đường đi dữ liệu từ nguồn đến đích có lưu thuộc tính đó không.
-- Test đọc lại thuộc tính trên hệ thống đích sau copy/move/restore.
-- Có phương án metadata **sidecar** (file JSON bên cạnh), manifest hoặc database.
-- Không biến user-defined attribute thành **bằng chứng bảo mật không thể giả mạo**.
+- Verify the entire data path from source to destination preserves that attribute.
+- Test reading the attribute back on the destination system after copy/move/restore.
+- Maintain a **sidecar** metadata option (adjacent JSON file), manifest, or database.
+- Do not treat user-defined attributes as **tamper-proof security evidence**.
 
-### 11.3. Chuyển giữa các filesystem
+### 11.3. Moving Between File Systems
 
-Một `Path` trong ZIP provider hoặc remote filesystem có thể không hỗ trợ `UserDefinedFileAttributeView`. Nếu source có `user` nhưng destination không có, không thể yêu cầu destination tự lưu tên/giá trị tương tự. Với dữ liệu quan trọng, **di chuyển phải có chính sách fallback hoặc từ chối thao tác**; không âm thầm bỏ metadata mà nghiệp vụ đòi hỏi.
+A `Path` in a ZIP provider or remote file system may not support `UserDefinedFileAttributeView`. If the source has `user` attributes yet the destination does not, the destination cannot store equivalent name/value pairs. For important data, **transfers must have a fallback policy or reject the operation**; never silently discard business-required metadata.
 
-## 12. Symbolic link và thuộc tính của file nào?
+## 12. Symbolic Links and Whose Attributes Are Accessed?
 
-Mặc định, nhiều phương thức attribute của NIO **theo symbolic link** đến tệp đích. Nếu muốn thao tác metadata của **chính link entry**, dùng `LinkOption.NOFOLLOW_LINKS` khi lấy view:
+By default, many NIO attribute methods **follow symbolic links** to the target file. To manipulate metadata of **the link entry itself**, pass `LinkOption.NOFOLLOW_LINKS` when obtaining the view:
 
 ```java
 UserDefinedFileAttributeView linkView = Files.getFileAttributeView(
@@ -567,221 +567,221 @@ UserDefinedFileAttributeView linkView = Files.getFileAttributeView(
         LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippet trong phương thức có `Path linkPath`, import `Files` và `LinkOption`. Nếu filesystem không hỗ trợ user attributes trên symbolic link, view có thể không dùng được hoặc thao tác sau đó thất bại. Không giả định `NOFOLLOW_LINKS` tạo được metadata trên symlink ở mọi provider.
+This is a snippet inside a method with `Path linkPath`, imports `Files` and `LinkOption`. If the file system does not support user attributes on symbolic links, the view may be unusable or subsequent operations may fail. Do not assume `NOFOLLOW_LINKS` enables metadata on symlinks across all providers.
 
-**Lưu ý bảo mật:** Một tiến trình khác có thể thay link hoặc file giữa bước kiểm tra và bước ghi attribute. Điều đó là một dạng *time-of-check/time-of-use* (TOCTOU) race. `NOFOLLOW_LINKS` quy định chính sách theo link cho **lời gọi được cung cấp option**, không tự khóa tên file hoặc bảo đảm mọi bước kế tiếp truy cập cùng đối tượng.
+**Security note:** Another process can swap the link or file between checking and writing the attribute. That is a *time-of-check/time-of-use* (TOCTOU) race. `NOFOLLOW_LINKS` sets link-following policy for **the call receiving the option**, without locking the filename or guaranteeing subsequent steps hit the same object.
 
-Nếu ứng dụng dùng user attributes để gắn thông tin nhạy cảm, cần kiểm soát quyền đường dẫn, directory handle, symlink policy, owner của file và quy trình đồng thời ở mức hệ thống.
+If an application uses user attributes to attach sensitive metadata, enforce path permissions, directory handles, symlink policies, file ownership, and system-level concurrency controls.
 
-## 13. Bảo mật, quyền truy cập và tính tin cậy
+## 13. Security, Permissions, and Trustworthiness
 
-### 13.1. “Có view” không nghĩa “được quyền dùng”
+### 13.1. “Having the View” Does Not Mean “Having Permission to Use It”
 
-`FileStore.supportsFileAttributeView(...) == true` hoặc `view != null` chỉ là **khả năng kỹ thuật**. Việc gọi `list`, `read`, `write` hoặc `delete` vẫn có thể thất bại do:
+`FileStore.supportsFileAttributeView(...) == true` or `view != null` only indicates **technical capability**. Calling `list`, `read`, `write`, or `delete` can still fail due to:
 
-- ACL hoặc permission của file/parent directory.
-- File store read-only.
-- File bị xóa, thay thế hoặc chuyển volume.
-- Provider/network mất kết nối.
-- Giới hạn kích thước/tên thuộc tính.
-- Thao tác bị giới hạn bởi chính sách của hệ thống hoặc runtime.
+- ACLs or permissions on the file or parent directory.
+- A read-only file store.
+- The file being deleted, replaced, or moved across volumes.
+- Provider/network disconnection.
+- Attribute size/name limits.
+- Operations restricted by system or runtime policies.
 
-Luôn xử lý `IOException` và các ngoại lệ đầu vào/programming error theo đúng ý nghĩa, không dùng `catch (Exception ignored)` để biến mọi lỗi thành “không có thuộc tính”.
+Always handle `IOException` and input/programming errors appropriately; never use `catch (Exception ignored)` to treat every error as “attribute absent”.
 
-### 13.2. Không lưu bí mật ở extended attribute nếu không có threat model
+### 13.2. Do Not Store Secrets in Extended Attributes Without a Threat Model
 
-Metadata mở rộng **không phải kho bí mật**. Khả năng đọc của người dùng/chương trình khác, backup, việc copy, hay công cụ hệ điều hành đều tùy filesystem. Không coi giá trị `"approved=true"` là một authorization token bất khả giả mạo; một actor có quyền sửa xattr có thể thay đổi nó.
+Extended metadata **is not a secrets vault**. Readability by other users/programs, backups, copies, or OS utilities depends on the file system. Never treat `"approved=true"` as an unforgeable authorization token; any actor with permission to edit xattrs can modify it.
 
-Nếu cần lưu secret, credentials hay token, hãy dùng storage và key management được thiết kế cho mục đích đó với chính sách bảo mật phù hợp.
+When storing secrets, credentials, or tokens, use storage and key management designed for that purpose with proper security policies.
 
-### 13.3. Không thực hiện thay đổi tùy ý lên file người dùng
+### 13.3. Do Not Arbitrarily Modify User Files
 
-Ví dụ demo chỉ sửa thuộc tính của file tạm do chương trình tạo. Trên file thật, có thể có thuộc tính của phần mềm khác. Đừng lặp qua `view.list()` rồi xóa tất cả để “dọn metadata” nếu không chứng minh được ownership của từng tên.
+Demo examples only touch attributes of program-created temp files. Real files may hold attributes belonging to other software. Never loop through `view.list()` and delete everything to “clean metadata” unless ownership of each name is established.
 
-Một ứng dụng chỉ nên thao tác các tên nằm trong schema/namespace của chính nó và xử lý rõ chuyện tên được tạo bởi actor khác.
+An application should manipulate only names within its own schema/namespace and handle names created by other actors cleanly.
 
-## 14. Concurrency và tính nguyên tử của extended attributes
+## 14. Concurrency and Atomicity of Extended Attributes
 
-### 14.1. Thay thế giá trị và cạnh tranh writer
+### 14.1. Overwriting Values and Writer Contention
 
-Giả sử hai tiến trình cùng chạy:
+Suppose two processes concurrently run:
 
 ```java
 view.write("myapp.state", StandardCharsets.UTF_8.encode("A"));
 view.write("myapp.state", StandardCharsets.UTF_8.encode("B"));
 ```
 
-Đây là hai lời gọi minh họa. Kết quả cuối phụ thuộc thứ tự thực tế, và API không cung cấp phiên bản, điều kiện “chỉ ghi nếu giá trị đang bằng X”, hay giao dịch kết hợp nhiều tên thuộc tính.
+These are two illustrative calls. The final result depends on actual execution order, and the API provides no versioning, “write only if current value equals X”, or multi-attribute transactions.
 
-Nếu cần trạng thái chuyển tiếp có kiểm soát hoặc *exactly-once processing*, hãy dùng cơ chế lưu trữ hỗ trợ concurrency control hoặc giao thức khóa/ownership đáng tin cậy.
+When controlled state transitions or *exactly-once processing* are needed, use storage supporting concurrency control or reliable locking/ownership protocols.
 
-### 14.2. list(), size(), read() không tạo snapshot
+### 14.2. `list()`, `size()`, `read()` Do Not Form a Snapshot
 
-Một vòng duyệt:
+A traversal loop:
 
 ```java
 for (String name : view.list()) {
     int size = view.size(name);
-    // Giá trị có thể bị xóa/thay đổi trước khi read(name,...).
+    // Value can be deleted/changed before read(name,...).
 }
 ```
 
-Đây là snippet minh họa trong phương thức có view. Vì `list`, `size` và `read` là những lời gọi riêng, chúng không hứa một snapshot atomic của metadata. Hãy xử lý trường hợp giá trị biến mất hoặc thay đổi giữa các bước.
+This is an illustrative snippet inside a method with `view`. Because `list`, `size`, and `read` are separate calls, they do not guarantee an atomic metadata snapshot. Handle cases where values disappear or change between steps.
 
-### 14.3. Ghi nhiều thuộc tính không phải transaction
+### 14.3. Writing Multiple Attributes Is Not a Transaction
 
-Một chương trình ghi `myapp.state` và `myapp.timestamp` ở hai lệnh riêng có thể để lại trạng thái không đồng bộ nếu lệnh thứ hai lỗi. Đừng thiết kế tính nhất quán nghiệp vụ quan trọng dựa vào giả định “hai lời gọi write sẽ commit cùng lúc”.
+A program writing `myapp.state` and `myapp.timestamp` in two separate statements can leave inconsistent state if the second statement fails. Never design critical business consistency assuming “two `write` calls commit together”.
 
-Nếu metadata có nhiều trường cần nhất quán, cân nhắc encode một cấu trúc được version hóa thành một attribute nhỏ; nhưng **việc ghi một attribute vẫn phụ thuộc provider** và không thay thế transaction/crash durability theo hợp đồng tổng quát.
+If metadata has multiple fields needing consistency, consider encoding a versioned structure into one small attribute; yet **writing even a single attribute remains provider-dependent** and does not replace general-purpose transactions or crash durability.
 
-## 15. Hiệu năng, số lượng và kích thước thuộc tính
+## 15. Performance, Attribute Count, and Size
 
-- `view.size`, `view.list` và `view.read` có thể phát sinh I/O hoặc truy cập metadata, đặc biệt trên remote filesystem.
-- Tên và giá trị có giới hạn theo provider; không hard-code một mức tối đa cho mọi file system.
-- Lưu nhiều thuộc tính cho hàng triệu file có thể làm tăng chi phí backup/sync hoặc làm phức tạp quản lý schema.
-- `view.list()` có thể trả danh sách lớn; nếu chỉ cần một tên, hãy truy cập trực tiếp và bắt lỗi phù hợp thay vì liệt kê tất cả chỉ để tìm.
-- Không dùng extended attribute như blob store cho nội dung file lớn.
-- Nếu app phải hoạt động khi provider không hỗ trợ, thiết kế fallback ngay từ đầu, thay vì để lỗi xuất hiện ở production.
+- `view.size`, `view.list`, and `view.read` can trigger I/O or metadata lookups, especially on remote file systems.
+- Name and value limits are provider-specific; never hardcode one maximum for all file systems.
+- Storing many attributes across millions of files can increase backup/sync overhead or complicate schema management.
+- `view.list()` may return a large list; if you only need one name, access it directly and handle errors instead of listing everything just to search.
+- Never use extended attributes as a blob store for large file content.
+- If the app must run when a provider lacks support, design fallbacks up front rather than discovering failures in production.
 
-### 15.1. Quy tắc đặt giới hạn ứng dụng
+### 15.1. Rules for Setting Application Limits
 
-Với một nhãn text đơn, giới hạn 512 hoặc 4096 byte có thể phù hợp; con số là **quy tắc của ứng dụng**, không phải API. Nên kiểm tra:
+For a single text label, a 512- or 4096-byte limit may make sense; the number is an **application rule**, not an API constant. Check:
 
-- Payload được encode thành bao nhiêu **byte**.
-- Định dạng có hợp lệ, đúng version và độ dài tối đa không.
-- Khi đọc, có phân biệt attribute không tồn tại với dữ liệu rỗng không.
-- Có chống việc allocate buffer theo giá trị size bất thường không.
-- Có kế hoạch cho attribute bị thay đổi giữa size/read không.
+- How many **bytes** the encoded payload takes.
+- Whether format, version, and max length are valid.
+- When reading, whether missing attributes are distinguished from empty data.
+- Whether allocating a buffer from an abnormal `size` value is prevented.
+- Whether changes to an attribute between `size` and `read` are handled.
 
-## 16. Phân biệt user-defined attributes với các cách lưu metadata khác
+## 16. Comparing User-Defined Attributes with Other Metadata Storage Options
 
-| Cách lưu | Điểm mạnh | Hạn chế chính |
+| Storage Approach | Strengths | Main Limitations |
 | --- | --- | --- |
-| User-defined file attributes | Gắn metadata nhỏ trực tiếp với đối tượng file khi provider hỗ trợ | Không portable tuyệt đối, thiếu transaction, giới hạn size và khả năng backup/copy |
-| Basic/Posix/Dos/ACL attributes | Semantics chuẩn theo nhóm metadata của filesystem | Chỉ có các trường được định nghĩa, nhiều view tùy chọn |
-| File JSON sidecar | Dễ xuất, đồng bộ, review và giữ schema | Phải quản lý quan hệ giữa file chính và file bên cạnh |
-| Database | Có thể quản lý version, index, query, transaction/concurrency | Cần cơ sở hạ tầng và liên kết với file |
-| Manifest trong archive | Có thể giữ metadata khi đóng gói nhiều file | Cần định dạng và quy trình cập nhật riêng |
-| Metadata của object-storage API | Theo hợp đồng của storage provider | Không thể giả định giống NIO filesystem xattrs |
+| User-defined file attributes | Attaches small metadata directly to the file object when supported | Not universally portable, lacks transactions, size and backup/copy limits |
+| Basic/Posix/Dos/ACL attributes | Standard semantics for file-system metadata groups | Fixed defined fields; many views are optional |
+| Sidecar JSON file | Easy to export, sync, inspect, and preserve schema | Must manage pairing between main file and sidecar file |
+| Database | Supports versioning, indexing, queries, transactions/concurrency | Requires infrastructure and linking with files |
+| Archive manifest | Preserves metadata when packaging multiple files | Needs its own format and update workflow |
+| Object-storage API metadata | Follows storage provider contract | Cannot assume identical behavior to NIO file-system xattrs |
 
-**Gợi ý lựa chọn:** Nếu metadata chỉ tối ưu hóa cho một chương trình chạy trên file system được kiểm soát, user-defined attributes có thể hợp lý. Nếu metadata phải sống qua tải lên, gửi qua mạng, đồng bộ đa nền tảng hoặc lưu trữ lâu dài, một schema portable bên ngoài hoặc trong nội dung file thường đáng tin hơn.
+**Selection guidance:** If metadata solely optimizes a program running on a controlled file system, user-defined attributes can be practical. If metadata must survive uploads, network transfers, cross-platform syncing, or long-term storage, an external portable schema or in-file header is usually more reliable.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-**Lỗi 1 — Giả định user-defined attributes có trên mọi filesystem.** Sai. Đây là view tùy chọn.
+**Pitfall 1 — Assuming user-defined attributes exist on every file system.** False. This is an optional view.
 
-**Lỗi 2 — Chỉ dựa vào tên OS để suy capability.** Sai. Hỗ trợ tùy provider và FileStore.
+**Pitfall 2 — Inferring capability solely from OS name.** False. Support varies by provider and `FileStore`.
 
-**Lỗi 3 — Không kiểm tra null của Files.getFileAttributeView.** Có thể gây NullPointerException khi view không có.
+**Pitfall 3 — Not checking `Files.getFileAttributeView` for `null`.** Can cause `NullPointerException` when unavailable.
 
-**Lỗi 4 — Nghĩ giá trị là String.** API nhận/đưa **byte** bằng ByteBuffer; charset/schema do ứng dụng quản lý.
+**Pitfall 4 — Thinking values are `String`s.** The API accepts/returns **bytes** via `ByteBuffer`; charsets/schemas are managed by the application.
 
-**Lỗi 5 — Lấy text.length() làm kích thước buffer.** Sai với Unicode; dùng số byte thực của payload.
+**Pitfall 5 — Using `text.length()` as the buffer size.** Wrong for Unicode; use the payload's actual byte count.
 
-**Lỗi 6 — Đọc vào ByteBuffer nhưng quên flip().** Dẫn đến giải mã dữ liệu không đúng hoặc trống.
+**Pitfall 6 — Reading into a `ByteBuffer` and forgetting `flip()`.** Leads to decoding wrong or empty data.
 
-**Lỗi 7 — ByteBuffer thiếu remaining và hy vọng read đọc một phần.** Không; read attribute yêu cầu đủ dung lượng và có thể ném IOException.
+**Pitfall 7 — Providing an undersized `ByteBuffer` expecting a partial read.** No; reading attributes requires enough capacity and can throw `IOException`.
 
-**Lỗi 8 — Dùng ByteBuffer.array() mà không xét position/limit.** Có thể lấy byte ngoài phạm vi hoặc buffer không có backing array.
+**Pitfall 8 — Calling `ByteBuffer.array()` without checking `position`/`limit`.** Can read out-of-range bytes or fail if no backing array exists.
 
-**Lỗi 9 — Không giới hạn size trước khi cấp phát RAM.** Dữ liệu không tin cậy có thể tạo rủi ro bộ nhớ.
+**Pitfall 9 — Failing to bound `size` before allocating RAM.** Untrusted data can cause memory risks.
 
-**Lỗi 10 — Nghĩ write(name, src) sẽ append.** Không. Attribute cũ bị thay thế bằng giá trị mới.
+**Pitfall 10 — Thinking `write(name, src)` appends.** No. Old attribute values are replaced by the new value.
 
-**Lỗi 11 — Nghĩ delete(name) xóa nội dung file.** Không. Nó xóa riêng attribute theo tên.
+**Pitfall 11 — Thinking `delete(name)` deletes file contents.** No. It deletes only the named attribute.
 
-**Lỗi 12 — Tự đoán tên attribute trên OS từ tên Java.** Quy tắc namespace/encoding có thể khác giữa provider và công cụ native.
+**Pitfall 12 — Guessing OS attribute names from Java names.** Namespace/encoding rules can differ between providers and native tools.
 
-**Lỗi 13 — Tự tin metadata được copy sang mọi máy.** Không có bảo đảm chung; cần test/cơ chế fallback.
+**Pitfall 13 — Trusting metadata copies across every machine.** No general guarantee; requires testing/fallback mechanisms.
 
-**Lỗi 14 — Dùng user attributes làm kho bí mật hoặc authorization token.** Không có cam kết bảo mật mặc định như vậy.
+**Pitfall 14 — Using user attributes as a secrets vault or authorization token.** No default security guarantees exist for that.
 
-**Lỗi 15 — Coi view có sẵn nghĩa là có quyền sửa.** Permission/ACL/readonly có thể chặn.
+**Pitfall 15 — Assuming an available view means modification permission.** Permissions/ACLs/readonly mounts can block writes.
 
-**Lỗi 16 — Coi size + read là một snapshot atomic.** Không. Giá trị có thể đổi giữa hai lời gọi.
+**Pitfall 16 — Treating `size` + `read` as an atomic snapshot.** No. Values can change between the two calls.
 
-**Lỗi 17 — Coi nhiều write attributes là transaction.** Không có bảo đảm all-or-nothing.
+**Pitfall 17 — Treating multiple attribute writes as a transaction.** There is no all-or-nothing guarantee.
 
-**Lỗi 18 — Gắn metadata lên symlink nhưng quên xác định theo link hay không.** Dùng NOFOLLOW_LINKS có chủ đích khi provider hỗ trợ.
+**Pitfall 18 — Attaching metadata to symlinks without deciding whether to follow links.** Use `NOFOLLOW_LINKS` intentionally when supported.
 
-**Lỗi 19 — Dùng dynamic "user:name" với String value mà không encode.** Typed API yêu cầu ByteBuffer; dynamic user value là byte[] hoặc ByteBuffer.
+**Pitfall 19 — Calling dynamic `"user:name"` with a `String` value without encoding.** Typed API requires `ByteBuffer`; dynamic user values expect `byte[]` or `ByteBuffer`.
 
-**Lỗi 20 — Nuốt IOException và coi mọi lỗi là unsupported.** Phải phân biệt thiếu view, thiếu tên, permission và lỗi I/O.
+**Pitfall 20 — Swallowing `IOException` and treating all errors as unsupported.** Distinguish missing view, missing name, permissions, and I/O errors.
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-- [ ] Metadata thật sự nhỏ và cần gắn với file thay vì nằm trong DB/sidecar?
-- [ ] Có kiểm tra `FileSystem.supportedFileAttributeViews()` hoặc view-level support phù hợp?
-- [ ] Nếu cần xác định khả năng của volume, có xét `FileStore.supportsFileAttributeView(UserDefinedFileAttributeView.class)`?
-- [ ] Có xử lý `Files.getFileAttributeView(...) == null` trước khi gọi method?
-- [ ] Giá trị do app quy định **encoding/schema/version** rõ ràng chưa?
-- [ ] Số byte encode/decoded được kiểm tra, không nhầm với độ dài String?
-- [ ] Có dùng `ByteBuffer.remaining()` và `flip()` đúng lúc?
-- [ ] Có giới hạn tối đa byte trước khi `ByteBuffer.allocate(size)`?
-- [ ] Có xử lý trường hợp attribute bị đổi/xóa giữa `list/size/read`?
-- [ ] Có phân biệt attribute không tồn tại và giá trị rỗng?
-- [ ] Có kiểm tra số byte thực ghi/đọc khi nghiệp vụ cần toàn vẹn?
-- [ ] Có tránh overwrite/xóa attribute của ứng dụng khác?
-- [ ] Có biết `write` thay thế toàn giá trị, không phải append?
-- [ ] Có xử lý `IOException` của mọi thao tác, thay vì chỉ kiểm tra support?
-- [ ] Nếu cần đọc một String nghiêm ngặt, có dùng UTF-8 decoder với REPORT khi cần?
-- [ ] Có chính sách symlink/NOFOLLOW_LINKS và rủi ro TOCTOU?
-- [ ] Có test trên filesystem/provider thực tế, bao gồm remote và ZIP nếu dùng?
-- [ ] Có test copy/backup/restore xem user metadata còn hay mất?
-- [ ] Nếu thuộc tính là bắt buộc, có fail closed hoặc fallback thiết kế trước?
-- [ ] Có tránh lưu bí mật hoặc trạng thái transaction quan trọng trong metadata tùy chọn?
+- [ ] Is the metadata truly small and meant to travel on the file rather than in a DB/sidecar?
+- [ ] Were `FileSystem.supportedFileAttributeViews()` or view-level support checked appropriately?
+- [ ] When volume capability matters, was `FileStore.supportsFileAttributeView(UserDefinedFileAttributeView.class)` checked?
+- [ ] Is `Files.getFileAttributeView(...) == null` handled before invoking methods?
+- [ ] Are **encoding/schema/version** explicitly defined for application values?
+- [ ] Are encoded/decoded byte lengths checked rather than confused with `String` length?
+- [ ] Are `ByteBuffer.remaining()` and `flip()` used at the right times?
+- [ ] Is a max byte limit enforced before `ByteBuffer.allocate(size)`?
+- [ ] Are attribute modifications/deletions between `list`/`size`/`read` handled?
+- [ ] Are missing attributes distinguished from empty values?
+- [ ] Are actual bytes written/read verified when integrity is required?
+- [ ] Is overwriting/deleting another application's attributes avoided?
+- [ ] Is it understood that `write` replaces the whole value rather than appending?
+- [ ] Is `IOException` handled on every operation instead of relying only on support checks?
+- [ ] When strict string decoding is required, is a UTF-8 decoder with `REPORT` used?
+- [ ] Are symlink/`NOFOLLOW_LINKS` policies and TOCTOU risks addressed?
+- [ ] Were real target file systems/providers tested, including remote and ZIP if used?
+- [ ] Were copy/backup/restore tested to verify whether user metadata survives or is dropped?
+- [ ] If the attribute is mandatory, is a fail-closed or pre-designed fallback implemented?
+- [ ] Are secrets and critical transactional state kept out of optional metadata?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** UserDefinedFileAttributeView dùng để làm gì? — Đọc/ghi các cặp **tên String / giá trị byte** gắn với file khi provider hỗ trợ.
+**1.** What is `UserDefinedFileAttributeView` used for? — Reading/writing **String name / byte value** pairs attached to a file when supported by the provider.
 
-**2.** Tên của attribute view này là gì? — `"user"`.
+**2.** What is the name of this attribute view? — `"user"`.
 
-**3.** View này có bắt buộc trên mọi filesystem không? — **Không**.
+**3.** Is this view mandatory on every file system? — **No**.
 
-**4.** Kiểm tra support theo FileStore bằng lệnh nào? — `store.supportsFileAttributeView(UserDefinedFileAttributeView.class)` hoặc overload tên `"user"`.
+**4.** Which call checks `FileStore` support? — `store.supportsFileAttributeView(UserDefinedFileAttributeView.class)` or the `"user"` name overload.
 
-**5.** `Files.getFileAttributeView(path, UserDefinedFileAttributeView.class)` trả gì nếu không hỗ trợ? — **null**.
+**5.** What does `Files.getFileAttributeView(path, UserDefinedFileAttributeView.class)` return if unsupported? — **`null`**.
 
-**6.** `view.list()` trả gì? — Danh sách tên attribute, không phải giá trị; danh sách unmodifiable.
+**6.** What does `view.list()` return? — An unmodifiable list of attribute names, not values.
 
-**7.** `view.size(name)` đo bằng đơn vị nào? — **Byte**, kiểu int.
+**7.** In what unit does `view.size(name)` measure? — **Bytes**, type `int`.
 
-**8.** `view.read(name, dst)` có được đọc một phần nếu buffer quá nhỏ? — Không; có thể ném **IOException** do thiếu buffer.
+**8.** Can `view.read(name, dst)` perform a partial read if the buffer is too small? — No; it can throw **`IOException`** due to insufficient buffer capacity.
 
-**9.** Tại sao phải gọi `flip()` trước decode? — Vì `read` đã tăng position; `flip` chuyển sang đọc các byte vừa nhận.
+**9.** Why must `flip()` be called before decoding? — Because `read` advanced `position`; `flip` switches to reading the newly received bytes.
 
-**10.** `view.write(name, src)` khi name đã tồn tại thì sao? — **Thay thế giá trị** attribute, không append.
+**10.** What happens on `view.write(name, src)` when `name` already exists? — **Replaces the attribute value**, does not append.
 
-**11.** `view.delete(name)` có xóa file không? — Không, chỉ xóa attribute.
+**11.** Does `view.delete(name)` delete the file? — No, only deletes the attribute.
 
-**12.** Làm sao ghi “Xin chào” đúng charset? — Encode UTF-8 thành ByteBuffer, sau đó ghi; khi đọc decode bằng UTF-8.
+**12.** How do you write `"Xin chào"` with an explicit charset? — Encode UTF-8 into a `ByteBuffer`, then write; decode using UTF-8 when reading.
 
-**13.** Khi dùng Files.getAttribute dynamic, tên định dạng thế nào? — `"user:attribute-name"`, giá trị trả về là `byte[]`.
+**13.** With dynamic `Files.getAttribute`, what is the name format and return type? — `"user:attribute-name"`, returning `byte[]`.
 
-**14.** `Files.setAttribute(path, "user:note", "text")` có tự encode String không? — Không nên dùng kiểu đó; user attribute yêu cầu byte[] hoặc ByteBuffer.
+**14.** Does `Files.setAttribute(path, "user:note", "text")` encode the `String` automatically? — Do not use it that way; user attributes require `byte[]` or `ByteBuffer`.
 
-**15.** Vì sao không tin rằng user attribute luôn đi theo Files.copy? — Việc copy metadata ngoài basic tùy khả năng/provider/options, không có bảo đảm chung trên mọi đích.
+**15.** Why not trust that user attributes always follow `Files.copy`? — Copying attributes beyond `basic` depends on capabilities/providers/options, with no universal guarantee across all targets.
 
-**16.** Một FileSystem báo có user view có đủ để khẳng định mọi FileStore hỗ trợ không? — Không, FileStore có thể khác nhau.
+**16.** Does a `FileSystem` reporting the `user` view prove every `FileStore` supports it? — No, `FileStore`s can differ.
 
-**17.** Nếu view tồn tại, có chắc gọi write không lỗi không? — Không; quyền, kích thước, provider và trạng thái filesystem vẫn ảnh hưởng.
+**17.** If the view exists, is `write` guaranteed to succeed without error? — No; permissions, size limits, providers, and file-system state still apply.
 
-**18.** Dùng metadata này để lưu mật khẩu có an toàn mặc định không? — Không, nó không thay thế secrets storage.
+**18.** Is storing passwords in this metadata safe by default? — No, it does not replace secrets storage.
 
-**19.** `NOFOLLOW_LINKS` giải quyết hoàn toàn symlink race không? — Không, nó chỉ áp chính sách theo link cho thao tác tương ứng khi hỗ trợ.
+**19.** Does `NOFOLLOW_LINKS` completely eliminate symlink races? — No, it only applies link policy to that specific operation when supported.
 
-**20.** Khi nào nên chọn sidecar/DB thay vì user attribute? — Khi cần tính portable, search/query, transactions, backup hoặc dữ liệu phải sống qua sao chép đa hệ thống.
+**20.** When should you choose a sidecar/DB instead of user attributes? — When portability, search/queries, transactions, backups, or surviving cross-system copies are required.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 — UserDefinedFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/UserDefinedFileAttributeView.html): quy tắc tên/giá trị byte, `list`, `size`, `read`, `write`, `delete` và giới hạn.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `getFileAttributeView`, `getAttribute`, `setAttribute`, `copy` và `getFileStore`.
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `supportedFileAttributeViews()` và quan hệ giữa filesystem/file store.
-- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView`, đặc biệt với file store local/remote.
-- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining` và `flip`.
-- [Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): quy tắc encode/decode UTF-8.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): xử lý symbolic links.
-- [Oracle Core Libraries — User-Defined File Attributes File NIO Example](https://docs.oracle.com/en/java/javase/17/core/java-core-libraries-developer-guide.pdf): ví dụ chính thức về liệt kê, đọc, ghi và xóa user metadata.
+- [Java SE 17 — UserDefinedFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/UserDefinedFileAttributeView.html): name/byte-value rules, `list`, `size`, `read`, `write`, `delete`, and limits.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `getFileAttributeView`, `getAttribute`, `setAttribute`, `copy`, and `getFileStore`.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `supportedFileAttributeViews()` and `FileSystem`/`FileStore` relationships.
+- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView`, especially for local/remote file stores.
+- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining`, and `flip`.
+- [Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 encode/decode rules.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): handling symbolic links.
+- [Oracle Core Libraries — User-Defined File Attributes File NIO Example](https://docs.oracle.com/en/java/javase/17/core/java-core-libraries-developer-guide.pdf): official example of listing, reading, writing, and deleting user metadata.
 
-**Ghi nhớ:** `UserDefinedFileAttributeView` giúp lưu metadata nhỏ dưới dạng **String name + byte value** khi filesystem hỗ trợ. Trước khi sử dụng cần **kiểm tra provider/FileStore/view**, sau đó dùng `write/read/size/list/delete` với `ByteBuffer` đúng cách và charset rõ ràng. Không giả định metadata portable qua copy/backup, không coi capability là quyền truy cập, không dùng xattrs thay thế database hay secrets storage, và luôn xử lý lỗi I/O cùng các rủi ro thay đổi file đồng thời.
+**Remember:** `UserDefinedFileAttributeView` lets you store small metadata as **String name + byte value** when supported by the file system. Before using it, **check provider/`FileStore`/view**, then use `write/read/size/list/delete` with proper `ByteBuffer` handling and an explicit charset. Never assume metadata is portable across copies/backups, never equate capability with access permission, never use xattrs instead of a database or secrets vault, and always handle I/O errors and concurrent file-change risks.

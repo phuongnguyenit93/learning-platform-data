@@ -1,21 +1,21 @@
-# JEP 495: Simple Source Files and Instance Main Methods (preview lần 4 trong JDK 24)
+# JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview in JDK 24)
 
-## 1. Mục tiêu và trạng thái tính năng
+## 1. Objectives and Feature Status
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết một chương trình Java gọn trong một tệp `.java` mà không phải tự khai báo lớp bao quanh hoặc `public static void main(String[] args)`.
-- Hiểu cách JDK nhận diện *simple source file*, tự tạo lớp ngầm định (*implicitly declared class*) và chọn phương thức `main` để chạy.
-- Phân biệt **cú pháp preview của Java 24 (JEP 495)** với **cú pháp chuẩn hóa từ Java 25 (JEP 512)**, đặc biệt ở các hàm nhập/xuất console.
-- Biên dịch, chạy và kiểm tra chương trình đúng phiên bản JDK; biết khi nào nên chuyển sang lớp Java thông thường.
+- Write a concise Java program in a single `.java` file without declaring an enclosing class or `public static void main(String[] args)`.
+- Understand how the JDK recognizes a *simple source file*, generates an *implicitly declared class*, and selects the `main` method to run.
+- Distinguish **Java 24 preview syntax (JEP 495)** from **standardized syntax starting in Java 25 (JEP 512)**, especially for console input/output methods.
+- Compile, run, and verify programs on the right JDK version; know when to transition to a regular Java class.
 
-> **Tình trạng hiện hành (11/2026):** JEP 495 mang tên **Simple Source Files and Instance Main Methods (Fourth Preview)** trong **JDK 24**. Tính năng này **không còn là preview trên các JDK từ 25 trở đi**: JEP 512 đã chuẩn hóa nó ở JDK 25 với tên **Compact Source Files and Instance Main Methods**. Do đó, hướng dẫn Java 24 dưới đây có giá trị để học cơ chế của bản phát hành 24, bảo trì hoặc tái hiện môi trường JDK 24; khi viết chương trình mới trên JDK còn được hỗ trợ, ưu tiên cú pháp chuẩn của Java 25 trở lên. JDK 24 là bản non-LTS đã qua chu kỳ cập nhật thông thường; không chọn nó làm nền tảng sản xuất mới nếu không có nhu cầu và chính sách bảo trì cụ thể.
+> **Current Status (11/2026):** JEP 495 is titled **Simple Source Files and Instance Main Methods (Fourth Preview)** in **JDK 24**. This feature is **no longer a preview feature in JDK 25 and later**: JEP 512 standardized it in JDK 25 under the name **Compact Source Files and Instance Main Methods**. Therefore, the Java 24 guide below is useful for learning the mechanics of release 24, maintaining code, or reproducing a JDK 24 environment; when writing new programs on a supported JDK, prefer the standard syntax of Java 25 or later. JDK 24 is a non-LTS release past its regular update cycle; do not choose it as a new production platform unless there is a specific requirement and maintenance policy.
 
-Trong phạm vi module `JAVA_VERSION_JAVA24`, đây là một tính năng **cú pháp và khởi chạy chương trình** dành cho mã Java ngắn. Nó độc lập về mục tiêu với Stream Gatherers, Class-File API, tối ưu virtual threads, AOT hay mật mã hậu lượng tử: có thể dùng cùng các API ấy khi phù hợp, nhưng bản thân JEP 495 không thay thế chúng và không tự động làm cho mọi API mới trở nên ổn định.
+Within the `JAVA_VERSION_JAVA24` module, this is a **syntax and program-launching** feature for short Java code. Its goals are independent of Stream Gatherers, Class-File API, virtual thread optimizations, AOT, or post-quantum cryptography: it can be used alongside those APIs when appropriate, but JEP 495 itself does not replace them and does not automatically make other new APIs stable.
 
-## 2. Vấn đề được giải quyết
+## 2. The Problem Being Solved
 
-Trước khi có cách viết rút gọn, một bài Java nhập môn thường bắt đầu như sau:
+Before this simplified syntax existed, an introductory Java program typically started like this:
 
 ```java
 public class HelloWorld {
@@ -25,9 +25,9 @@ public class HelloWorld {
 }
 ```
 
-Đây vẫn là kiểu chương trình **hợp lệ và thích hợp** cho dự án có nhiều lớp. Nhưng nếu mục tiêu chỉ là thực hành biến, điều kiện, vòng lặp hoặc viết script nhỏ, người mới phải hiểu sớm một số khái niệm chưa cần thiết cho bài toán: `class`, `public`, `static` và `String[] args`.
+This remains a **valid and appropriate** program style for multi-class projects. However, when the goal is simply to practice variables, conditionals, loops, or write a small script, beginners have to learn several concepts early that are not yet needed for the problem: `class`, `public`, `static`, and `String[] args`.
 
-Với **JDK 24 + preview**, tệp `HelloWorld.java` có thể viết ngắn hơn:
+With **JDK 24 + preview**, the `HelloWorld.java` file can be written more concisely:
 
 ```java
 void main() {
@@ -35,32 +35,32 @@ void main() {
 }
 ```
 
-Chạy bằng chính **JDK 24**:
+Run with **JDK 24**:
 
 ```bash
 java --enable-preview --source 24 HelloWorld.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chao, Java!
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `main` là một **phương thức thực thể** (*instance method*) vì không có `static`.
-2. Lớp chứa phương thức được trình biên dịch **khai báo ngầm** từ nội dung tệp nguồn.
-3. `println` dùng được không cần tiền tố vì **simple source file ở JDK 24** tự nhập các phương thức `static` của `java.io.IO`.
-4. `--enable-preview` cho phép dùng đặc tả thử nghiệm của **đúng JDK 24**.
+1. `main` is an **instance method** because it does not have `static`.
+2. The class containing the method is **implicitly declared** by the compiler from the source file's contents.
+3. `println` can be used without a prefix because a **simple source file in JDK 24** automatically imports the `static` methods of `java.io.IO`.
+4. `--enable-preview` enables the experimental specification of **that exact JDK 24**.
 
-Lưu ý: `println("...")` viết trần như trên là **cú pháp đặc thù của preview JDK 24**. Ở JDK 25+, theo mặc định cần viết `IO.println("...")` hoặc sử dụng `System.out.println("...")`. Không nên sao chép ví dụ JDK 24 mà bỏ tùy ý `--enable-preview` hoặc chạy bằng JDK khác.
+Note: writing bare `println("...")` as shown above is **syntax specific to the JDK 24 preview**. In JDK 25+, by default you must write `IO.println("...")` or use `System.out.println("...")`. Do not copy JDK 24 examples while arbitrarily omitting `--enable-preview` or running them on a different JDK.
 
-## 3. Cơ chế simple source file và lớp được khai báo ngầm
+## 3. How Simple Source Files and Implicitly Declared Classes Work
 
-Một **simple source file** theo JEP 495 là tệp nguồn chứa các khai báo thành viên lớp (phương thức, trường, lớp lồng nhau...) **không được đặt trong một khai báo `class` bao quanh**. Trình biên dịch hiểu các khai báo đó là thành viên của một lớp được tạo ngầm, đồng thời yêu cầu tệp có một `main` hợp lệ để khởi chạy.
+A **simple source file** under JEP 495 is a source file containing class member declarations (methods, fields, nested classes, etc.) **not enclosed in a `class` declaration**. The compiler treats those declarations as members of an implicitly generated class, and requires the file to have a valid `main` method to launch.
 
-Ví dụ `Profile.java`:
+Example `Profile.java`:
 
 ```java
 String name = "An";
@@ -74,23 +74,23 @@ void main() {
 }
 ```
 
-Ở đây `name` là **trường của lớp ngầm định**, `greeting()` và `main()` là **phương thức thực thể**. Chúng có thể tham chiếu nhau giống như khi cùng nằm trong một lớp Java được khai báo tường minh; `main` không cần tạo đối tượng bằng tay.
+Here, `name` is a **field of the implicitly declared class**, while `greeting()` and `main()` are **instance methods**. They can reference each other just as if they were inside an explicitly declared Java class; `main` does not need to instantiate an object manually.
 
-Theo đặc tả JDK 24, lớp ngầm định:
+According to the JDK 24 specification, an implicitly declared class:
 
-- Là một lớp cấp cao nhất (*top-level*), `final`, thuộc **unnamed package** và kế thừa `Object`.
-- Có hàm khởi tạo mặc định không tham số, không tự khai báo constructor khác, không khai báo `extends` hay `implements`.
-- Có thể chứa các trường, phương thức, lớp và interface thành viên. Không chứa khai báo `package`, constructor viết tường minh hoặc khối khởi tạo instance/static tại cấp tệp.
-- Có tên do môi trường triển khai chọn (thường suy ra tên tệp khi biên dịch), nhưng **mã nguồn không được tham chiếu tên lớp ngầm định đó** để gọi `new Profile()`, khai báo kiểu `Profile` hoặc mở rộng nó.
-- Cần có ít nhất một phương thức `main` có thể chạy được; nếu thiếu, biên dịch thất bại.
+- Is a *top-level*, `final` class in the **unnamed package** that extends `Object`.
+- Has a default no-argument constructor, declares no other constructors explicitly, and has no `extends` or `implements` clauses.
+- Can contain fields, methods, member classes, and member interfaces. It cannot contain a `package` declaration, explicit constructors, or instance/static initializer blocks at the file level.
+- Has a name chosen by the implementation environment (typically derived from the file name during compilation), but **source code cannot reference that implicit class name** to call `new Profile()`, declare a type `Profile`, or extend it.
+- Must have at least one launchable `main` method; if missing, compilation fails.
 
-Điểm quan trọng: **không phải bỏ đi mô hình hướng đối tượng**. Lớp vẫn tồn tại; lập trình viên chỉ lược bớt phần khai báo chưa cần cho chương trình nhỏ. Khi ứng dụng lớn lên, bạn có thể bọc những thành viên đang có bằng một lớp tường minh, bổ sung package và tổ chức nhiều lớp như bình thường.
+Key point: **this does not discard the object-oriented model**. The class still exists; the programmer merely omits boilerplate not yet needed for a small program. As the application grows, you can wrap the existing members in an explicit class, add a package, and organize multiple classes as usual.
 
-### Các kiểu `main` được hỗ trợ
+### Supported `main` Method Forms
 
-Với JEP 495, phương thức khởi chạy phải trả về `void` và có một trong hai dạng tham số: **không tham số**, hoặc **một tham số `String[]`** (cú pháp `String...` cũng tương đương). `main` có thể là `static` hoặc instance; quyền truy cập hợp lệ là `public`, `protected` hoặc mặc định (package-private), **không phải `private`**.
+Under JEP 495, the launchable method must return `void` and have one of two parameter forms: **no parameters**, or **a single `String[]` parameter** (`String...` syntax is equivalent). `main` can be `static` or an instance method; valid access levels are `public`, `protected`, or default (package-private), **never `private`**.
 
-Ví dụ về các khai báo có thể khởi chạy:
+Examples of launchable declarations:
 
 ```java
 void main() { /* ... */ }
@@ -108,9 +108,9 @@ static void main() { /* ... */ }
 public static void main(String[] args) { /* ... */ }
 ```
 
-Các đoạn trên minh họa **những lựa chọn khác nhau**, không phải ghép cả bốn vào một tệp. Có thể có overload `main` cùng tên nhưng khác tham số; khi có cả dạng `main(String[])` và `main()`, trình khởi chạy **ưu tiên dạng nhận `String[]`**, kể cả nếu bạn không truyền đối số từ dòng lệnh.
+The snippets above illustrate **different options**, not four methods combined in one file. You can overload `main` with the same name and different parameters; when both `main(String[])` and `main()` exist, the launcher **prefers the `String[]` form**, even if you pass no command-line arguments.
 
-Ví dụ đầy đủ `ArgsDemo.java` trên JDK 24:
+Complete example `ArgsDemo.java` on JDK 24:
 
 ```java
 void main() {
@@ -122,35 +122,35 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --enable-preview --source 24 ArgsDemo.java mot hai
 ```
 
-Kết quả:
+Output:
 
 ```text
 So doi so: 2
 ```
 
-Đối với `main` không phải `static`, launcher tạo một thể hiện của lớp đầu vào qua constructor không tham số phù hợp rồi mới gọi phương thức. Quy tắc mở rộng này cũng áp dụng cho **lớp khai báo tường minh** khi chạy trên JDK có hỗ trợ tính năng; nó không bị giới hạn ở simple source file.
+For a non-`static` `main`, the launcher creates an instance of the entry class via an appropriate no-argument constructor before invoking the method. This expanded rule also applies to **explicitly declared classes** when running on a JDK that supports the feature; it is not limited to simple source files.
 
-## 4. Hai cơ chế tự nhập trong JDK 24
+## 4. Two Automatic Import Mechanisms in JDK 24
 
-### 4.1. Các hàm console ngắn từ `java.io.IO` — chỉ nên dùng khi học JEP 495
+### 4.1. Short Console Functions from `java.io.IO` — Use Only When Learning JEP 495
 
-JDK 24 preview cung cấp `java.io.IO` và tự nhập các thành viên `static` của nó vào **simple source file**, tương đương `import static java.io.IO.*;`. Các hàm có ích gồm:
+The JDK 24 preview provides `java.io.IO` and automatically imports its `static` members into a **simple source file**, equivalent to `import static java.io.IO.*;`. Useful methods include:
 
-| Hàm ở JDK 24 simple source file | Tác dụng |
+| Method in JDK 24 simple source file | Purpose |
 |---|---|
-| `println(value)` | In giá trị và xuống dòng. |
-| `println()` | In một dòng trống. |
-| `print(value)` | In giá trị không tự thêm dòng mới. |
-| `readln(prompt)` | Hiện lời nhắc, đọc một dòng văn bản. |
-| `readln()` | Đọc một dòng văn bản. |
+| `println(value)` | Prints a value followed by a newline. |
+| `println()` | Prints a blank line. |
+| `print(value)` | Prints a value without automatically adding a newline. |
+| `readln(prompt)` | Displays a prompt and reads a line of text. |
+| `readln()` | Reads a line of text. |
 
-Ví dụ `Greet.java` dành **riêng cho JDK 24**:
+Example `Greet.java` **specific to JDK 24**:
 
 ```java
 void main() {
@@ -159,19 +159,19 @@ void main() {
 }
 ```
 
-Chạy `java --enable-preview --source 24 Greet.java`, rồi nhập một tên ở terminal để quan sát kết quả. API console này dành cho bài tập tương tác đơn giản; với ứng dụng nghiệp vụ cần kiểm soát encoding, luồng chuẩn/luồng lỗi, log, kiểm thử I/O hoặc đọc file, tiếp tục dùng những API phù hợp như `System.in`, `System.out`, `java.nio.file` và logging framework.
+Run `java --enable-preview --source 24 Greet.java`, then type a name in the terminal to observe the output. This console API is intended for simple interactive exercises; for business applications requiring encoding control, standard/error stream handling, logging, I/O testing, or file reading, continue using appropriate APIs such as `System.in`, `System.out`, `java.nio.file`, and a logging framework.
 
-**Không dùng mã `java.io.IO` của preview 24 làm khuyến nghị cho JDK hiện tại:** từ JDK 25, lớp `IO` được chuyển sang **`java.lang.IO`**, và hàm `static` của nó **không còn được tự nhập**. Phần 7 đưa ví dụ chuyển đổi chính xác.
+**Do not treat the JDK 24 preview `java.io.IO` code as a recommendation for current JDKs:** starting in JDK 25, the `IO` class moved to **`java.lang.IO`**, and its `static` methods are **no longer automatically imported**. Section 7 provides the exact migration example.
 
-### 4.2. Tự nhập `java.base` trong simple source file
+### 4.2. Automatic Import of `java.base` in Simple Source Files
 
-Ngoài các hàm `IO`, simple source file ở JDK 24 được tự nhập các lớp và interface công khai từ các package mà module `java.base` xuất ra, như thể có:
+In addition to `IO` methods, a simple source file in JDK 24 automatically imports public classes and interfaces from the packages exported by the `java.base` module, as if it had:
 
 ```java
 import module java.base;
 ```
 
-Vì thế có thể dùng trực tiếp `List`, `Map`, `Stream`, `Collectors`... mà không cần khai báo `import java.util.*;` hay `import java.util.stream.*;` trong **simple source file**. Ví dụ `Stats.java`:
+Therefore, you can directly use `List`, `Map`, `Stream`, `Collectors`, etc., without declaring `import java.util.*;` or `import java.util.stream.*;` in a **simple source file**. Example `Stats.java`:
 
 ```java
 void main() {
@@ -184,58 +184,58 @@ void main() {
 }
 ```
 
-Đây là cách viết hợp lệ với JDK 24 khi bật preview. **Không suy rộng** rằng mọi thư viện Java hoặc thư viện bên thứ ba đều được tự nhập: chỉ các kiểu công khai từ những package được module `java.base` xuất ra nằm trong cơ chế này. Những API ở module khác vẫn cần nhập và cấu hình module/classpath thích hợp. Với source file thông thường có khai báo lớp, quy tắc `import` bình thường vẫn áp dụng.
+This is valid on JDK 24 with preview enabled. **Do not extrapolate** that every Java library or third-party library is automatically imported: only public types from packages exported by the `java.base` module are covered by this mechanism. APIs in other modules still need appropriate imports and module/classpath configuration. For ordinary source files with a class declaration, normal `import` rules still apply.
 
-Từ JDK 25, module import declarations (JEP 511) và compact source files (JEP 512) đều đã là tính năng chuẩn, nên **khả năng tự nhập kiểu thuộc `java.base` vẫn còn**; chỉ cách tự nhập các hàm console đã thay đổi như mô tả ở trên.
+Starting in JDK 25, module import declarations (JEP 511) and compact source files (JEP 512) are both standard features, so **the automatic import of `java.base` types remains**; only the automatic import of console methods changed as described above.
 
-## 5. Biên dịch và chạy trên đúng JDK 24
+## 5. Compiling and Running on the Exact JDK 24
 
-Ví dụ thiết lập trên Windows, macOS hoặc Linux đều cần một bản **JDK 24 đầy đủ**. Đầu tiên xác minh hai lệnh thuộc đúng bộ cài:
+Examples on Windows, macOS, or Linux all require a full **JDK 24** installation. First verify both commands belong to the right installation:
 
 ```bash
 java --version
 javac --version
 ```
 
-Cả hai phải báo số phiên bản bắt đầu bằng `24`. Nếu có nhiều bản JDK, kiểm tra thêm đường dẫn thực thi (`where.exe java` / `where.exe javac` trên Windows, `command -v java` / `command -v javac` trên macOS/Linux), và bảo đảm `PATH` trỏ đến đúng JDK 24.
+Both must report a version number starting with `24`. If multiple JDKs are installed, also check the executable paths (`where.exe java` / `where.exe javac` on Windows, `command -v java` / `command -v javac` on macOS/Linux), and ensure `PATH` points to JDK 24.
 
-### Cách A: Chạy trực tiếp một tệp nguồn
+### Method A: Run a Source File Directly
 
-Lưu ví dụ `HelloWorld.java` ở phần 2 rồi chạy:
+Save the `HelloWorld.java` example from Section 2 and run:
 
 ```bash
 java --enable-preview --source 24 HelloWorld.java
 ```
 
-Cách này dùng chế độ **source-file mode**: launcher biên dịch nguồn trong bộ nhớ rồi chạy, không đòi hỏi bạn biên dịch thủ công ra `.class`. Khi đang dùng chính JDK 24, tài liệu launcher cũng cho phép lược bỏ `--source 24` nếu đã bật `--enable-preview`; tuy vậy, việc ghi rõ phiên bản giúp bài thực hành dễ kiểm chứng hơn.
+This uses **source-file mode**: the launcher compiles the source in memory and runs it, without requiring manual compilation to `.class`. When running directly on JDK 24, the launcher documentation also allows omitting `--source 24` if `--enable-preview` is enabled; however, writing the version explicitly makes practice exercises easier to verify.
 
-### Cách B: Biên dịch trước, rồi chạy class
+### Method B: Compile First, Then Run the Class
 
-Trong thư mục chứa `HelloWorld.java`:
+In the directory containing `HelloWorld.java`:
 
 ```bash
 javac --enable-preview --release 24 HelloWorld.java
 java --enable-preview HelloWorld
 ```
 
-Với cách cài đặt JDK 24 phổ biến, `javac` tạo `HelloWorld.class` từ simple source file. Tên này là **quyết định của trình biên dịch/triển khai**, không có nghĩa mã Java bên trong được phép tham chiếu lớp ngầm định theo tên.
+In common JDK 24 implementations, `javac` generates `HelloWorld.class` from the simple source file. This name is a **compiler/implementation decision**, which does not mean Java code inside is allowed to reference the implicit class by name.
 
-Có thể lưu file kết quả vào thư mục `out` (tạo `out` trước nếu cần), biên dịch bằng `javac --enable-preview --release 24 -d out HelloWorld.java`, sau đó chạy `java --enable-preview -cp out HelloWorld`.
+You can place the output files in an `out` directory (create `out` first if needed), compile with `javac --enable-preview --release 24 -d out HelloWorld.java`, and then run `java --enable-preview -cp out HelloWorld`.
 
-| Cách chạy | JDK 24 | JDK 25 trở lên khi dùng cú pháp chuẩn |
+| How to run | JDK 24 | JDK 25+ using standard syntax |
 |---|---|---|
-| Chạy tệp nguồn | `java --enable-preview --source 24 HelloWorld.java` | `java HelloWorld.java` |
-| Biên dịch | `javac --enable-preview --release 24 HelloWorld.java` | `javac HelloWorld.java` |
-| Chạy class đã biên dịch | `java --enable-preview HelloWorld` | `java HelloWorld` |
-| Nhập/xuất rút gọn | `println(...)`, `readln(...)` trong simple source file | `IO.println(...)`, `IO.readln(...)` |
+| Run source file | `java --enable-preview --source 24 HelloWorld.java` | `java HelloWorld.java` |
+| Compile | `javac --enable-preview --release 24 HelloWorld.java` | `javac HelloWorld.java` |
+| Run compiled class | `java --enable-preview HelloWorld` | `java HelloWorld` |
+| Short I/O | `println(...)`, `readln(...)` in simple source file | `IO.println(...)`, `IO.readln(...)` |
 
-**Chú ý về preview:** Cờ `--enable-preview` phải được thiết lập ở **cả lúc biên dịch và lúc chạy** mã class dùng preview JDK 24. Khi dùng `javac --enable-preview`, `--release 24` hoặc `--source 24` phải trùng với phiên bản của **trình biên dịch đang dùng**. Không thể dùng `javac` của JDK 25+ để biên dịch cú pháp preview của JDK 24 chỉ bằng cách thêm `--release 24 --enable-preview`; hãy dùng đúng JDK 24 hoặc chuyển mã sang cú pháp đã chuẩn hóa.
+**Note on preview:** The `--enable-preview` flag must be set at **both compile time and run time** for class code using JDK 24 preview features. When using `javac --enable-preview`, `--release 24` or `--source 24` must match the version of the **compiler currently in use**. You cannot use `javac` from JDK 25+ to compile JDK 24 preview syntax merely by adding `--release 24 --enable-preview`; use JDK 24 itself or update the code to the standardized syntax.
 
-Kết quả build sử dụng preview không nên xem là artefact nhị phân tương thích lâu dài với các JDK tương lai. Khi nâng cấp JDK hoặc chuẩn hóa dự án, hãy **biên dịch lại nguồn**, chạy kiểm thử và kiểm tra thay đổi API.
+Build outputs that use preview features should not be treated as binary artifacts compatible long-term with future JDKs. When upgrading the JDK or standardizing a project, **recompile from source**, run tests, and check for API changes.
 
-## 6. Thực hành: cộng các số từ đối số dòng lệnh
+## 6. Practice: Summing Numbers from Command-Line Arguments
 
-Bài toán: viết chương trình nhận một hoặc nhiều số nguyên, tính tổng, sau đó in kết quả. Ví dụ `Sum.java` dưới đây sử dụng **JEP 495 của Java 24**:
+Problem: write a program that accepts one or more integers, computes their sum, and prints the result. The `Sum.java` example below uses **Java 24's JEP 495**:
 
 ```java
 void main(String[] args) {
@@ -253,43 +253,43 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --enable-preview --source 24 Sum.java 3 5 7
 ```
 
-Kết quả:
+Output:
 
 ```text
 Tong = 15
 ```
 
-Ví dụ cho thấy `void main(String[] args)` vừa tránh các khai báo không cần thiết, vừa đọc được tham số dòng lệnh. Tuy nhiên `Integer.parseInt` sẽ ném `NumberFormatException` nếu đối số không phải số nguyên, và phép cộng `int` có thể tràn số khi tổng vượt phạm vi. Đối với ứng dụng nghiêm túc, hãy thêm xử lý lỗi nhập và chọn kiểu số phù hợp.
+The example shows that `void main(String[] args)` both avoids unnecessary declarations and reads command-line arguments. However, `Integer.parseInt` throws `NumberFormatException` if an argument is not an integer, and `int` addition can overflow when the sum exceeds the range. For serious applications, add input error handling and choose an appropriate numeric type.
 
-**Bài tập tự kiểm tra:**
+**Self-check exercises:**
 
-1. Đổi `main(String[] args)` thành `main()` và thử tham chiếu `args`; giải thích lỗi biên dịch.
-2. Bổ sung phương thức `int parse(String value)` trong cùng tệp, gọi từ `main`; quan sát rằng hai phương thức là thành viên của cùng lớp ngầm định.
-3. Thêm overload `void main()` bên cạnh `void main(String[] args)` và kiểm tra phương thức nào được chọn.
-4. Chuyển nguồn `Sum.java` sang JDK 25+ bằng cách thay `println` thành `IO.println` và bỏ cờ preview; chạy lại bộ đầu vào tương tự.
+1. Change `main(String[] args)` to `main()` and try referencing `args`; explain the compilation error.
+2. Add a method `int parse(String value)` in the same file and call it from `main`; observe that both methods are members of the same implicit class.
+3. Add an overloaded `void main()` alongside `void main(String[] args)` and verify which method is selected.
+4. Port `Sum.java` to JDK 25+ by changing `println` to `IO.println` and removing the preview flags; rerun with the same inputs.
 
-## 7. Chuyển từ JEP 495 sang JDK hiện hành: JEP 512 (Java 25+)
+## 7. Migrating from JEP 495 to Current JDKs: JEP 512 (Java 25+)
 
-Đây là phần quan trọng nhất để không giữ lại ví dụ **đã lỗi thời** của bản preview.
+This is the most important section for avoiding keeping **outdated** preview examples.
 
-| Khía cạnh | JDK 24 — JEP 495 (preview lần 4) | Từ JDK 25 — JEP 512 (chuẩn) |
+| Aspect | JDK 24 — JEP 495 (Fourth Preview) | JDK 25+ — JEP 512 (Standard) |
 |---|---|---|
-| Tên tính năng | *Simple Source Files and Instance Main Methods* | *Compact Source Files and Instance Main Methods* |
-| Tình trạng | Preview; yêu cầu `--enable-preview` | Tính năng ngôn ngữ chuẩn; **không cần cờ preview cho tính năng này** |
-| `void main()` ngoài lớp | Hỗ trợ khi bật preview | Hỗ trợ mặc định |
-| `main` instance trong lớp tường minh | Hỗ trợ khi bật preview | Hỗ trợ mặc định |
-| Nhập tự động từ `java.base` trong tệp rút gọn | Có | Có |
-| Lớp tiện ích console | `java.io.IO` (preview API) | `java.lang.IO` (chuẩn) |
-| Gọi console rút gọn trong tệp | `println("Hi")` | `IO.println("Hi")` |
-| Chạy trực tiếp | `java --enable-preview --source 24 Hi.java` | `java Hi.java` |
+| Feature name | *Simple Source Files and Instance Main Methods* | *Compact Source Files and Instance Main Methods* |
+| Status | Preview; requires `--enable-preview` | Standard language feature; **no preview flag needed for this feature** |
+| `void main()` outside a class | Supported with preview enabled | Supported by default |
+| Instance `main` in an explicit class | Supported with preview enabled | Supported by default |
+| Automatic import from `java.base` in compact file | Yes | Yes |
+| Console utility class | `java.io.IO` (preview API) | `java.lang.IO` (standard) |
+| Short console call in file | `println("Hi")` | `IO.println("Hi")` |
+| Direct execution | `java --enable-preview --source 24 Hi.java` | `java Hi.java` |
 
-**Ví dụ mã phù hợp JDK 25+ (`HelloWorld.java`):**
+**Example code suitable for JDK 25+ (`HelloWorld.java`):**
 
 ```java
 void main() {
@@ -297,13 +297,13 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java HelloWorld.java
 ```
 
-**Nếu muốn dùng biểu thức I/O giống nhau trên JDK 24 và JDK 25+:**
+**If you want the same I/O expression across JDK 24 and JDK 25+:**
 
 ```java
 void main() {
@@ -311,58 +311,58 @@ void main() {
 }
 ```
 
-Mã này tránh phụ thuộc vào thay đổi vị trí `IO` và cơ chế nhập `static`. Tuy nhiên **vẫn cần `--enable-preview` trên JDK 24**, vì bản thân việc dùng `void main()` mà không bao quanh bằng `class` là tính năng preview ở phiên bản đó. Nếu cần hỗ trợ phiên bản Java cũ hơn nữa, dùng lớp tường minh với `public static void main(String[] args)`.
+This code avoids depending on the relocated `IO` class and `static` import behavior. However, **`--enable-preview` is still needed on JDK 24**, because using `void main()` without an enclosing `class` is itself a preview feature in that release. If you need to support even older Java versions, use an explicit class with `public static void main(String[] args)`.
 
-### Cách nâng cấp mã cũ từ Java 24
+### How to Upgrade Legacy Java 24 Code
 
-1. Chuyển JDK biên dịch và chạy sang một phiên bản được hỗ trợ có JEP 512 (JDK 25+), xác nhận `java --version` và `javac --version`.
-2. Trong simple source file, đổi các lệnh `println(...)`, `print(...)`, `readln(...)` không có tiền tố thành `IO.println(...)`, `IO.print(...)`, `IO.readln(...)`, hoặc thay bằng API I/O thông thường phù hợp.
-3. Nếu mã có tham chiếu rõ `java.io.IO`, đổi sang `java.lang.IO`; kiểm tra vị trí import và hành vi console (cách triển khai `IO` cũng thay đổi ở JDK 25).
-4. Bỏ `--enable-preview` khi **không còn sử dụng tính năng preview khác** trong dự án.
-5. Biên dịch và chạy kiểm thử lại; rà soát môi trường build, IDE, script và CI vì chúng có thể đang cấu hình JDK/preview riêng.
+1. Switch the compilation and runtime JDK to a supported version with JEP 512 (JDK 25+), confirming `java --version` and `javac --version`.
+2. In simple source files, change unprefixed `println(...)`, `print(...)`, and `readln(...)` calls to `IO.println(...)`, `IO.print(...)`, and `IO.readln(...)`, or replace them with appropriate standard I/O APIs.
+3. If the code explicitly references `java.io.IO`, change it to `java.lang.IO`; check import locations and console behavior (the `IO` implementation also changed in JDK 25).
+4. Remove `--enable-preview` when **no other preview features are used** in the project.
+5. Recompile and rerun tests; review build environments, IDEs, scripts, and CI pipelines because they may configure JDK/preview flags separately.
 
-Ví dụ **không tương đương giữa các bản**: sao chép nguyên `println("Hi")` từ bài JDK 24 sang compact source file trên JDK 25 rồi chạy `java Hi.java` có thể gây lỗi không tìm thấy phương thức. Hãy đổi thành `IO.println("Hi")` hoặc `System.out.println("Hi")`.
+Example of **incompatibility across versions**: copying bare `println("Hi")` verbatim from a JDK 24 lesson into a compact source file on JDK 25 and running `java Hi.java` can fail with a method-not-found error. Change it to `IO.println("Hi")` or `System.out.println("Hi")`.
 
-## 8. Khi nào nên dùng?
+## 8. When Should You Use It?
 
-**Phù hợp:** bài tập Java, trình diễn thuật toán, script khảo sát API, công cụ dòng lệnh rất nhỏ, ví dụ đào tạo về Java 24/25, hoặc file test thủ công có một điểm vào rõ ràng.
+**Good fit:** Java exercises, algorithm demonstrations, API exploration scripts, very small command-line tools, Java 24/25 training examples, or manual test files with a single clear entry point.
 
-**Nên chuyển sang lớp và cấu trúc dự án đầy đủ** khi mã cần package đặt tên, API chia sẻ giữa nhiều lớp/module, DI/framework, tổ chức test tự động phức tạp, quản lý dependency và cấu hình build ở quy mô nhóm. Simple/compact source file chỉ giúp rút gọn phần khai báo ban đầu; nó **không phải** một ngôn ngữ Java mới, không thay thế Maven/Gradle, và không giải quyết quản lý kiến trúc dự án.
+**Move to explicit classes and full project structure** when code needs named packages, shared APIs across multiple classes/modules, DI/frameworks, structured automated testing, dependency management, and team-scale build configuration. Simple/compact source files only reduce initial boilerplate; they are **not** a new Java language, do not replace Maven/Gradle, and do not solve project architecture management.
 
-Với codebase cần hỗ trợ nhiều bản JDK, hãy cân nhắc:
+For codebases supporting multiple JDK releases, consider:
 
-- Dùng cấu trúc `class` + `public static void main(String[] args)` nếu muốn tương thích rộng.
-- Dùng compact source file theo chuẩn JDK 25+ khi baseline của dự án từ 25 trở lên.
-- Chỉ dùng JDK 24 preview để kiểm tra lại mã hoặc hành vi phụ thuộc phiên bản đó; tránh đưa dependency preview 24 vào mã sản phẩm mới.
+- Using `class` + `public static void main(String[] args)` for broad compatibility.
+- Using compact source files following the JDK 25+ standard when the project baseline is 25 or higher.
+- Using JDK 24 preview only to verify code or behavior tied to that version; avoid introducing JDK 24 preview dependencies into new production code.
 
-## 9. Lỗi thường gặp và cách xác minh
+## 9. Common Errors and Verification
 
-| Hiện tượng | Cách xử lý |
+| Symptom | Resolution |
 |---|---|
-| Trên JDK 24: lỗi “preview features are disabled” | Thêm `--enable-preview` khi chạy nguồn; khi biên dịch thủ công dùng `javac --enable-preview --release 24`, khi chạy class thêm `java --enable-preview`. |
-| Trên JDK 24: `IO.println` không tìm thấy như ví dụ JDK 25 | Dùng `println` được nhập tự động trong simple source file; hoặc `System.out.println`. `java.lang.IO` của JDK 25 không tồn tại ở cùng vị trí trên JDK 24. |
-| Trên JDK 25+: `println` không tìm thấy | Đổi thành `IO.println` (hoặc `System.out.println`); không nhầm cú pháp preview với cú pháp chuẩn. |
-| `javac --enable-preview --release 24` trên JDK 25 báo lỗi | Chỉ có thể bật preview của đúng phiên bản JDK đang biên dịch; dùng JDK 24 hoặc nâng cấp nguồn theo JEP 512. |
-| Có `void main()` nhưng `args` không tồn tại | Dùng `void main(String[] args)` nếu cần tham số dòng lệnh. |
-| Tệp có nhiều phương thức `main`, chương trình chạy sai nhánh | Nhớ `main(String[])` được ưu tiên hơn `main()`; tránh overload gây khó đọc. |
-| Tìm cách `new` lớp ngầm định từ mã Java khác | Lớp ngầm định không có tên tham chiếu được trong source; hãy chuyển sang lớp được khai báo rõ nếu muốn tái sử dụng. |
-| IDE chạy được, terminal không chạy được hoặc ngược lại | Xác minh JDK thực tế của IDE, terminal, build tool và cờ preview; kiểm tra các lệnh `java --version`, `javac --version`. |
+| On JDK 24: "preview features are disabled" error | Add `--enable-preview` when running source files; when compiling manually use `javac --enable-preview --release 24`, and when running the class add `java --enable-preview`. |
+| On JDK 24: `IO.println` not found like in JDK 25 examples | Use the auto-imported `println` in a simple source file, or `System.out.println`. JDK 25's `java.lang.IO` does not exist at the same location on JDK 24. |
+| On JDK 25+: `println` not found | Change to `IO.println` (or `System.out.println`); do not confuse preview syntax with standard syntax. |
+| `javac --enable-preview --release 24` reports an error on JDK 25 | You can only enable preview features for the exact JDK version doing the compilation; use JDK 24 or upgrade the source to JEP 512. |
+| Have `void main()` but `args` does not exist | Use `void main(String[] args)` if you need command-line arguments. |
+| File has multiple `main` methods and runs the wrong branch | Remember `main(String[])` takes priority over `main()`; avoid confusing overloads. |
+| Trying to `new` the implicit class from other Java code | The implicit class has no name you can reference in source; convert it to an explicitly declared class if you want to reuse it. |
+| IDE runs it, terminal does not (or vice versa) | Verify the actual JDK used by the IDE, terminal, build tool, and preview flags; check `java --version` and `javac --version`. |
 
-## 10. Checklist kiến thức
+## 10. Knowledge Checklist
 
-- [ ] Giải thích được vì sao `void main()` ngoài `class` vẫn có một lớp Java thật sự ở phía sau.
-- [ ] Phân biệt được `main()`, `main(String[] args)`, instance và `static`; biết quy tắc ưu tiên khi có cả hai dạng tham số.
-- [ ] Chạy thành công ít nhất một simple source file bằng **JDK 24 + `--enable-preview`** nếu đang thực hành bản 24.
-- [ ] Biết `java.io.IO` và cách gọi `println(...)` không có tiền tố thuộc **preview JDK 24**.
-- [ ] Biết cú pháp **JDK 25+** là `IO.println(...)` với `java.lang.IO` và **không cần preview** cho compact source files.
-- [ ] Biết khi nào phải dùng lớp tường minh và khi nào nên nâng cấp khỏi JDK 24.
+- [ ] Can explain why `void main()` outside a `class` still has a real Java class behind it.
+- [ ] Can distinguish `main()`, `main(String[] args)`, instance vs. `static`, and know the precedence rule when both parameter forms exist.
+- [ ] Successfully ran at least one simple source file using **JDK 24 + `--enable-preview`** if practicing on version 24.
+- [ ] Know that `java.io.IO` and unprefixed `println(...)` calls belong to **JDK 24 preview**.
+- [ ] Know that **JDK 25+** syntax is `IO.println(...)` with `java.lang.IO` and **requires no preview flag** for compact source files.
+- [ ] Know when an explicit class is required and when to upgrade off JDK 24.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — phạm vi và thiết kế của tính năng trên JDK 24.
-2. [Oracle — Java 24: Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html) — ví dụ và quy tắc triển khai ở JDK 24.
-3. [Oracle — Java 24: Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — cách dùng `--enable-preview` khi biên dịch và chạy.
-4. [Oracle — Java 24: `java` Launcher](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — chế độ chạy trực tiếp file nguồn.
-5. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — đặc tả chuẩn hóa trong Java 25.
-6. [Oracle — Java 25: Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — cú pháp `IO.println` và cách chạy chuẩn.
-7. [Oracle — Java Language Changes for Java SE 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — khác biệt giữa JEP 495 và JEP 512.
+1. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — scope and design of the feature in JDK 24.
+2. [Oracle — Java 24: Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html) — examples and implementation rules in JDK 24.
+3. [Oracle — Java 24: Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — how to use `--enable-preview` at compile time and run time.
+4. [Oracle — Java 24: `java` Launcher](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — direct source-file execution mode.
+5. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — standardized specification in Java 25.
+6. [Oracle — Java 25: Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — `IO.println` syntax and standard execution.
+7. [Oracle — Java Language Changes for Java SE 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — differences between JEP 495 and JEP 512.

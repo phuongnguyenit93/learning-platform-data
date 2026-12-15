@@ -1,159 +1,159 @@
-# Cô lập thử nghiệm, đo lợi ích và đặt điều kiện chuyển sang tính năng chính thức trong Java 27
+# Isolating Experiments, Measuring Benefits, and Setting Criteria for Promotion to Official Features in Java 27
 
-Java liên tục đưa ra những cải tiến về ngôn ngữ, thư viện và JVM. Một số cải tiến xuất hiện dưới dạng **preview** hoặc **incubator** để cộng đồng thử nghiệm trước khi thiết kế trở nên ổn định. Các tính năng này giúp nhóm phát triển đánh giá hướng đi mới, nhưng **không có cùng cam kết tương thích** với những API/tính năng chính thức của Java SE.
+Java continuously introduces improvements across the language, libraries, and JVM. Some improvements arrive as **preview** or **incubator** features so the community can experiment before designs stabilize. These features help engineering teams evaluate new directions, yet **do not carry the same compatibility commitments** as official Java SE APIs and features.
 
-Câu hỏi kỹ thuật quan trọng không chỉ là “có nên thử tính năng mới không?”, mà là:
+The key engineering questions are not merely "should we try the new feature?", but:
 
-1. **Cô lập ở đâu** để tính năng chưa ổn định không rò rỉ vào bản phát hành chính?
-2. **Đo lợi ích thế nào** để không nhầm kết quả benchmark tình cờ với cải thiện thực?
-3. **Điều kiện nào** cho phép chuyển từ thử nghiệm sang một lựa chọn chính thức trong dự án?
-4. **Ai có thẩm quyền tuyên bố tính năng Java đã final?** Đây là quyết định về trạng thái JEP/JDK, không phải do nhóm ứng dụng tự đặt tên.
+1. **Where to isolate it** so unstable features do not leak into the main release?
+2. **How to measure benefits** so accidental benchmark results are not mistaken for genuine improvements?
+3. **Which criteria** permit promoting an experiment into an official choice within the project?
+4. **Who has authority to declare a Java feature final?** That is a JEP/JDK status decision, not something an application team can name on its own.
 
-Bài thuộc chương **Tính năng thử nghiệm có kiểm soát** của module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Theo yêu cầu chỉ sử dụng kiến thức **còn áp dụng hiện nay**, mã nền tảng trong bài **chỉ dùng Java SE 27 API ổn định**; những cờ preview/incubator chỉ xuất hiện trong **hướng dẫn chạy thí nghiệm tách biệt**, không phải cấu hình production mặc định.
+This lesson belongs to the **Controlled Experimental Features** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. Following the requirement to use only **currently applicable** knowledge, the baseline code in this lesson **uses only stable Java SE 27 APIs**; preview/incubator flags appear solely in **instructions for running isolated experiments**, not as default production configuration.
 
-> **Nguyên tắc:** một thí nghiệm có giá trị khi có **giả thuyết**, **đường chuẩn**, **phạm vi cô lập**, **tiêu chí đo**, **quy tắc dừng** và **quyền quay lại**. “Chạy nhanh hơn trên laptop một lần” chưa đủ để đưa tính năng vào sản phẩm.
+> **Principle:** an experiment has value when it has a **hypothesis**, **baseline**, **isolation boundary**, **measurement criteria**, **stop rules**, and **rollback capability**. "It ran faster once on my laptop" is not enough to ship a feature to production.
 
-## 1. Phân biệt stable, preview, incubator và thí nghiệm nội bộ
+## 1. Distinguishing stable, preview, incubator, and internal experiments
 
-| Nhóm | Ai xác định trạng thái? | Mức ổn định | Cách tiếp cận |
+| Group | Who defines status? | Stability level | Approach |
 | --- | --- | --- | --- |
-| **Java SE final/permanent** | Java SE/JDK specification và JEP đã được phát hành chính thức | Có các cam kết tương thích của nền tảng | Có thể đánh giá đưa vào mainline theo compatibility/support policy |
-| **Preview language/API** | JDK của release hiện tại và JEP tương ứng | Đã được thiết kế/triển khai đầy đủ để lấy phản hồi nhưng **chưa vĩnh viễn** | Chỉ dùng ở module/runner thí nghiệm, bật opt-in rõ ràng |
-| **Incubating API/module** | JEP và module JDK được đánh dấu incubating | API có thể thay đổi lớn hoặc bị rút | Chỉ dùng trong môi trường đo đạc/tách biệt, không mặc định cho sản phẩm |
-| **Thí nghiệm nội bộ** | Nhóm dự án | Phụ thuộc vào contract của nhóm; có thể sử dụng hoàn toàn stable Java API | Có feature flag, owner, kết quả đo và tiêu chí chấp nhận |
-| **Experimental VM/diagnostic option** | JDK/tooling docs cho từng cờ | Có thể đòi opt-in và khác theo bản JVM | Chỉ bật trong test JVM khi hiểu chính xác tác dụng |
+| **Java SE final/permanent** | Officially released Java SE/JDK specification and JEPs | Platform compatibility commitments apply | Can be evaluated for mainline per compatibility/support policy |
+| **Preview language/API** | Current release JDK and corresponding JEP | Fully designed/implemented for feedback, **not permanent** | Use only in experimental modules/runners with explicit opt-in |
+| **Incubating API/module** | JEPs and JDK modules marked incubating | API may undergo major changes or removal | Use only in isolated measurement environments, not product defaults |
+| **Internal experiment** | Project team | Depends on team contract; may use entirely stable Java APIs | Has feature flag, owner, measurements, and acceptance criteria |
+| **Experimental VM/diagnostic option** | JDK/tooling docs for each flag | May require opt-in and vary across JVM builds | Enable only in test JVMs when exact effect is understood |
 
-**Không đánh đồng:** “thí nghiệm nội bộ” là **cách làm việc của đội ngũ**, còn “preview/incubator” là **trạng thái tính năng của JDK**. Một thuật toán mới dùng `List` và `ExecutorService` ổn định vẫn có thể là thí nghiệm nội bộ; ngược lại, một API preview không trở nên final chỉ vì nhóm đã benchmark thành công.
+**Do not equate:** an "internal experiment" is a **team engineering workflow**, whereas "preview/incubator" is a **JDK feature status**. A new algorithm using stable `List` and `ExecutorService` can still be an internal experiment; conversely, a preview API does not become final simply because a team benchmarked it successfully.
 
-### 1.1. Các tính năng còn chưa final ở Java 27
+### 1.1. Features still non-final in Java 27
 
-Theo tài liệu **Oracle Java SE 27**, tại bản phát hành Java 27 có các ví dụ:
+According to **Oracle Java SE 27** documentation, examples in the Java 27 release include:
 
-| Tính năng | Trạng thái trong JDK 27 | Tham chiếu | Hướng thí nghiệm phù hợp |
+| Feature | Status in JDK 27 | Reference | Appropriate experiment direction |
 | --- | --- | --- | --- |
-| **Primitive Types in Patterns, instanceof, and switch** | **Fifth Preview** | **JEP 532** | Đánh giá tính rõ ràng, tính đúng đắn của pattern matching |
-| **Lazy Constants** | **Third Preview** | **JEP 531** | So sánh chi phí khởi tạo lười, cấu trúc state, race/initialization |
-| **Structured Concurrency** | **Seventh Preview** | **JEP 533** | Đánh giá vòng đời task, lỗi/hủy, độ rõ ngữ nghĩa |
-| **PEM Encodings of Cryptographic Objects** | **Third Preview** | **JEP 538** | Đánh giá mapping/round-trip, tương thích khóa/chứng chỉ |
-| **Vector API** | **Twelfth Incubator** | **JEP 537**, `jdk.incubator.vector` | Benchmark SIMD trên nhiều CPU/kiểu dữ liệu |
+| **Primitive Types in Patterns, instanceof, and switch** | **Fifth Preview** | **JEP 532** | Evaluate clarity and correctness of pattern matching |
+| **Lazy Constants** | **Third Preview** | **JEP 531** | Compare lazy initialization cost, state structure, race/initialization |
+| **Structured Concurrency** | **Seventh Preview** | **JEP 533** | Evaluate task lifecycle, failure/cancellation, semantic clarity |
+| **PEM Encodings of Cryptographic Objects** | **Third Preview** | **JEP 538** | Evaluate mapping/round-trip, key/certificate compatibility |
+| **Vector API** | **Twelfth Incubator** | **JEP 537**, `jdk.incubator.vector` | Benchmark SIMD across multiple CPUs/data types |
 
-Danh sách nhằm **xác định trạng thái hiện hành**, không phải khuyến nghị sử dụng các API đó trong sản phẩm. Có thể có thêm thay đổi final khác trong Java 27; đừng suy ra mọi tính năng mới đều preview. Mỗi lần nâng JDK, hãy kiểm tra **JEP của release**, Javadoc `Preview API` và module được gắn nhãn incubating.
+This list establishes **current status**, not a recommendation to use those APIs in products. Additional final changes may exist in Java 27; do not assume every new feature is preview. On every JDK upgrade, check the **release JEPs**, `Preview API` Javadoc, and modules marked incubating.
 
-### 1.2. Ví dụ một tính năng đã final
+### 1.2. Example of an already final feature
 
-**Virtual threads** đã là tính năng chính thức từ **Java 21** (JEP 444). Trong Java 27, `Executors.newVirtualThreadPerTaskExecutor()` là API ổn định. Một thí nghiệm thay platform threads bằng virtual threads trong hệ thống nội bộ là **thí nghiệm sản phẩm sử dụng tính năng final**, không phải thử preview API.
+**Virtual threads** became an official feature in **Java 21** (JEP 444). In Java 27, `Executors.newVirtualThreadPerTaskExecutor()` is a stable API. An experiment replacing platform threads with virtual threads in an internal system is a **product experiment using a final feature**, not a preview API trial.
 
-Điều này tạo sự phân biệt quan trọng: điều kiện Java trở thành *final* đã được đáp ứng, nhưng nhóm vẫn phải đo scalability, memory, request latency và giới hạn database trước khi chuyển implementation đó thành đường mặc định.
+This draws an important distinction: the Java *final* criterion is already met, yet the team must still measure scalability, memory, request latency, and database limits before making that implementation the default path.
 
-## 2. Điều kiện opt-in của preview và incubator
+## 2. Opt-in conditions for preview and incubator
 
-### 2.1. Preview: phải dùng đúng release
+### 2.1. Preview: must match the exact release
 
-Để biên dịch mã **sử dụng preview feature của JDK 27**, dùng `javac` của JDK 27 cùng:
+To compile code **using a JDK 27 preview feature**, run JDK 27's `javac` with:
 
 ```text
 javac --enable-preview --release 27 -d out-experiment PreviewExample.java
 ```
 
-Chạy mã phụ thuộc preview trên JDK 27:
+Run preview-dependent code on JDK 27:
 
 ```text
 java --enable-preview -cp out-experiment PreviewExample
 ```
 
-`PreviewExample.java` là tên ví dụ dành cho **mã đã viết trong nhánh thí nghiệm**; các lệnh không yêu cầu người học sao chép một preview API vào source chính. Theo tài liệu Oracle, `--enable-preview` của compiler kết hợp với `--release 27` hoặc `--source 27`, **không** dùng `--release 21 --enable-preview` để thử tính năng preview của Java 27.
+`PreviewExample.java` is a placeholder filename for **code written on an experimental branch**; these commands do not ask learners to copy preview APIs into main source code. Per Oracle documentation, compiler `--enable-preview` pairs with `--release 27` or `--source 27`; **do not** use `--release 21 --enable-preview` to try Java 27 preview features.
 
-Những điểm dễ bỏ sót:
+Points easily missed:
 
-- Preview **bị tắt theo mặc định**; compiler/runtime không tự cho phép chỉ vì cài JDK 27.
-- `--enable-preview` **không bật chọn lọc từng preview feature** của cùng release. Do đó muốn cô lập chỉ một thử nghiệm, phải cô lập code/build/process, không dựa riêng vào flag.
-- Các class file **phụ thuộc preview feature** có thể mang version **71.65535** (major 71 của Java 27, minor `65535`), gắn với đúng release. JVM của **release khác** không đảm bảo tải được, kể cả khi bật preview.
-- Việc nâng từ JDK 27 lên JDK 28 không bảo đảm mã preview cũ compile/chạy nguyên trạng; API/syntax có thể thay đổi hoặc biến mất.
-- Nếu project cần hỗ trợ nhiều Java runtimes, **không để artifact phụ thuộc preview lọt vào thư viện dùng chung**.
+- Preview is **disabled by default**; the compiler/runtime does not permit it merely because JDK 27 is installed.
+- `--enable-preview` **does not selectively enable individual preview features** of the same release. To isolate a single experiment, isolate code/build/process rather than relying on the flag alone.
+- Class files **depending on preview features** may carry version **71.65535** (Java 27 major 71, minor `65535`), bound to that exact release. JVMs of **other releases** are not guaranteed to load them, even with preview enabled.
+- Upgrading from JDK 27 to JDK 28 does not guarantee legacy preview code compiles/runs unchanged; APIs/syntax may change or vanish.
+- If a project must support multiple Java runtimes, **do not let preview-dependent artifacts leak into shared libraries**.
 
-Kiểm tra class-file version khi cần:
+Check class-file version when needed:
 
 ```text
 javap -verbose -classpath out-experiment PreviewExample
 ```
 
-Tìm `major version` và `minor version`; **không** sử dụng một phép quét class-file duy nhất làm chứng nhận toàn bộ code không tham chiếu preview API. Kết hợp kiểm tra dependency/API với compile **không bật** preview cho mainline.
+Look for `major version` and `minor version`; **do not** use a single class-file scan as certification that zero code references preview APIs. Combine dependency/API checks with compiling mainline **without** preview enabled.
 
-### 2.2. Incubator: module riêng, flag khác preview
+### 2.2. Incubator: separate module, different flag from preview
 
-Java 27 Vector API nằm trong **incubating module**:
+The Java 27 Vector API lives in an **incubating module**:
 
 ```text
 jdk.incubator.vector
 ```
 
-Mã *thí nghiệm* sử dụng module này cần khai báo module khi biên dịch/chạy:
+*Experimental* code using this module must declare the module at compile/run time:
 
 ```text
 javac --add-modules jdk.incubator.vector -d out-vector VectorExperiment.java
 java --add-modules jdk.incubator.vector -cp out-vector VectorExperiment
 ```
 
-Không thay `--add-modules jdk.incubator.vector` bằng `--enable-preview`: đó là **hai cơ chế khác nhau**. `VectorExperiment.java` là tên file minh họa cho một thí nghiệm chuyên biệt, không phải file có sẵn trong bài.
+Do not replace `--add-modules jdk.incubator.vector` with `--enable-preview`: they are **two separate mechanisms**. `VectorExperiment.java` is an illustrative filename for a dedicated experiment, not a pre-existing file in this lesson.
 
-**Cảnh báo:** module incubator không có cam kết tương thích dài hạn. Nếu một module biến mất hoặc đổi API ở JDK mới, nhóm phải cập nhật/bỏ prototype; không để ứng dụng chính bị phụ thuộc vào module chỉ phục vụ nghiên cứu.
+**Warning:** incubator modules carry no long-term compatibility commitment. If a module disappears or changes APIs in a newer JDK, the team must update/drop the prototype; do not let the main application depend on a module meant solely for evaluation.
 
-### 2.3. Preview khác enable-native-access
+### 2.3. Preview differs from `enable-native-access`
 
-Một số Java APIs ổn định vẫn có các **restricted operations** yêu cầu cấu hình quyền riêng, ví dụ native access. Tùy chọn `--enable-native-access` **không phải** tên khác của `--enable-preview`. Không bật tất cả flag “cho chắc”: mỗi flag có mô hình quyền, rủi ro và phạm vi khác nhau.
+Some stable Java APIs include **restricted operations** requiring separate permission configuration, such as native access. The `--enable-native-access` option is **not** another name for `--enable-preview`. Do not turn on every flag "just to be safe": each flag has a distinct permission model, risk, and scope.
 
-## 3. Thiết kế thí nghiệm từ giả thuyết có thể bác bỏ
+## 3. Designing experiments from falsifiable hypotheses
 
-Một thí nghiệm tốt phải xác định cả **lợi ích dự đoán** và **điều kiện khiến ta kết luận nó không đáng dùng**.
+A good experiment defines both the **expected benefit** and **conditions under which we conclude it is not worth adopting**.
 
-Mẫu mô tả:
+Template description:
 
 ```text
 Hypothesis:
-  Thay cách điều phối các task độc lập bằng một hướng mới
-  sẽ giảm p99 request latency >= 15% tại tải 500 req/s.
+  Replacing independent task coordination with a new approach
+  will reduce p99 request latency by >= 15% at 500 req/s load.
 
 Baseline:
-  Implementation đang dùng, ổn định trên Java 27.
+  Current stable implementation on Java 27.
 
 Candidate:
-  Một adapter thí nghiệm, tách khỏi artifact production.
+  An experimental adapter, separated from production artifacts.
 
 Constraints:
-  Kết quả nghiệp vụ giống nhau.
-  Error rate không tăng quá ngưỡng đã công bố.
-  Không rò rỉ task, không làm tăng DB concurrency vượt quota.
-  CPU/RSS trong ngân sách.
+  Identical business outputs.
+  Error rate does not exceed published threshold.
+  No task leaks, no DB concurrency increase beyond quota.
+  CPU/RSS within budget.
 
 Experiment:
-  Cùng JDK build, workload, dữ liệu, CPU quota, GC, network conditions.
-  Nhiều lần lặp, warmup và thu metrics.
+  Same JDK build, workload, data, CPU quota, GC, network conditions.
+  Multiple iterations, warmup, and metrics collection.
 
 Decision:
-  Giữ nghiên cứu / dừng / chờ JDK final / phát triển stable fallback.
+  Continue research / stop / wait for final JDK / develop stable fallback.
 ```
 
-### 3.1. Bốn loại giả thuyết thường gặp
+### 3.1. Four common hypothesis categories
 
-| Loại | Câu hỏi | Số liệu/cách kiểm tra |
+| Category | Question | Metrics / verification methods |
 | --- | --- | --- |
-| **Tính đúng đắn** | Candidate có tạo cùng kết quả và side effects hợp lệ? | Differential tests, property-based tests, fuzzing, invariants |
-| **Hiệu năng** | Thao tác có nhanh hơn hoặc giảm tài nguyên không? | Throughput, p50/p95/p99, CPU/op, bytes/op, GC pressure |
-| **Chất lượng thiết kế** | Code có dễ hiểu/ít lỗi hơn không? | Review checklist, lỗi cancellation, thời gian sửa đổi, coverage |
-| **Vận hành** | Triển khai, rollback, security, observability có an toàn? | Canary criteria, failure injection, dependency audit, runbook |
+| **Correctness** | Does candidate produce identical outputs and valid side effects? | Differential tests, property-based tests, fuzzing, invariants |
+| **Performance** | Is the operation faster or lower resource? | Throughput, p50/p95/p99, CPU/op, bytes/op, GC pressure |
+| **Design quality** | Is code clearer / less error-prone? | Review checklist, cancellation bugs, maintenance time, coverage |
+| **Operations** | Are deployment, rollback, security, and observability safe? | Canary criteria, failure injection, dependency audit, runbook |
 
-Một API giúp source code ngắn hơn nhưng tăng lỗi timeout hoặc khó vận hành **không mặc nhiên là cải tiến**. Ngược lại, một tính năng giảm tail latency nhưng tăng CPU có thể đáng chọn khi SLO latency quan trọng hơn throughput, **nếu** CPU budget cho phép.
+An API that shortens source code yet increases timeout bugs or operational difficulty **is not automatically an improvement**. Conversely, a feature that reduces tail latency while increasing CPU may be worth choosing when latency SLOs outweigh throughput, **if** the CPU budget permits.
 
-## 4. Cô lập theo source, dependency, artifact và process
+## 4. Isolating across source, dependencies, artifacts, and processes
 
-Chỉ thêm `if (experimental)` vào code rồi gọi là “cô lập” thường chưa đủ. Mức cô lập phải phù hợp rủi ro.
+Adding `if (experimental)` in code and calling it "isolation" is usually insufficient. Isolation depth must match risk.
 
-### 4.1. Cấu trúc project đề xuất
+### 4.1. Recommended project structure
 
 ```text
 java27-workspace/
 ├── core-stable/
-│   ├── src/main/java/...        (chỉ Java SE 27 final)
+│   ├── src/main/java/...        (Java SE 27 final only)
 │   └── src/test/java/...
 ├── experiments/
 │   ├── structured-scope-jdk27/
@@ -162,63 +162,63 @@ java27-workspace/
 │   ├── vector-jdk27/
 │   │   ├── src/main/java/...    (incubator)
 │   │   └── src/test/java/...
-│   └── BENCHMARK_SPEC.md        (thông số/thước đo)
+│   └── BENCHMARK_SPEC.md        (parameters/metrics)
 └── distribution/
     └── stable-artifact-only/
 ```
 
-Đây là **sơ đồ minh họa**, không phải yêu cầu thay đổi file ngoài assignment này. Những quy tắc cần áp dụng:
+This is an **illustrative diagram**, not a requirement to modify files outside this assignment. Rules to enforce:
 
-1. `core-stable` **không import** `StructuredTaskScope` preview, `LazyConstant` preview hay `jdk.incubator.vector`.
-2. Chỉ module nghiên cứu khai báo flags/dependencies thí nghiệm.
-3. Build phát hành mặc định **không phụ thuộc** module nghiên cứu, kể cả transitive dependency.
-4. Không public-export các kiểu preview qua API của `core-stable`.
-5. Mã và test của prototype có owner, branch, expiry date và một lối loại bỏ rõ.
-6. Không ghép preview classes vào thư viện mà hệ thống khác tải theo classpath “cho tiện”.
+1. `core-stable` **must not import** preview `StructuredTaskScope`, preview `LazyConstant`, or `jdk.incubator.vector`.
+2. Only experimental modules declare experimental flags/dependencies.
+3. Default release builds **must not depend** on experimental modules, including transitively.
+4. Do not publicly export preview types through `core-stable` APIs.
+5. Prototype code and tests have an owner, branch, expiry date, and a clear removal path.
+6. Do not bundle preview classes into a library loaded on the classpath by other systems "for convenience".
 
-### 4.2. Tách process/container cho tính năng chưa final
+### 4.2. Separating processes/containers for non-final features
 
-Do `--enable-preview` cho phép preview features trên **toàn JVM**, không thể chỉ dùng một class loader hoặc một biến feature flag để bảo đảm process chính không bị ảnh hưởng về trạng thái enablement.
+Because `--enable-preview` enables preview features across the **entire JVM**, a single classloader or feature-flag boolean cannot guarantee the main process stays unaffected regarding enablement state.
 
-Nếu cần thử tính năng JDK preview trên workload gần thật, ưu tiên:
+If a JDK preview feature must be tested under near-real workloads, prefer:
 
 ```text
-Production process (Java 27, không --enable-preview)
+Production process (Java 27, without --enable-preview)
         │
-        ├─ nhận request thật
-        ├─ đường xử lý stable
-        └─ xuất dữ liệu đã ẩn danh/giới hạn
+        ├─ receives real requests
+        ├─ stable processing path
+        └─ exports anonymized/bounded data
                          │
                          ▼
 Isolated experiment process / container
- (Java 27 --enable-preview hoặc --add-modules)
+ (Java 27 --enable-preview or --add-modules)
                          │
-              chạy workload tái tạo
+              replays reproducible workload
                          │
-              chỉ xuất metrics/báo cáo
+              outputs metrics/reports only
                          ▼
-                  Bảng so sánh
+                  Comparison table
 ```
 
-Trong thí nghiệm **shadow** dùng bản sao traffic, **không cho prototype thực hiện ghi** vào database/queue/payment/email thật. Dùng stub, sandbox endpoints, snapshot/test data, read-only credentials và quota riêng. Cần xem cả **privacy/legal policy**: không đưa dữ liệu cá nhân/secret vào recording hoặc bản sao request ngoài phạm vi được phép.
+In **shadow** experiments using copied traffic, **never let the prototype write** to real databases, queues, payments, or email systems. Use stubs, sandbox endpoints, snapshot/test data, read-only credentials, and separate quotas. Also review **privacy/legal policy**: do not put personal data or secrets into recordings or copied requests outside authorized boundaries.
 
-**Feature flag không phải security boundary.** Nếu mã preview vẫn được load vào process production, việc flag đang tắt không loại bỏ rủi ro class loading, dependency resolution hay yêu cầu runtime flag.
+**A feature flag is not a security boundary.** If preview code is still loaded into a production process, having the flag off does not eliminate risks of class loading, dependency resolution, or runtime flag requirements.
 
-### 4.3. Cô lập theo mức rủi ro
+### 4.3. Isolating by risk level
 
-| Mức | Ví dụ | Cô lập phù hợp |
+| Level | Example | Appropriate isolation |
 | --- | --- | --- |
-| Thấp | Đổi cách sắp xếp Collection bằng stable API | Branch/source set, unit tests, feature flag |
-| Trung bình | Thay đổi parallel execution với stable API | Adapter + staging load test + giới hạn quota |
-| Cao | Preview Structured Concurrency | JDK 27 riêng, module/artifact riêng, process không production |
-| Cao | Vector incubator phụ thuộc CPU | JDK27/module riêng, benchmark đa CPU, fallback scalar |
-| Rất cao | Prototype liên quan crypto/secret | Test vectors, security review, key giả, sandbox không lưu secret thật |
+| Low | Changing Collection sorting with stable APIs | Branch/source set, unit tests, feature flag |
+| Medium | Changing parallel execution with stable APIs | Adapter + staging load test + quota limits |
+| High | Preview Structured Concurrency | Separate JDK 27, separate module/artifact, non-production process |
+| High | CPU-dependent Vector incubator | Separate JDK 27/module, multi-CPU benchmark, scalar fallback |
+| Very high | Crypto/secret-related prototype | Test vectors, security review, dummy keys, sandbox with no real secrets |
 
-Với **SPECIAL_NOTE** của module, bài này không đề xuất triển khai production dựa trên preview/incubator. Canary production chỉ nên diễn ra sau khi tính năng nền tảng đã **final** hoặc khi toàn bộ candidate dùng API ổn định và qua quy trình phê duyệt thích hợp.
+Per this module's **SPECIAL_NOTE**, this lesson does not propose production deployments built on preview/incubator features. Production canaries should happen only after the underlying feature is **final** or when the entire candidate uses stable APIs and passes appropriate approvals.
 
-## 5. Định nghĩa stable boundary: mã core không biết kiểu preview
+## 5. Defining a stable boundary: core code knows no preview types
 
-Một cách cô lập là định nghĩa interface ở **Java ổn định**, dùng các kiểu đơn giản và có hợp đồng rõ:
+One isolation strategy is defining an interface in **stable Java**, using simple types and a clear contract:
 
 ```java
 public interface WorkCoordinator {
@@ -227,27 +227,27 @@ public interface WorkCoordinator {
 }
 ```
 
-Đây là **mẫu interface**, với `Result`, `Request` và `WorkFailedException` là những kiểu nghiệp vụ cần được định nghĩa trong project thực. Cả stable implementation và candidate adapter (nếu được thử) phải trả về đúng loại kết quả và xử lý lỗi theo cùng contract.
+This is an **interface template**, with `Result`, `Request`, and `WorkFailedException` as domain types defined in a real project. Both the stable implementation and candidate adapter (if tested) must return identical result types and handle errors under the same contract.
 
-Phân rã trách nhiệm:
+Separation of responsibilities:
 
 ```text
 Stable application
     │
-    ├── stable interface (không import preview API)
+    ├── stable interface (imports no preview APIs)
     │     ├── Stable adapter: ExecutorService/Future
     │     └── Experiment adapter: preview API [isolated build]
     │
     └── timeout, rollback, validation, observability contracts
 ```
 
-**Cẩn thận:** adapter preview không nên vô tình được load ở production. Cần chặn ở **dependency/build artifact selection** và process/runtime configuration, không chỉ bằng `if`.
+**Caution:** the preview adapter must never be loaded accidentally in production. Block it at **dependency/build artifact selection** and process/runtime configuration, not merely with an `if`.
 
-## 6. Ví dụ Java 27 tự chạy: một cổng thí nghiệm chỉ dùng stable API
+## 6. Self-contained Java 27 example: an experiment gate using only stable APIs
 
-Ví dụ này minh họa **cách bật/tắt candidate bằng một flag có giá trị mặc định an toàn** và **so sánh tính đúng đắn**. Candidate dùng một thuật toán khác nhưng **không** dùng preview hoặc incubator; vì vậy có thể biên dịch/chạy bình thường trên JDK 27. Khi thử một API chưa final thật sự, tách adapter đó vào một module/process khác như mục 4.
+This example illustrates **toggling a candidate with a safe-by-default flag** and **verifying correctness equivalence**. The candidate uses a different algorithm but **uses no preview or incubator features**; thus it compiles and runs normally on JDK 27. When testing an actual non-final API, isolate that adapter in a separate module/process as in section 4.
 
-Lưu thành `ControlledExperimentDemo.java`:
+Save as `ControlledExperimentDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -259,7 +259,7 @@ public final class ControlledExperimentDemo {
         long sum(long[] values);
     }
 
-    // Baseline: vòng lặp trực tiếp, phép cộng có kiểm tra tràn số.
+    // Baseline: direct loop, overflow-checked addition.
     static final class Baseline implements Aggregator {
         @Override
         public long sum(long[] values) {
@@ -271,7 +271,7 @@ public final class ControlledExperimentDemo {
         }
     }
 
-    // Candidate: một cách hiện thực khác bằng stable Stream API.
+    // Candidate: an alternative implementation using stable Stream API.
     static final class Candidate implements Aggregator {
         @Override
         public long sum(long[] values) {
@@ -282,7 +282,7 @@ public final class ControlledExperimentDemo {
 
     static Aggregator choose(String setting) {
         if (setting == null || setting.equals("off")) {
-            return new Baseline(); // Mặc định không thử nghiệm.
+            return new Baseline(); // No experiment by default.
         }
         if (setting.equals("on")) {
             return new Candidate();
@@ -313,19 +313,19 @@ public final class ControlledExperimentDemo {
             }
         }
 
-        // Cả hai phải từ chối tràn long thay vì im lặng wrap.
+        // Both must reject long overflow instead of silently wrapping.
         long[] overflow = {Long.MAX_VALUE, 1L};
         try {
             baseline.sum(overflow);
             throw new AssertionError("Baseline missed overflow");
         } catch (ArithmeticException expected) {
-            // Hợp đồng được giữ.
+            // Contract preserved.
         }
         try {
             candidate.sum(overflow);
             throw new AssertionError("Candidate missed overflow");
         } catch (ArithmeticException expected) {
-            // Hợp đồng được giữ.
+            // Contract preserved.
         }
     }
 
@@ -341,64 +341,64 @@ public final class ControlledExperimentDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 27 **không cần flag preview**:
+Compile and run on JDK 27 **without preview flags**:
 
 ```text
 javac --release 27 ControlledExperimentDemo.java
 java ControlledExperimentDemo
 ```
 
-Đầu ra kỳ vọng khi không đặt biến môi trường:
+Expected output when no environment variable is set:
 
 ```text
 Result = 100
 Correctness checks = PASS
 ```
 
-Có thể thử candidate bằng biến môi trường `EXPERIMENT_AGGREGATOR=on` theo cách đặt environment của shell/CI; chạy không có biến sẽ chọn baseline.
+You can try the candidate by setting `EXPERIMENT_AGGREGATOR=on` per your shell/CI environment syntax; running without the variable selects the baseline.
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of this example:**
 
-- Không có lời khẳng định Stream nhanh hơn vòng lặp. **Phải benchmark**.
-- Mẫu input là bước kiểm tra nhỏ, không thay thế property-based/randomized tests.
-- Với các giá trị âm/dương, `Math.addExact` có thể báo overflow ở tổng trung gian dù tổng toán học cuối cùng nằm trong khoảng long; cả hai hiện thực ở ví dụ này cộng **theo cùng thứ tự**.
-- Flag này chỉ thể hiện **điều phối một candidate ổn định**. Nó **không** làm lớp preview an toàn khi nhúng vào main artifact.
-- Trong dịch vụ thật, không dùng environment flag có thể thay đổi tùy tiện làm cơ chế phân quyền; phải có release owner, configuration audit và fallback policy.
+- Makes no claim that Streams are faster than loops. **Benchmarking is required**.
+- Sample inputs are a small sanity check, not a substitute for property-based/randomized tests.
+- With mixed negative/positive values, `Math.addExact` can report overflow on an intermediate sum even if the final mathematical sum fits in `long`; both implementations here add **in the same order**.
+- This flag only demonstrates **dispatching a stable candidate**. It does **not** make a preview class safe to embed in the main artifact.
+- In real services, do not use arbitrarily mutable environment flags as authorization controls; require a release owner, configuration audit, and fallback policy.
 
-## 7. Differential testing: đúng trước khi nhanh
+## 7. Differential testing: correct before fast
 
-Hai implementation chỉ nên được so sánh hiệu năng khi **hợp đồng nghiệp vụ tương đương**. Các nhóm test cần thiết:
+Two implementations should be benchmarked against each other only when their **business contracts are equivalent**. Required test suites:
 
 ### 7.1. Golden tests
 
-Chuẩn bị input/output đã được kiểm chứng: empty input, giá trị biên, Unicode, null policy, timezone, overflow, dữ liệu duplicate, thứ tự ổn định, lỗi ngoại lệ.
+Prepare verified inputs/outputs: empty inputs, boundary values, Unicode, null policies, timezones, overflow, duplicates, stable ordering, and exception errors.
 
 ```text
-Given   : input X, điều kiện C
-Baseline: output Y, trạng thái S
+Given   : input X, conditions C
+Baseline: output Y, state S
 Candidate:
-  output phải là Y (hoặc nằm trong tolerance được xác định)
-  trạng thái cũng phải thỏa invariant I
+  output must be Y (or within a defined tolerance)
+  state must also satisfy invariant I
 ```
 
-Với thuật toán số thực, không luôn dùng `==` cho `double`; cần policy về absolute/relative tolerance, `NaN`, infinity, thứ tự cộng và tính tái lập. Với tính toán tiền tệ cần xem độ chính xác, `BigDecimal`/minor units và luật làm tròn.
+For floating-point algorithms, do not always use `==` on `double`; define policies for absolute/relative tolerance, `NaN`, infinity, summation order, and reproducibility. For monetary calculations, check precision, `BigDecimal`/minor units, and rounding rules.
 
-### 7.2. Property-based, randomized và fuzz tests
+### 7.2. Property-based, randomized, and fuzz tests
 
-Sinh nhiều trường hợp đầu vào theo miền hợp lệ:
+Generate diverse inputs across valid domains:
 
-- Danh sách rỗng/một phần tử/rất dài.
-- Giá trị min/max, negative/positive, trường hợp overflow.
-- Dữ liệu lặp, thứ tự đảo, data skew.
-- Concurrent requests, timeouts và task bị cancel giữa chừng.
-- Bất thường network/DB, partial failure, retry.
-- Input lỗi phải được cả hai đường xử lý **từ chối đúng kiểu**.
+- Empty / single-element / very long lists.
+- Min/max values, negative/positive values, overflow cases.
+- Duplicate data, reversed ordering, data skew.
+- Concurrent requests, timeouts, and mid-flight task cancellations.
+- Network/DB anomalies, partial failures, retries.
+- Invalid inputs must be **rejected with the right type** by both paths.
 
-Nếu candidate thay đổi error semantics, hãy ghi rõ đó là **thay đổi hợp đồng**, không coi là cải thiện hiệu năng thuần túy.
+If the candidate changes error semantics, record that explicitly as a **contract change**, not a pure performance improvement.
 
 ### 7.3. Failure injection
 
-Với thí nghiệm concurrency:
+For concurrency experiments:
 
 ```text
 Task A success, Task B failure
@@ -411,28 +411,28 @@ Request cancelled before submit completes
 Shutdown while tasks remain active
 ```
 
-Đo cả số task còn chạy sau cancellation, thời gian cleanup, rò rỉ connection và side effects đến muộn. Chỉ nhìn p99 latency của case thành công dễ bỏ qua rủi ro lớn nhất của thay đổi concurrency.
+Also measure remaining live tasks after cancellation, cleanup duration, connection leaks, and late side effects. Looking only at success-path p99 latency easily misses the biggest risks of concurrency changes.
 
-## 8. Chọn thước đo đúng: nhanh hơn ở đâu?
+## 8. Choosing the right metrics: faster where?
 
-Trước benchmark, phải chọn **đơn vị công việc** và **mục tiêu tối ưu**.
+Before benchmarking, choose the **unit of work** and **optimization target**.
 
-| Chỉ số | Đơn vị | Phù hợp khi |
+| Metric | Unit | Appropriate when |
 | --- | --- | --- |
-| **Throughput** | ops/s, requests/s, MiB/s | Batch, data processing, khả năng phục vụ |
-| **Mean latency** | ms/op | Hiểu chi phí trung bình, chưa nói đủ về đuôi |
-| **p95/p99 latency** | ms/request | Service có tail-latency SLO |
-| **CPU cost** | CPU-ms/op, % CPU tại cùng throughput | Hiệu quả tài nguyên/chi phí |
+| **Throughput** | ops/s, requests/s, MiB/s | Batch, data processing, serving capacity |
+| **Mean latency** | ms/op | Understanding average cost; insufficient for tail behavior |
+| **p95/p99 latency** | ms/request | Services with tail-latency SLOs |
+| **CPU cost** | CPU-ms/op, % CPU at same throughput | Resource/cost efficiency |
 | **Allocation rate** | MiB/s, bytes/op | Churn, GC pressure |
-| **GC pause distribution** | ms/event và pause frequency | Đánh giá tác động bộ thu gom |
-| **RSS/heap/native memory** | MiB/GiB | Container memory budget |
-| **Error/timeout/cancel rate** | % hoặc events/1000 req | Độ tin cậy |
+| **GC pause distribution** | ms/event and pause frequency | Assessing collector impact |
+| **RSS/heap/native memory** | MiB/GiB | Container memory budgets |
+| **Error/timeout/cancel rate** | % or events/1000 req | Reliability |
 | **Startup/warmup time** | ms/s | CLI, serverless, short-lived jobs |
-| **Artifact size** | MB | Packaging, cold-start, truyền tải |
+| **Artifact size** | MB | Packaging, cold-start, distribution |
 
-### 8.1. Tính mức cải thiện
+### 8.1. Calculating improvement
 
-Với throughput, giá trị lớn hơn thường tốt hơn:
+For throughput, higher values are generally better:
 
 ```text
 throughput uplift (%)
@@ -440,7 +440,7 @@ throughput uplift (%)
     / baselineOpsPerSec × 100
 ```
 
-Ví dụ **giả định**, không phải kết quả đã chạy:
+**Hypothetical** example, not a measured run:
 
 ```text
 Baseline  : 8.000 ops/s
@@ -448,7 +448,7 @@ Candidate : 9.200 ops/s
 Uplift    : (9200 - 8000) / 8000 × 100 = +15%
 ```
 
-Với latency, giá trị **nhỏ hơn** thường tốt hơn:
+For latency, **lower** values are generally better:
 
 ```text
 latency reduction (%)
@@ -456,42 +456,42 @@ latency reduction (%)
     / baselineLatency × 100
 ```
 
-Ví dụ minh họa p99 từ `240 ms` xuống `192 ms`: giảm `20%`. Không nên gọi đó là “tăng 20% throughput”: hai thước đo khác nhau và không tỉ lệ nghịch trong mọi workload.
+Illustrative example: p99 drops from `240 ms` to `192 ms`: a `20%` reduction. Do not call that "a 20% throughput increase": they are distinct metrics and not inversely proportional across all workloads.
 
-### 8.2. Đo trade-off đa chiều
+### 8.2. Measuring multi-dimensional trade-offs
 
-| Đổi mới | Lợi ích kỳ vọng | Bất lợi có thể có |
+| Innovation | Expected benefit | Possible downside |
 | --- | --- | --- |
-| SIMD/Vector | Tăng throughput trên CPU có instruction phù hợp | Lợi ích thấp trên input nhỏ, chi phí chuyển đổi, CPU-specific |
-| Structured concurrency | Vòng đời/cancellation dễ diễn giải hơn | API preview, migration changes, behavior differences |
-| Lazy initialization | Giảm startup hoặc eager allocation | Truy cập lần đầu chậm, contention/lỗi khởi tạo |
-| Thay scheduling | Giảm latency một loại task | Tăng CPU, connection concurrency hoặc tail latency |
-| Thay parser/encoding | Giảm alloc hoặc thời gian parse | Khác semantics, lỗi bảo mật/compatibility |
+| SIMD/Vector | Higher throughput on CPUs with matching instructions | Low benefit on small inputs, conversion overhead, CPU-specific |
+| Structured concurrency | Clearer lifetime/cancellation reasoning | Preview API, migration changes, behavioral differences |
+| Lazy initialization | Reduced startup or eager allocation | Slower first access, contention/init failures |
+| Changing scheduling | Lower latency for one task class | Higher CPU, connection concurrency, or tail latency |
+| Changing parser/encoding | Lower allocation or parse time | Semantic differences, security/compatibility bugs |
 
-Không có một chỉ số duy nhất để đưa ra quyết định. Hãy ưu tiên SLO, correctness và rủi ro; sau đó xem mức cải thiện hiệu năng có đủ **ý nghĩa thực tế** hay không.
+No single metric determines a decision. Prioritize SLOs, correctness, and risk; then evaluate whether performance gains have **practical significance**.
 
-## 9. Benchmark JVM: đo đúng trước khi diễn giải
+## 9. JVM benchmarking: measure accurately before interpreting
 
-JVM có JIT, adaptive compilation, garbage collection và nhiều yếu tố runtime khác. Chạy `System.nanoTime()` một lần quanh một vòng lặp rồi so thời gian **không phải** microbenchmark đáng tin cậy.
+The JVM has JIT, adaptive compilation, garbage collection, and many runtime dynamics. Wrapping a loop once in `System.nanoTime()` and comparing durations **is not** a reliable microbenchmark.
 
-### 9.1. Các yếu tố phải kiểm soát
+### 9.1. Factors that must be controlled
 
-- **Warmup:** JIT cần thời gian để compile/tối ưu hot paths.
-- **Dead-code elimination:** phép tính không được sử dụng có thể bị tối ưu bỏ.
-- **Constant folding:** input là hằng số có thể khiến chương trình “đo” một kết quả đã được tính trước.
-- **Escape analysis:** object allocation có thể bị loại bỏ hoặc thay thế.
-- **GC và allocation:** khác nhau giữa các trường hợp test, cần log/profile.
-- **CPU throttling/thermal:** tần số CPU, quota container, noisy neighbor ảnh hưởng lớn.
-- **OS/architecture:** Vector API đặc biệt nhạy với CPU SIMD support.
-- **Dependency/JDK builds:** cùng tên Java 27 nhưng patch/vendor/JIT flags có thể khác.
-- **Dataset:** số phần tử, kiểu phân phối, khả năng cache hit/miss quyết định kết quả.
-- **Measurement bias:** chạy candidate sau baseline mà không hoán đổi thứ tự có thể gây drift.
+- **Warmup:** JIT needs time to compile/optimize hot paths.
+- **Dead-code elimination:** unused computations may be optimized away.
+- **Constant folding:** constant inputs can cause the program to "measure" precomputed results.
+- **Escape analysis:** object allocations may be eliminated or scalar-replaced.
+- **GC and allocation:** differ between test cases; must be logged/profiled.
+- **CPU throttling/thermal:** CPU frequency, container quotas, and noisy neighbors heavily affect runs.
+- **OS/architecture:** the Vector API is especially sensitive to CPU SIMD support.
+- **Dependencies/JDK builds:** the same "Java 27" label can have differing patches/vendors/JIT flags.
+- **Dataset:** element counts, value distributions, and cache hit/miss rates drive outcomes.
+- **Measurement bias:** always running candidate after baseline without alternating order can introduce drift.
 
-### 9.2. Sử dụng JMH khi đo microbenchmark
+### 9.2. Using JMH for microbenchmarks
 
-**JMH (Java Microbenchmark Harness)** là dự án benchmark được duy trì trong hệ sinh thái OpenJDK, không phải API tích hợp sẵn trong Java SE. Sử dụng một phiên bản JMH được công cụ build hỗ trợ; cấu hình dependency/annotation processor theo hướng dẫn của JMH.
+**JMH (Java Microbenchmark Harness)** is a benchmarking project maintained in the OpenJDK ecosystem, not a built-in Java SE API. Use a JMH version supported by your build tool; configure dependencies/annotation processors per JMH documentation.
 
-Ví dụ JMH so sánh **hai thuật toán dùng stable API**, không dùng preview:
+Example JMH comparison of **two algorithms using stable APIs**, without preview:
 
 ```java
 import java.util.Arrays;
@@ -534,78 +534,78 @@ public class AggregationBenchmark {
 }
 ```
 
-Đoạn code **cần JMH dependencies** và runner JMH theo tài liệu chính thức; nó không biên dịch chỉ với JDK thuần. JMH tiêu thụ kết quả trả về để giảm rủi ro phép tính bị loại bỏ; `@Fork` chạy trên các JVM riêng để giảm nhiễu do state của quá trình đo.
+This snippet **requires JMH dependencies** and the JMH runner per official docs; it does not compile with a bare JDK alone. JMH consumes return values to reduce dead-code elimination risk; `@Fork` runs separate JVMs to reduce cross-measurement state interference.
 
-**Không kết luận trước** candidate nhanh hơn. Với một vòng lặp cộng số đơn giản, cách dùng stream có thể **chậm hơn**; chính việc đo mới quyết định.
+**Do not conclude in advance** that candidate is faster. On a simple integer summation loop, streams can be **slower**; only measurement decides.
 
-### 9.3. Microbenchmark không thay end-to-end load test
+### 9.3. Microbenchmarks do not replace end-to-end load tests
 
-Một cải thiện `30% ns/op` trong hàm xử lý nhỏ chưa chắc giảm response latency nếu thao tác đó chỉ chiếm `2%` tổng thời gian request. Vì vậy cần:
+A `30% ns/op` improvement in a tiny helper method might not lower response latency if that operation accounts for only `2%` of total request time. Therefore you need:
 
-1. Microbenchmark để xác định performance của cấu phần.
-2. Load test/soak test service để đo request/s, p99, error rate và resource footprint.
-3. Profiling JFR/JMC để xác nhận bottleneck có thực sự chuyển dịch.
-4. Kịch bản failure/cancellation để kiểm chứng đường không thành công.
+1. Microbenchmarks to characterize component performance.
+2. Service load/soak tests to measure requests/s, p99, error rates, and resource footprint.
+3. JFR/JMC profiling to confirm the bottleneck actually shifted.
+4. Failure/cancellation scenarios to verify unhappy paths.
 
-Không nâng một candidate thành mặc định chỉ dựa trên microbenchmark đẹp.
+Do not promote a candidate to default based solely on pretty microbenchmarks.
 
-## 10. Thu thập metrics với JFR, GC log và khả năng quan sát
+## 10. Collecting metrics with JFR, GC logs, and observability
 
-Java 27 có **Java Flight Recorder (JFR)**, unified GC logging và các công cụ như `jcmd`. Các công cụ này giúp quan sát nguyên nhân chứ không chỉ thu được một số “nhanh hơn”.
+Java 27 includes **Java Flight Recorder (JFR)**, unified GC logging, and tools like `jcmd`. These tools illuminate *why* behavior changed rather than yielding only a "faster" number.
 
-Ví dụ một ứng dụng thí nghiệm chạy tối đa một phút:
+Example for an experimental app running up to one minute:
 
 ```text
 java -XX:StartFlightRecording=duration=60s,filename=experiment.jfr,settings=profile -Xlog:gc:file=experiment-gc.log:time,uptime,level,tags -cp out-experiment ExperimentRunner
 ```
 
-Đây là **mẫu lệnh**, `ExperimentRunner` cần được xây trong workspace thí nghiệm. Nếu runner dùng preview API, phải bổ sung `--enable-preview`; nếu dùng incubator, thêm `--add-modules` thích hợp. Không bật các flag đó một cách vô điều kiện cho production.
+This is a **command template**; `ExperimentRunner` must be built in the experiment workspace. If the runner uses preview APIs, add `--enable-preview`; if it uses an incubator, add appropriate `--add-modules`. Do not enable those flags unconditionally in production.
 
-Kiểm tra recording:
+Inspect the recording:
 
 ```text
 jfr summary experiment.jfr
 jfr print --categories GC experiment.jfr
 ```
 
-Với service đang chạy, `jcmd` có thể tạo recording theo policy:
+For a running service, `jcmd` can start a recording under policy:
 
 ```text
 jcmd <PID> JFR.start name=controlled settings=profile duration=60s filename=controlled.jfr
 ```
 
-Cần quyền quan sát process và cân nhắc overhead/lưu trữ. JFR recording có thể chứa stack traces, class names, endpoint metadata hoặc thông tin nhạy cảm tùy event/settings; dùng chính sách redaction và quyền truy cập phù hợp.
+Process attach permissions and overhead/storage must be considered. JFR recordings can contain stack traces, class names, endpoint metadata, or sensitive information depending on events/settings; apply appropriate redaction policies and access controls.
 
-### 10.1. Bảng thu thập có tính lặp lại
+### 10.1. Reproducible collection table
 
 | Metadata | Baseline | Candidate |
 | --- | --- | --- |
-| Commit và JDK vendor/update | Ghi cụ thể | Ghi cụ thể |
-| Flags/GC/heap/container quota | Giữ nguyên hoặc ghi khác biệt cố ý | Tương đương |
-| OS/CPU architecture | Cố định | Cố định |
-| Dataset/traffic seed | Cùng input | Cùng input |
-| Warmup/measurement/forks | Định nghĩa trước | Giống baseline |
-| Median và confidence interval | Có dữ liệu | Có dữ liệu |
-| p95/p99 end-to-end latency | Có dữ liệu | Có dữ liệu |
-| CPU/op, alloc/op, RSS | Có dữ liệu | Có dữ liệu |
-| Error/cancellation/timeout | Có dữ liệu | Có dữ liệu |
+| Commit and JDK vendor/update | Record specifically | Record specifically |
+| Flags/GC/heap/container quota | Identical or note intentional diffs | Equivalent |
+| OS/CPU architecture | Pinned | Pinned |
+| Dataset/traffic seed | Same input | Same input |
+| Warmup/measurement/forks | Defined upfront | Same as baseline |
+| Median and confidence interval | Data present | Data present |
+| p95/p99 end-to-end latency | Data present | Data present |
+| CPU/op, alloc/op, RSS | Data present | Data present |
+| Errors/cancellations/timeouts | Data present | Data present |
 | Regression/correctness suite | PASS/FAIL | PASS/FAIL |
 
-Một run duy nhất thiếu số mẫu và điều kiện môi trường **không đủ** để báo cáo nâng cấp. Nếu hệ thống có đợt tải không ổn định, nên chạy nhiều lần và báo biến động, ví dụ median ± khoảng tin cậy theo phương pháp thống kê đã xác định.
+A single run lacking sample count and environmental conditions **is insufficient** to justify an upgrade. If the system experiences variable load, run multiple trials and report variance—for example median ± confidence interval per a defined statistical method.
 
-## 11. Thiết kế A/B, shadow traffic và ngăn tác dụng phụ
+## 11. Designing A/B, shadow traffic, and preventing side effects
 
-Có thể thử candidate trên **dữ liệu đại diện nhưng được kiểm soát**:
+Candidates can be tested on **representative yet controlled data**:
 
 ### 11.1. Offline replay
 
-Thu một tập dữ liệu test đã cho phép sử dụng, loại bỏ hoặc biến đổi dữ liệu nhạy cảm, sau đó chạy **baseline và candidate trên cùng snapshot**.
+Collect an authorized test dataset, strip or anonymize sensitive fields, then run **baseline and candidate on the exact same snapshot**.
 
-Ưu điểm: dễ tái lập, không ảnh hưởng người dùng. Hạn chế: không phản ánh mọi network jitter, concurrency hay trạng thái hệ thống thật.
+Advantage: easily reproducible, zero user impact. Limitation: does not reflect all network jitter, concurrency, or live system states.
 
 ### 11.2. Shadow traffic
 
-Một worker phụ nhận bản sao request **chỉ để đọc/đo**, không phản hồi cho user và không tạo side effects ở môi trường thật.
+A secondary worker receives a copy of requests **solely to read/measure**, returning nothing to users and creating no side effects in real environments.
 
 ```text
                  Real request
@@ -618,115 +618,115 @@ Stable production         Shadow experiment
      response user          metrics only
 ```
 
-Nếu request là lệnh thanh toán hoặc gửi email, **không replay nguyên trạng** tới endpoint thật. Cần mock, sandbox endpoints hoặc chỉ replay phần computation không gây side effect.
+If a request initiates a payment or sends an email, **do not replay it verbatim** to live endpoints. Use mocks, sandbox endpoints, or replay only the non-side-effecting computation.
 
-Với preview/incubator, shadow execution nên đặt trong **process/container nghiên cứu tách khỏi production**, không đơn giản load preview JAR vào process thật.
+With preview/incubator features, shadow execution should run in an **isolated research process/container separate from production**, rather than simply loading preview JARs into the live process.
 
-### 11.3. Canary chỉ sau khi đã đủ điều kiện triển khai
+### 11.3. Canary only after meeting deployment criteria
 
-Khi implementation đã dựa trên **API final** và vượt qua security/compatibility review, có thể cân nhắc rollout production có giới hạn:
+Once the implementation relies solely on **final APIs** and passes security/compatibility review, limited production rollout can be considered:
 
 ```text
 0% (off) -> 1% -> 5% -> 25% -> 100%
               │
-              └─ quan sát SLO và có kill switch
+              └─ monitor SLOs with a kill switch
 ```
 
-Đây là **lộ trình minh họa**, không phải tỷ lệ áp dụng cho mọi sản phẩm. Đặt thời gian quan sát, điều kiện rollback và phân bố traffic cho từng giai đoạn. Nếu latency p99, error rate, CPU hoặc dữ liệu nghiệp vụ vượt ngưỡng, tự động hoặc thủ công quay lại baseline theo runbook.
+This is an **illustrative progression**, not a fixed schedule for every product. Define observation windows, rollback triggers, and traffic splits for each stage. If p99 latency, error rate, CPU, or business data crosses thresholds, automatically or manually revert to baseline per the runbook.
 
-## 12. Tiêu chí để công nhận lợi ích có ý nghĩa
+## 12. Criteria to recognize meaningful gains
 
-Trước khi bắt đầu, viết rõ **acceptance gates**. Nếu chưa đặt tiêu chí, rất dễ lựa chọn chỉ số đẹp nhất sau khi xem kết quả.
+Before starting, write down explicit **acceptance gates**. Without pre-set criteria, it is easy to cherry-pick the best-looking metric after seeing results.
 
-Ví dụ **ngưỡng giả định cho một service**, phải hiệu chỉnh theo SLO thực:
+**Hypothetical thresholds for a service**—must be calibrated to real SLOs:
 
-| Cổng | Ngưỡng minh họa | Phương pháp |
+| Gate | Illustrative threshold | Method |
 | --- | --- | --- |
-| **Correctness** | 100% critical tests PASS; không có sai lệch nghiệp vụ chưa giải thích | Golden tests, property-based, integration tests |
-| **Performance** | p99 giảm ít nhất 15% **hoặc** throughput tăng ít nhất 15% theo mục tiêu đã đăng ký | Load test và nhiều vòng JMH khi phù hợp |
-| **CPU budget** | CPU/op không tăng quá 5% | Profile cùng workload |
-| **Memory budget** | Peak RSS tăng không quá 10%; không tăng leak | GC/JFR/soak test |
-| **Reliability** | Error rate/cancellation không kém baseline theo SLO | Fault injection, load test |
-| **Compatibility** | Chạy trên runtime/OS/CPU đã công bố | CI matrix và smoke tests |
-| **Observability** | Có tracing/metrics và cách phân biệt candidate | Dashboard, alarm/runbook |
-| **Rollback** | Có thể tắt/triển khai lại bản cũ theo thời hạn của tổ chức | Diễn tập rollback |
-| **Upstream status** | Tính năng JDK đã được phát hành **final**, nếu dùng preview/incubator trước đó | JEP/Javadoc/JDK release notes |
+| **Correctness** | 100% critical tests PASS; zero unexplained business discrepancies | Golden tests, property-based, integration tests |
+| **Performance** | p99 reduced by >= 15% **or** throughput increased by >= 15% per registered goal | Load tests and multi-round JMH where appropriate |
+| **CPU budget** | CPU/op increases by no more than 5% | Profile under identical workload |
+| **Memory budget** | Peak RSS increases by no more than 10%; no new leaks | GC/JFR/soak tests |
+| **Reliability** | Error/cancellation rate no worse than baseline per SLO | Fault injection, load tests |
+| **Compatibility** | Runs on all declared runtimes/OSes/CPUs | CI matrix and smoke tests |
+| **Observability** | Tracing/metrics available and able to distinguish candidate | Dashboards, alarms/runbooks |
+| **Rollback** | Can disable/redeploy older version within organizational SLA | Rollback drills |
+| **Upstream status** | JDK feature officially released as **final**, if preview/incubator previously used | JEP/Javadoc/JDK release notes |
 
-Không dùng `15%` hoặc `5%` như **chuẩn ngành**: đây chỉ là các con số để minh họa cách ghi nhận acceptance criteria trước đo. Với module crypto, bảo mật/tính đúng đắn thường quan trọng hơn bất kỳ cải thiện tốc độ nào.
+Do not treat `15%` or `5%` as **industry standards**: these are merely numbers illustrating how to document acceptance criteria before measuring. For crypto modules, security and correctness typically outweigh any speed gain.
 
-### 12.1. Số liệu phải đi với biến thiên và kích thước mẫu
+### 12.1. Numbers must include variance and sample size
 
-Giả sử qua nhiều lần chạy:
+Suppose across multiple runs:
 
 ```text
-Thông lượng đo qua các lần chạy:
+Measured throughput across runs:
   8.0k, 8.1k, 7.9k, 8.0k ops/s
 
 Experimental:
   8.2k, 8.3k, 8.0k, 8.1k ops/s
 ```
 
-Dù trung bình candidate cao hơn một chút, chênh lệch **có thể không đáng kể so với nhiễu**. Cần báo khoảng tin cậy/độ biến động, test dưới workload đại diện, và lặp lại với môi trường kiểm soát trước khi kết luận.
+Even though the candidate's mean is slightly higher, the difference **may be insignificant relative to noise**. Report confidence intervals/variance, test under representative workloads, and repeat in a controlled environment before concluding.
 
-**Tránh p-hacking:** không liên tục thay dataset, warmup, metric và ngưỡng tới khi có một kết quả “đạt”. Ghi lại tất cả run, kể cả run không như kỳ vọng.
+**Avoid p-hacking:** do not keep altering datasets, warmups, metrics, and thresholds until one run looks like a "pass". Record all runs, including runs that fell short of expectations.
 
-## 13. Hai cổng quyết định: Java final và sản phẩm mainline
+## 13. Two decision gates: Java final and product mainline
 
-“Chuyển sang tính năng chính thức” có **hai nghĩa khác nhau**:
+"Promoting to an official feature" has **two distinct meanings**:
 
-1. **Nền tảng Java:** tính năng được OpenJDK/Java SE công bố **final/permanent** trong một release qua JEP/spec/Javadoc. Team ứng dụng **không thể tự làm** một preview API trở thành final.
-2. **Dự án:** sau khi upstream đã final và candidate thỏa acceptance criteria, team mới quyết định chuyển code từ prototype sang **đường xử lý mặc định**.
+1. **Java platform:** the feature is declared **final/permanent** by OpenJDK/Java SE in a release via JEP/spec/Javadoc. An application team **cannot unilaterally make** a preview API final.
+2. **Project:** only after upstream is final and the candidate passes acceptance criteria does the team promote prototype code into the **default execution path**.
 
 ```text
-Nghiên cứu
+Research
    │
    ▼
-Thử nghiệm cô lập [preview/incubator có thể tồn tại]
+Isolated experiment [preview/incubator may be present]
    │
-   ├── thiếu lợi ích / sai semantics -> STOP / REWORK
-   ├── API vẫn preview/incubator    -> HOLD, tiếp tục theo dõi JEP
-   └── API đã final                 -> REASSESS theo bản JDK final
-                                        │
-                                    chạy test/benchmark lại
-                                        │
-                             ┌──────────┴───────────┐
-                             ▼                      ▼
-                         FAIL -> STOP        PASS -> CANDIDATE
-                                                       │
-                                         rollout có kill switch
-                                                       │
-                                                 MAINLINE
+   ├── insufficient benefit / wrong semantics -> STOP / REWORK
+   ├── API still preview/incubator             -> HOLD, keep tracking JEP
+   └── API became final                        -> REASSESS on final JDK build
+                                                  │
+                                      re-run tests/benchmarks
+                                                  │
+                                       ┌──────────┴───────────┐
+                                       ▼                      ▼
+                                   FAIL -> STOP        PASS -> CANDIDATE
+                                                                 │
+                                                 rollout with kill switch
+                                                                 │
+                                                            MAINLINE
 ```
 
-**Điểm quan trọng:** khi một preview API được final, API cuối **có thể khác** bản preview từng thử. Phải cập nhật code theo Javadoc/spec chính thức và chạy lại correctness/performance/security tests. Kết quả benchmark trên bản preview **không chuyển nguyên xi** thành bằng chứng cho bản final.
+**Crucial point:** when a preview API becomes final, the final API **may differ** from the preview version tested earlier. You must update code to the official Javadoc/spec and re-run correctness/performance/security tests. Benchmark results on a preview build **do not carry over verbatim** as proof for the final release.
 
-### 13.1. Những tín hiệu nguồn cần xác minh
+### 13.1. Upstream signals to verify
 
-- JEP của tính năng: trạng thái **Preview/Incubator/Final** trong từng release.
-- Java SE release notes và API documentation của release target.
-- Các annotation/note `PREVIEW` trong Javadoc, `preview-list.html`.
-- Tên module incubator còn tồn tại và trạng thái API.
-- Compatibility matrix của build plugins/IDE/static analysis/bytecode tools.
-- Chính sách hỗ trợ của tổ chức đối với JDK release và cadence cập nhật.
+- Feature JEP: **Preview/Incubator/Final** status in each release.
+- Java SE release notes and API documentation for the target release.
+- `PREVIEW` annotations/notes in Javadoc and `preview-list.html`.
+- Remaining existence and API status of incubator module names.
+- Compatibility matrices for build plugins/IDEs/static analyzers/bytecode tools.
+- Organizational support policy for JDK releases and update cadence.
 
-Đừng suy luận “đã preview nhiều lần nên chắc final ở JDK tiếp theo”. Một tính năng có thể được preview thêm, thay đổi hoặc rút đi.
+Do not assume "it has previewed many times so it will definitely be final in the next JDK". A feature can preview again, change, or be withdrawn.
 
-### 13.2. Trạng thái nội bộ đề xuất
+### 13.2. Suggested internal statuses
 
-| Trạng thái | Ý nghĩa | Có được đưa vào sản phẩm mặc định? |
+| Status | Meaning | Allowed in default product? |
 | --- | --- | --- |
-| **PROPOSED** | Có ý tưởng, hypothesis, owner | Không |
-| **ISOLATED** | Prototype/runner riêng, không nằm main artifact | Không |
-| **MEASURED** | Đã có correctness + benchmark reproducible | Không |
-| **HOLD_UPSTREAM** | Có lợi nhưng JDK vẫn preview/incubator | Không |
-| **READY_FOR_STABLE_REVIEW** | JDK final, code đã migrate/test lại | Chưa, đợi review |
-| **CANARY** | Rollout có giới hạn, kill switch, observability | Tùy approval và policy |
-| **MAINLINE** | Đường xử lý mặc định, có owner và test | Có |
-| **RETIRED** | Không đạt, quá hạn hoặc được thay thế | Không |
+| **PROPOSED** | Idea, hypothesis, and owner exist | No |
+| **ISOLATED** | Separate prototype/runner, outside main artifact | No |
+| **MEASURED** | Has reproducible correctness + benchmarks | No |
+| **HOLD_UPSTREAM** | Beneficial, yet JDK feature remains preview/incubator | No |
+| **READY_FOR_STABLE_REVIEW** | JDK final, code migrated and re-tested | Not yet; awaiting review |
+| **CANARY** | Limited rollout, kill switch, observability | Depends on approval and policy |
+| **MAINLINE** | Default execution path, with owner and tests | Yes |
+| **RETIRED** | Failed criteria, expired, or superseded | No |
 
-Đây là **quy trình đề xuất**, không phải trạng thái chính thức do JDK quy định.
+This is a **recommended workflow**, not an official status set defined by the JDK.
 
-## 14. Mẫu decision record có thể tái sử dụng
+## 14. Reusable decision record template
 
 ```text
 Experiment ID: EXP-027-STRUCTURED
@@ -735,13 +735,13 @@ JDK: 27.x (vendor + build)
 Upstream status: Structured Concurrency, JEP 533, seventh preview
 
 Hypothesis:
-  Cải thiện cancellation semantics và tail latency của fan-out requests.
+  Improve cancellation semantics and tail latency of fan-out requests.
 
 Baseline:
   Stable ExecutorService + Future + explicit deadline/cancel.
 
 Candidate:
-  Structured concurrency implementation trong isolated runner.
+  Structured concurrency implementation in isolated runner.
 
 Correctness:
   Same response schema, same timeout policy, same external side effects.
@@ -766,13 +766,13 @@ Review date: next JDK feature release or project milestone
 Rollback owner: Platform Team
 ```
 
-Khi gửi báo cáo cho người ra quyết định, không chỉ ghi “candidate nhanh hơn 20%”. Phải ghi **mốc đo**, **bộ dữ liệu**, **confidence/biến thiên**, **chi phí CPU/bộ nhớ**, **hạn chế** và **upstream feature status**.
+When reporting to decision-makers, do not merely state "candidate is 20% faster". Include **measurement baseline**, **dataset**, **confidence/variance**, **CPU/memory cost**, **limitations**, and **upstream feature status**.
 
-## 15. Case study A: Structured Concurrency so với ExecutorService
+## 15. Case study A: Structured Concurrency vs. ExecutorService
 
-Trong Java 27, `StructuredTaskScope` vẫn là **preview API** (**JEP 533**). Mẫu đánh giá phù hợp là một nghiệp vụ fan-out: một request cần đồng thời đọc hồ sơ và tồn kho từ hai dịch vụ.
+In Java 27, `StructuredTaskScope` remains a **preview API** (**JEP 533**). A fitting evaluation pattern is a fan-out operation: one request concurrently reading profile and inventory from two services.
 
-Baseline có thể dùng API đã final:
+The baseline can use finalized APIs:
 
 ```java
 import java.time.Duration;
@@ -813,167 +813,167 @@ public class StableFanOut {
 }
 ```
 
-Đây là **ví dụ baseline đơn giản**, dùng JDK 27 stable APIs. Hai lần `get(100ms)` không tạo **deadline chung 100ms**; trong benchmark nghiệp vụ cần dùng một monotonic deadline cho tất cả subtasks và I/O timeouts. `ExecutorService.close()` có thể còn chờ task không hợp tác, nên cũng phải xét lifecycle.
+This is a **simple baseline example** using stable JDK 27 APIs. Two `get(100ms)` calls do not enforce a **shared 100ms deadline**; in business benchmarks, enforce one monotonic deadline across all subtasks and I/O timeouts. `ExecutorService.close()` can also wait on uncooperative tasks, so lifecycle must be evaluated too.
 
-Với candidate preview:
+For the preview candidate:
 
-- Cài prototype `StructuredTaskScope` **chỉ trong module thí nghiệm**.
-- Biên dịch/chạy bằng `--enable-preview` của đúng JDK 27.
-- Đặt chung contract input/output và deadline với baseline.
-- Test việc phản hồi `InterruptedException`, xử lý một subtask lỗi, cả hai hoàn tất, timeout, caller cancel, shutdown.
-- Đo task vẫn còn chạy sau request, connection usage và cancellation latency.
-- Không đưa class preview vào thư viện chính cho đến khi upstream final và nhóm **review lại** API cuối.
+- Implement the `StructuredTaskScope` prototype **only in an experimental module**.
+- Compile/run with `--enable-preview` on the exact JDK 27.
+- Align input/output contracts and deadlines with the baseline.
+- Test `InterruptedException` handling, single subtask failure, both completing, timeouts, caller cancellation, and shutdown.
+- Measure tasks still running post-request, connection usage, and cancellation latency.
+- Do not place preview classes into main libraries until upstream is final and the team **re-reviews** the final API.
 
-**Một kết quả cải thiện code clarity có thể đáng ghi nhận**, nhưng nếu tail latency không cải thiện hoặc cleanup còn lỗi, không thể chỉ dựa vào cảm nhận “code đẹp hơn” để bỏ baseline.
+**An improvement in code clarity is worth noting**, yet if tail latency does not improve or cleanup has bugs, do not discard the baseline based solely on feeling that "the code looks cleaner".
 
-## 16. Case study B: Vector API so với thuật toán scalar
+## 16. Case study B: Vector API vs. scalar algorithm
 
-Trong Java 27, Vector API **vẫn incubator** (**JEP 537**, module `jdk.incubator.vector`). Một prototype có thể đo một phép tính trên mảng số lớn với hardware SIMD thích hợp.
+In Java 27, the Vector API **remains an incubator** (**JEP 537**, module `jdk.incubator.vector`). A prototype can measure computation over large numeric arrays on compatible SIMD hardware.
 
-Hợp đồng đánh giá:
+Evaluation contract:
 
-| Yếu tố | Phải kiểm tra |
+| Factor | What to check |
 | --- | --- |
-| **Kiểu dữ liệu** | `int`, `long`, `float`, `double`; overflow/rounding policy |
-| **Độ dài mảng** | Nhỏ, trung bình, rất lớn; phần đuôi không đủ vector lanes |
-| **CPU** | x64/ARM64 và instruction set thực được hỗ trợ |
-| **Workload** | Compute-bound hay memory-bandwidth-bound |
-| **Correctness** | Kết quả bằng nhau/tolerance rõ cho floating point |
+| **Data types** | `int`, `long`, `float`, `double`; overflow/rounding policy |
+| **Array lengths** | Small, medium, very large; tails shorter than vector lanes |
+| **CPU** | x64/ARM64 and actual supported instruction sets |
+| **Workload** | Compute-bound vs. memory-bandwidth-bound |
+| **Correctness** | Exact equality or explicit tolerance for floating point |
 | **Performance** | Throughput, ns/op, CPU/op, alloc/op |
-| **Fallback** | Scalar implementation đã được kiểm chứng |
-| **Upstream state** | Không sử dụng incubator trong bản phát hành chính theo policy bài |
+| **Fallback** | Verified scalar implementation |
+| **Upstream state** | No incubator usage in main release per lesson policy |
 
-Đừng “đo” bằng cách chỉ chạy với input lớn trên một máy có CPU SIMD mạnh rồi kết luận mọi thiết bị sẽ tăng tốc giống nhau. Có thể:
+Do not "measure" solely by running large inputs on a machine with strong SIMD hardware and concluding every device will accelerate identically. Possible outcomes:
 
-- Input quá nhỏ khiến overhead setup lớn hơn lợi ích.
-- Bottleneck là memory bandwidth, không phải phép toán.
-- Vector code có sai khác float rounding do thứ tự cộng.
-- Runtime/hardware không có vector instruction tương ứng, lợi ích không đạt.
+- Inputs are too small, making setup overhead larger than the gain.
+- The bottleneck is memory bandwidth rather than arithmetic.
+- Vector code exhibits float rounding differences due to summation order.
+- Runtime/hardware lacks matching vector instructions, yielding no speedup.
 
-Báo cáo có thể kết luận **“đáng tiếp tục đầu tư nghiên cứu”**, nhưng không đồng nghĩa **“đã final và được release”**.
+The report may conclude **"worth continuing research investment"**, which does not mean **"finalized and ready for release"**.
 
-## 17. Quy tắc rollback và kết thúc thí nghiệm
+## 17. Rollback rules and concluding experiments
 
-Mọi experiment phải có **điểm kết thúc**. Nếu không, một module thử nghiệm có thể sống nhiều năm và trở thành dependency ngầm mà không ai sở hữu.
+Every experiment must have an **end point**. Otherwise, an experimental module can linger for years and turn into an unowned hidden dependency.
 
-### 17.1. Khi nào dừng sớm?
+### 17.1. When to stop early?
 
-Dừng/đóng thử nghiệm nếu:
+Stop/close an experiment if:
 
-- Correctness có sai khác nghiêm trọng và không có cách kiểm soát.
-- Rủi ro bảo mật hoặc dữ liệu nhạy cảm vượt chính sách.
-- Không đạt lợi ích tối thiểu đã đặt ra.
-- JDK/JEP đã thay đổi hoặc rút tính năng.
-- Chi phí bảo trì/CI tăng hơn giá trị có thể thu được.
-- Candidate chỉ tăng tốc khi benchmark giả tạo, không cải thiện workload thực.
-- Owner không còn hoặc mốc review đã quá hạn.
+- Correctness exhibits serious discrepancies with no controllable mitigation.
+- Security or sensitive-data risks exceed policy limits.
+- Minimum target benefits are not achieved.
+- The JDK/JEP changed or withdrew the feature.
+- Maintenance/CI costs exceed expected value.
+- Candidate speeds up only synthetic benchmarks without improving real workloads.
+- Ownership is lost or the review deadline expired.
 
-### 17.2. Rollback trước và sau khi API final
+### 17.2. Rollback before and after API finalization
 
-**Trước khi final:** rollback = ngừng chạy prototype, xóa thử nghiệm khỏi distribution/test runtime được công bố, giữ báo cáo benchmark cho lần xem xét sau.
+**Before finalization:** rollback = stop running the prototype, remove the experiment from published distributions/test runtimes, and archive benchmark reports for future review.
 
-**Sau khi final và canary:** rollback = tắt candidate theo flag/đưa traffic về baseline và nếu cần redeploy bản cũ. Nếu thay đổi có migration dữ liệu, phải chuẩn bị **backward-compatible schema/dual read** hoặc kế hoạch phục hồi; một kill switch đơn giản không thể đảo ngược migration không tương thích.
+**After finalization and canary:** rollback = turn off the candidate flag / shift traffic back to baseline and redeploy the previous version if necessary. If the change involved data migrations, prepare **backward-compatible schemas/dual reads** or a recovery plan; a simple kill switch cannot reverse an incompatible migration.
 
-### 17.3. Không làm bẩn mã production
+### 17.3. Keep production code clean
 
-Khi nghiên cứu kết thúc:
+When research concludes:
 
-1. Quyết định giữ mã thí nghiệm trong repository riêng, archive hoặc xóa theo policy.
-2. Loại flags không cần thiết khỏi default CI/runtime.
-3. Kiểm tra dependencies không còn pull preview/incubator modules.
-4. Đảm bảo stable artifact build được **không có `--enable-preview` hoặc incubator flags**.
-5. Ghi lại lý do dừng/giữ, dữ liệu đo và thời điểm xem xét tiếp.
+1. Decide whether to keep experimental code in a separate repository, archive it, or delete it per policy.
+2. Remove unnecessary flags from default CI/runtime.
+3. Verify dependencies no longer pull preview/incubator modules.
+4. Confirm stable artifacts build **without `--enable-preview` or incubator flags**.
+5. Record the reason for stopping/keeping, measured data, and next review checkpoint.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common mistakes and fixes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “Preview đã dùng trong PoC nên xem như stable” | JEP/JDK chưa final | Giữ module cô lập, chờ upstream final |
-| “Bật `--enable-preview` là chỉ bật một API” | Flag bật preview features của cả release | Cô lập bằng build/process, không chỉ flag |
-| “Incubator dùng `--enable-preview`” | Incubator có module access riêng | Dùng `--add-modules` theo Javadoc |
-| “Code preview Java 27 sẽ chạy được trên Java 28” | Preview class files tied to release | Recompile/migrate theo JDK mới |
-| “Có flag off nên preview JAR trong production vô hại” | Class loading, dependency và JVM option vẫn có rủi ro | Không mang preview artifact vào production |
-| “Microbenchmark nhanh hơn thì HTTP p99 sẽ thấp hơn” | Bottleneck khác có thể chi phối | Đo end-to-end workload |
-| “Một lần `System.nanoTime()` đủ để kết luận” | JIT/GC/OS noise | JMH, warmup, forks, lặp lại |
-| “Không cần baseline” | Không biết lợi ích tương đối | Giữ reference implementation |
-| “Candidate khác kết quả một chút cũng được” | Có thể làm sai nghiệp vụ | Ghi tolerance/semantics rõ, test đầy đủ |
-| “Vector nhanh ở CPU tôi nghĩa nhanh ở mọi máy” | Hardware-dependent | Benchmark CPU matrix và fallback |
-| “JDK final thì ứng dụng tự động được phê duyệt” | Vẫn có vấn đề compatibility, SLO, bảo mật | Review/test/canary riêng |
-| “Tối ưu CPU không cần xem RAM” | Candidate có thể tăng allocation/GC | Đo CPU/op, bytes/op, RSS |
-| “Shadow requests có thể ghi DB thật” | Gây side effects, duplicate | Read-only/sandbox/stub |
-| “Code ngắn hơn nghĩa là ít bug hơn” | Error/cancel semantics có thể xấu đi | Differential/failure tests |
-| “Tính năng đã final giống hệt bản preview” | API có thể đổi khi final | Port và đo lại |
-| “Canary không cần rollback vì traffic ít” | Vẫn có thể gây side effects | Kill switch/runbook và giới hạn tác động |
-| “Dừng thử nghiệm thì không cần dọn CI” | Flag/dependency có thể rò lại | Kiểm tra artifact/CI reproducibility |
+| "Preview was used in a PoC so treat it as stable" | JEP/JDK is not final | Keep module isolated, wait for upstream final |
+| "Enabling `--enable-preview` enables only one API" | Flag enables all preview features of the release | Isolate by build/process, not just flags |
+| "Incubator uses `--enable-preview`" | Incubator uses separate module resolution | Use `--add-modules` per Javadoc |
+| "Java 27 preview code will run on Java 28" | Preview class files are tied to release | Recompile/migrate per new JDK |
+| "Flag is off so a preview JAR in production is harmless" | Class loading, dependencies, and JVM options still pose risks | Keep preview artifacts out of production |
+| "Faster microbenchmark means lower HTTP p99" | Other bottlenecks may dominate | Measure end-to-end workloads |
+| "A single `System.nanoTime()` proves the point" | JIT/GC/OS noise | Use JMH, warmups, forks, repetitions |
+| "No baseline needed" | Relative benefit is unknown | Keep a reference implementation |
+| "Minor result differences from candidate are fine" | Can cause business logic bugs | Define explicit tolerances/semantics, test thoroughly |
+| "Vector is fast on my CPU so it's fast everywhere" | Hardware-dependent | Benchmark across CPU matrix and keep fallback |
+| "JDK made it final so the app is automatically approved" | Compatibility, SLO, and security issues remain | Conduct separate review/testing/canary |
+| "CPU optimization doesn't need RAM checks" | Candidate may raise allocations/GC | Measure CPU/op, bytes/op, RSS |
+| "Shadow requests can write to real DBs" | Causes side effects, duplicates | Read-only/sandbox/stubs |
+| "Shorter code means fewer bugs" | Error/cancel semantics may worsen | Differential/failure tests |
+| "Finalized feature matches preview identically" | API may change upon finalization | Port and re-measure |
+| "Canary needs no rollback because traffic is small" | Can still cause side effects | Kill switch/runbook and blast-radius limits |
+| "Stopping an experiment requires no CI cleanup" | Flags/dependencies can leak back | Verify artifact/CI reproducibility |
 
-## 19. Checklist trước khi chuyển một thử nghiệm vào mainline
+## 19. Checklist before promoting an experiment to mainline
 
-1. **Tính năng của JDK đã final?** Xác minh JEP/spec/Javadoc **đúng Java release**; nếu vẫn preview/incubator, giữ cô lập.
-2. **Đã có baseline ổn định?** Biết chức năng và behavior hiện tại.
-3. **Có owner và giả thuyết đo được?** Không làm prototype vô thời hạn.
-4. **Có hợp đồng correctness?** Trường hợp lỗi, null, overflow, cancellation, timeout, side effects.
-5. **Có đường rollback?** Chọn stable implementation khi candidate bị tắt.
-6. **Core không import preview?** Build stable phải compile không có preview/incubator flag.
-7. **Dependency graph sạch?** Không có JAR module/typings chưa final đi vào artifact.
-8. **Có test đa loại?** Golden, property-based, integration, fault injection, soak test.
-9. **Có đo đúng workload?** Microbenchmark + end-to-end nếu cần; không dùng chỉ số chọn lọc.
-10. **Đã warmup/repeat/fork?** Có kiểm soát JIT/GC và môi trường đo.
-11. **Có phân tích biến thiên?** Không kết luận từ một run ngẫu nhiên.
-12. **Đã đo đủ nguồn lực?** CPU, heap/RSS, allocation, GC, connection quota.
-13. **Đã test trên OS/CPU/JDK matrix?** Đặc biệt quan trọng với Vector API và native integration.
-14. **Có đánh giá bảo mật?** Dữ liệu shadow, secrets, crypto semantics, quyền môi trường.
-15. **Đã đánh giá chi phí bảo trì?** Framework/plugin support, code clarity, docs, đào tạo.
-16. **Tính năng final có khác preview?** Port và chạy lại toàn bộ test/benchmark.
-17. **Ngưỡng acceptance được đăng ký trước?** Không “tối ưu” tiêu chí sau khi thấy kết quả.
-18. **Rollout có quan sát và kill switch?** Canary chỉ khi policy production cho phép.
-19. **Có audit trail?** Decision record, dataset, build info, kết quả và người phê duyệt.
-20. **Có kế hoạch loại bỏ prototype?** Không để preview flags tồn tại vĩnh viễn.
+1. **Is the JDK feature final?** Verify JEP/spec/Javadoc for the **exact Java release**; if still preview/incubator, keep isolated.
+2. **Is there a stable baseline?** Understand current functionality and behavior.
+3. **Are owner and measurable hypothesis defined?** Avoid open-ended prototypes.
+4. **Is the correctness contract verified?** Error cases, nulls, overflow, cancellation, timeouts, side effects.
+5. **Is there a rollback path?** Fall back to the stable implementation when candidate is disabled.
+6. **Is core free of preview imports?** Stable builds must compile without preview/incubator flags.
+7. **Is the dependency graph clean?** No unfinalized module JARs or types entering artifacts.
+8. **Are diverse test types present?** Golden, property-based, integration, fault injection, soak tests.
+9. **Are the right workloads measured?** Microbenchmarks + end-to-end where needed; no cherry-picked metrics.
+10. **Were warmup/repeats/forks applied?** Control JIT/GC and measurement environment.
+11. **Was variance analyzed?** Do not conclude from one lucky run.
+12. **Were all resource dimensions measured?** CPU, heap/RSS, allocation, GC, connection quotas.
+13. **Was the OS/CPU/JDK matrix tested?** Especially critical for Vector API and native integration.
+14. **Was a security review conducted?** Shadow data, secrets, crypto semantics, environment permissions.
+15. **Were maintenance costs evaluated?** Framework/plugin support, code clarity, docs, training.
+16. **Did the final feature differ from preview?** Port and re-run all tests/benchmarks.
+17. **Were acceptance thresholds pre-registered?** Do not "tune" criteria after viewing results.
+18. **Does rollout have observability and a kill switch?** Canary only when production policy allows.
+19. **Is there an audit trail?** Decision record, dataset, build info, results, and approvers.
+20. **Is there a prototype retirement plan?** Never leave preview flags lingering forever.
 
-## 20. Bài tập áp dụng
+## 20. Applied exercises
 
-### Bài tập 1 — Viết hypothesis
+### Exercise 1 — Write a hypothesis
 
-Chọn một workload đọc dữ liệu hoặc xử lý mảng. Viết một hypothesis với số đo cụ thể: throughput, p99 hoặc allocations/op; một baseline, một candidate; cùng năm điều kiện kiểm soát môi trường và hai điều kiện dừng sớm.
+Choose a data-reading or array-processing workload. Write a hypothesis with concrete metrics: throughput, p99, or allocations/op; one baseline, one candidate; five environmental controls and two early-stop criteria.
 
-### Bài tập 2 — Chạy mã stable với feature flag
+### Exercise 2 — Run stable code with a feature flag
 
-Lưu `ControlledExperimentDemo.java` và chạy với chế độ mặc định và candidate. Bổ sung ít nhất 100 dữ liệu ngẫu nhiên và kiểm tra cả hai implementation có cùng output/exception. Giải thích vì sao phép so này **không đủ** để chứng minh candidate nhanh hơn.
+Save `ControlledExperimentDemo.java` and run both default and candidate modes. Add at least 100 randomized inputs and verify both implementations produce identical outputs/exceptions. Explain why this comparison **is not enough** to prove the candidate is faster.
 
-### Bài tập 3 — Thiết kế benchmark JMH
+### Exercise 3 — Design a JMH benchmark
 
-Dựa trên `AggregationBenchmark`:
+Based on `AggregationBenchmark`:
 
-- So sánh ba kích thước input.
-- Chạy nhiều forks/warmups/measurements.
-- Báo kết quả **kèm độ biến thiên**, không chỉ số lớn nhất.
-- Kết hợp đo bytes/op hoặc JFR allocation profile khi cần.
-- Ghi nhận JDK build, OS/CPU và GC options.
+- Compare three input sizes.
+- Run multiple forks/warmups/measurements.
+- Report results **with variance**, not just peak values.
+- Combine bytes/op or JFR allocation profiling as needed.
+- Record JDK build, OS/CPU, and GC options.
 
-Giải thích vì sao một candidate nhanh hơn trên mảng 16.384 phần tử vẫn có thể **không** thắng trên mảng 32 phần tử.
+Explain why a candidate faster on 16,384-element arrays might still **not** win on 32-element arrays.
 
-### Bài tập 4 — Lập quyết định cho preview Java 27
+### Exercise 4 — Make a decision for a Java 27 preview
 
-Giả sử một prototype dùng `StructuredTaskScope` (JEP 533) đã giảm p99 20% và không có correctness regression. Hiện tại trong Java 27 JEP vẫn là **preview**. Kết luận phù hợp theo policy của bài: **HOLD_UPSTREAM**, giữ mã trong nghiên cứu; theo dõi JDK release tiếp theo, và khi tính năng final phải port/test/benchmark lại.
+Suppose a prototype using `StructuredTaskScope` (JEP 533) cut p99 by 20% with zero correctness regressions. Currently in Java 27 the JEP remains **preview**. State the appropriate conclusion under this lesson's policy: **HOLD_UPSTREAM**, keep code in research; track the next JDK release, and once finalized, port/test/benchmark again.
 
-### Bài tập 5 — Thiết kế rollback
+### Exercise 5 — Design a rollback
 
-Tưởng tượng sau khi một tính năng đã final và qua phê duyệt, rollout 5% traffic làm error rate tăng. Hãy viết quy trình dừng rollout, quay về baseline, kiểm tra side effects và lưu nguyên nhân; đừng chỉ ghi “tắt flag” nếu có schema migration.
+Imagine that after a feature became final and passed approval, a 5% traffic canary raised error rates. Write a procedure to halt rollout, revert to baseline, inspect side effects, and record root cause; do not just write "flip the flag off" if schema migrations occurred.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-- [Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — bản chất preview, biên dịch và chạy với `--enable-preview`.
-- [Java SE 27 — Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) — các API còn preview ở Java 27.
-- [Java SE 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — JEP 532, 531, 533, 538, 537 và trạng thái trong JDK 27.
-- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `--enable-preview` và warnings.
-- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — runtime flags và class loading.
-- [Java SE 27 — JVMS Chapter 1](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html) — preview class-file minor 65535 và tính gắn với release.
-- [Java SE 27 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — Javadoc xác nhận còn preview.
-- [Java SE 27 — Vector API Module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html) — module incubator và cảnh báo trạng thái.
-- [OpenJDK JEP 12 — Preview Features](https://openjdk.org/jeps/12) — mục đích, yêu cầu opt-in, lifecycle.
-- [OpenJDK JEP 11 — Incubator Modules](https://openjdk.org/jeps/11) — mục tiêu thử API trong incubating modules.
-- [OpenJDK JEP 533 — Structured Concurrency](https://openjdk.org/jeps/533) — trạng thái preview của Structured Concurrency tại JDK 27.
-- [OpenJDK JEP 537 — Vector API](https://openjdk.org/jeps/537) — trạng thái incubator và khả năng SIMD.
-- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444) — ví dụ tính năng đã final từ Java 21.
-- [OpenJDK Java Microbenchmark Harness](https://github.com/openjdk/jmh) — công cụ đo microbenchmark, warmup và forks.
-- [Java SE 27 — JFR Tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — phân tích recording.
-- [Java SE 27 — jcmd Tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — bắt đầu JFR recording và diagnostics.
+- [Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — nature of preview, compiling and running with `--enable-preview`.
+- [Java SE 27 — Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) — APIs still in preview in Java 27.
+- [Java SE 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — JEP 532, 531, 533, 538, 537 and status in JDK 27.
+- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `--enable-preview`, and warnings.
+- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — runtime flags and class loading.
+- [Java SE 27 — JVMS Chapter 1](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html) — preview class-file minor 65535 and release binding.
+- [Java SE 27 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — Javadoc confirming preview status.
+- [Java SE 27 — Vector API Module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html) — incubator module and status warning.
+- [OpenJDK JEP 12 — Preview Features](https://openjdk.org/jeps/12) — purpose, opt-in requirement, lifecycle.
+- [OpenJDK JEP 11 — Incubator Modules](https://openjdk.org/jeps/11) — goal of trialing APIs in incubating modules.
+- [OpenJDK JEP 533 — Structured Concurrency](https://openjdk.org/jeps/533) — preview status of Structured Concurrency in JDK 27.
+- [OpenJDK JEP 537 — Vector API](https://openjdk.org/jeps/537) — incubator status and SIMD capabilities.
+- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444) — example of a feature finalized since Java 21.
+- [OpenJDK Java Microbenchmark Harness](https://github.com/openjdk/jmh) — microbenchmarking harness, warmups, and forks.
+- [Java SE 27 — JFR Tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — analyzing recordings.
+- [Java SE 27 — jcmd Tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — starting JFR recordings and diagnostics.

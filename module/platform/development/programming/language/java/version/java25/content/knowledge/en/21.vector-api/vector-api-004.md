@@ -1,32 +1,32 @@
-# Xử lý phần dư, căn chỉnh dữ liệu và bảo toàn tính đúng của thuật toán
+# Tail Handling, Data Alignment, and Preserving Algorithm Correctness
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Vector API** cho phép biểu diễn phép tính trên nhiều phần tử cùng kiểu bằng một vector gồm các lane. HotSpot có thể biên dịch những phép toán này thành lệnh SIMD (Single Instruction, Multiple Data) phù hợp với CPU, giúp xử lý nhiều phần tử trong một lượt thay vì lặp từng phần tử bằng scalar code.
+The **Vector API** allows expressing computations across multiple elements of the same type using a vector composed of lanes. HotSpot can compile these operations into SIMD (Single Instruction, Multiple Data) instructions suitable for the CPU, processing multiple elements in one pass instead of looping element by element with scalar code.
 
-Tuy nhiên, dữ liệu thực tế hiếm khi có độ dài đúng bằng bội số số lane của vector. Mảng có thể bắt đầu tại offset bất kỳ, vùng nhớ native có thể có yêu cầu căn chỉnh, và một phép cộng hoặc phép rút gọn có thể có quy tắc tràn số, làm tròn riêng. Nếu bỏ qua những điều kiện đó, phiên bản vector hóa có thể đọc vượt biên, ghi đè dữ liệu hoặc cho kết quả khác thuật toán scalar.
+However, real-world data rarely has a length that is an exact multiple of the vector lane count. Arrays can start at arbitrary offsets, native memory regions may have alignment requirements, and an addition or reduction may have specific overflow and rounding rules. Ignoring those conditions can cause the vectorized version to read out of bounds, overwrite data, or yield results different from the scalar algorithm.
 
-Bài **Xử lý phần dư, căn chỉnh dữ liệu và bảo toàn tính đúng của thuật toán** thuộc chương **Vector API** của module **JAVA_VERSION_JAVA25**. Nội dung tập trung vào ba việc: xử lý các phần tử cuối không đủ một vector, tổ chức offset/căn chỉnh dữ liệu và giữ nguyên ngữ nghĩa của thuật toán khi chuyển từ scalar sang vector.
+This lesson **Tail Handling, Data Alignment, and Preserving Algorithm Correctness** belongs to the **Vector API** chapter of module **JAVA_VERSION_JAVA25**. Its content focuses on three areas: handling trailing elements that do not fill a full vector, organizing offsets/data alignment, and preserving algorithm semantics when migrating from scalar to vector.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `VectorSpecies` phù hợp với CPU mà không cố định số lane.
-2. Dùng `loopBound()` để tách vòng lặp vector và phần tử dư (tail).
-3. Dùng `VectorMask` và `indexInRange()` để load/store an toàn ở vòng cuối.
-4. Tính đúng offset khi dữ liệu bắt đầu tại một vị trí khác 0.
-5. Phân biệt offset theo phần tử của array với offset theo byte của `MemorySegment`.
-6. Hiểu căn chỉnh bộ nhớ ảnh hưởng tới hiệu năng như thế nào và khi nào không cần tự căn chỉnh.
-7. Bảo toàn hành vi tràn số nguyên, làm tròn floating-point, reduction và xử lý lane không hoạt động.
-8. Kiểm soát aliasing khi input/output dùng chung vùng nhớ.
-9. Kiểm thử độ dài, offset, biên và benchmark scalar/vector trên cùng workload.
+1. Select a `VectorSpecies` suited to the CPU without fixing the lane count.
+2. Use `loopBound()` to separate the vector loop from the remainder elements (tail).
+3. Use `VectorMask` and `indexInRange()` for safe loads/stores in the final iteration.
+4. Compute offsets accurately when data starts at a non-zero position.
+5. Distinguish element offsets of arrays from byte offsets of `MemorySegment`.
+6. Understand how memory alignment affects performance and when manual alignment is unnecessary.
+7. Preserve integer overflow behavior, floating-point rounding, reductions, and inactive lane handling.
+8. Control aliasing when inputs and outputs share memory regions.
+9. Test lengths, offsets, boundaries, and benchmark scalar/vector on the same workload.
 
-> **Trạng thái API hiện hành:** Vector API vẫn là incubating module trong JDK 27 (JEP 537, Twelfth Incubator). JDK 25 đưa vào JEP 508 (Tenth Incubator), JDK 26 là JEP 529 (Eleventh Incubator). Ví dụ trong bài dùng API có trong JDK 27; module vẫn có thể thay đổi hoặc bị loại bỏ trước khi trở thành API Java SE ổn định. Không cần `--enable-preview`; cần thêm module `jdk.incubator.vector` khi biên dịch và chạy.
+> **Current API status:** The Vector API remains an incubating module in JDK 27 (JEP 537, Twelfth Incubator). JDK 25 introduced JEP 508 (Tenth Incubator), and JDK 26 was JEP 529 (Eleventh Incubator). Examples in this lesson use APIs available in JDK 27; the module may still change or be removed before becoming a stable Java SE API. `--enable-preview` is not needed; the `jdk.incubator.vector` module must be added at compile and run time.
 
-## 1. Vector, lane và species
+## 1. Vector, lane, and species
 
-Một vector chứa một số lane cố định. Mỗi lane giữ một giá trị primitive như `int`, `long`, `float` hoặc `double`. Phép toán lane-wise áp dụng cùng một phép tính cho các lane tương ứng.
+A vector holds a fixed number of lanes. Each lane stores a primitive value such as `int`, `long`, `float`, or `double`. Lane-wise operations apply the same calculation to corresponding lanes.
 
-Ví dụ, nếu một `IntVector` có 8 lane, phép cộng hai vector tương đương thực hiện 8 phép cộng `int` độc lập trong cùng một vector operation.
+For example, if an `IntVector` has 8 lanes, adding two vectors is equivalent to performing 8 independent `int` additions in the same vector operation.
 
 ~~~text
 A = [a0, a1, a2, a3, a4, a5, a6, a7]
@@ -36,11 +36,11 @@ C = [a0+b0, a1+b1, a2+b2, a3+b3,
      a4+b4, a5+b5, a6+b6, a7+b7]
 ~~~
 
-Số lane không phải hằng số phổ quát. Nó phụ thuộc vào element type và shape của vector. Ví dụ, vector 256 bit chứa 8 lane `int`, nhưng chỉ chứa 4 lane `long`.
+The lane count is not a universal constant. It depends on the element type and vector shape. For instance, a 256-bit vector holds 8 `int` lanes, but only 4 `long` lanes.
 
-### 1.1. Dùng preferred species
+### 1.1. Using preferred species
 
-Mỗi vector type cung cấp `SPECIES_PREFERRED`. Đây là species có kích thước phù hợp nhất với nền tảng hiện tại theo lựa chọn của runtime.
+Each vector type provides `SPECIES_PREFERRED`. This is the species whose size is best suited to the current platform as chosen by the runtime.
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -54,7 +54,7 @@ static final VectorSpecies<Float> FLOAT_SPECIES =
         FloatVector.SPECIES_PREFERRED;
 ~~~
 
-Có thể xem các thuộc tính:
+You can inspect its properties:
 
 ~~~java
 System.out.println(INT_SPECIES.vectorBitSize());
@@ -63,64 +63,64 @@ System.out.println(INT_SPECIES.length());
 System.out.println(INT_SPECIES.vectorShape());
 ~~~
 
-- `vectorBitSize()`: kích thước vector theo bit.
-- `vectorByteSize()`: kích thước vector theo byte.
-- `length()`: số lane.
-- `vectorShape()`: shape tương ứng.
+- `vectorBitSize()`: vector size in bits.
+- `vectorByteSize()`: vector size in bytes.
+- `length()`: lane count.
+- `vectorShape()`: corresponding shape.
 
-**Không hard-code** số lane như 4, 8 hoặc 16 trong thuật toán tổng quát. Cũng không nên tự thay `loopBound()` bằng bit mask như `length & ~(lanes - 1)`; không nên giả định mọi vector species đều có số lane là lũy thừa của hai.
+**Do not hard-code** lane counts such as 4, 8, or 16 in general algorithms. Nor should you replace `loopBound()` with bit masks like `length & ~(lanes - 1)`; never assume every vector species has a power-of-two lane count.
 
-### 1.2. API incubator không đảm bảo luôn có SIMD instruction
+### 1.2. Incubator API does not guarantee SIMD instructions are always emitted
 
-Vector API được thiết kế để runtime biên dịch phép toán vector thành lệnh phần cứng phù hợp khi có thể. Nếu shape không được CPU hỗ trợ hoặc runtime không sinh được lệnh vector tối ưu, implementation scalar có thể được sử dụng.
+The Vector API is designed so the runtime can compile vector operations into appropriate hardware instructions when possible. If a shape is unsupported by the CPU or the runtime cannot emit optimal vector instructions, a scalar implementation may be used.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Code vẫn phải đúng trên nền tảng không có SIMD chuyên dụng.
-- Dùng Vector API không tự động đồng nghĩa với nhanh hơn scalar code.
+- Code must still be correct on platforms lacking dedicated SIMD.
+- Using the Vector API does not automatically mean faster execution than scalar code.
 
-Ưu tiên preferred species để code thích nghi với nền tảng. Chỉ chọn shape cố định khi đã có lý do cụ thể và benchmark trên tất cả nền tảng triển khai.
+Prefer preferred species so code adapts to the platform. Choose a fixed shape only when there is a concrete reason and after benchmarking across all deployment platforms.
 
-## 2. Phần tử dư xuất hiện ở đâu?
+## 2. Where do remainder elements appear?
 
-Giả sử một thuật toán xử lý 19 phần tử và species hiện tại có 8 lane:
+Suppose an algorithm processes 19 elements and the current species has 8 lanes:
 
-- Vector thứ nhất xử lý phần tử 0–7.
-- Vector thứ hai xử lý phần tử 8–15.
-- Còn lại 3 phần tử 16–18.
+- The first vector processes elements 0–7.
+- The second vector processes elements 8–15.
+- 3 elements remain: 16–18.
 
-Ba phần tử cuối được gọi là **tail** hoặc phần tử dư của vòng vector.
+These last three elements are called the **tail** or remainder elements of the vector loop.
 
 ~~~text
-Mảng có 19 phần tử:
+Array with 19 elements:
 
 [ 0  1  2  3  4  5  6  7 ] [ 8  9 10 11 12 13 14 15 ] [16 17 18]
   -------- vector 1 --------   -------- vector 2 --------    -- tail --
 ~~~
 
-Không được load vector đầy đủ ở offset 16 nếu mảng chỉ có 19 phần tử. Vector đó cần 8 lane, trong khi chỉ còn 3 phần tử hợp lệ. Có hai cách xử lý phổ biến:
+You must not load a full vector at offset 16 if the array only has 19 elements. That vector requires 8 lanes, whereas only 3 valid elements remain. Two common handling strategies exist:
 
-1. Dùng `loopBound()` để chỉ chạy các vector đầy đủ, sau đó xử lý tail bằng scalar loop.
-2. Dùng `VectorMask` để chỉ load/store các lane hợp lệ của vector cuối.
+1. Use `loopBound()` to run only full vectors, then process the tail with a scalar loop.
+2. Use `VectorMask` to load/store only valid lanes in the final vector.
 
-Cả hai cách đều đúng nếu offset, mask và phạm vi mảng được tính chính xác.
+Both approaches are correct provided offsets, masks, and array bounds are calculated accurately.
 
-## 3. Cách 1: loopBound và scalar tail
+## 3. Approach 1: loopBound and scalar tail
 
-`VectorSpecies.loopBound(length)` trả về bội số lớn nhất của số lane không vượt quá `length`.
+`VectorSpecies.loopBound(length)` returns the largest multiple of the lane count that does not exceed `length`.
 
-Nếu:
+If:
 
 - `length = 19`
 - `species.length() = 8`
 
-thì:
+then:
 
 - `loopBound(19) = 16`
-- Vòng vector xử lý các vị trí 0–15.
-- Scalar tail xử lý các vị trí 16–18.
+- The vector loop processes indices 0–15.
+- The scalar tail processes indices 16–18.
 
-### 3.1. Ví dụ cộng hai mảng int
+### 3.1. Example: adding two int arrays
 
 ~~~java
 import java.util.Objects;
@@ -144,7 +144,7 @@ public final class VectorAdd {
         int bound = SPECIES.loopBound(count);
         int i = 0;
 
-        // Chỉ xử lý các block có đủ SPECIES.length() phần tử.
+        // Only process blocks that have full SPECIES.length() elements.
         for (; i < bound; i += SPECIES.length()) {
             IntVector va = IntVector.fromArray(
                     SPECIES, a, aOffset + i);
@@ -154,7 +154,7 @@ public final class VectorAdd {
             va.add(vb).intoArray(out, outOffset + i);
         }
 
-        // Xử lý phần tử dư bằng scalar.
+        // Process remainder elements with scalar code.
         for (; i < count; i++) {
             out[outOffset + i] =
                     a[aOffset + i] + b[bOffset + i];
@@ -163,17 +163,17 @@ public final class VectorAdd {
 }
 ~~~
 
-Các điểm cần giữ:
+Points to maintain:
 
-- `count` là số phần tử cần xử lý, không nhất thiết bằng chiều dài toàn mảng.
-- `aOffset`, `bOffset`, `outOffset` là offset theo **phần tử**, không phải byte.
-- `loopBound(count)` tính số phần tử đầu vào có thể xử lý theo block vector đầy đủ.
-- Tail bắt đầu từ `i = bound`, không phải từ `bound + 1`.
-- Mọi vùng input/output được kiểm tra trước bằng `Objects.checkFromIndexSize`.
+- `count` is the number of elements to process, not necessarily the full length of the array.
+- `aOffset`, `bOffset`, `outOffset` are **element** offsets, not byte offsets.
+- `loopBound(count)` computes how many input elements can be processed in full vector blocks.
+- The tail starts at `i = bound`, not at `bound + 1`.
+- All input/output ranges are validated upfront via `Objects.checkFromIndexSize`.
 
-### 3.2. Ví dụ tính tổng với accumulator long
+### 3.2. Example: summing with a long accumulator
 
-Nếu tổng nhiều giá trị `int`, dùng accumulator `long` để tránh tràn `int` khi cộng dồn. `IntVector.reduceLanesToLong(ADD)` trả về kết quả reduction dưới dạng `long`.
+When summing many `int` values, use a `long` accumulator to avoid `int` overflow during accumulation. `IntVector.reduceLanesToLong(ADD)` returns the reduction result as a `long`.
 
 ~~~java
 import static jdk.incubator.vector.VectorOperators.ADD;
@@ -206,28 +206,28 @@ public final class VectorSum {
 }
 ~~~
 
-Kết quả tương đương việc cộng các phần tử `int` vào biến `long` theo thứ tự scalar, miễn tổng cuối cùng vẫn nằm trong miền biểu diễn của `long`. Nếu tổng có thể vượt `Long.MAX_VALUE` hoặc thấp hơn `Long.MIN_VALUE`, cả accumulator long vẫn có thể tràn; phải xác định miền dữ liệu hoặc dùng chiến lược số học khác.
+The result is equivalent to adding `int` elements into a `long` variable in scalar order, provided the final sum stays within `long` range. If the sum can exceed `Long.MAX_VALUE` or drop below `Long.MIN_VALUE`, even a `long` accumulator can overflow; you must define the data range or use a different arithmetic strategy.
 
-### 3.3. Khi nào chọn scalar tail?
+### 3.3. When to choose a scalar tail?
 
-Scalar tail thường dễ đọc, dễ debug và tránh phải thực hiện masked operation trong mọi vòng lặp. Đây là lựa chọn tốt để bắt đầu:
+A scalar tail is typically easier to read, debug, and avoids executing masked operations in every loop iteration. It is a good default starting choice:
 
-- Vòng vector chỉ chạy với block đầy đủ.
-- Tail thường nhỏ hơn một vector.
-- Không cần viết thêm logic cho mask.
-- Dễ so sánh với scalar reference implementation.
+- The vector loop runs only on full blocks.
+- The tail is always smaller than a single vector.
+- No extra mask logic is needed.
+- Easy to compare against a scalar reference implementation.
 
-Tuy nhiên, nếu thuật toán cần xử lý dữ liệu ở nhiều vùng có độ dài không cố định hoặc muốn một vòng lặp duy nhất, masked loop có thể tiện hơn.
+However, if the algorithm needs to process data across regions of varying lengths or if you want a single unified loop, a masked loop may be more convenient.
 
-## 4. Cách 2: masked load/store cho tail
+## 4. Approach 2: masked load/store for the tail
 
-`VectorSpecies.indexInRange(offset, limit)` tạo một mask chỉ bật những lane có chỉ số:
+`VectorSpecies.indexInRange(offset, limit)` builds a mask enabling only lanes with indices:
 
 \[
 offset + laneIndex \in [0, limit - 1]
 \]
 
-Các lane nằm ngoài phạm vi bị tắt.
+Lanes outside the range are disabled.
 
 ~~~java
 import jdk.incubator.vector.IntVector;
@@ -263,66 +263,66 @@ public final class MaskedVectorAdd {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Mask của block đầy đủ có tất cả lane bật.
-- Mask của block cuối chỉ bật những lane còn nằm trong `count`.
-- `fromArray(..., mask)` không đọc các phần tử ứng với lane bị tắt; lane đó được khởi tạo bằng giá trị mặc định của primitive type, ở đây là 0.
-- `intoArray(..., mask)` chỉ ghi các lane bật; các phần tử output ở lane bị tắt được giữ nguyên.
+- The mask for a full block has all lanes enabled.
+- The mask for the last block enables only lanes still within `count`.
+- `fromArray(..., mask)` does not read elements corresponding to disabled lanes; those lanes are initialized to the primitive type's default value, here 0.
+- `intoArray(..., mask)` writes only enabled lanes; output elements in disabled lanes remain untouched.
 
-### 4.1. Vì sao masked store quan trọng?
+### 4.1. Why is masked store critical?
 
-Giả sử output có 19 phần tử, vector cuối chỉ có 3 lane hợp lệ. Nếu ghi vector đủ 8 lane mà không mask, các phần tử sau index 18 có thể bị ghi vượt phạm vi hoặc gây exception.
+Suppose the output has 19 elements and the last vector only has 3 valid lanes. Writing a full 8-lane vector without a mask could overwrite elements past index 18 or throw an exception.
 
-Masked store chỉ ghi 3 lane hợp lệ. Điều này bảo vệ:
+A masked store writes only the 3 valid lanes. This protects:
 
-- Phần đuôi của mảng.
-- Dữ liệu nằm sau vùng output được chỉ định.
-- Các phần tử khác khi output là một vùng con trong mảng lớn hơn.
+- The end of the array.
+- Data located after the specified output slice.
+- Other elements when the output is a subrange inside a larger array.
 
-Không dùng mask chỉ ở bước load rồi quên mask ở bước store. Hai thao tác có phạm vi riêng; phải bảo đảm cả hai đều tuân theo cùng ranh giới dữ liệu.
+Do not use a mask only during the load step and forget the mask on the store step. Both operations have their own bounds; ensure both obey the same data boundaries.
 
-### 4.2. Mask không tự kiểm tra mọi mảng
+### 4.2. Masks do not automatically validate all arrays
 
-Trong ví dụ trên, `count` và các offset được kiểm tra trước. Mask được tính dựa trên số phần tử logic cần xử lý. Nếu các mảng có độ dài khác nhau hoặc offset khác nhau, phải xác minh từng vùng độc lập.
+In the example above, `count` and offsets are checked upfront. The mask is computed based on the logical number of elements to process. If arrays have different lengths or offsets, each region must be validated independently.
 
-Ví dụ, nếu `a` còn 10 phần tử nhưng `b` chỉ còn 6, mask của `a` không bảo vệ được lần load từ `b`. Cần kiểm tra cả ba vùng hoặc tạo mask giao của các điều kiện hợp lệ.
+For instance, if `a` has 10 elements left while `b` has only 6, a mask sized for `a` will not protect the load from `b`. Validate all three regions or intersect masks of the valid conditions.
 
-## 5. Chọn scalar tail hay masked loop?
+## 5. Choosing scalar tail or masked loop?
 
-| Tiêu chí | `loopBound()` + scalar tail | Masked loop |
+| Criterion | `loopBound()` + scalar tail | Masked loop |
 |---|---|---|
-| Số vòng lặp | Vòng vector và vòng scalar riêng | Một vòng lặp |
-| Load/store | Không mask trong vector đầy đủ | Dùng mask cho cả vòng |
-| Dễ đọc | Rõ ràng với thuật toán tuyến tính | Gọn khi nhiều vùng có biên |
-| Hiệu năng | Thường là điểm bắt đầu tốt cho mảng dài | Có thể có thêm chi phí mask ở các vòng đầy đủ |
+| Number of loops | Separate vector loop and scalar loop | Single loop |
+| Load/store | Unmasked in full vector blocks | Uses mask across all iterations |
+| Readability | Clear for linear algorithms | Concise when multiple regions have bounds |
+| Performance | Usually a good starting point for long arrays | May incur extra mask cost on full iterations |
 | Tail | Scalar | Masked vector |
-| Kiểm thử | Kiểm tra vector loop và tail | Kiểm tra mask đầy đủ, mask một phần và mask rỗng |
+| Testing | Test vector loop and tail | Test full mask, partial mask, and empty mask |
 
-Không có lựa chọn nào luôn nhanh hơn. Oracle API documentation minh họa cả hai cách và lưu ý masked loop có thể kém tối ưu hơn trên mảng lớn vì mask được dùng trong mọi vòng, kể cả khi tất cả lane đều hợp lệ.
+Neither option is always faster. The Oracle API documentation demonstrates both approaches and notes that a masked loop can be less optimal on large arrays because the mask is applied on every iteration, even when all lanes are valid.
 
-Hãy benchmark trên workload thực tế trước khi chọn.
+Benchmark on real workloads before deciding.
 
-## 6. Offset và ranh giới dữ liệu
+## 6. Offsets and data boundaries
 
-Một lỗi thường gặp là lấy offset logic của một vùng dữ liệu làm offset của vùng khác.
+A common mistake is using the logical offset of one data region as the offset for another region.
 
-Giả sử:
+Suppose:
 
-- Input A bắt đầu tại index 10.
-- Input B bắt đầu tại index 20.
-- Output bắt đầu tại index 4.
-- Cần xử lý 19 phần tử.
+- Input A starts at index 10.
+- Input B starts at index 20.
+- Output starts at index 4.
+- 19 elements need to be processed.
 
-Ở mỗi block vector, lane 0 phải tương ứng với:
+In each vector block, lane 0 must correspond to:
 
-| Mảng | Index của lane 0 |
+| Array | Index of lane 0 |
 |---|---:|
 | A | `10 + i` |
 | B | `20 + i` |
 | Output | `4 + i` |
 
-Lane 1 sẽ tương ứng với index tăng thêm 1 trong từng mảng.
+Lane 1 corresponds to the index incremented by 1 in each respective array.
 
 ~~~text
 Logical position:   0  1  2  3  4 ... 18
@@ -331,62 +331,62 @@ B physical index:  20 21 22 23 24 ... 38
 Out index:          4  5  6  7  8 ... 22
 ~~~
 
-Không dùng một offset chung cho cả ba mảng trừ khi chúng thực sự cùng bắt đầu ở một vị trí.
+Do not reuse a single shared offset across all three arrays unless they truly start at the same position.
 
-### 6.1. Kiểm tra vùng dữ liệu trước khi vector hóa
+### 6.1. Validate data ranges before vectorizing
 
-Với mỗi mảng, phải bảo đảm:
+For every array, ensure:
 
 \[
 0 \le offset,\quad 0 \le count,\quad offset + count \le array.length
 \]
 
-Trong Java, `Objects.checkFromIndexSize(offset, count, length)` là cách kiểm tra gọn và tránh tự viết phép cộng có thể overflow.
+In Java, `Objects.checkFromIndexSize(offset, count, length)` is a clean check that avoids hand-written addition that could overflow.
 
-Nếu API nhận nhiều vùng input/output, kiểm tra riêng từng vùng trước khi vào vòng lặp vector. Không dựa vào mask để thay thế kiểm tra hợp đồng dữ liệu đầu vào.
+If an API accepts multiple input/output regions, check each region separately before entering the vector loop. Do not rely on masks to replace input data contract validation.
 
-### 6.2. Không nhầm offset array với offset MemorySegment
+### 6.2. Do not confuse array offsets with MemorySegment offsets
 
-| API | Đơn vị offset |
+| API | Offset unit |
 |---|---|
-| `IntVector.fromArray(..., int[] array, int offset)` | Số phần tử `int` |
-| `FloatVector.fromArray(..., float[] array, int offset)` | Số phần tử `float` |
-| `IntVector.fromMemorySegment(..., long offset, ByteOrder)` | Byte |
-| `FloatVector.fromMemorySegment(..., long offset, ByteOrder)` | Byte |
+| `IntVector.fromArray(..., int[] array, int offset)` | Number of `int` elements |
+| `FloatVector.fromArray(..., float[] array, int offset)` | Number of `float` elements |
+| `IntVector.fromMemorySegment(..., long offset, ByteOrder)` | Bytes |
+| `FloatVector.fromMemorySegment(..., long offset, ByteOrder)` | Bytes |
 
-Ví dụ, phần tử `int` thứ 5 nằm tại byte offset 20 nếu segment bắt đầu đúng tại đầu dãy int:
+For example, the 5th `int` element lies at byte offset 20 if the segment starts directly at the beginning of the int sequence:
 
 \[
 5 \times Integer.BYTES = 20
 \]
 
-Với `MemorySegment`, dùng `long` cho byte offset và kiểm tra phép nhân/chuyển đổi kích thước trước khi truy cập.
+With `MemorySegment`, use `long` for byte offsets and validate size multiplications/conversions before accessing memory.
 
-## 7. Căn chỉnh dữ liệu và hiệu năng
+## 7. Data alignment and performance
 
-Căn chỉnh (alignment) mô tả việc địa chỉ dữ liệu nằm trên ranh giới byte phù hợp với một yêu cầu truy cập. Trên CPU, căn chỉnh có thể ảnh hưởng đến loại lệnh load/store được sinh ra, số lần truy cập bộ nhớ và cache behavior.
+Alignment describes whether a data address sits on a byte boundary matching an access requirement. On a CPU, alignment can influence which load/store instructions are emitted, memory access counts, and cache behavior.
 
-Cần phân biệt hai vấn đề:
+Two issues must be separated:
 
-- **Tính đúng:** offset hợp lệ, đúng đơn vị, không vượt bounds và đọc đúng byte order.
-- **Hiệu năng:** vị trí bắt đầu có thuận lợi cho vector load/store và cache line hay không.
+- **Correctness:** valid offset, right unit, within bounds, and correct byte order.
+- **Performance:** whether the starting address is favorable for vector loads/stores and cache lines.
 
-Không biến căn chỉnh thành một điều kiện tự đặt ra nếu API không yêu cầu. Với array, Vector API nhận offset theo phần tử; runtime chịu trách nhiệm triển khai load/store phù hợp. Offset không phải bội số của vector width vẫn có thể đúng nếu nằm trong bounds. Hiệu năng của truy cập aligned và unaligned cần được đo trên CPU mục tiêu.
+Do not turn alignment into a self-imposed requirement if the API does not require it. For arrays, the Vector API takes element offsets; the runtime handles emitting appropriate loads/stores. An offset that is not a multiple of the vector width can still be valid if within bounds. The performance of aligned versus unaligned accesses should be measured on the target CPU.
 
-### 7.1. Vì sao không nên tự giả định vector width?
+### 7.1. Why shouldn't you assume vector width?
 
-Ví dụ, `IntVector.SPECIES_PREFERRED` có thể chọn shape khác nhau tùy CPU/JDK. Số lane của một species không phải hằng số toàn cục.
+For example, `IntVector.SPECIES_PREFERRED` can choose different shapes depending on CPU/JDK. A species' lane count is not a global constant.
 
-Không nên viết:
+Do not write:
 
 ~~~java
-// Không nên: giả định mọi CPU đều xử lý 8 lane int.
+// Don't do this: assumes every CPU processes 8 int lanes.
 for (int i = 0; i < values.length; i += 8) {
     // ...
 }
 ~~~
 
-Dùng:
+Use:
 
 ~~~java
 for (int i = 0; i < SPECIES.loopBound(values.length);
@@ -395,13 +395,13 @@ for (int i = 0; i < SPECIES.loopBound(values.length);
 }
 ~~~
 
-Tương tự, không nên dùng `length & ~(lanes - 1)` nếu không có bảo đảm `lanes` là lũy thừa của hai. `loopBound()` đã mã hóa quy tắc này theo species.
+Similarly, do not use `length & ~(lanes - 1)` without guaranteeing `lanes` is a power of two. `loopBound()` already encodes this rule per species.
 
-### 7.2. Dùng MemorySegment khi cần kiểm soát vùng nhớ
+### 7.2. Using MemorySegment when memory region control is needed
 
-Vector API hỗ trợ load/store trên `MemorySegment` với byte offset và `ByteOrder` tường minh. Foreign Function & Memory API (FFM) là API Java SE ổn định từ JDK 22; Vector API vẫn là incubator module riêng.
+The Vector API supports loads/stores on `MemorySegment` with explicit byte offsets and `ByteOrder`. The Foreign Function & Memory API (FFM) has been a stable Java SE API since JDK 22; the Vector API remains a separate incubator module.
 
-Ví dụ cấp phát vùng nhớ native có căn chỉnh 64 byte:
+Example allocating a 64-byte aligned native memory region:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -440,20 +440,20 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `Arena.allocate(byteSize, 64)` yêu cầu vùng native có căn chỉnh 64 byte.
-- `byteOffset` được tính từ index logic nhân với `Integer.BYTES`.
-- `ByteOrder.nativeOrder()` thường thuận lợi cho hiệu năng nếu dữ liệu có cùng byte order với CPU.
-- `Arena.ofConfined()` giới hạn quyền truy cập segment theo thread sở hữu và tự giải phóng vùng native khi đóng arena.
+- `Arena.allocate(byteSize, 64)` requests a native region with 64-byte alignment.
+- `byteOffset` is computed from the logical index multiplied by `Integer.BYTES`.
+- `ByteOrder.nativeOrder()` is generally advantageous for performance when data shares the CPU's byte order.
+- `Arena.ofConfined()` restricts segment access to the owning thread and automatically frees native memory when the arena closes.
 
-Giá trị 64 byte chỉ là ví dụ về căn chỉnh. Không coi đây là vector width hoặc cache-line size bắt buộc trên mọi CPU.
+The 64-byte value is merely an alignment example. Do not treat it as a mandatory vector width or cache-line size across all CPUs.
 
-### 7.3. Byte order là một phần của tính đúng
+### 7.3. Byte order is part of correctness
 
-Nếu dữ liệu được đọc từ file/network theo big-endian nhưng CPU dùng little-endian, không được tự ý đổi sang `ByteOrder.nativeOrder()` nếu mục tiêu là giải mã định dạng dữ liệu ban đầu.
+If data is read from a file/network in big-endian while the CPU is little-endian, do not arbitrarily switch to `ByteOrder.nativeOrder()` when the goal is decoding the original data format.
 
-Dùng byte order đúng với định dạng:
+Use the byte order matching the format:
 
 ~~~java
 IntVector vector = IntVector.fromMemorySegment(
@@ -464,11 +464,11 @@ IntVector vector = IntVector.fromMemorySegment(
 );
 ~~~
 
-Chọn sai byte order có thể tạo ra giá trị khác dù offset và bounds đều hợp lệ.
+Choosing the wrong byte order produces different values even when offsets and bounds are valid.
 
-### 7.4. Masked access trên MemorySegment
+### 7.4. Masked access on MemorySegment
 
-Nếu segment không đủ một vector ở cuối, dùng overload nhận mask:
+If the segment has less than one full vector at the end, use the mask-accepting overload:
 
 ~~~java
 for (int i = 0; i < count; i += SPECIES.length()) {
@@ -492,174 +492,174 @@ for (int i = 0; i < count; i += SPECIES.length()) {
 }
 ~~~
 
-Chỉ lane bật trong mask được đọc/ghi. Vẫn phải bảo đảm segment còn sống, thread được phép truy cập theo scope và byte offset không vượt phạm vi segment.
+Only lanes enabled in the mask are read/written. You must still ensure the segment is alive, the thread has scope permission to access it, and the byte offset stays within segment bounds.
 
-### 7.5. Căn chỉnh không thay thế bounds check
+### 7.5. Alignment does not replace bounds checks
 
-Một địa chỉ aligned vẫn có thể nằm ngoài vùng nhớ hợp lệ. Ngược lại, một offset unaligned vẫn có thể nằm trong vùng hợp lệ và được API hỗ trợ.
+An aligned address can still lie outside valid memory. Conversely, an unaligned offset can still lie within a valid region and be supported by the API.
 
-Trước khi load/store:
+Before loading/storing:
 
-- Kiểm tra `byteOffset` không âm.
-- Kiểm tra số byte cần đọc/ghi.
-- Dùng mask cho tail.
-- Chọn đúng `ByteOrder`.
-- Bảo đảm `MemorySegment` chưa bị đóng.
-- Tuân thủ thread ownership của arena.
+- Check `byteOffset` is non-negative.
+- Check the number of bytes to read/write.
+- Use a mask for the tail.
+- Choose the proper `ByteOrder`.
+- Ensure the `MemorySegment` has not been closed.
+- Respect the arena's thread ownership.
 
-## 8. Bảo toàn tính đúng khi vector hóa số nguyên
+## 8. Preserving correctness when vectorizing integers
 
-Phép toán vector được định nghĩa theo phép toán scalar tương ứng trên từng lane. Tuy nhiên, thuật toán có thể dựa vào các thuộc tính mà code vector cần giữ đúng.
+Vector operations are defined in terms of the corresponding scalar operation per lane. However, an algorithm may rely on properties that vector code must preserve.
 
-### 8.1. Overflow của int và long
+### 8.1. Overflow of int and long
 
-Phép cộng `int` trong Java có hành vi wrap-around khi tràn. Ví dụ:
+`int` addition in Java has wrap-around behavior on overflow. For example:
 
 ~~~java
 int scalar = Integer.MAX_VALUE + 1;
 ~~~
 
-Kết quả là `Integer.MIN_VALUE`. Phép cộng lane-wise của `IntVector` cũng có ngữ nghĩa số học int tương ứng.
+The result is `Integer.MIN_VALUE`. Lane-wise addition of `IntVector` follows the same `int` arithmetic semantics.
 
-Nếu thuật toán scalar đang dựa vào wrap-around, vector hóa không nên tự ý đổi sang phép cộng saturating hoặc accumulator khác.
+If the scalar algorithm relies on wrap-around, vectorization should not silently switch to saturating addition or a different accumulator.
 
-Ngược lại, nếu nghiệp vụ yêu cầu phát hiện overflow:
+Conversely, if business logic requires detecting overflow:
 
-- `IntVector.add()` không thay thế `Math.addExact()`.
-- Phải kiểm tra điều kiện tràn bằng logic phù hợp.
-- Hoặc giữ phần kiểm tra overflow ở scalar path.
-- Không bỏ kiểm tra chỉ vì vector path nhanh hơn.
+- `IntVector.add()` does not replace `Math.addExact()`.
+- Overflow conditions must be checked using appropriate logic.
+- Or keep overflow checks on the scalar path.
+- Never drop checks simply because the vector path is faster.
 
-### 8.2. Reduction và accumulator
+### 8.2. Reduction and accumulators
 
-Khi tính tổng, phải chọn đúng kiểu accumulator. Ví dụ:
+When computing a sum, pick the right accumulator type. For example:
 
-- Tổng `int` với semantics int: chấp nhận wrap-around.
-- Tổng các `int` nhưng kết quả cần `long`: dùng reduction trả về long và cộng tail vào long.
-- Tổng có thể vượt giới hạn long: cần chiến lược số học khác, chẳng hạn kiểm tra overflow hoặc kiểu số lớn.
+- Summing `int` with `int` semantics: wrap-around is acceptable.
+- Summing `int` values where the result requires `long`: use a reduction returning `long` and accumulate the tail into `long`.
+- Sums that can exceed `long` limits: need a different arithmetic strategy, such as overflow checks or arbitrary-precision numeric types.
 
-Nếu dùng masked reduction, truyền mask vào reduction để chỉ cộng lane hợp lệ. Điều này quan trọng hơn với phép `MIN`, `MAX`, `AND` hoặc các phép reduction mà giá trị mặc định của lane không phải identity.
+If using masked reductions, pass the mask into the reduction so only valid lanes are combined. This is even more critical for `MIN`, `MAX`, `AND`, or reductions where the default lane value is not the identity element.
 
-## 9. Bảo toàn tính đúng với floating-point
+## 9. Preserving correctness with floating-point
 
-Floating-point là nơi cần thận trọng nhất khi thay đổi thứ tự tính toán.
+Floating-point is where the greatest caution is needed when altering evaluation order.
 
-### 9.1. Phép cộng không kết hợp như số thực toán học
+### 9.1. Addition is not associative like mathematical real numbers
 
-Trong số học thực:
+In real arithmetic:
 
 \[
 (a+b)+c = a+(b+c)
 \]
 
-Nhưng với `float`/`double`, mỗi phép cộng có thể làm tròn. Do đó:
+With `float`/`double`, however, each addition can round. Therefore:
 
 \[
 (a+b)+c \ne a+(b+c)
 \]
 
-với một số giá trị cụ thể.
+for certain specific values.
 
-Vector reduction có thể cộng các lane theo thứ tự khác với scalar loop. Kết quả có thể khác một vài bit dù cả hai đều tuân thủ floating-point arithmetic.
+Vector reduction can sum lanes in a different order than a scalar loop. Results can differ by a few bits even though both strictly follow floating-point arithmetic.
 
-Nếu ứng dụng cần kết quả gần nhau trong một sai số cho phép, hãy định nghĩa tolerance và kiểm thử. Nếu cần bit-for-bit reproducibility, không được mặc định reduction vector tương đương phép cộng scalar tuần tự.
+If the application needs results close within an allowable error, define a tolerance and test it. If bit-for-bit reproducibility is required, do not assume vector reduction equals sequential scalar addition.
 
-### 9.2. FMA có thể đổi kết quả
+### 9.2. FMA can change results
 
-Fused multiply-add thực hiện:
+Fused multiply-add computes:
 
 \[
 a \times b + c
 \]
 
-với một lần làm tròn thay vì làm tròn sau phép nhân rồi làm tròn tiếp sau phép cộng. Vector API có phép `fma()` tường minh.
+with a single rounding instead of rounding after multiplication and then rounding again after addition. The Vector API provides an explicit `fma()` operation.
 
-Nếu scalar algorithm viết:
+If the scalar algorithm writes:
 
 ~~~java
 float result = a * b + c;
 ~~~
 
-và yêu cầu giữ đúng thứ tự làm tròn của phép nhân rồi phép cộng, không tự ý đổi sang `fma()` khi vector hóa.
+and requires preserving the exact rounding sequence of multiply followed by add, do not arbitrarily switch to `fma()` when vectorizing.
 
 ~~~java
 FloatVector result = va.mul(vb).add(vc);
 ~~~
 
-Chỉ dùng:
+Only use:
 
 ~~~java
 FloatVector result = va.fma(vb, vc);
 ~~~
 
-khi thuật toán chấp nhận semantics fused multiply-add và đã kiểm thử sai số/độ chính xác theo yêu cầu.
+when the algorithm accepts fused multiply-add semantics and has been tested for required error/precision.
 
-### 9.3. NaN, infinity và signed zero
+### 9.3. NaN, infinity, and signed zero
 
-Vector API áp dụng phép toán floating-point theo semantics của lane. Dù vậy, khi thay đổi reduction order hoặc sử dụng FMA, kết quả liên quan đến NaN, infinity, `+0.0` và `-0.0` có thể khác với đường scalar.
+The Vector API applies floating-point operations with per-lane semantics. Even so, when changing reduction order or using FMA, outcomes involving NaN, infinity, `+0.0`, and `-0.0` may differ from the scalar path.
 
-Nếu các giá trị này xuất hiện trong dữ liệu:
+If these values appear in the data:
 
-- Tạo test riêng cho NaN và infinity.
-- Kiểm tra signed zero nếu dấu của zero có ý nghĩa.
-- Không so sánh NaN bằng `==`; dùng `Float.isNaN` hoặc `Double.isNaN`.
-- Kiểm tra kết quả sau reduction, min/max và conversion.
-- Xác định rõ policy cho NaN trước khi tối ưu.
+- Write dedicated tests for NaN and infinity.
+- Check signed zero if the sign of zero carries meaning.
+- Do not compare NaN with `==`; use `Float.isNaN` or `Double.isNaN`.
+- Verify results after reductions, min/max, and conversions.
+- Define a clear policy for NaN before optimizing.
 
-## 10. Lane không hoạt động và giá trị mặc định
+## 10. Inactive lanes and default values
 
-Khi masked load, lane bị tắt được gán giá trị mặc định của primitive type:
+During a masked load, disabled lanes are assigned the primitive type's default value:
 
 - `int`: 0
 - `long`: 0L
 - `float`: +0.0f
 - `double`: +0.0d
 
-Điều này tiện cho nhiều phép toán element-wise, nhưng không phải lúc nào cũng an toàn nếu dùng vector đó cho reduction.
+This is convenient for many element-wise operations, but not always safe if that vector is used for a reduction.
 
-Ví dụ:
+For example:
 
-- Cộng: 0 là identity, nhưng vẫn nên dùng masked reduction để thể hiện rõ lane hợp lệ.
-- Nhân: 0 không phải identity.
-- Min: 0 có thể làm sai kết quả nếu mọi giá trị hợp lệ đều dương.
-- Max: 0 có thể làm sai kết quả nếu mọi giá trị hợp lệ đều âm.
+- Addition: 0 is the identity, though a masked reduction should still be used to make valid lanes explicit.
+- Multiplication: 0 is not the identity.
+- Min: 0 can corrupt the result if all valid values are positive.
+- Max: 0 can corrupt the result if all valid values are negative.
 
-Nếu chỉ lưu kết quả element-wise, masked store bảo đảm lane tắt không ghi ra mảng. Nếu thực hiện reduction hoặc shuffle sau masked load, phải xác định cách loại bỏ lane không hợp lệ.
+If only storing element-wise results, a masked store ensures disabled lanes do not write to the array. If performing a reduction or shuffle after a masked load, ensure invalid lanes are excluded.
 
-## 11. Aliasing giữa input và output
+## 11. Aliasing between input and output
 
-Nếu input và output là các mảng khác nhau hoặc cùng một mảng nhưng cùng offset, vectorization thường dễ giữ đúng thứ tự. Tuy nhiên, khi các vùng chồng lấn lệch nhau, ghi một vector có thể ghi đè dữ liệu mà vector tiếp theo còn cần đọc.
+If input and output are distinct arrays or the same array at the same offset, vectorization usually preserves ordering easily. However, when regions overlap with shifted offsets, writing one vector can overwrite data that the next vector still needs to read.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input:  a[0..99]
 Output: a[1..100]
 ~~~
 
-Nếu vector loop xử lý block đầu và ghi vào `a[1..VLENGTH]`, nó có thể ghi đè một phần input của block tiếp theo.
+If the vector loop processes the first block and writes to `a[1..VLENGTH]`, it can overwrite part of the next block's input.
 
-Trước khi vector hóa, xác định hợp đồng aliasing:
+Before vectorizing, define the aliasing contract:
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| Input/output là mảng khác nhau | An toàn nếu các range hợp lệ |
-| Cùng mảng, cùng offset | Có thể xử lý in-place nếu mỗi block load đủ input trước khi store |
-| Cùng mảng, output nằm sau input | Có nguy cơ ghi đè phần tử input chưa đọc |
-| Cùng mảng, output nằm trước input | Cần phân tích hướng xử lý và ranh giới block |
-| Nhiều input chồng lấn khác offset | Cần xác định thứ tự đọc/ghi hoặc dùng buffer tạm |
+| Input/output are distinct arrays | Safe if ranges are valid |
+| Same array, same offset | Can process in-place if each block loads all inputs before storing |
+| Same array, output follows input | Risk of overwriting unread input elements |
+| Same array, output precedes input | Requires analyzing processing direction and block boundaries |
+| Multiple overlapping inputs at different offsets | Must determine read/write order or use a temporary buffer |
 
-Nếu API không định nghĩa rõ hành vi khi overlap, hãy từ chối vùng overlap hoặc copy input sang buffer riêng. Không dựa vào một implementation SIMD cụ thể để suy luận rằng thứ tự load/store luôn giống scalar loop.
+If the API does not clearly define overlap behavior, reject overlapping regions or copy inputs to a separate buffer. Do not rely on a specific SIMD implementation to infer that load/store order always matches a scalar loop.
 
-## 12. Ví dụ tổng hợp: affine transform với tail
+## 12. Comprehensive example: affine transform with tail
 
-Bài toán:
+Problem:
 
 \[
 out[i] = \alpha \times x[i] + \beta \times y[i]
 \]
 
-Mục tiêu là xử lý các mảng con có offset riêng, dùng preferred species, vector loop đầy đủ và scalar tail.
+The goal is to process sub-arrays with individual offsets using the preferred species, a full vector loop, and a scalar tail.
 
 ~~~java
 import java.util.Objects;
@@ -706,31 +706,31 @@ public final class VectorAffine {
 }
 ~~~
 
-Code giữ riêng phép nhân và phép cộng, không chủ động đổi sang `fma()`. Dù vậy, nếu thuật toán có yêu cầu reproducibility nghiêm ngặt, vẫn cần kiểm thử trên các CPU/JDK mục tiêu và xác định tolerance theo domain.
+The code keeps multiplication and addition separate instead of proactively switching to `fma()`. Even so, if the algorithm has strict reproducibility requirements, test across target CPUs/JDKs and define domain tolerances.
 
-Nếu các vùng input/output có thể overlap lệch offset, phải bổ sung kiểm tra hoặc buffer tạm trước khi dùng method này.
+If input/output regions can overlap with shifted offsets, add overlap checks or a temporary buffer before using this method.
 
-## 13. Kiểm thử tail và biên
+## 13. Testing tails and boundaries
 
-Một vectorized method phải được kiểm thử với nhiều độ dài, đặc biệt quanh bội số của lane count.
+A vectorized method must be tested with multiple lengths, especially around multiples of the lane count.
 
-Nếu species có 8 lane, các độ dài quan trọng gồm:
+If a species has 8 lanes, key lengths include:
 
-| Độ dài | Trường hợp cần kiểm tra |
+| Length | Case to test |
 |---:|---|
-| 0 | Không có phần tử |
-| 1 | Nhỏ hơn một vector |
-| 7 | Thiếu một lane so với vector |
-| 8 | Đúng một vector |
-| 9 | Một vector và một phần tử dư |
-| 15 | Một vector và gần đủ vector thứ hai |
-| 16 | Đúng hai vector |
-| 17 | Hai vector và một phần tử dư |
-| 31 | Gần bốn vector |
-| 32 | Đúng bốn vector |
-| 33 | Bốn vector và một phần tử dư |
+| 0 | No elements |
+| 1 | Smaller than one vector |
+| 7 | One lane short of a vector |
+| 8 | Exactly one vector |
+| 9 | One vector plus one remainder element |
+| 15 | One vector and nearly a full second vector |
+| 16 | Exactly two vectors |
+| 17 | Two vectors plus one remainder element |
+| 31 | Nearly four vectors |
+| 32 | Exactly four vectors |
+| 33 | Four vectors plus one remainder element |
 
-Không giả định species có 8 lane trong test. Tạo test theo `SPECIES.length()`:
+Do not assume the species has 8 lanes in tests. Generate test lengths based on `SPECIES.length()`:
 
 ~~~java
 int lanes = SPECIES.length();
@@ -747,91 +747,91 @@ int[] lengths = {
 };
 ~~~
 
-### 13.1. So sánh với scalar reference
+### 13.1. Comparing against a scalar reference
 
-Với mỗi test:
+For each test:
 
-1. Tạo input xác định hoặc seed ngẫu nhiên cố định.
-2. Chạy scalar implementation.
-3. Chạy vector implementation.
-4. So sánh toàn bộ output.
-5. Kiểm tra các phần tử ngoài output range không bị thay đổi.
-6. Lặp lại với offset khác 0.
-7. Lặp lại với độ dài nhỏ hơn, bằng và lớn hơn lane count.
+1. Create deterministic inputs or use a fixed random seed.
+2. Run the scalar implementation.
+3. Run the vector implementation.
+4. Compare the entire output.
+5. Verify elements outside the output range were not modified.
+6. Repeat with non-zero offsets.
+7. Repeat with lengths smaller than, equal to, and larger than the lane count.
 
-Với `int` và `long`, có thể so sánh chính xác từng phần tử nếu hai implementation có cùng overflow semantics. Với `float`/`double`, xác định chính sách so sánh tuyệt đối, tương đối hoặc ULP phù hợp với thuật toán.
+For `int` and `long`, you can compare every element exactly if both implementations share the same overflow semantics. For `float`/`double`, define an absolute, relative, or ULP comparison policy suited to the algorithm.
 
-### 13.2. Các giá trị biên cần có
+### 13.2. Boundary values to include
 
 - `Integer.MIN_VALUE`, `Integer.MAX_VALUE`.
-- Số âm, số 0 và số dương.
+- Negative numbers, 0, and positive numbers.
 - `Float.MIN_VALUE`, `Float.MAX_VALUE`.
 - `NaN`, `+Infinity`, `-Infinity`.
 - `+0.0`, `-0.0`.
-- Offset đầu mảng, offset giữa mảng và offset gần cuối.
-- Input/output có range vừa khít cuối mảng.
-- MemorySegment có byte size vừa đủ, thiếu một lane hoặc có phần dư.
+- Start-of-array offset, mid-array offset, and near-end offset.
+- Input/output ranges fitting flush against the end of the array.
+- MemorySegment with exact byte size, one lane short, or with a remainder.
 
-## 14. Benchmark để xác định căn chỉnh có đáng tối ưu không
+## 14. Benchmarking to determine whether alignment is worth optimizing
 
-Không kết luận vectorized code nhanh hơn chỉ vì mỗi vòng xử lý nhiều lane. Cần benchmark scalar và vector trên cùng JDK, CPU và workload.
+Do not conclude vectorized code is faster simply because each iteration processes multiple lanes. Benchmark scalar and vector on the same JDK, CPU, and workload.
 
-Các yếu tố cần cố định:
+Factors to hold constant:
 
-- JDK vendor, version và build.
-- CPU architecture và tập lệnh được hỗ trợ.
-- Kích thước dữ liệu.
-- Heap, GC và JVM options.
-- Warm-up và số lần đo.
-- Dữ liệu aligned/unaligned.
-- Tỷ lệ tail so với số phần tử đầy đủ.
-- Cache state và memory bandwidth.
+- JDK vendor, version, and build.
+- CPU architecture and supported instruction sets.
+- Data size.
+- Heap, GC, and JVM options.
+- Warm-up and measurement counts.
+- Aligned/unaligned data.
+- Tail ratio relative to full elements.
+- Cache state and memory bandwidth.
 
-### 14.1. Benchmark các trường hợp riêng
+### 14.1. Benchmarking individual cases
 
-| Trường hợp | Mục đích |
+| Case | Purpose |
 |---|---|
-| Scalar baseline | Đo implementation tham chiếu |
-| Vector full blocks | Đo throughput khi không có tail |
-| Vector + scalar tail | Đo chi phí xử lý phần dư |
-| Masked vector loop | Đo chi phí mask trên mọi vòng |
-| Aligned memory segment | Đo truy cập với base alignment có chủ đích |
-| Unaligned offset | Đo tác động của offset khác ranh giới vector |
-| Dữ liệu nhỏ | Xem overhead setup có lấn át lợi ích SIMD không |
-| Dữ liệu lớn | Xem giới hạn memory bandwidth |
+| Scalar baseline | Measure reference implementation |
+| Vector full blocks | Measure throughput with no tail |
+| Vector + scalar tail | Measure overhead of remainder handling |
+| Masked vector loop | Measure mask overhead across all iterations |
+| Aligned memory segment | Measure access with intentional base alignment |
+| Unaligned offset | Measure impact of offsets off vector boundaries |
+| Small data | Check if setup overhead outweighs SIMD gains |
+| Large data | Check memory bandwidth limits |
 
-Dùng JMH hoặc benchmark harness tương đương để tránh đo sai do JIT warm-up, dead-code elimination hoặc benchmark loop tự viết quá đơn giản. Trả về hoặc tiêu thụ kết quả để phép tính không bị loại bỏ.
+Use JMH or an equivalent benchmark harness to avoid measurement errors caused by JIT warm-up, dead-code elimination, or overly simplistic hand-written benchmark loops. Return or consume results so computations are not eliminated.
 
-### 14.2. Đo nhiều kích thước
+### 14.2. Measuring multiple sizes
 
-Vectorization có thể có overhead ở dữ liệu nhỏ. Nên đo:
+Vectorization can have overhead on small datasets. Measure:
 
-- Nhỏ hơn một vector.
-- Một vài vector.
-- Vài nghìn phần tử.
-- Hàng triệu phần tử.
-- Dataset gần kích thước production.
+- Smaller than one vector.
+- A few vectors.
+- Several thousand elements.
+- Millions of elements.
+- Datasets close to production size.
 
-Nếu workload có nhiều mảng rất ngắn, scalar code có thể nhanh hơn vì không phải thiết lập vector path. Có thể dùng ngưỡng kích thước sau khi benchmark để chọn scalar hoặc vector path.
+If the workload consists of many very short arrays, scalar code may be faster by avoiding vector path setup. A size threshold based on benchmarks can be used to choose between the scalar or vector path.
 
-### 14.3. Kiểm tra generated code khi cần
+### 14.3. Inspecting generated code when needed
 
-Nếu benchmark cho thấy Vector API không tăng tốc:
+If benchmarks show the Vector API gives no speedup:
 
-- Xác minh JDK có module `jdk.incubator.vector`.
-- Xác minh CPU có hỗ trợ shape/ISA phù hợp.
-- Dùng preferred species.
-- Kiểm tra method có được JIT compile không.
-- Kiểm tra loop có bị ngăn cản bởi bounds checks, aliasing hoặc method call không inline.
-- Dùng công cụ phân tích assembly/JIT phù hợp với nền tảng nếu cần.
+- Verify the JDK includes the `jdk.incubator.vector` module.
+- Verify the CPU supports the appropriate shape/ISA.
+- Use preferred species.
+- Check whether the method was JIT-compiled.
+- Check whether the loop is blocked by bounds checks, aliasing, or non-inlined method calls.
+- Use platform-appropriate assembly/JIT analysis tools if needed.
 
-Không dùng một kết quả benchmark từ CPU khác để khẳng định performance trên production.
+Do not use benchmark results from a different CPU to claim production performance.
 
-## 15. Biên dịch và chạy Vector API
+## 15. Compiling and running the Vector API
 
-Vector API là incubator module, không phải preview language feature. Vì vậy, không dùng `--enable-preview` để bật nó.
+The Vector API is an incubator module, not a preview language feature. Therefore, do not use `--enable-preview` to enable it.
 
-### 15.1. Dùng JDK 27 hiện hành
+### 15.1. Using current JDK 27
 
 ~~~bash
 javac --release 27 --add-modules jdk.incubator.vector \
@@ -841,9 +841,9 @@ java --add-modules jdk.incubator.vector \
      -cp out VectorAffine
 ~~~
 
-### 15.2. Dùng JDK 25
+### 15.2. Using JDK 25
 
-JDK 25 có Vector API Tenth Incubator theo JEP 508:
+JDK 25 includes Vector API Tenth Incubator under JEP 508:
 
 ~~~bash
 javac --release 25 --add-modules jdk.incubator.vector \
@@ -853,9 +853,9 @@ java --add-modules jdk.incubator.vector \
      -cp out VectorAffine
 ~~~
 
-### 15.3. Nếu dùng module-info.java
+### 15.3. If using module-info.java
 
-Module ứng dụng cần khai báo:
+The application module must declare:
 
 ~~~java
 module com.example.vectorapp {
@@ -863,122 +863,122 @@ module com.example.vectorapp {
 }
 ~~~
 
-Khi chạy modular application, bảo đảm module incubator được resolve trong runtime image và module path. Với classpath application, dùng `--add-modules jdk.incubator.vector`.
+When running a modular application, ensure the incubator module is resolved in the runtime image and module path. For classpath applications, use `--add-modules jdk.incubator.vector`.
 
-### 15.4. Các mốc incubator
+### 15.4. Incubator milestones
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| JDK 16 | JEP 338 | Incubator lần đầu |
-| JDK 17–24 | JEP 414, 417, 426, 438, 448, 460, 469, 489 | Các lần incubator tiếp theo |
+| JDK 16 | JEP 338 | First Incubator |
+| JDK 17–24 | JEP 414, 417, 426, 438, 448, 460, 469, 489 | Subsequent incubator rounds |
 | JDK 25 | JEP 508 | Tenth Incubator |
 | JDK 26 | JEP 529 | Eleventh Incubator |
 | JDK 27 | JEP 537 | Twelfth Incubator |
 
-Vector API tiếp tục ở incubator trong JDK 27. Do đó, khi nâng JDK, biên dịch lại, chạy test correctness và benchmark lại. Không xem binary/source phụ thuộc incubator là hợp đồng tương thích dài hạn như API Java SE permanent.
+The Vector API continues in incubation in JDK 27. Therefore, when upgrading JDKs, recompile, re-run correctness tests, and re-benchmark. Do not treat incubator-dependent binaries/sources as a long-term compatibility contract like permanent Java SE APIs.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `IndexOutOfBoundsException` ở vector cuối | Load/store vector đầy đủ khi không còn đủ lane | Dùng `loopBound()` + scalar tail hoặc mask |
-| Output cuối bị ghi đè | Store không dùng mask | Dùng masked `intoArray` hoặc scalar tail |
-| Kết quả sai khi offset khác 0 | Dùng chung một offset cho mọi mảng | Dùng offset riêng cho từng vùng |
-| Lỗi chỉ xuất hiện với length không chia hết lane count | Tail chưa được xử lý | Kiểm tra `bound`, mask và vòng scalar |
-| Kết quả sum khác scalar | Reduction đổi thứ tự cộng hoặc overflow khác kiểu | Xác định accumulator và tolerance |
-| Float result lệch vài ULP | Reassociation, FMA hoặc rounding | Kiểm tra thứ tự phép toán và chính sách sai số |
-| Data native bị đảo byte | Chọn sai `ByteOrder` | Dùng byte order theo định dạng nguồn |
-| MemorySegment báo lỗi scope/thread | Arena đã đóng hoặc confined segment bị truy cập từ thread khác | Quản lý lifetime và thread ownership |
-| SIMD không nhanh hơn scalar | CPU không hỗ trợ shape, dữ liệu nhỏ hoặc memory-bound | Benchmark và dùng preferred species |
-| Sai khi input/output cùng mảng | Vùng overlap lệch offset làm ghi đè dữ liệu chưa đọc | Xác định alias contract hoặc dùng buffer tạm |
-| Compile không tìm thấy vector package | Chưa add incubator module | Dùng `--add-modules jdk.incubator.vector` |
-| Thêm `--enable-preview` nhưng vẫn không thấy module | Vector API là incubator module, không phải preview feature | Dùng `--add-modules` |
-| Dùng snippet cũ không compile trên JDK mới | API incubator đã thay đổi | Đọc JavaDoc đúng release và migrate |
+| `IndexOutOfBoundsException` on last vector | Full-vector load/store when insufficient lanes remain | Use `loopBound()` + scalar tail or a mask |
+| Trailing output overwritten | Store without a mask | Use masked `intoArray` or scalar tail |
+| Incorrect results with non-zero offset | Reusing one offset for all arrays | Use separate offsets per region |
+| Bug appears only when length is not divisible by lane count | Tail unhandled | Check `bound`, mask, and scalar loop |
+| Sum differs from scalar | Reduction changes addition order or overflows in a different type | Specify accumulator and tolerance |
+| Float result differs by a few ULPs | Reassociation, FMA, or rounding | Check operation order and error policy |
+| Native data has byte-swapped values | Wrong `ByteOrder` selected | Use byte order matching source format |
+| MemorySegment throws scope/thread error | Arena closed or confined segment accessed from another thread | Manage lifetime and thread ownership |
+| SIMD is no faster than scalar | CPU lacks shape support, small data, or memory-bound | Benchmark and use preferred species |
+| Wrong results when input/output share array | Shifted overlapping regions overwrite unread data | Define aliasing contract or use temporary buffer |
+| Compile fails to find vector package | Incubator module not added | Use `--add-modules jdk.incubator.vector` |
+| Adding `--enable-preview` still fails to find module | Vector API is an incubator module, not a preview feature | Use `--add-modules` |
+| Old snippet fails to compile on newer JDK | Incubator API changed | Read Javadoc for the exact release and migrate |
 
-## 17. Ma trận kiểm thử nghiệm thu
+## 17. Acceptance test matrix
 
-| Mã | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| V1 | Mảng rỗng | Không load/store, trả kết quả đúng |
-| V2 | Mảng ngắn hơn một vector | Tail được xử lý đầy đủ |
-| V3 | Độ dài đúng một vector | Một vector operation, không tail |
-| V4 | Độ dài là bội số của lane count | Không đọc vượt biên |
-| V5 | Độ dài có tail một phần | Mọi phần tử dư được xử lý đúng |
-| V6 | Offset input khác 0 | Đọc đúng range |
-| V7 | Offset output khác 0 | Chỉ ghi đúng output range |
-| V8 | Masked load ở cuối mảng | Lane ngoài range không bị đọc |
-| V9 | Masked store ở cuối mảng | Lane ngoài range không bị ghi |
-| V10 | Integer boundary values | Overflow đúng semantics scalar |
-| V11 | Floating NaN/infinity/signed zero | Kết quả theo policy đã định |
-| V12 | Float reduction | Sai số nằm trong tolerance |
-| V13 | MemorySegment native aligned | Load/store đúng byte order |
-| V14 | MemorySegment offset khác vector boundary | Không lỗi bounds, dữ liệu đúng |
-| V15 | MemorySegment tail masked | Chỉ lane hợp lệ được truy cập |
-| V16 | Segment đã đóng | Runtime từ chối truy cập |
-| V17 | Confined segment từ thread khác | Runtime từ chối truy cập |
-| V18 | Input/output cùng range | Kết quả in-place đúng |
-| V19 | Input/output overlap lệch offset | Tuân theo contract overlap hoặc bị từ chối |
-| V20 | Scalar vs vector benchmark | Có số liệu latency/throughput có thể lặp lại |
+| V1 | Empty array | No load/store, returns valid result |
+| V2 | Array shorter than one vector | Tail fully processed |
+| V3 | Length equal to one vector | One vector operation, no tail |
+| V4 | Length is a multiple of lane count | No out-of-bounds reads |
+| V5 | Length has partial tail | All remainder elements processed properly |
+| V6 | Non-zero input offset | Reads exact range |
+| V7 | Non-zero output offset | Writes only exact output range |
+| V8 | Masked load at array end | Out-of-range lanes not read |
+| V9 | Masked store at array end | Out-of-range lanes not written |
+| V10 | Integer boundary values | Overflow matches scalar semantics |
+| V11 | Floating NaN/infinity/signed zero | Result follows defined policy |
+| V12 | Float reduction | Error stays within tolerance |
+| V13 | Aligned native MemorySegment | Loads/stores with proper byte order |
+| V14 | MemorySegment offset off vector boundary | No bounds error, accurate data |
+| V15 | Masked MemorySegment tail | Only valid lanes accessed |
+| V16 | Closed segment | Runtime rejects access |
+| V17 | Confined segment from another thread | Runtime rejects access |
+| V18 | Input/output same range | Correct in-place result |
+| V19 | Shifted overlapping input/output | Obeys overlap contract or is rejected |
+| V20 | Scalar vs vector benchmark | Reproducible latency/throughput figures recorded |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive lab exercise
 
-Bạn có một pipeline xử lý dữ liệu cảm biến. Hai mảng `temperature` và `calibration` chứa các giá trị `float`; kết quả cần tính:
+You have a sensor data processing pipeline. Two arrays `temperature` and `calibration` hold `float` values; the result must compute:
 
 \[
 result[i] = temperature[i] \times scale + calibration[i]
 \]
 
-Dữ liệu có thể bắt đầu ở offset khác 0 và số phần tử không cố định.
+Data may begin at non-zero offsets and the element count is not fixed.
 
-Thực hiện:
+Tasks:
 
-1. Viết scalar implementation làm chuẩn.
-2. Viết vector implementation dùng `FloatVector.SPECIES_PREFERRED`.
-3. Dùng `loopBound(count)` để xử lý vector blocks và scalar tail.
-4. Viết phiên bản masked loop dùng `indexInRange()`.
-5. Kiểm tra các độ dài 0, 1, lanes−1, lanes, lanes+1, 2×lanes−1, 2×lanes và 2×lanes+1.
-6. Thử offset khác 0 cho cả hai input và output.
-7. Thử dữ liệu có NaN, infinity, signed zero và các giá trị gần giới hạn.
-8. So sánh vector/scalar với tolerance phù hợp.
-9. Thử dùng `MemorySegment` native có alignment 64 byte và byte order tường minh.
-10. Kiểm tra tail masked trên segment và lifetime của arena.
-11. Benchmark scalar, vector-tail và masked vector bằng JMH.
-12. Viết quyết định kỹ thuật: khi nào dùng scalar path, khi nào dùng vector path và giới hạn nền tảng.
+1. Write a scalar implementation as the reference.
+2. Write a vector implementation using `FloatVector.SPECIES_PREFERRED`.
+3. Use `loopBound(count)` to handle vector blocks and the scalar tail.
+4. Write a masked loop version using `indexInRange()`.
+5. Test lengths 0, 1, lanes−1, lanes, lanes+1, 2×lanes−1, 2×lanes, and 2×lanes+1.
+6. Test non-zero offsets for both inputs and output.
+7. Test data containing NaN, infinity, signed zero, and values near limits.
+8. Compare vector/scalar using an appropriate tolerance.
+9. Experiment with a native `MemorySegment` having 64-byte alignment and explicit byte order.
+10. Verify masked tails on segments and arena lifetimes.
+11. Benchmark scalar, vector-tail, and masked vector with JMH.
+12. Write an engineering decision: when to use the scalar path, when to use the vector path, and platform limitations.
 
-**Sản phẩm nghiệm thu:** source code scalar/vector, test matrix V1–V20, kết quả correctness, JMH report, cấu hình JDK/module và ghi chú về alignment/byte order.
+**Deliverables:** scalar/vector source code, test matrix V1–V20, correctness results, JMH report, JDK/module configuration, and notes on alignment/byte order.
 
-## 19. Checklist khi đưa Vector API vào thuật toán
+## 19. Checklist when introducing the Vector API into an algorithm
 
-- Kiểm tra trạng thái incubator của đúng JDK triển khai.
-- Dùng `SPECIES_PREFERRED` cho thuật toán tổng quát.
-- Không hard-code số lane hoặc giả định lane count là lũy thừa của hai.
-- Dùng `loopBound()` hoặc mask cho tail.
-- Kiểm tra offset và count của từng input/output range.
-- Dùng masked store khi chỉ một phần vector lane hợp lệ.
-- Không để lane mặc định ảnh hưởng reduction.
-- Phân tích overflow và kiểu accumulator.
-- Xác định chính sách floating-point, FMA và reduction order.
-- Kiểm tra aliasing giữa input/output.
-- Phân biệt array element offset và MemorySegment byte offset.
-- Chọn byte order theo định dạng dữ liệu.
-- Quản lý arena lifetime và thread ownership.
-- Đo aligned/unaligned access thay vì giả định.
-- Benchmark trên CPU/JDK mục tiêu và giữ scalar baseline.
-- Biên dịch với `--add-modules jdk.incubator.vector`; không nhầm với preview flag.
-- Chạy lại correctness và performance tests khi nâng JDK.
+- Verify the incubator status of the exact target JDK.
+- Use `SPECIES_PREFERRED` for general algorithms.
+- Do not hard-code lane counts or assume lane counts are powers of two.
+- Use `loopBound()` or masks for the tail.
+- Validate offset and count for every input/output range.
+- Use masked stores when only part of a vector's lanes are valid.
+- Do not let default lane values corrupt reductions.
+- Analyze overflow and accumulator types.
+- Define floating-point, FMA, and reduction-order policies.
+- Check aliasing between inputs and outputs.
+- Distinguish array element offsets from MemorySegment byte offsets.
+- Choose byte order according to the data format.
+- Manage arena lifetimes and thread ownership.
+- Measure aligned/unaligned access instead of assuming.
+- Benchmark on the target CPU/JDK and maintain a scalar baseline.
+- Compile with `--add-modules jdk.incubator.vector`; do not confuse with preview flags.
+- Re-run correctness and performance tests when upgrading JDKs.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): trạng thái Vector API trong JDK 27.
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): xác nhận JEP 537 là Twelfth Incubator.
-- [Oracle Java SE 27 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): lane-wise operations, masked operations, species, tail loop và performance notes.
+- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): status of the Vector API in JDK 27.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): confirms JEP 537 is the Twelfth Incubator.
+- [Oracle Java SE 27 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): lane-wise operations, masked operations, species, tail loops, and performance notes.
 - [Oracle Java SE 27 — VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html): `SPECIES_PREFERRED`, `length()`, `loopBound()`, `indexInRange()`.
-- [Oracle Java SE 27 — IntVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html): masked array/memory-segment loads and stores, reduction và lane operations.
-- [Oracle Java SE 27 — Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html): vector shapes, lane semantics, conversions, reductions và cross-lane operations.
-- [Oracle Java SE 27 — VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html): mask semantics và thao tác trên lane.
-- [Oracle Java SE 27 — Arena](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): cấp phát native MemorySegment với byte alignment và quản lý lifetime.
-- [Oracle Java SE 27 — MemorySegment](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): bounds, byte layout, scope và truy cập bộ nhớ.
-- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): lần incubator trong JDK 26.
-- [JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): lần incubator trong JDK 25.
-- [Oracle Java SE 25 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): API Vector được cung cấp trong JDK 25.
-- [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): mục đích và vòng đời của incubator modules.
+- [Oracle Java SE 27 — IntVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html): masked array/memory-segment loads and stores, reductions, and lane operations.
+- [Oracle Java SE 27 — Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html): vector shapes, lane semantics, conversions, reductions, and cross-lane operations.
+- [Oracle Java SE 27 — VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html): mask semantics and lane operations.
+- [Oracle Java SE 27 — Arena](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): allocating native MemorySegments with byte alignment and lifetime management.
+- [Oracle Java SE 27 — MemorySegment](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): bounds, byte layouts, scopes, and memory access.
+- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): incubator round in JDK 26.
+- [JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): incubator round in JDK 25.
+- [Oracle Java SE 25 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): Vector API provided in JDK 25.
+- [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): purpose and lifecycle of incubator modules.

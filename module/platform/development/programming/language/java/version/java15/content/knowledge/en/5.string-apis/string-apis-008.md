@@ -1,21 +1,21 @@
-# String.translateEscapes với dữ liệu ở runtime — API chuỗi Java 15
+# String.translateEscapes with Runtime Data — Java 15 String APIs
 
-> **Mục tiêu:** Sử dụng đúng `String.translateEscapes()` để chuyển các chuỗi escape theo cú pháp Java **đang tồn tại như dữ liệu lúc chương trình chạy** thành ký tự thật; hiểu phạm vi hỗ trợ, thứ tự xử lý, ngoại lệ, những trường hợp không nên chuyển đổi và cách kiểm thử chính xác. API này được bổ sung chính thức từ **Java 15** và vẫn dùng được trên các JDK hiện đại. Ví dụ chạy với **Java 17+**, không cần bật preview.
+> **Goal:** Properly use `String.translateEscapes()` to convert Java-syntax escape sequences **existing as data at runtime** into actual characters; understand supported scope, processing order, exceptions, cases where conversion should not be performed, and how to test accurately. This API was officially added in **Java 15** and remains usable on modern JDKs. Examples run on **Java 17+**, with no preview flags needed.
 
-## 1. Vấn đề cần giải quyết: hai dấu ký tự hay một ký tự điều khiển?
+## 1. The Problem to Solve: Two Characters or One Control Character?
 
-Trong một ứng dụng, thông tin từ file cấu hình, cơ sở dữ liệu, giao diện hoặc một định dạng văn bản riêng có thể chứa **hai ký tự** backslash `\` và `n`, với mong muốn cuối cùng là **một ký tự xuống dòng LF**.
+In an application, text from a configuration file, database, UI, or custom text format may contain the **two characters** backslash `\` and `n`, intended ultimately to represent **a single LF newline character**.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-| Dữ liệu | Ý nghĩa tại runtime |
+| Data | Runtime Meaning |
 | --- | --- |
-| `"A\nB"` trong **mã Java** | Trình biên dịch biến `\n` thành LF; chuỗi có 3 ký tự: `A`, LF, `B` |
-| `"A\\nB"` trong **mã Java** | Trình biên dịch biến `\\` thành một backslash; chuỗi có 4 ký tự: `A`, `\`, `n`, `B` |
-| Văn bản nguồn ngoài chương trình `A\nB` (backslash và `n` thật) | Khi đọc nguyên văn, chuỗi vẫn chứa 4 ký tự; Java **không tự giải mã** |
-| `raw.translateEscapes()`, với `raw` chứa `A\nB` dạng văn bản | Trả chuỗi 3 ký tự: `A`, LF, `B` |
+| `"A\nB"` in **Java source code** | The compiler turns `\n` into LF; the string has 3 characters: `A`, LF, `B` |
+| `"A\\nB"` in **Java source code** | The compiler turns `\\` into one backslash; the string has 4 characters: `A`, `\`, `n`, `B` |
+| External text source `A\nB` (literal backslash and `n`) | When read verbatim, the string still holds 4 characters; Java **does not auto-decode** |
+| `raw.translateEscapes()`, where `raw` holds literal `A\nB` | Returns a 3-character string: `A`, LF, `B` |
 
-Ví dụ nhỏ:
+Small example:
 
 ~~~java
 String raw = "A\\nB";                  // A, \, n, B
@@ -26,23 +26,23 @@ System.out.println(decoded.length());  // 3
 System.out.println(decoded.equals("A\nB")); // true
 ~~~
 
-**Điểm cốt lõi:** `translateEscapes()` là một phép biến đổi **runtime trên dữ liệu `String` đã có**, không phải thay đổi cách Java compiler xử lý source code. Nếu đầu vào vốn đã chứa newline thật, không cần dùng phương thức này để tạo newline lần nữa.
+**Core point:** `translateEscapes()` is a **runtime transformation on existing `String` data**, not a change to how the Java compiler processes source code. If the input already contains real newlines, you do not need this method to create newlines again.
 
-## 2. Hợp đồng của `String.translateEscapes()`
+## 2. Contract of `String.translateEscapes()`
 
-Khai báo trên `java.lang.String`:
+Declared on `java.lang.String`:
 
 ~~~java
 public String translateEscapes()
 ~~~
 
-- **Có từ Java 15 (`@since 15`)** và là API công khai ổn định trên JDK hiện đại.
-- Trả về một `String` mới theo ngữ nghĩa: mọi escape **hợp lệ theo tập escape của Java string literal** được chuyển thành ký tự tương ứng.
-- Những ký tự bình thường (không nằm trong một escape) được giữ lại; không tự thêm/dỡ khoảng trắng, không tự chuẩn hóa Unicode hay dùng regex.
-- Nếu gặp **escape sai cú pháp**, ném `IllegalArgumentException`; không trả về chuỗi được giải mã một phần để gọi tiếp.
-- Không biến đổi nội dung `String` gốc vì `String` là bất biến. Hãy giữ cả `raw` và `decoded` nếu cần truy vết dữ liệu ban đầu.
+- **Available since Java 15 (`@since 15`)** and a stable public API on modern JDKs.
+- Returns a new `String` with the semantics: every escape **valid under Java string literal escape rules** is converted to its corresponding character.
+- Ordinary characters (not part of an escape) are kept as-is; it does not automatically add/remove spaces, normalize Unicode, or apply regex.
+- If a **malformed escape** is encountered, throws `IllegalArgumentException`; it does not return a partially decoded string for callers to proceed with.
+- Does not mutate the original `String` because `String` is immutable. Keep both `raw` and `decoded` if you need to trace the original data.
 
-Ví dụ:
+Example:
 
 ~~~java
 String raw = "status=\\sOK\\n";
@@ -52,33 +52,33 @@ System.out.println(decoded.equals("status= OK\n")); // true
 System.out.println(raw.equals("status=\\sOK\\n"));   // true
 ~~~
 
-Ở đây `\s` biểu diễn **một dấu cách U+0020**, không phải lớp ký tự whitespace của biểu thức chính quy.
+Here `\s` represents **a single space U+0020**, not the regular expression whitespace character class.
 
-## 3. Chính xác những escape nào được hỗ trợ?
+## 3. Exactly Which Escapes Are Supported?
 
-Bảng dưới đây mô tả **hai ký tự trở lên đang có trong dữ liệu đầu vào runtime**, không phải cách gõ escape trong Java source.
+The table below describes **two or more characters present in runtime input data**, not how to type escapes in Java source code.
 
-| Văn bản escape trong đầu vào | Ký tự tạo ra | Vai trò thường gặp |
+| Escape Text in Input | Resulting Character | Common Role |
 | --- | --- | --- |
-| `\b` | Backspace U+0008 | Dữ liệu điều khiển, ít cần trong văn bản thông thường |
-| `\t` | Tab U+0009 | Căn/đánh dấu tab |
-| `\n` | LF U+000A | Xuống dòng |
-| `\f` | Form feed U+000C | Ký tự điều khiển |
-| `\r` | CR U+000D | Khi cần CRLF, viết `\r\n` |
-| `\s` | Space U+0020 | Dấu cách có chủ đích, kể cả ở cuối dòng |
-| `\"` | Dấu nháy kép `"` | Giải escape dấu nháy |
-| `\'` | Dấu nháy đơn `'` | Giải escape dấu nháy |
-| `\\` | Một backslash `\` | Giữ backslash thành ký tự thực |
-| `\0` đến `\377` | Giá trị ký tự U+0000–U+00FF | Escape bát phân theo cú pháp Java |
-| Backslash đứng ngay trước **LF** hoặc **CRLF** thật | Không tạo ký tự, bỏ backslash + line terminator | Nối dòng (*line continuation*) |
+| `\b` | Backspace U+0008 | Control data, rarely needed in ordinary text |
+| `\t` | Tab U+0009 | Alignment / tab marker |
+| `\n` | LF U+000A | Newline |
+| `\f` | Form feed U+000C | Control character |
+| `\r` | CR U+000D | For CRLF, write `\r\n` |
+| `\s` | Space U+0020 | Intentional space, including at end of line |
+| `\"` | Double quote `"` | Unescape quote |
+| `\'` | Single quote `'` | Unescape quote |
+| `\\` | One backslash `\` | Keep a literal backslash |
+| `\0` to `\377` | Character value U+0000–U+00FF | Octal escape per Java syntax |
+| Backslash immediately before a real **LF** or **CRLF** | Produces no character; strips backslash + line terminator | *Line continuation* |
 
-Cú pháp bát phân là **1 chữ số từ 0–7, 2 chữ số từ 0–7, hoặc 3 chữ số với chữ số đầu 0–3**. Ví dụ `\040` tạo dấu cách (32), `\011` tạo tab (9), `\377` tạo ký tự U+00FF (255). `\400` **không** tạo ký tự 256: nó được phân tích thành `\40` (space) rồi ký tự `0`.
+Octal syntax is **1 digit from 0–7, 2 digits from 0–7, or 3 digits with the first digit 0–3**. For example, `\040` produces a space (32), `\011` produces a tab (9), and `\377` produces U+00FF (255). `\400` **does not** produce character 256: it is parsed as `\40` (space) followed by the character `0`.
 
-**Các chuỗi `\d`, `\w`, `\x41`, `\/` và `\u0041` không nằm trong tập này.** Chúng có thể hợp lệ trong cú pháp khác, nhưng `translateEscapes()` không phải bộ giải mã đa ngôn ngữ: khi gặp escape không được hỗ trợ, phương thức ném `IllegalArgumentException`.
+**The sequences `\d`, `\w`, `\x41`, `\/`, and `\u0041` are not in this set.** They may be valid in other syntaxes, but `translateEscapes()` is not a multi-language decoder: when encountering an unsupported escape, it throws `IllegalArgumentException`.
 
-## 4. Ví dụ hoàn chỉnh, kiểm chứng được trên Java 17+
+## 4. Complete, Verifiable Example on Java 17+
 
-Tạo file **RuntimeEscapeDemo.java** với nội dung sau. Hàm `visible` hiển thị backslash, space, tab và newline để đầu ra trên console có thể kiểm tra được.
+Create a file **RuntimeEscapeDemo.java** with the following content. The `visible` helper displays backslashes, spaces, tabs, and newlines so console output can be inspected.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -138,14 +138,14 @@ public class RuntimeEscapeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RuntimeEscapeDemo.java
 java RuntimeEscapeDemo
 ~~~
 
-Kết quả kỳ vọng đã được đối chiếu bằng chương trình thực tế:
+Expected output verified with an actual run:
 
 ~~~text
 raw=Name:\\sAda\\nStatus:\\tOK\\nQuote:\\"Hi\\"
@@ -165,37 +165,37 @@ continuationLF=xy
 continuationCRLF=xy
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `raw` là văn bản chứa các ký hiệu escape; `translated` đã có space, LF, tab và dấu nháy kép thật. Ký hiệu `·` trong output là do hàm hiển thị, không tồn tại trong chuỗi.
-- `octal` cho các giá trị ký tự 32, 9, 255. **U+00FF là ký tự**, và khi encode theo UTF-8 nó cho **hai byte `C3 BF`**, không phải byte `FF` duy nhất.
-- `once` cho thấy phương thức giải mã **một lượt**. Sau một lần, `\\\\n` trong dữ liệu được giải thành hai ký tự `\` và `n`, vẫn chưa phải LF.
-- `pathDecoded` thể hiện **rủi ro dữ liệu đường dẫn**: `\t` và `\n` vốn là ký tự trong đường dẫn Windows có thể bị biến thành tab và LF. Hàm `visible` cho thấy chúng bằng chuỗi hiển thị `\t` và `\n`. Không tự chạy `translateEscapes()` trên path.
-- `badQ`, `badU`, `badEnd` xác nhận phản ứng khi có escape không hợp lệ hoặc backslash không có ký tự phía sau.
-- `noSlash` cho thấy LF đã tồn tại thật trong chuỗi vẫn giữ nguyên.
-- `continuationLF` và `continuationCRLF` cho thấy backslash theo sau ngay bởi line terminator thật được bỏ, nối hai phần text thành `xy`.
+- `raw` is text containing escape notation; `translated` now has real space, LF, tab, and double-quote characters. The `·` symbol in the output is added by the display helper and does not exist in the string.
+- `octal` yields character values 32, 9, 255. **U+00FF is a character**, and when encoded as UTF-8 it produces **two bytes `C3 BF`**, not a single `FF` byte.
+- `once` shows the method decodes in **a single pass**. After one pass, `\\\\n` in the data decodes to two characters `\` and `n`, not yet LF.
+- `pathDecoded` demonstrates **data risk with paths**: `\t` and `\n` that were part of a Windows path get turned into a tab and LF. The `visible` helper renders them as `\t` and `\n`. Do not blindly run `translateEscapes()` on paths.
+- `badQ`, `badU`, `badEnd` confirm the response to invalid escapes or a trailing backslash with no following character.
+- `noSlash` shows an LF already present in the string stays intact.
+- `continuationLF` and `continuationCRLF` show a backslash immediately followed by a real line terminator is stripped, joining the two text parts into `xy`.
 
-Hàm `visible` giúp học và debug; nó **không phải serialization có thể đảo ngược cho mọi dữ liệu** nếu dữ liệu gốc chứa `·` hay những ký hiệu hiển thị trùng nhau. Đối chiếu chính xác bằng `equals` hoặc bytes phù hợp khi kiểm thử.
+The `visible` helper is for learning and debugging; it is **not a reversible serialization for arbitrary data** if the original data contains `·` or colliding display markers. Verify exactness with `equals` or appropriate byte comparisons in tests.
 
-## 5. Ba tầng dễ nhầm: Java source, dữ liệu runtime và dữ liệu sau chuyển đổi
+## 5. Three Easily Confused Layers: Java Source, Runtime Data, and Post-Conversion Data
 
-Xét tệp cấu hình hoặc trường database có **nội dung thật** như sau:
+Consider a config file or database field whose **actual content** is:
 
 ~~~text
 First\\nSecond
 ~~~
 
-Dòng này đang minh họa **hai dấu backslash** rồi `n`. Nếu ý định muốn có một backslash thật kèm chữ `n`, cần bảo vệ chúng khi giải mã; nếu giải mã trực tiếp **một lượt**, chuỗi `\\` trở thành một backslash và `n` được giữ như chữ bình thường.
+This line shows **two backslashes** followed by `n`. If the intent is to end up with a real backslash plus the letter `n`, they must be protected during decoding; when decoded directly in **one pass**, `\\` becomes a single backslash and `n` stays an ordinary letter.
 
-Ngược lại, với nội dung:
+Conversely, with content:
 
 ~~~text
 First\nSecond
 ~~~
 
-Có **một backslash** rồi chữ `n`, nên `translateEscapes()` tạo chuỗi `First` + LF + `Second`.
+There is **one backslash** followed by `n`, so `translateEscapes()` produces `First` + LF + `Second`.
 
-Nếu đang **mô phỏng dữ liệu ngoài trong mã Java**, nhớ viết **hai backslash** trong literal Java để tạo **một backslash** ở runtime:
+If you are **simulating external data in Java code**, remember to write **two backslashes** in the Java literal to create **one backslash** at runtime:
 
 ~~~java
 String rawFromFile = "First\\nSecond";
@@ -204,7 +204,7 @@ String decoded = rawFromFile.translateEscapes();
 System.out.println(decoded.equals("First\nSecond")); // true
 ~~~
 
-Chuỗi thường, text block và compiler đã xử lý escape **trước** khi runtime bắt đầu. Không gọi `translateEscapes()` một cách vô điều kiện trên dữ liệu vốn đã diễn giải xong. Chẳng hạn:
+Regular strings, text blocks, and the compiler have already processed escapes **before** runtime starts. Do not unconditionally call `translateEscapes()` on data that has already been interpreted. For example:
 
 ~~~java
 String alreadyDecoded = "Line 1\nLine 2";
@@ -212,64 +212,64 @@ System.out.println(alreadyDecoded.translateEscapes()
         .equals(alreadyDecoded)); // true
 ~~~
 
-Trong trường hợp này, không còn backslash escape nào phải xử lý nên kết quả không đổi. Tuy nhiên, nếu một chuỗi **đã giải mã** chứa các backslash bình thường thì gọi lại có thể làm sai dữ liệu.
+In this case, no backslash escapes remain to process so the output is unchanged. However, if an **already decoded** string contains ordinary backslashes, calling it again can corrupt the data.
 
-## 6. Chỉ giải mã một lần: vì sao “giải đến khi không còn backslash” sai?
+## 6. Decode Only Once: Why "Decode Until No Backslashes Remain" Is Wrong
 
-Xét:
+Consider:
 
 ~~~java
-String input = "\\\\n";              // runtime: hai backslash rồi 'n'
-String once = input.translateEscapes(); // runtime: một backslash rồi 'n'
-String twice = once.translateEscapes(); // runtime: một LF
+String input = "\\\\n";              // runtime: two backslashes then 'n'
+String once = input.translateEscapes(); // runtime: one backslash then 'n'
+String twice = once.translateEscapes(); // runtime: one LF
 
 System.out.println(once.equals("\\n")); // true
 System.out.println(twice.equals("\n"));  // true
 ~~~
 
-Bản thân lời gọi API không có cơ chế *recursive decoding*: mỗi lần gọi chỉ duyệt một lượt trên chuỗi hiện tại. Gọi lần thứ hai **thay đổi ý nghĩa** một chuỗi đã được escape có chủ đích. Đặc biệt nếu có đầu vào ngoài do người dùng kiểm soát, giải nhiều lượt có thể biến một chuỗi được hiển thị như văn bản thành ký tự điều khiển thật.
+The API call itself performs no *recursive decoding*: each invocation makes a single pass over the current string. Calling it a second time **changes the meaning** of a string that was intentionally escaped. Especially with untrusted external input, multi-pass decoding can turn a string meant to be displayed as text into real control characters.
 
-**Quy tắc sử dụng:** xác định rõ ở ranh giới hệ thống nào việc giải escape được phép xảy ra, gọi **đúng một lần**, và lưu/log tên biến thể `raw` hoặc `decoded` cho rõ. Đừng viết vòng lặp gọi `translateEscapes()` cho đến khi chuỗi không còn thay đổi.
+**Usage rule:** define clearly at which system boundary escape decoding is allowed to occur, call it **exactly once**, and name/log `raw` vs. `decoded` variants clearly. Never write a loop calling `translateEscapes()` until the string stops changing.
 
-## 7. Escape Unicode không được giải mã bởi phương thức này
+## 7. Unicode Escapes Are Not Decoded by This Method
 
-Javadoc nêu rõ `translateEscapes()` **không xử lý escape Unicode `\uNNNN`**. Trong Java, Unicode escape là một cơ chế **dịch mã nguồn của compiler từ rất sớm**, trước khi phân tích string literal; nó không thuộc nhóm escape thông thường của string literal.
+The Javadoc explicitly states that `translateEscapes()` **does not process Unicode escapes `\uNNNN`**. In Java, Unicode escapes are a **very early source-code translation mechanism of the compiler**, occurring before string literals are parsed; they are not part of ordinary string literal escapes.
 
 ~~~java
 String rawUnicode = "\\u0041"; // runtime: \ u 0 0 4 1
-// rawUnicode.translateEscapes(); // ném IllegalArgumentException
+// rawUnicode.translateEscapes(); // throws IllegalArgumentException
 ~~~
 
-Mặc dù ký tự `A` có giá trị Unicode U+0041, phương thức này **không biến** `\u0041` trong text runtime thành `A`. Tương tự, nó không giải chuỗi `\x41` theo kiểu C/JavaScript hay `%41` theo URL encoding.
+Although `A` has Unicode code point U+0041, this method **does not convert** `\u0041` in runtime text into `A`. Likewise, it does not decode C/JavaScript-style `\x41` or URL-encoded `%41`.
 
-Nếu đầu vào là một định dạng chứa các escape Unicode (ví dụ JSON `"\u0041"`), **dùng parser của chính định dạng**. Không tự kết hợp `replace` và `translateEscapes` để “giải mã JSON” vì quy tắc escape, quoting, ký tự điều khiển và cặp surrogate có thể khác nhau.
+If input is in a format that contains Unicode escapes (such as JSON `"\u0041"`), **use that format's own parser**. Do not combine `replace` and `translateEscapes` to "decode JSON" because escape rules, quoting, control characters, and surrogate pairs can differ.
 
-Khi chương trình cần tạo một Unicode code point, có thể dùng:
+When a program needs to construct a Unicode code point, you can use:
 
 ~~~java
 String text = new String(Character.toChars(0x1F600)); // 😀
 ~~~
 
-Hoặc dùng literal Unicode/UTF-8 trực tiếp khi yêu cầu cho phép. `translateEscapes()` không phải API thay thế cho xử lý Unicode nói chung.
+Or use Unicode/UTF-8 literals directly when requirements allow. `translateEscapes()` is not a replacement API for general Unicode handling.
 
-## 8. Escape bát phân và giới hạn 0–255: ký tự khác bytes
+## 8. Octal Escapes and the 0–255 Limit: Characters Are Not Bytes
 
-Escape bát phân trong `translateEscapes()` theo cú pháp Java:
+Octal escapes in `translateEscapes()` follow Java syntax:
 
 ~~~java
 String raw = "\\040\\011\\377";
 String value = raw.translateEscapes();
 
-// value chứa: space (32), tab (9), U+00FF (255)
+// value contains: space (32), tab (9), U+00FF (255)
 ~~~
 
-Chữ số bát phân chỉ từ 0–7; ba chữ số chỉ được có chữ số đầu từ 0–3. Giá trị trực tiếp tối đa là U+00FF. `\400` trong dữ liệu được phân tích theo quy tắc escape ngắn hơn cộng ký tự thường, **không báo lỗi vì số 256 vượt phạm vi**; vì thế phải có kiểm thử nếu định dạng mong muốn chính xác.
+Octal digits only range from 0–7; three-digit escapes may only start with 0–3. The maximum direct value is U+00FF. `\400` in data is parsed as a shorter escape plus an ordinary character, **not throwing an error for 256 exceeding the range**; therefore, write tests if exact formatting is required.
 
-**Không dùng `\377` để biểu diễn “byte FF” tùy ý.** `String` chứa ký tự Unicode; khi gọi `getBytes(StandardCharsets.UTF_8)`, ký tự U+00FF được mã hóa thành bytes `C3 BF`. Nếu đang xử lý file nhị phân, giao thức byte hoặc checksum trên bytes, hãy làm việc với `byte[]` hoặc API byte phù hợp.
+**Do not use `\377` to represent an arbitrary "byte FF".** `String` holds Unicode characters; calling `getBytes(StandardCharsets.UTF_8)` encodes U+00FF into bytes `C3 BF`. When working with binary files, byte protocols, or byte checksums, work with `byte[]` or appropriate byte APIs.
 
-## 9. Nối dòng bằng escape runtime khác với newline thông thường
+## 9. Runtime Escape Line Continuation Differs from Ordinary Newlines
 
-Một trường hợp ít gặp nhưng vẫn được định nghĩa là backslash đứng **ngay trước dấu xuống dòng thật**. Khi đó cả backslash và line terminator bị loại bỏ:
+A less common but still specified case is a backslash **immediately before a real newline character**. Both the backslash and the line terminator are removed:
 
 ~~~java
 String input = "A\\\nB";
@@ -278,22 +278,22 @@ String output = input.translateEscapes();
 System.out.println(output.equals("AB")); // true
 ~~~
 
-Ví dụ đầu vào gồm `A`, backslash, LF, `B`; sau chuyển đổi thành `AB`.
+For example, input consists of `A`, backslash, LF, `B`; after conversion it becomes `AB`.
 
-Với CRLF cũng vậy:
+The same holds for CRLF:
 
 ~~~java
 String input = "A\\\r\nB";
 System.out.println(input.translateEscapes().equals("AB")); // true
 ~~~
 
-**Phân biệt:** Nếu dữ liệu là `"A\\nB"` ở runtime (backslash rồi chữ `n`), phương thức tạo **LF**, còn nếu dữ liệu là `A`, backslash rồi **LF thật** thì phương thức **loại cả backslash và LF**. Đó là hai trường hợp khác nhau.
+**Distinction:** If the data at runtime is `"A\\nB"` (backslash then letter `n`), the method produces **LF**, whereas if the data is `A`, backslash, then **a real LF**, the method **removes both the backslash and LF**. Those are two distinct cases.
 
-Việc nối dòng hữu ích trong một số cú pháp mẫu văn bản có quy ước backslash cuối dòng. Tuy nhiên, đừng dùng `translateEscapes()` để làm “chuẩn hóa newline” chung: nó không tự chuyển mọi CRLF, không tự thêm newline, và những backslash trong dữ liệu có thể mang nghĩa khác.
+Line continuation is useful in certain text template syntaxes that use trailing-backslash conventions. However, do not use `translateEscapes()` as a general "newline normalizer": it does not convert all CRLFs on its own, does not add newlines, and backslashes elsewhere in data may mean something else.
 
-## 10. Dữ liệu từ file, database và cấu hình: dùng đúng ranh giới
+## 10. Data from Files, Databases, and Config: Use at the Right Boundary
 
-Ví dụ ứng dụng đọc **tệp văn bản UTF-8 nguyên văn**:
+Suppose an application reads a **verbatim UTF-8 text file**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -301,22 +301,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.IOException;
 
-// Đặt trong một phương thức có throws IOException:
+// Place inside a method declaring throws IOException:
 String raw = Files.readString(
         Path.of("message-template.txt"),
         StandardCharsets.UTF_8);
 String decoded = raw.translateEscapes();
 ~~~
 
-Đây là **đoạn code minh họa**, không phải chương trình `main` độc lập. Chỉ gọi `translateEscapes()` nếu **định dạng của `message-template.txt` quy định escape theo cú pháp Java**. Nếu file chứa văn bản cần giữ nguyên (tên đường dẫn, đoạn code, biểu thức chính quy, log nguyên bản), hãy dùng `raw` trực tiếp.
+This is an **illustrative snippet**, not a standalone `main` program. Only call `translateEscapes()` if **the format of `message-template.txt` specifies Java-syntax escapes**. If the file contains text that must be kept verbatim (paths, code snippets, regexes, raw logs), use `raw` directly.
 
-**Chú ý:** mỗi định dạng cấu hình có parser riêng. Ví dụ `Properties.load` có quy tắc backslash/escape riêng; JSON parser cũng đã giải escape JSON. Nếu gọi tiếp `translateEscapes()` trên giá trị chúng trả về, có thể **giải mã hai lần** hoặc làm biến dạng backslash. Hãy xác định giá trị thực tế **sau parser** và hợp đồng dữ liệu trước khi áp dụng API này.
+**Watch out:** each configuration format has its own parser. For example, `Properties.load` has its own backslash/escape rules; a JSON parser already unescapes JSON. Calling `translateEscapes()` again on values they return can **double-decode** or distort backslashes. Verify the actual value **after the parser** and the data contract before applying this API.
 
-Cơ sở dữ liệu cũng vậy: cột `VARCHAR` lưu đúng một backslash trước `n` có thể là biểu diễn escape có chủ đích, hoặc chỉ là một đường dẫn/cụm text. **Không thể suy ra chỉ từ việc có backslash**. Schema hoặc quy ước dữ liệu phải nói rõ cột nào được giải mã.
+The same applies to databases: a `VARCHAR` column storing a backslash before `n` could be an intentional escape representation, or simply a path/text fragment. **You cannot infer intent merely from the presence of a backslash.** The schema or data convention must state explicitly which columns are decoded.
 
-## 11. Ngoại lệ và kiểm soát lỗi thực tế
+## 11. Exceptions and Practical Error Handling
 
-`translateEscapes()` ném **`IllegalArgumentException`** khi gặp escape không hợp lệ, chẳng hạn `\q`, `\u0041` hoặc chuỗi kết thúc bằng backslash đơn.
+`translateEscapes()` throws **`IllegalArgumentException`** when encountering an invalid escape, such as `\q`, `\u0041`, or a string ending with a lone backslash.
 
 ~~~java
 static String decodeTemplate(String raw) {
@@ -329,28 +329,28 @@ static String decodeTemplate(String raw) {
 }
 ~~~
 
-Hàm trên minh họa trong phạm vi một class; cần bao bọc nó bằng class khi viết chương trình thực. Khi cung cấp API cho người dùng, bạn có thể chuyển lỗi này thành thông báo rõ dòng/cột hoặc tên field mà **không tiết lộ toàn bộ dữ liệu nhạy cảm trong thông báo**.
+The method above is illustrated at class scope; wrap it in a class when writing an actual program. When exposing an API to users, you can translate this error into a message specifying line/column or field name **without leaking sensitive data in error messages**.
 
-Có thể lựa chọn chính sách tùy yêu cầu:
+Policies can be chosen based on requirements:
 
-- **Đầu vào bắt buộc phải đúng cú pháp:** báo lỗi và yêu cầu sửa. Đây là mặc định dễ kiểm chứng.
-- **Đầu vào là văn bản nguyên bản, không có hợp đồng escape:** không gọi `translateEscapes()`.
-- **Đầu vào hỗn hợp và muốn chấp nhận một vài escape:** cần định nghĩa rõ parser theo hợp đồng (hoặc escape backslash dữ liệu đầu vào theo định dạng đã định); không âm thầm bỏ lỗi bằng cách trả lại một phần dữ liệu đã chuyển đổi.
+- **Input must be syntactically valid:** fail and request correction. This is the easiest default to verify.
+- **Input is verbatim text with no escape contract:** do not call `translateEscapes()`.
+- **Mixed input where only certain escapes are accepted:** explicitly define a parser per contract (or escape backslashes in input according to the defined format); do not silently suppress errors by returning partially converted data.
 
-Không khuyến khích cách “bắt lỗi rồi trả luôn `raw`” nếu hệ thống đòi nội dung đã được chuẩn hóa; điều đó khiến cùng một trường dữ liệu có hai kiểu ngữ nghĩa khác nhau và khó debug.
+Catching the error and returning `raw` as-is is discouraged if the system expects normalized content; doing so gives the same field two different semantic interpretations and complicates debugging.
 
-## 12. Khác gì `replace`, `stripIndent`, regex và bộ giải mã JSON?
+## 12. How It Differs from `replace`, `stripIndent`, Regex, and JSON Decoders
 
-| Công cụ | Công dụng thực sự | Khi phù hợp |
+| Tool | Actual Purpose | When Appropriate |
 | --- | --- | --- |
-| `String.translateEscapes()` | Dịch các **Java escape hợp lệ** trong dữ liệu runtime | Tệp mẫu hoặc trường dữ liệu quy định chính xác syntax Java escape |
-| `String.replace("\\n", "\n")` | Chỉ thay **mẫu ký tự cụ thể** | Hợp đồng chỉ có một loại escape đơn giản và bạn kiểm soát hoàn toàn dữ liệu |
-| `String.stripIndent()` | Bỏ incidental indentation và trailing whitespace theo quy tắc chuỗi nhiều dòng | Làm sạch indent có chủ đích, không dùng để giải `\n` |
-| `String.formatted(...)` | Thay placeholder định dạng `%s`, `%d`… | Chèn biến vào template định dạng, không tự giải Java escape runtime |
-| `Pattern` / `Matcher` | Phân tích, tìm kiếm, thay thế theo **cú pháp regex** | Khi đầu vào thực sự là regex; `\d`, `\w` có nghĩa trong regex nhưng **không** trong `translateEscapes()` |
-| JSON/XML/URL parser đúng chuẩn | Giải mã đúng cú pháp của **định dạng tương ứng** | Khi input từ JSON, XML, URL…; không tự dùng Java escape parser |
+| `String.translateEscapes()` | Translates **valid Java escapes** in runtime data | Template files or fields specifying exact Java escape syntax |
+| `String.replace("\\n", "\n")` | Replaces only a **specific character sequence** | Contract has one simple escape and you fully control the data |
+| `String.stripIndent()` | Strips incidental indentation and trailing whitespace per multi-line string rules | Cleaning intentional indentation, not decoding `\n` |
+| `String.formatted(...)` | Substitutes `%s`, `%d`, … format placeholders | Inserting variables into format templates, does not decode runtime Java escapes |
+| `Pattern` / `Matcher` | Parses, searches, and replaces using **regex syntax** | When input is actually a regex; `\d`, `\w` have meaning in regex, **not** in `translateEscapes()` |
+| Proper JSON/XML/URL parser | Decodes according to the **corresponding format's** syntax | When input comes from JSON, XML, URL, …; never use a Java escape parser instead |
 
-Ví dụ khác biệt giữa Java escape và regex:
+Example difference between Java escapes and regex:
 
 ~~~java
 String regexRaw = "\\d+";         // runtime: \d+
@@ -363,13 +363,13 @@ boolean matched = java.util.regex.Pattern.compile(regexRaw)
 System.out.println(matched); // true
 ~~~
 
-Ở đây `Pattern` hiểu `\d+` là “một hay nhiều chữ số”, còn `translateEscapes()` không hiểu `\d`. Không chuyển đổi `regexRaw` trước khi đưa vào `Pattern`.
+Here `Pattern` understands `\d+` as "one or more digits," whereas `translateEscapes()` does not understand `\d`. Do not transform `regexRaw` before passing it to `Pattern`.
 
-**An toàn vận hành:** gọi `translateEscapes()` trên dữ liệu không đáng tin có thể biến `\n`, `\r`, `\t`, NUL hay những ký tự điều khiển khác thành giá trị thật, làm thay đổi cách hiển thị log, mẫu thông báo hoặc giao thức. Chỉ cho phép những escape mà định dạng đầu vào đã định nghĩa và kiểm tra đầu ra nếu ngữ cảnh đích có hạn chế. API này **không phải sanitizer**.
+**Operational safety:** calling `translateEscapes()` on untrusted data can turn `\n`, `\r`, `\t`, NUL, or other control characters into real values, altering log layout, message templates, or protocols. Only allow escapes defined by the input format and validate output if the target context has restrictions. This API is **not a sanitizer**.
 
-## 13. Kiểm thử chính xác và tránh lỗi hiển thị
+## 13. Accurate Testing and Avoiding Display Pitfalls
 
-Console không hiển thị rõ sự khác nhau giữa backslash-`n` và newline thật. Viết test với các giá trị kỳ vọng tường minh:
+Consoles do not clearly distinguish backslash-`n` from a real newline. Write tests with explicit expected values:
 
 ~~~java
 String input = "A\\nB\\s";
@@ -384,43 +384,43 @@ if (actual.length() != 4) {
 }
 ~~~
 
-Trong đoạn này, `actual` gồm bốn ký tự: `A`, LF, `B` và space. Đây là **đoạn code đặt trong method**, không phải class độc lập.
+In this snippet, `actual` has four characters: `A`, LF, `B`, and space. This is a **snippet placed in a method**, not a standalone class.
 
-Với trường hợp thất bại, kiểm thử loại ngoại lệ chứ không phụ thuộc nguyên văn message của JDK:
+For failure cases, test the exception type rather than relying on exact JDK message wording:
 
 ~~~java
 try {
     "\\q".translateEscapes();
     throw new AssertionError("Expected IllegalArgumentException");
 } catch (IllegalArgumentException expected) {
-    // Đúng: \q không thuộc tập escape Java hợp lệ.
+    // Correct: \q is not a valid Java escape.
 }
 ~~~
 
-Để đảm bảo dữ liệu đúng mức byte (khi hợp đồng yêu cầu), encode với charset đã chọn và dùng `Arrays.equals(expectedBytes, actualBytes)`. `String.equals()` kiểm tra **ký tự**, còn encoding quyết định **bytes**. Khi ký số hay hash một payload, chỉ cần một LF, CR hoặc dấu cách khác đi cũng có thể khiến bytes không còn khớp.
+To verify byte-level accuracy (when required by a contract), encode with the chosen charset and use `Arrays.equals(expectedBytes, actualBytes)`. `String.equals()` checks **characters**, while encoding determines **bytes**. When signing or hashing a payload, even a single differing LF, CR, or space can break byte equality.
 
-**Checklist kiểm thử có giá trị:** `\n`, `\s`, `\t`, `\\`, `\"`, octal ở ranh giới `\377`, chuỗi không có backslash, escape sai, backslash cuối chuỗi, đầu vào đã giải mã và trường hợp có literal path/regex cần giữ nguyên.
+**High-value test checklist:** `\n`, `\s`, `\t`, `\\`, `\"`, octal at the `\377` boundary, strings without backslashes, invalid escapes, trailing backslash, already-decoded inputs, and literal paths/regexes that must remain untouched.
 
-## 14. Bài thực hành và tiêu chí đạt
+## 14. Practice Exercises and Passing Criteria
 
-**Bài 1 — Ký tự nguồn hay ký tự runtime?** Cho `String raw = "A\\nB";`. Dự đoán `raw.length()`, `raw.translateEscapes().length()` và giá trị `equals("A\nB")`. **Đạt** khi giải thích được vì sao lần lượt là 4, 3, `true`.
+**Exercise 1 — Source characters or runtime characters?** Given `String raw = "A\\nB";`, predict `raw.length()`, `raw.translateEscapes().length()`, and `equals("A\nB")`. **Pass** when you can explain why they are 4, 3, and `true` respectively.
 
-**Bài 2 — Tạo template runtime:** Dữ liệu đầu vào là văn bản `Name:\s%s\n`. Viết mã mô phỏng đầu vào này thành `String`, gọi `translateEscapes()` một lượt, rồi dùng `formatted("Ada")`. **Đạt** khi chuỗi có dạng `Name: Ada` + LF và biết tại sao phải giải escape trước khi in.
+**Exercise 2 — Runtime template creation:** Input data is the text `Name:\s%s\n`. Write code simulating this input as a `String`, call `translateEscapes()` once, then call `formatted("Ada")`. **Pass** when the string is `Name: Ada` + LF and you can explain why escapes must be decoded before formatting/printing.
 
-**Bài 3 — Kiểm thử đầu vào sai:** Viết hàm gọi `translateEscapes()` trên `\q`, `\u0041` và backslash đứng cuối. **Đạt** khi cả ba được báo là `IllegalArgumentException` và nêu được lý do, không âm thầm đổi sang dữ liệu khác.
+**Exercise 3 — Testing invalid input:** Write a function calling `translateEscapes()` on `\q`, `\u0041`, and a trailing backslash. **Pass** when all three report `IllegalArgumentException` and you explain why, without silently altering the data.
 
-**Bài 4 — Giải mã hai lần:** Dùng chuỗi runtime chứa hai backslash và chữ `n`. Gọi `translateEscapes()` một lần rồi hai lần; so sánh với newline thật. **Đạt** khi giải thích được vì sao giải mã lặp làm đổi ý nghĩa và cách thiết kế ranh giới giải mã một lượt.
+**Exercise 4 — Double decoding:** Take a runtime string containing two backslashes and `n`. Call `translateEscapes()` once and then twice; compare with a real newline. **Pass** when you can explain why repeated decoding alters meaning and how to design a single-pass decoding boundary.
 
-**Bài 5 — Bảo toàn đường dẫn và regex:** Cho `"C:\\temp\\new"` và `"\\d+"` ở dạng Java literal. **Đạt** khi biết chúng là dữ liệu phải giữ nguyên hoặc gửi đúng parser, giải thích tác hại nếu dùng `translateEscapes()` một cách không có hợp đồng.
+**Exercise 5 — Preserving paths and regexes:** Given `"C:\\temp\\new"` and `"\\d+"` as Java literals. **Pass** when you recognize they must be preserved or passed to the right parser, and explain the harm of calling `translateEscapes()` without a contract.
 
-**Bài 6 — Octal và bytes:** Giải `"\\040\\011\\377"` và nêu mã ký tự; encode ký tự cuối bằng UTF-8. **Đạt** khi cho kết quả `32,9,255` và byte `C3 BF`, không nhầm ký tự U+00FF với byte `FF`.
+**Exercise 6 — Octal and bytes:** Decode `"\\040\\011\\377"` and state the character codes; UTF-8 encode the last character. **Pass** when you get `32,9,255` and bytes `C3 BF`, without confusing U+00FF with byte `FF`.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Oracle Java SE 25 API — String.translateEscapes](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#translateEscapes()) — hợp đồng, escape được hỗ trợ, lỗi `IllegalArgumentException`, giới hạn Unicode.
-- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html) — text blocks, escape và các API chuỗi liên quan từ Java 15.
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378) — mốc chuẩn hóa text blocks và xử lý escape.
-- [Java Language Specification `3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7) — cú pháp escape chính thức, bao gồm octal và line continuation.
-- [OpenJDK String.java](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/lang/String.java) — mã nguồn triển khai `translateEscapes()` (dùng để đối chiếu hành vi, không phụ thuộc vào chi tiết nội bộ khi viết ứng dụng).
+- [Oracle Java SE 25 API — String.translateEscapes](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#translateEscapes()) — contract, supported escapes, `IllegalArgumentException`, Unicode limitation.
+- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html) — text blocks, escapes, and related string APIs since Java 15.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378) — standardization milestone for text blocks and escape handling.
+- [Java Language Specification `3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7) — official escape syntax, including octal and line continuation.
+- [OpenJDK String.java](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/lang/String.java) — `translateEscapes()` implementation (for verifying behavior, do not depend on internal details in application code).
 
-**Ghi nhớ:** `String.translateEscapes()` giải mã **một lần** các Java escape có trong **dữ liệu runtime**. Nó hữu ích khi đầu vào được quy định rõ là Java-escaped text; không nên gọi để “làm sạch mọi chuỗi” hay để giải JSON, regex, Unicode escapes và đường dẫn. Kiểm tra hợp đồng dữ liệu, xử lý `IllegalArgumentException`, và test ký tự/bytes thực tế thay vì chỉ quan sát console.
+**Takeaway:** `String.translateEscapes()` decodes Java escapes present in **runtime data** in **a single pass**. It is useful when input is explicitly specified as Java-escaped text; do not call it to "clean every string" or to decode JSON, regex, Unicode escapes, and file paths. Check the data contract, handle `IllegalArgumentException`, and test actual characters/bytes rather than relying only on console visuals.

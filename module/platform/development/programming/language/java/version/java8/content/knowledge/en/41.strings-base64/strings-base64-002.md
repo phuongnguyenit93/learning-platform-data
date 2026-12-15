@@ -1,58 +1,58 @@
-# StringJoiner, prefix, suffix và dữ liệu rỗng trong Java
+# StringJoiner, Prefix, Suffix, and Empty Data in Java
 
-**Chủ đề:** Java 8 → Chuỗi và Base64 → StringJoiner, prefix, suffix và dữ liệu rỗng.
+**Topic:** Java 8 → Strings and Base64 → StringJoiner, prefix, suffix, and empty data.
 
-**StringJoiner** (`java.util.StringJoiner`) là API xuất hiện từ **Java 8** và vẫn được hỗ trợ trong Java hiện đại. Nó dùng để ghép một chuỗi các phần tử văn bản bằng **delimiter** (dấu phân tách), có thể thêm **prefix** ở đầu và **suffix** ở cuối kết quả. Điểm quan trọng nhất của bài này không chỉ là cách đặt dấu phẩy mà còn là **phân biệt joiner chưa có phần tử, joiner đã thêm một chuỗi rỗng, joiner đã thêm null và joiner có giá trị rỗng tùy chỉnh qua setEmptyValue()**.
+**StringJoiner** (`java.util.StringJoiner`) is an API introduced in **Java 8** and still supported in modern Java. It is used to join a sequence of text elements using a **delimiter**, optionally adding a **prefix** at the start and a **suffix** at the end of the result. The most important takeaway of this lesson is not just where commas are placed, but **distinguishing a joiner with no elements yet, a joiner with an added empty string, a joiner with an added null, and a joiner with a custom empty value via setEmptyValue()**.
 
-Cách tư duy cơ bản:
+Core mental model:
 
 ~~~text
 new StringJoiner(", ", "[", "]")
                  │    │    │
              delimiter prefix suffix
 
-chưa add()          -> "[]"
+before add()        -> "[]"
 add("A")            -> "[A]"
-add("B") tiếp theo  -> "[A, B]"
+next add("B")       -> "[A, B]"
 
-setEmptyValue("(none)") trước add():
-chưa add()          -> "(none)"
-sau add("A")        -> "[A]"
+setEmptyValue("(none)") before add():
+before add()        -> "(none)"
+after add("A")      -> "[A]"
 ~~~
 
-**Lưu ý quan trọng:** `StringJoiner` **không tự thoát ký tự đặc biệt** trong CSV, JSON, SQL hoặc HTML. Nó chỉ ghép đúng các đoạn ký tự bạn cung cấp. Khi đầu vào là dữ liệu không tin cậy hoặc có delimiter trong chính phần tử, cần xử lý escaping/serialization theo đúng định dạng đích.
+**Important note:** `StringJoiner` **does not automatically escape special characters** for CSV, JSON, SQL, or HTML. It simply joins the exact character segments you provide. When input is untrusted or contains the delimiter inside elements themselves, escaping/serialization matching the target format must be handled explicitly.
 
-Bài sử dụng **Java 17+** cho các chương trình chạy độc lập để thuận tiện kiểm thử. Các API chính `StringJoiner`, `String.join(...)` và `Collectors.joining(...)` đều có từ Java 8. Khi ví dụ sử dụng `List.of(...)`, cần Java 9+; các method như `String.isBlank()` yêu cầu Java 11+. Nội dung chỉ sử dụng kiến thức vẫn còn áp dụng hiện nay, không mặc định dùng các công nghệ đã lỗi thời.
+This lesson uses **Java 17+** for standalone runnable programs for testing convenience. The core APIs `StringJoiner`, `String.join(...)`, and `Collectors.joining(...)` have all existed since Java 8. Where examples use `List.of(...)`, Java 9+ is required; methods like `String.isBlank()` require Java 11+. Content uses only currently applicable knowledge and avoids legacy APIs by default.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo `StringJoiner` với một delimiter hoặc với đủ delimiter, prefix và suffix.
-2. Phân biệt **prefix**, **suffix** và **delimiter** theo vị trí chèn.
-3. Giải thích kết quả `toString()` khi **chưa thêm bất kỳ phần tử nào**.
-4. Sử dụng `setEmptyValue()` khi muốn thay thế cách hiển thị **joiner rỗng thật sự**.
-5. Phân biệt `add("")`, `add(" ")`, `add(null)` và **không gọi add**.
-6. Hiểu vì sao `add("")` khiến joiner hết trạng thái rỗng dù kết quả có thể trông giống trước.
-7. Dùng `length()` và hiểu nó đếm đơn vị **UTF-16**, không phải số lượng phần tử hay glyph hiển thị.
-8. Dùng `merge(StringJoiner)` với joiner khác delimiter, prefix, suffix hoặc trạng thái rỗng.
-9. Biết `StringJoiner` sao chép nội dung `CharSequence` được truyền vào.
-10. Chọn giữa `StringJoiner`, `String.join` và `Collectors.joining`.
-11. Xử lý null, chuỗi rỗng và danh sách rỗng theo yêu cầu nghiệp vụ, thay vì nhầm chúng với nhau.
-12. Tránh sai sót về escaping, sự thay đổi của đối tượng mutable và sử dụng chung giữa nhiều thread.
-13. Viết test xác định với các trường hợp biên quan trọng của StringJoiner.
+1. Create a `StringJoiner` with a delimiter only, or with delimiter, prefix, and suffix.
+2. Distinguish **prefix**, **suffix**, and **delimiter** by insertion position.
+3. Explain the `toString()` result when **no elements have been added yet**.
+4. Use `setEmptyValue()` when you want to replace the display of a **truly empty joiner**.
+5. Distinguish `add("")`, `add(" ")`, `add(null)`, and **not calling add**.
+6. Understand why `add("")` causes the joiner to exit the empty state even though the output may look the same as before.
+7. Use `length()` and understand that it counts **UTF-16** code units, not element count or visible glyphs.
+8. Use `merge(StringJoiner)` with joiners that differ in delimiter, prefix, suffix, or empty state.
+9. Know that `StringJoiner` copies the content of passed `CharSequence` values.
+10. Choose among `StringJoiner`, `String.join`, and `Collectors.joining`.
+11. Handle null, empty strings, and empty lists according to business requirements instead of conflating them.
+12. Avoid mistakes with escaping, mutable object changes, and sharing across multiple threads.
+13. Write deterministic tests covering important `StringJoiner` edge cases.
 
-## 2. Các thành phần cấu tạo
+## 2. Structural Components
 
-Một `StringJoiner` có ba tham số cấu hình thường gặp:
+A `StringJoiner` commonly has three configuration parameters:
 
-| Thành phần | Vị trí | Ví dụ |
+| Component | Position | Example |
 |---|---|---|
-| **delimiter** | Giữa hai phần tử đã thêm | `", "` |
-| **prefix** | Một lần trước phần nội dung | `"["` |
-| **suffix** | Một lần sau phần nội dung | `"]"` |
+| **delimiter** | Between two added elements | `", "` |
+| **prefix** | Once before the content | `"["` |
+| **suffix** | Once after the content | `"]"` |
 
-Ví dụ:
+Example:
 
 ~~~java
 StringJoiner joiner =
@@ -64,27 +64,27 @@ joiner.add("Kotlin");
 System.out.println(joiner);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 <Java | Kotlin>
 ~~~
 
-`prefix` **không lặp trước từng phần tử**. `suffix` **không lặp sau từng phần tử**. Delimiter chỉ nằm **giữa các phần tử**, không tự thêm ở đầu hoặc cuối.
+`prefix` **does not repeat before each element**. `suffix` **does not repeat after each element**. The delimiter sits **only between elements**, never automatically added at the start or end.
 
-Đối với ba phần tử `A`, `B`, `C`:
+For three elements `A`, `B`, `C`:
 
 ~~~text
 prefix + A + delimiter + B + delimiter + C + suffix
 ~~~
 
-Với một phần tử thì **không có delimiter**; với hai phần tử thì có một delimiter; với ba phần tử thì có hai delimiter.
+With one element there is **no delimiter**; with two elements there is one delimiter; with three elements there are two delimiters.
 
-**Không nhầm delimiter với ký tự phân tách của regex.** `StringJoiner` chèn nguyên văn chuỗi delimiter, không coi dấu `|`, `.`, `*`, `?` là pattern.
+**Do not confuse the delimiter with a regex separator.** `StringJoiner` inserts the delimiter string literally and does not treat `|`, `.`, `*`, or `?` as patterns.
 
-## 3. Hai constructor của StringJoiner
+## 3. The Two Constructors of StringJoiner
 
-Java cung cấp hai constructor:
+Java provides two constructors:
 
 ~~~java
 new StringJoiner(CharSequence delimiter)
@@ -94,7 +94,7 @@ new StringJoiner(
         CharSequence suffix)
 ~~~
 
-### 3.1. Chỉ có delimiter
+### 3.1. Delimiter Only
 
 ~~~java
 StringJoiner simple = new StringJoiner(", ");
@@ -109,9 +109,9 @@ Stdout:
 red, green, blue
 ~~~
 
-Không có prefix hoặc suffix được cấu hình; mặc định tương đương **chuỗi rỗng** cho hai thành phần này.
+No prefix or suffix is configured; by default, both behave equivalently to **empty strings**.
 
-### 3.2. Có delimiter, prefix, suffix
+### 3.2. With Delimiter, Prefix, and Suffix
 
 ~~~java
 StringJoiner wrapped =
@@ -128,21 +128,21 @@ Stdout:
 [red, green, blue]
 ~~~
 
-**Thứ tự constructor là `delimiter, prefix, suffix`.** Đây là lỗi phổ biến khi người đọc nghĩ tham số đầu tiên là prefix như một số API format khác.
+**The constructor parameter order is `delimiter, prefix, suffix`.** A common mistake is thinking the first parameter is the prefix as in some other formatting APIs.
 
-### 3.3. Tham số có thể là CharSequence
+### 3.3. Parameters Can Be Any CharSequence
 
-`CharSequence` có thể là `String`, `StringBuilder` hoặc implementation khác. `StringJoiner` sao chép biểu diễn ký tự của delimiter/prefix/suffix khi khởi tạo. Những thay đổi sau đó trên các `StringBuilder` đầu vào **không sửa cấu hình đã lưu trong joiner**.
+`CharSequence` can be `String`, `StringBuilder`, or another implementation. `StringJoiner` copies the character representation of delimiter/prefix/suffix at construction time. Subsequent mutations to input `StringBuilder` instances **do not modify the configuration stored inside the joiner**.
 
-### 3.4. Tham số constructor không được null
+### 3.4. Constructor Parameters Must Not Be Null
 
-`delimiter`, `prefix`, `suffix` truyền vào constructor tương ứng phải khác null. Nếu không, constructor ném **NullPointerException**.
+`delimiter`, `prefix`, and `suffix` passed to the respective constructor must be non-null. Otherwise, the constructor throws **NullPointerException**.
 
-**Phân biệt:** `add(null)` lại có hành vi riêng — nó **không ném NullPointerException**, mà thêm chữ `"null"` theo hợp đồng API.
+**Distinction:** `add(null)` has separate behavior—it **does not throw NullPointerException**, and instead appends the literal `"null"` per the API contract.
 
-## 4. Demo cơ bản: prefix, suffix, delimiter và chaining
+## 4. Basic Demo: Prefix, Suffix, Delimiter, and Chaining
 
-Lưu thành **StringJoinerBasicsDemo.java**:
+Save as **StringJoinerBasicsDemo.java**:
 
 ~~~java
 import java.util.StringJoiner;
@@ -168,7 +168,7 @@ public class StringJoinerBasicsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StringJoinerBasicsDemo.java
@@ -186,69 +186,69 @@ joined=[Java | Kotlin]
 joinedLength=15
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. Khi chưa gọi `add`, mặc định `toString()` trả `prefix + suffix`, ở đây là `"[]"`.
-2. `length()` ban đầu là 2, bằng độ dài của `"[]"`.
-3. `setEmptyValue("(none)")` thay thế **cách hiển thị khi chưa add**, không sửa prefix/suffix đã cấu hình.
-4. Trước khi add, `toString()` và `length()` phản ánh `"(none)"`.
-5. Sau khi thêm `Java` và `Kotlin`, `setEmptyValue` không còn được dùng để dựng chuỗi hiện tại.
-6. Chuỗi `[Java | Kotlin]` có 15 đơn vị UTF-16: `[` (1), `Java` (4), ` | ` (3), `Kotlin` (6), `]` (1).
-7. `add(...)` trả lại **chính joiner**, nên có thể nối lời gọi `.add("A").add("B")`.
+1. Before any `add` call, `toString()` returns `prefix + suffix` by default, which here is `"[]"`.
+2. Initial `length()` is 2, matching the length of `"[]"`.
+3. `setEmptyValue("(none)")` replaces the **display when nothing has been added yet**, without modifying the configured prefix/suffix.
+4. Before adding, `toString()` and `length()` reflect `"(none)"`.
+5. After adding `Java` and `Kotlin`, `setEmptyValue` is no longer used to build the current string.
+6. The string `[Java | Kotlin]` has 15 UTF-16 units: `[` (1), `Java` (4), ` | ` (3), `Kotlin` (6), `]` (1).
+7. `add(...)` returns **the joiner itself**, allowing chained calls like `.add("A").add("B")`.
 
-Đây là chương trình đơn luồng, đầu ra không phụ thuộc lịch chạy thread hay dữ liệu bên ngoài.
+This is a single-threaded program; output does not depend on thread scheduling or external data.
 
-## 5. Trạng thái rỗng của StringJoiner
+## 5. The Empty State of StringJoiner
 
-**Rỗng theo định nghĩa của StringJoiner** không đồng nghĩa với **chuỗi kết quả không chứa ký tự**.
+**Empty as defined by StringJoiner** does not mean **the resulting string contains zero characters**.
 
-`StringJoiner` được coi là rỗng nếu:
+A `StringJoiner` is considered empty if:
 
-- **Chưa gọi `add()`**.
-- Và **chưa merge một StringJoiner có nội dung** vào nó.
+- **`add()` has never been called.**
+- And **no non-empty StringJoiner has been merged** into it.
 
-Một joiner không có element có thể hiển thị `"[]"`, `"{}"`, `"(none)"` hoặc `""` tùy prefix/suffix và `setEmptyValue`. Nó vẫn là joiner rỗng theo trạng thái nội bộ.
+A joiner with zero elements may display `"[]"`, `"{}"`, `"(none)"`, or `""` depending on prefix/suffix and `setEmptyValue`. It is still an empty joiner in internal state.
 
-### 5.1. Không có prefix/suffix
+### 5.1. Without Prefix/Suffix
 
 ~~~java
 new StringJoiner(",").toString()
 ~~~
 
-Cho **chuỗi rỗng** `""` nếu chưa có phần tử.
+Produces the **empty string** `""` when no elements have been added.
 
-### 5.2. Có prefix/suffix
+### 5.2. With Prefix/Suffix
 
 ~~~java
 new StringJoiner(",", "{", "}").toString()
 ~~~
 
-Cho `"{}"` nếu chưa có phần tử.
+Produces `"{}"` when no elements have been added.
 
-### 5.3. Có setEmptyValue
-
-~~~java
-new StringJoiner(",", "{", "}")
-        .setEmptyValue("<empty>")
-        .toString()
-~~~
-
-Cho `"<empty>"` nếu chưa có phần tử.
-
-### 5.4. Một phần tử là chuỗi rỗng
+### 5.3. With setEmptyValue
 
 ~~~java
 new StringJoiner(",", "{", "}")
         .setEmptyValue("<empty>")
+        .toString()
+~~~
+
+Produces `"<empty>"` when no elements have been added.
+
+### 5.4. One Element Is an Empty String
+
+~~~java
+new StringJoiner(",", "{", "}")
+        .setEmptyValue("<empty>")
         .add("")
         .toString()
 ~~~
 
-Cho `"{}"`, **không phải** `"<empty>"`.
+Produces `"{}"`, **not** `"<empty>"`.
 
-Điều này quan trọng: **Sau khi đã gọi `add("")`, joiner được coi là không còn rỗng**, ngay cả khi nội dung được thêm có độ dài 0.
+This is crucial: **Once `add("")` has been called, the joiner is considered no longer empty**, even though the added content has length 0.
 
-### 5.5. Hai phần tử là chuỗi rỗng
+### 5.5. Two Elements Are Empty Strings
 
 ~~~java
 new StringJoiner(",", "{", "}")
@@ -257,13 +257,13 @@ new StringJoiner(",", "{", "}")
         .toString()
 ~~~
 
-Cho `"{,}"`. Delimiter xuất hiện **giữa hai phần tử** dù mỗi phần tử đều là chuỗi rỗng.
+Produces `"{,}"`. The delimiter appears **between the two elements** even though both elements are empty strings.
 
-**Vì vậy không thể dùng `toString().isEmpty()` hoặc so sánh với `"{}"` để suy ra chắc chắn joiner đã được add hay chưa.** StringJoiner không cung cấp một method public `isEmpty()` cho trạng thái này; nếu nghiệp vụ cần số lượng phần tử, hãy theo dõi count riêng.
+**Therefore, you cannot use `toString().isEmpty()` or compare against `"{}"` to reliably deduce whether anything has been added to the joiner.** `StringJoiner` does not expose a public `isEmpty()` method for this state; if business logic needs the element count, track the count separately.
 
-## 6. Bảng các trường hợp rỗng dễ nhầm
+## 6. Table of Easily Confused Empty Cases
 
-Giả sử bắt đầu bằng:
+Assume we start with:
 
 ~~~java
 StringJoiner j =
@@ -271,30 +271,30 @@ StringJoiner j =
                 .setEmptyValue("<empty>");
 ~~~
 
-| Hành động | Chuỗi trả về | Joiner còn ở trạng thái rỗng? |
+| Action | Returned String | Is Joiner Still in Empty State? |
 |---|---|---|
-| Chưa add | `<empty>` | Có |
-| `j.add("")` | `{}` | Không |
-| Thêm `""` lần thứ hai | `{,}` | Không |
-| Thêm `(CharSequence) null` | `{,,null}` | Không |
-| `j.setEmptyValue("OTHER")` sau các add | Vẫn `{,,null}` | Không |
-| Tạo joiner mới cùng cấu hình | `<empty>` | Có |
+| Not added yet | `<empty>` | Yes |
+| `j.add("")` | `{}` | No |
+| Add `""` a second time | `{,}` | No |
+| Add `(CharSequence) null` | `{,,null}` | No |
+| `j.setEmptyValue("OTHER")` after adds | Still `{,,null}` | No |
+| Create a new joiner with the same config | `<empty>` | Yes |
 
-**Chuỗi rỗng `""`, chuỗi chứa một dấu cách `" "`, giá trị Java `null`, và việc không có phần tử là bốn tình huống khác nhau.** Đừng tự quy chúng về một dạng trước khi hiểu contract nghiệp vụ.
+**An empty string `""`, a single-space string `" "`, a Java `null` value, and having no elements are four distinct situations.** Do not collapse them into one form before understanding the business contract.
 
-### 6.1. `add(" ")` khác `add("")`
+### 6.1. `add(" ")` Differs from `add("")`
 
-`add(" ")` thêm một ký tự khoảng trắng. Với prefix `{}` sẽ hiển thị `{ }`, có độ dài 3. `add("")` hiển thị `{}` có độ dài 2, nhưng cả hai đều đánh dấu đã có phần tử.
+`add(" ")` adds one space character. With `{}` wrappers it renders as `{ }`, length 3. `add("")` renders as `{}`, length 2, yet both mark that an element has been added.
 
-### 6.2. `add(null)` khác `add("null")` về input, nhưng giống chuỗi kết quả
+### 6.2. `add(null)` Differs from `add("null")` in Input, but Matches in Output String
 
-Theo API, `add(null)` thêm đúng các ký tự `"null"`. Khi đã ghép, không thể phân biệt một giá trị thực sự là chuỗi `"null"` với giá trị null đã được string hóa, nếu không giữ metadata ngoài joiner.
+Per the API, `add(null)` appends the exact characters `"null"`. Once joined, you cannot distinguish a value that was actually the string `"null"` from a stringified null value without keeping metadata outside the joiner.
 
-Nếu null có ý nghĩa “không có dữ liệu”, hãy chọn **chính sách null** trước khi add, ví dụ lọc bỏ hoặc chuyển thành marker rõ ràng.
+If null means "no data," choose a **null policy** before calling `add`, such as filtering it out or converting it to an explicit marker.
 
-## 7. Demo đầy đủ: không có element, chuỗi rỗng và null
+## 7. Complete Demo: No Elements, Empty Strings, and Null
 
-Lưu thành **StringJoinerEmptyStateDemo.java**:
+Save as **StringJoinerEmptyStateDemo.java**:
 
 ~~~java
 import java.util.StringJoiner;
@@ -350,77 +350,77 @@ plainAfterOneEmpty=true
 plainAfterTwoEmpty=,
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `state0` dùng `setEmptyValue` vì chưa có `add`.
-- `state1` là kết quả của **một phần tử chuỗi rỗng**, nên không dùng emptyValue nữa.
-- `state2` có hai phần tử, nên xuất hiện một dấu phẩy dù cả hai nội dung rỗng.
-- `state3` có thêm chữ `"null"` theo hợp đồng `add(null)`.
-- Gọi `setEmptyValue` sau khi đã add **không thay thế chuỗi hiện tại**.
-- Với joiner không prefix/suffix, **trạng thái ban đầu** và **một element `""`** đều có thể tạo chuỗi `""`; nhưng sau khi add element thứ hai, delimiter xuất hiện.
+- `state0` uses `setEmptyValue` because no `add` has happened yet.
+- `state1` is the result of **one empty-string element**, so `emptyValue` is no longer used.
+- `state2` has two elements, so one comma appears even though both contents are empty.
+- `state3` appends the text `"null"` per the `add(null)` contract.
+- Calling `setEmptyValue` after adding **does not replace the current string**.
+- For a joiner without prefix/suffix, both the **initial state** and **one `""` element** produce `""`; however, after adding a second element, the delimiter appears.
 
-**Lưu ý:** Ép kiểu `(CharSequence) null` không bắt buộc trong trường hợp này, nhưng giúp biểu đạt rõ overload `add(CharSequence)` và giá trị null được truyền vào.
+**Note:** Casting `(CharSequence) null` is not strictly required here, but clearly conveys the `add(CharSequence)` overload and the null value being passed.
 
-## 8. setEmptyValue(): khi nào và vì sao?
+## 8. setEmptyValue(): When and Why?
 
-Chữ ký:
+Signature:
 
 ~~~java
 public StringJoiner setEmptyValue(CharSequence emptyValue)
 ~~~
 
-**Ý nghĩa:** Cấu hình chuỗi thay thế khi **chưa có bất kỳ phần tử nào được thêm**, theo trạng thái rỗng của StringJoiner.
+**Meaning:** Configures the replacement string used when **no elements have been added yet**, according to `StringJoiner`'s empty state.
 
-### 8.1. Dùng cho danh sách không có dữ liệu
+### 8.1. Using It for Lists with No Data
 
-Ví dụ ứng dụng muốn hiển thị:
+Suppose an application wants to display:
 
-- Có user: `[Lan, Mai]`.
-- Không có user: `(không có người dùng)`.
+- Users present: `[Lan, Mai]`.
+- No users: `(no users)`.
 
-Bạn có thể dùng:
+You can use:
 
 ~~~java
 StringJoiner names =
         new StringJoiner(", ", "[", "]")
-                .setEmptyValue("(không có người dùng)");
+                .setEmptyValue("(no users)");
 ~~~
 
-Chỉ gọi `names.add(name)` cho những mục thực sự được chấp nhận. Nếu list rỗng, kết quả là marker. Nếu có một name chuỗi rỗng, joiner **không còn rỗng**, do đó kết quả là `[]`, không phải marker.
+Call `names.add(name)` only for accepted items. If the list is empty, the result is the marker. If there is one empty-string name, the joiner is **no longer empty**, so the result is `[]`, not the marker.
 
-### 8.2. Đặt emptyValue sau khi add?
+### 8.2. Setting emptyValue After Adding?
 
-Hợp đồng cho phép gọi `setEmptyValue(...)` ở nhiều thời điểm, nhưng **nó chỉ được sử dụng khi joiner đang rỗng**. Khi đã thêm phần tử, `setEmptyValue` không ảnh hưởng `toString()` hiện tại. StringJoiner không có method public reset/clear để quay lại trạng thái chưa add.
+The contract allows calling `setEmptyValue(...)` at various times, but **it is used only when the joiner is empty**. Once elements have been added, `setEmptyValue` does not affect the current `toString()`. `StringJoiner` provides no public reset/clear method to return to the pre-add state.
 
-**Nếu muốn bắt đầu một nhóm dữ liệu mới, tạo StringJoiner mới.** Đừng dựa vào đổi emptyValue để xóa các phần tử trước đó.
+**If you want to start a new group of data, create a new StringJoiner.** Do not rely on changing `emptyValue` to erase previous elements.
 
-### 8.3. emptyValue có thay prefix/suffix không?
+### 8.3. Does emptyValue Replace Prefix/Suffix?
 
-**Có, nhưng chỉ cho output khi rỗng.** Khi chưa add, nó thay cho toàn chuỗi mặc định `prefix + suffix`; sau khi add, prefix và suffix cấu hình ban đầu vẫn dùng bình thường.
+**Yes, but only for empty output.** Before any add, it replaces the entire default `prefix + suffix` string; after adding, the originally configured prefix and suffix are used as normal.
 
-Ví dụ:
+Example:
 
 ~~~text
 prefix = "["
 suffix = "]"
 emptyValue = "EMPTY"
 
-chưa add       => EMPTY
+before add     => EMPTY
 add("A")       => [A]
 add("")        => []
 ~~~
 
-**Không tự động cho output `"[EMPTY]"`**; `setEmptyValue` không chỉ chèn một element vào giữa prefix/suffix.
+**It does not automatically output `"[EMPTY]"`**; `setEmptyValue` does not simply insert an element between prefix and suffix.
 
 ### 8.4. Null emptyValue
 
-`setEmptyValue(null)` ném **NullPointerException**. Nếu muốn hiển thị bốn ký tự `"null"`, truyền literal `"null"` — nhưng nên cân nhắc marker rõ ràng hơn để tránh nhầm với dữ liệu hợp lệ.
+`setEmptyValue(null)` throws **NullPointerException**. If you want to display the four characters `"null"`, pass the literal `"null"`—though you should consider a clearer marker to avoid confusion with valid data.
 
-## 9. null trong StringJoiner và String.join
+## 9. null in StringJoiner and String.join
 
-`StringJoiner.add(CharSequence)` có hợp đồng đặc biệt: khi `newElement == null`, nó thêm **chuỗi `"null"`**.
+`StringJoiner.add(CharSequence)` has a specific contract: when `newElement == null`, it adds the **string `"null"`**.
 
-Ví dụ:
+Example:
 
 ~~~java
 StringJoiner values = new StringJoiner(", ");
@@ -429,25 +429,25 @@ values.add("A").add(null).add("B");
 System.out.println(values);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 A, null, B
 ~~~
 
-**`String.join` cũng có cách xử lý tương tự đối với phần tử null**: nó thêm `"null"`. Tuy nhiên, **delimiter** hoặc chính container varargs/Iterable được truyền vào `String.join` mà null sẽ dẫn tới lỗi `NullPointerException`, theo hợp đồng method.
+**`String.join` handles null elements similarly**: it adds `"null"`. However, a null **delimiter** or a null varargs/Iterable container passed to `String.join` results in `NullPointerException`, per the method contract.
 
-### 9.1. Chính sách null trước khi ghép
+### 9.1. Null Policies Before Joining
 
-Ba chính sách thường gặp:
+Three common policies:
 
-1. **Giữ chỗ rõ ràng:** null → `"(missing)"`.
-2. **Bỏ qua:** không add các phần tử null.
-3. **Từ chối:** `Objects.requireNonNull(value)` hoặc validation nghiệp vụ.
+1. **Explicit placeholder:** null → `"(missing)"`.
+2. **Skip:** do not add null elements.
+3. **Reject:** `Objects.requireNonNull(value)` or business validation.
 
-**Đừng mặc định dùng `"null"` là một cách serialize dữ liệu an toàn**: nó không phân biệt được null Java và literal `"null"` trong dữ liệu.
+**Do not assume `"null"` is a safe way to serialize data**: it cannot distinguish a Java null from the literal `"null"` in data.
 
-### 9.2. Bỏ qua null khi stream có thể chứa null
+### 9.2. Skipping Nulls When a Stream May Contain Null
 
 ~~~java
 List<String> inputs =
@@ -457,22 +457,22 @@ String result = inputs.stream()
         .filter(Objects::nonNull)
         .collect(Collectors.joining(", "));
 
-// result là "A, B".
+// result is "A, B".
 ~~~
 
-Đây là đoạn minh họa cần import `List`, `Arrays`, `Objects`, `Collectors`.
+This snippet requires importing `List`, `Arrays`, `Objects`, `Collectors`.
 
-**Quan trọng:** `List.of("A", null, "B")` ném `NullPointerException` ngay lúc tạo danh sách (Java 9+), nên khi cần fixture có null, dùng `Arrays.asList(...)` hoặc một collection phù hợp.
+**Important:** `List.of("A", null, "B")` throws `NullPointerException` at list creation time (Java 9+), so when you need a fixture containing null, use `Arrays.asList(...)` or a suitable collection.
 
-### 9.3. Chuỗi rỗng không phải null
+### 9.3. Empty Strings Are Not Null
 
-`Objects::nonNull` **không lọc** `""`. Nếu nghiệp vụ muốn loại cả chuỗi rỗng, cần thêm predicate như `!s.isEmpty()`; nếu muốn loại khoảng trắng, có thể dùng `!s.isBlank()` trên Java 11+.
+`Objects::nonNull` **does not filter out** `""`. If business logic wants to exclude empty strings as well, add a predicate such as `!s.isEmpty()`; if you want to exclude whitespace-only strings, you can use `!s.isBlank()` on Java 11+.
 
-**Không tự trim/filter tất cả khoảng trắng nếu whitespace là dữ liệu có ý nghĩa**, ví dụ tên tệp, mã token hoặc một định dạng có khoảng trắng bắt buộc.
+**Do not automatically trim/filter all whitespace if whitespace is meaningful data**, such as filenames, token codes, or formats where spaces are significant.
 
-## 10. Demo đầy đủ: ba chính sách null
+## 10. Complete Demo: Three Null Policies
 
-Lưu thành **StringJoinerNullPolicyDemo.java**:
+Save as **StringJoinerNullPolicyDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -533,27 +533,27 @@ marker=[A|(missing)||B]
 stringJoin=A|null||B
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `literal`: giữ mọi element, null chuyển thành `"null"`, `""` tạo khoảng trống giữa hai delimiter.
-- `skipNull`: bỏ null nhưng vẫn giữ phần tử chuỗi rỗng, tạo `||`.
-- `skipBlank`: bỏ null và chuỗi blank (bao gồm `""`), chỉ còn `A|B`.
-- `marker`: null được biểu diễn rõ.
-- `String.join` không cho prefix/suffix, vẫn chuyển null element thành `"null"`.
+- `literal`: keeps all elements; null becomes `"null"`, `""` creates an empty gap between two delimiters.
+- `skipNull`: drops null while keeping the empty-string element, producing `||`.
+- `skipBlank`: drops null and blank strings (including `""`), leaving `A|B`.
+- `marker`: null is represented explicitly.
+- `String.join` has no prefix/suffix and still converts null elements into `"null"`.
 
-**Nhận xét:** Không có lựa chọn nào đúng cho mọi ứng dụng. Định nghĩa null/empty policy ở tầng dữ liệu trước khi tạo chuỗi hiển thị.
+**Observation:** No single option fits every application. Define your null/empty policy at the data layer before building display strings.
 
-## 11. merge(StringJoiner): ghép nội dung của một joiner khác
+## 11. merge(StringJoiner): Merging Content from Another Joiner
 
-Chữ ký:
+Signature:
 
 ~~~java
 public StringJoiner merge(StringJoiner other)
 ~~~
 
-`merge(other)` đưa **nội dung** của `other` vào joiner hiện tại mà **không mang prefix/suffix của other** sang. Nếu `other` đang ở trạng thái rỗng theo định nghĩa của StringJoiner, merge **không thay đổi** joiner nhận.
+`merge(other)` brings the **content** of `other` into the current joiner **without bringing over the prefix/suffix of `other`**. If `other` is empty as defined by `StringJoiner`, `merge` **does not modify** the receiving joiner.
 
-Ví dụ:
+Example:
 
 ~~~java
 StringJoiner left =
@@ -569,30 +569,30 @@ System.out.println(left);
 System.out.println(right);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 [A,X|Y,B]
 <X|Y>
 ~~~
 
-### 11.1. Khác delimiter có sao không?
+### 11.1. Does a Different Delimiter Matter?
 
-**Có ảnh hưởng đến chuỗi bên trong phần được merge.** Theo hợp đồng `merge`, nếu delimiter của `other` khác, các phần tử của `other` được nối theo **delimiter của other**, và toàn bộ phần nội dung ấy được đưa vào joiner nhận như **một element**.
+**It affects the string inside the merged part.** Per the `merge` contract, if `other` has a different delimiter, the elements of `other` are joined using **`other`'s delimiter**, and that entire content is added to the receiving joiner as **a single element**.
 
-Vì thế `X|Y` xuất hiện nguyên vẹn trong một mục khi merge vào joiner dùng dấu `,`.
+Thus `X|Y` appears intact as one item when merged into a joiner using `,`.
 
-**merge không chuyển delimiter của từng mục trong other thành delimiter của receiver**. Nếu muốn tất cả phần tử có cùng delimiter, có thể lưu dữ liệu ở danh sách trước rồi tạo joiner mới có cấu hình thống nhất.
+**`merge` does not convert each item's delimiter in `other` into the receiver's delimiter.** If you want all elements to share the same delimiter, store the data in a list first and create a new joiner with a uniform configuration.
 
-### 11.2. Prefix/suffix của source bị bỏ
+### 11.2. Source Prefix/Suffix Are Discarded
 
-Nếu `other` là `<X|Y>` nhưng kết quả receiver là `[A,X|Y,B]`, thì ký tự `<` và `>` của source không được chèn. Receiver vẫn dùng prefix `[` và suffix `]`.
+If `other` is `<X|Y>` while the receiver result is `[A,X|Y,B]`, the `<` and `>` characters of the source are not inserted. The receiver continues to use its own `[` prefix and `]` suffix.
 
-### 11.3. Source có bị xóa sau merge không?
+### 11.3. Is the Source Cleared After Merge?
 
-Không. `merge` không phải thao tác chuyển quyền sở hữu làm trống donor; donor vẫn giữ phần tử đã thêm. Trong ví dụ trên, `right.toString()` vẫn là `<X|Y>`.
+No. `merge` is not an ownership transfer that empties the donor; the donor retains the elements added to it. In the example above, `right.toString()` remains `<X|Y>`.
 
-### 11.4. merge với joiner rỗng
+### 11.4. Merging an Empty Joiner
 
 ~~~java
 StringJoiner receiver =
@@ -605,12 +605,12 @@ StringJoiner empty =
 
 receiver.merge(empty);
 
-// receiver vẫn hiển thị "NONE".
+// receiver still displays "NONE".
 ~~~
 
-`emptyValue` của donor **không được merge vào receiver**. Donor vẫn rỗng nên thao tác merge không thay đổi receiver.
+The donor's `emptyValue` **is not merged into the receiver**. Since the donor is still empty, the merge operation does not change the receiver.
 
-### 11.5. merge với donor đã add chuỗi rỗng
+### 11.5. Merging a Donor That Added an Empty String
 
 ~~~java
 StringJoiner receiver =
@@ -622,18 +622,18 @@ StringJoiner donor =
 
 receiver.merge(donor);
 
-// receiver hiển thị "[]", không còn "NONE".
+// receiver displays "[]", no longer "NONE".
 ~~~
 
-**Donor đã gọi `add("")`, nên không được coi là rỗng** dù nội dung ký tự của nó có độ dài 0. Merge donor này làm receiver không còn ở trạng thái rỗng. Đây là trường hợp biên rất dễ bỏ sót.
+**The donor called `add("")`, so it is not considered empty** even though its character content has length 0. Merging this donor takes the receiver out of its empty state. This is an edge case that is very easy to miss.
 
 ### 11.6. merge(null)
 
-`merge(null)` ném **NullPointerException**. Nếu đầu vào có thể null, kiểm tra trước khi merge hoặc quy định một chính sách rõ ràng.
+`merge(null)` throws **NullPointerException**. If the input might be null, check before merging or establish a clear policy.
 
-## 12. Demo đầy đủ: merge rỗng và khác delimiter
+## 12. Complete Demo: Merging Empty Joiners and Different Delimiters
 
-Lưu thành **StringJoinerMergeDemo.java**:
+Save as **StringJoinerMergeDemo.java**:
 
 ~~~java
 import java.util.StringJoiner;
@@ -692,22 +692,22 @@ mergeEmptyElement=[]
 mergeEmptyElementLength=2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `vacant` chưa từng add nên `merge(vacant)` là no-op, bỏ qua cả giá trị `"<other-empty>"`.
-2. Donor chứa `x|y` bên trong, còn receiver dùng dấu `" / "`.
-3. Prefix/suffix `< >` của donor không xuất hiện trong receiver.
-4. Donor vẫn giữ `<x|y>` sau khi merge.
-5. `emptySource.add("")` khiến donor **không rỗng**. Merge nó khiến target từ trạng thái hiển thị `"NONE"` sang `"[]"`.
-6. `length()` tính chiều dài của chuỗi thực tế `"[]"`, tức 2.
+1. `vacant` has never been added to, so `merge(vacant)` is a no-op, ignoring `"<other-empty>"` as well.
+2. The donor keeps `x|y` inside, while the receiver uses `" / "`.
+3. The donor's `< >` prefix/suffix do not appear in the receiver.
+4. The donor still retains `<x|y>` after the merge.
+5. `emptySource.add("")` makes the donor **non-empty**. Merging it moves `target` from displaying `"NONE"` to `"[]"`.
+6. `length()` measures the length of the actual string `"[]"`, which is 2.
 
-**Không suy từ chuỗi hiển thị `[]` rằng joiner chưa từng nhận dữ liệu.** Ở đây nó đã nhận một phần tử rỗng qua merge.
+**Do not infer from the displayed string `[]` that the joiner never received data.** Here it received an empty element via merge.
 
-## 13. StringJoiner sao chép nội dung CharSequence
+## 13. StringJoiner Copies CharSequence Content
 
-Các tham số constructor và `setEmptyValue` được sao chép thành biểu diễn ký tự. `add(CharSequence)` cũng thêm **bản sao nội dung** của phần tử tại thời điểm add, không giữ tham chiếu để sau này tự thay đổi theo `StringBuilder`.
+Constructor parameters and `setEmptyValue` are copied into character representations. `add(CharSequence)` also adds a **copy of the element's content** at the time of adding, rather than keeping a live reference that updates when a `StringBuilder` changes later.
 
-Ví dụ:
+Example:
 
 ~~~java
 StringBuilder builder = new StringBuilder("A");
@@ -717,10 +717,10 @@ joiner.add(builder);
 
 builder.append("!");
 
-System.out.println(joiner); // "A", không phải "A!".
+System.out.println(joiner); // "A", not "A!".
 ~~~
 
-### 13.1. Mutable delimiter/prefix/suffix
+### 13.1. Mutable Delimiter/Prefix/Suffix
 
 ~~~java
 StringBuilder delimiter = new StringBuilder("/");
@@ -736,12 +736,12 @@ suffix.append("!");
 
 joiner.add("A").add("B");
 
-// joiner là "<A/B>", không phải "<!A/!B>!".
+// joiner is "<A/B>", not "<!A/!B>!".
 ~~~
 
-**Điều này không có nghĩa StringJoiner là immutable.** Joiner vẫn là đối tượng mutable: gọi `add`, `merge` hoặc `setEmptyValue` có thể thay đổi biểu diễn mà nó sẽ trả về. Chỉ có các **CharSequence đầu vào được sao chép**, tránh phụ thuộc vào sửa đổi sau đó của những đối tượng nguồn.
+**This does not mean StringJoiner is immutable.** The joiner itself is still a mutable object: calling `add`, `merge`, or `setEmptyValue` can change the representation it returns. Only the **input CharSequence values are copied**, avoiding dependence on later modifications to those source objects.
 
-### 13.2. toString() không đóng băng joiner
+### 13.2. toString() Does Not Freeze the Joiner
 
 ~~~java
 StringJoiner j = new StringJoiner(",", "[", "]");
@@ -751,15 +751,15 @@ String snapshot = j.toString();
 
 j.add("B");
 
-// snapshot vẫn là "[A]"
-// j.toString() là "[A,B]"
+// snapshot is still "[A]"
+// j.toString() is "[A,B]"
 ~~~
 
-`toString()` trả một `String` bất biến tại thời điểm gọi. Joiner vẫn có thể được cập nhật và `toString()` tiếp theo trả kết quả khác.
+`toString()` returns an immutable `String` at the moment of the call. The joiner can still be updated, and a subsequent `toString()` returns a different result.
 
-## 14. Demo đầy đủ: bản sao CharSequence và trạng thái mutable
+## 14. Complete Demo: CharSequence Copies and Mutable State
 
-Lưu thành **StringJoinerCopyDemo.java**:
+Save as **StringJoinerCopyDemo.java**:
 
 ~~~java
 import java.util.StringJoiner;
@@ -809,22 +809,22 @@ snapshot=<A/B>
 current=<A/B/C>
 ~~~
 
-Đã thay đổi cả ba `StringBuilder` cấu hình và `StringBuilder` phần tử sau khi tạo/đăng ký. Joiner vẫn hiển thị các nội dung được sao chép tại thời điểm tương ứng. Nhưng joiner có thể tiếp tục `add("C")`, nên kết quả mới khác bản `String` đã lấy ra trước đó.
+All three configuration `StringBuilder`s and the element `StringBuilder` were mutated after construction/addition. The joiner still shows the contents copied at the respective times. However, the joiner can still accept `add("C")`, so the new result differs from the `String` obtained earlier.
 
-## 15. length() tính độ dài nào?
+## 15. What Length Does length() Measure?
 
-`StringJoiner.length()` trả `int` bằng độ dài biểu diễn chuỗi hiện tại, **tương đương `toString().length()`**.
+`StringJoiner.length()` returns an `int` equal to the length of the current string representation, **equivalent to `toString().length()`**.
 
-Điều này bao gồm:
+This includes:
 
-- `prefix` và `suffix` khi đã có element.
-- Các delimiter được chèn giữa elements.
-- Nội dung các elements.
-- Hoặc `emptyValue` khi joiner chưa có element và đã cấu hình emptyValue.
+- `prefix` and `suffix` once at least one element exists.
+- The delimiters inserted between elements.
+- The contents of the elements.
+- Or `emptyValue` when the joiner has no elements and `emptyValue` has been configured.
 
-**Không phải:** số phần tử được thêm, số từ, độ rộng hiển thị trên terminal, hoặc số ký tự Unicode theo cảm nhận người dùng.
+**It is not:** the number of added elements, the word count, the terminal display width, or the number of user-perceived Unicode characters.
 
-### 15.1. Length khi rỗng
+### 15.1. Length When Empty
 
 ~~~java
 StringJoiner j =
@@ -837,7 +837,7 @@ j.setEmptyValue("EMPTY");
 System.out.println(j.length()); // 5
 ~~~
 
-### 15.2. Length khi add chuỗi rỗng
+### 15.2. Length When Adding an Empty String
 
 ~~~java
 StringJoiner j =
@@ -849,11 +849,11 @@ j.add("");
 System.out.println(j.length()); // 2
 ~~~
 
-`EMPTY` không còn dùng sau khi add. Kết quả `"[]"` dài 2.
+`EMPTY` is no longer used after `add`. The result `"[]"` has length 2.
 
-### 15.3. Length và Unicode supplementary characters
+### 15.3. Length and Unicode Supplementary Characters
 
-Java `String.length()` đo **UTF-16 code units**. Một Unicode supplementary character có thể chiếm hai `char` code units.
+Java `String.length()` measures **UTF-16 code units**. A Unicode supplementary character can occupy two `char` code units.
 
 ~~~java
 StringJoiner j =
@@ -867,32 +867,32 @@ System.out.println("codePoints="
         + value.codePointCount(0, value.length()));
 ~~~
 
-Với chuỗi chứa dấu `[` + một emoji + dấu `]`, stdout:
+For a string containing `[` + one emoji + `]`, stdout:
 
 ~~~text
 utf16=4
 codePoints=3
 ~~~
 
-**Cảnh báo:** Code points cũng không luôn đồng nghĩa số grapheme clusters mà mắt người thấy: emoji phức hợp có thể gồm nhiều code points. Nếu yêu cầu giới hạn độ rộng giao diện, cần phép đo phù hợp với sản phẩm hiển thị, không chỉ `StringJoiner.length()`.
+**Warning:** Code points do not always equal the number of grapheme clusters visible to the human eye: composite emojis can consist of multiple code points. If UI width limits are required, use a measurement matching the display target, not just `StringJoiner.length()`.
 
-### 15.4. Không dùng length() để đếm entries
+### 15.4. Do Not Use length() to Count Entries
 
-Hai element rỗng với delimiter `","` có thể trả độ dài 1; một element `"A"` cũng có độ dài 1 khi không có wrapper. Từ `length()` không thể suy ra số lượng phần tử đã được add.
+Two empty elements with delimiter `","` produce length 1; one `"A"` element without wrappers also has length 1. From `length()`, you cannot deduce how many elements were added.
 
-## 16. String.join, StringJoiner và Collectors.joining khác nhau thế nào?
+## 16. How Do String.join, StringJoiner, and Collectors.joining Differ?
 
-Cả ba đều là API hiện hành và có từ Java 8, nhưng mức điều khiển khác nhau.
+All three are current APIs available since Java 8, with different levels of control.
 
-| Nhu cầu | `String.join` | `StringJoiner` | `Collectors.joining` |
+| Requirement | `String.join` | `StringJoiner` | `Collectors.joining` |
 |---|---|---|---|
-| Ghép nhiều chuỗi bằng delimiter | Có | Có | Có |
-| Prefix/suffix trực tiếp | Không | Có | Có, overload ba tham số |
-| Custom emptyValue | Không | **Có** | Không có tham số emptyValue trong joining chuẩn |
-| Thêm phần tử từng bước | Cần tập dữ liệu | **Có, add** | Qua Stream |
-| Merge kết quả từ joiner khác | Không | **Có, merge** | Collector quản lý combiner |
-| Trả kết quả trực tiếp | String | Mutable StringJoiner → toString | String |
-| Dùng khi stream đã có sẵn | Có thể với Iterable | Có thể | **Rất phù hợp** |
+| Join multiple strings with a delimiter | Yes | Yes | Yes |
+| Direct prefix/suffix | No | Yes | Yes, three-parameter overload |
+| Custom emptyValue | No | **Yes** | No emptyValue parameter in standard joining |
+| Add elements incrementally | Requires a collection/array | **Yes, add** | Via Stream |
+| Merge results from another joiner | No | **Yes, merge** | Collector manages combiner |
+| Direct return type | String | Mutable StringJoiner → toString | String |
+| Use when a Stream already exists | Possible with Iterable | Possible | **Very well suited** |
 
 ### 16.1. String.join
 
@@ -903,9 +903,9 @@ String result =
 // "A, B, C"
 ~~~
 
-Có overload nhận varargs `CharSequence...` và `Iterable<? extends CharSequence>`.
+Has overloads taking `CharSequence...` varargs and `Iterable<? extends CharSequence>`.
 
-**String.join không có tham số prefix/suffix**. Muốn có wrapper, có thể dùng StringJoiner hoặc `Collectors.joining`.
+**`String.join` has no prefix/suffix parameters.** If wrappers are needed, use `StringJoiner` or `Collectors.joining`.
 
 ### 16.2. StringJoiner
 
@@ -914,10 +914,10 @@ StringJoiner result =
         new StringJoiner(", ", "[", "]")
                 .add("A").add("B").add("C");
 
-// result.toString() là "[A, B, C]".
+// result.toString() is "[A, B, C]".
 ~~~
 
-Dùng khi **xây danh sách từng phần tử**, hoặc cần điều khiển đặc biệt cho rỗng qua `setEmptyValue`.
+Use when **building a list element by element**, or when special handling for emptiness via `setEmptyValue` is needed.
 
 ### 16.3. Collectors.joining
 
@@ -929,11 +929,11 @@ String result = List.of("A", "B", "C")
 // "[A, B, C]"
 ~~~
 
-Đây là đoạn minh họa Java 17+, cần import `List` và `Collectors`.
+This is a Java 17+ snippet requiring imports for `List` and `Collectors`.
 
-Dùng khi dữ liệu đã nằm trong Stream pipeline và muốn một `String` kết quả. Với source có encounter order, collector ghép theo encounter order. Nếu source vốn unordered, không nên tự kỳ vọng thứ tự chuỗi ổn định mà không áp ordering rõ ràng.
+Use when data is already in a Stream pipeline and you want a `String` result. For a source with an encounter order, the collector joins in encounter order. If the source is unordered, do not expect stable string order without applying explicit ordering.
 
-### 16.4. Stream rỗng và prefix/suffix
+### 16.4. Empty Streams and Prefix/Suffix
 
 ~~~java
 List.<String>of()
@@ -941,13 +941,13 @@ List.<String>of()
         .collect(Collectors.joining(", ", "[", "]"))
 ~~~
 
-Cho `"[]"`. Standard `Collectors.joining` không có overload nhận `emptyValue`, nên nếu cần chuỗi rỗng đặc biệt, có thể xây một StringJoiner trực tiếp hoặc viết collector riêng đúng contract.
+Produces `"[]"`. Standard `Collectors.joining` has no overload taking `emptyValue`, so if a special empty string is required, build a `StringJoiner` directly or write a custom collector obeying the contract.
 
-**Không viết `Collectors.joining(...).setEmptyValue(...)`**: kết quả của `Collectors.joining` là một `Collector`, không phải một `StringJoiner`.
+**Do not write `Collectors.joining(...).setEmptyValue(...)`**: `Collectors.joining` returns a `Collector`, not a `StringJoiner`.
 
-## 17. Demo đầy đủ: String.join và Collectors.joining
+## 17. Complete Demo: String.join and Collectors.joining
 
-Lưu thành **JoiningApisDemo.java**:
+Save as **JoiningApisDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -1017,22 +1017,22 @@ emptyElement=[,A]
 nullElement=A|null|B
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `String.join` ghép trực tiếp, không wrapper.
-- StringJoiner thêm prefix/suffix `< >`.
-- Stream map uppercase trước, sau đó collector joining.
-- Stream không có element tạo `"[]"` khi có prefix/suffix.
-- Stream có phần tử đầu tiên là `""` tạo `[,A]`, khác stream rỗng.
-- Với null element, String.join dùng `"null"` như hợp đồng.
+- `String.join` joins directly without wrappers.
+- `StringJoiner` adds `< >` prefix/suffix.
+- Stream maps to uppercase first, then `Collectors.joining` collects.
+- Stream with zero elements produces `"[]"` when prefix/suffix are specified.
+- Stream whose first element is `""` produces `[,A]`, unlike an empty stream.
+- With a null element, `String.join` uses `"null"` per its contract.
 
-**Lưu ý biên dịch:** `List.of` có từ Java 9; chương trình chạy Java 17+. Với project chỉ dùng Java 8, thay bằng `Arrays.asList(...)` hoặc `Collections.emptyList()`.
+**Compilation note:** `List.of` was introduced in Java 9; the program runs on Java 17+. For projects targeting Java 8 only, replace with `Arrays.asList(...)` or `Collections.emptyList()`.
 
-## 18. Có nên dùng Collectors.joining với parallel stream?
+## 18. Should You Use Collectors.joining with Parallel Streams?
 
-`Collectors.joining` được thiết kế để làm collector trong Stream API, với combiner thích hợp cho các kết quả trung gian. Với **một nguồn có encounter order**, nó tạo kết quả theo thứ tự encounter của nguồn, kể cả khi pipeline được xử lý song song theo hợp đồng collector.
+`Collectors.joining` is designed to act as a collector in the Stream API, with an appropriate combiner for intermediate results. With **a source that has an encounter order**, it produces the result in the source's encounter order, even when the pipeline runs in parallel under the collector contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> parts =
@@ -1041,24 +1041,24 @@ List<String> parts =
 String result = parts.parallelStream()
         .collect(Collectors.joining(","));
 
-// result là "A,B,C,D" với nguồn List có encounter order.
+// result is "A,B,C,D" for an ordered List source.
 ~~~
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **Collector quản lý việc gộp các container trung gian** theo hợp đồng của nó.
-- **Không có nghĩa bạn có thể tự chia sẻ một `StringJoiner` rồi gọi `add` từ nhiều threads không đồng bộ**.
-- Nếu nguồn stream unordered hoặc có xử lý làm mất encounter order, không nên tuyên bố thứ tự kết quả không thay đổi.
-- `parallel()` không mặc nhiên tăng tốc tác vụ nối chuỗi nhỏ; chi phí phân chia và gộp có thể cao hơn lợi ích.
+- **The Collector manages merging intermediate containers** according to its contract.
+- **This does not mean you can share a single `StringJoiner` yourself and call `add` from multiple unsynchronized threads.**
+- If the stream source is unordered or an operation drops encounter order, do not claim output order stays unchanged.
+- `parallel()` does not automatically speed up small string-joining tasks; splitting and merging costs can outweigh benefits.
 
-**StringJoiner là đối tượng mutable; hãy xem nó như state dùng cục bộ cho một tác vụ hoặc được bảo vệ bằng đồng bộ nếu thực sự chia sẻ.**
+**`StringJoiner` is a mutable object; treat it as task-local state or protect it with synchronization if actually shared.**
 
-## 19. Khi nào chọn StringJoiner thay StringBuilder?
+## 19. When to Choose StringJoiner Over StringBuilder?
 
-**StringJoiner** tự quản lý delimiter giữa elements, prefix/suffix và emptyValue. Với một danh sách phần tử không quá phức tạp, nó giúp tránh logic:
+**`StringJoiner`** automatically manages delimiters between elements, prefix/suffix, and `emptyValue`. For a moderately simple list of elements, it avoids logic like:
 
 ~~~java
-// Cách thủ công dễ có lỗi dấu phẩy đầu/cuối.
+// Manual approach prone to leading/trailing comma bugs.
 StringBuilder builder = new StringBuilder("[");
 
 for (String value : values) {
@@ -1071,40 +1071,40 @@ for (String value : values) {
 builder.append("]");
 ~~~
 
-Đây là đoạn minh họa; `values` đã được khai báo.
+This is an illustrative snippet where `values` is already declared.
 
-Nếu prefix dài hơn 1, điều kiện `builder.length() > 1` là logic sai. Với StringJoiner, delimiter được xử lý dựa trên **số lần add**, không phải độ dài prefix.
+If the prefix is longer than 1 character, the condition `builder.length() > 1` is buggy logic. With `StringJoiner`, delimiter insertion is based on **whether an add has occurred**, not on prefix length.
 
-**StringBuilder** vẫn là API hiện hành và rất phù hợp với logic format tùy biến phức tạp. Chọn nó khi cần chèn nhiều loại nội dung có điều kiện hoặc format không theo một delimiter thống nhất.
+**`StringBuilder`** remains a current API and is well suited for complex custom formatting logic. Choose it when you need to insert diverse conditional content or formats that do not follow a single uniform delimiter.
 
-### 19.1. Không gọi toString lặp lại trong một vòng lớn
+### 19.1. Do Not Call toString Repeatedly Inside a Large Loop
 
-Một anti-pattern về hiệu năng:
+A performance anti-pattern:
 
 ~~~java
 for (String item : items) {
     joiner.add(item);
     String partial = joiner.toString();
-    // Thực hiện thao tác nặng với partial sau từng phần tử.
+    // Performing expensive work with partial on every item.
 }
 ~~~
 
-Nếu mỗi lần tạo String của toàn bộ nội dung hiện tại, tổng chi phí có thể tăng mạnh theo kích thước dữ liệu. Khi chỉ cần output cuối, add hết rồi gọi `toString()` một lần.
+If you build a String of the entire current content on every iteration, total cost can grow steeply with data size. When only the final output is needed, add all items and call `toString()` once.
 
-### 19.2. StringJoiner không stream dữ liệu ra tệp
+### 19.2. StringJoiner Does Not Stream Data to Files
 
-Nó tích lũy ký tự trong bộ nhớ. Với dữ liệu khổng lồ, cân nhắc ghi theo từng phần vào `Writer`, response stream hoặc một API streaming thực sự, có escaping/encoding phù hợp. StringJoiner không cung cấp streaming output hay backpressure.
+It accumulates characters in memory. For huge datasets, consider writing incrementally to a `Writer`, response stream, or a true streaming API with proper escaping/encoding. `StringJoiner` provides neither streaming output nor backpressure.
 
-## 20. Ví dụ ứng dụng: hiển thị danh sách đẹp khi không có phần tử
+## 20. Applied Example: Displaying a Friendly List When Empty
 
-Giả sử một trang cần:
+Suppose a page needs:
 
-- Danh sách nhân sự có phần tử: `[Lan; Mai; Nam]`.
-- Không có phần tử: `(chưa có dữ liệu)`.
-- Phần tử null: bỏ qua.
-- Phần tử blank: bỏ qua **chỉ vì chính sách hiển thị ở ví dụ này**.
+- Staff list with elements: `[Lan; Mai; Nam]`.
+- Without elements: `(no data yet)`.
+- Null elements: skip.
+- Blank elements: skip **solely due to the display policy of this example**.
 
-Lưu thành **FriendlyListDemo.java**:
+Save as **FriendlyListDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -1115,7 +1115,7 @@ public class FriendlyListDemo {
     static String formatNames(List<String> names) {
         StringJoiner joiner =
                 new StringJoiner("; ", "[", "]")
-                        .setEmptyValue("(chưa có dữ liệu)");
+                        .setEmptyValue("(no data yet)");
 
         for (String name : names) {
             if (name != null && !name.isBlank()) {
@@ -1150,24 +1150,24 @@ java FriendlyListDemo
 
 ~~~text
 many=[Lan; Mai; Nam]
-none=(chưa có dữ liệu)
+none=(no data yet)
 filtered=[Lan]
 ~~~
 
-**Điều quan trọng:** Logic `name != null && !name.isBlank()` là một **quy tắc nghiệp vụ** được chọn trước khi add, không phải tính năng tự động của StringJoiner. Với dữ liệu có whitespace ý nghĩa, không nên lọc như vậy.
+**Important:** The logic `name != null && !name.isBlank()` is a **business rule** chosen before calling `add`, not an automatic feature of `StringJoiner`. For data where whitespace is meaningful, do not filter like this.
 
-Nếu tất cả entries bị lọc bỏ, joiner vẫn chưa add và sử dụng `emptyValue`. Điều này giúp hiển thị một trạng thái rỗng rõ ràng cho người dùng.
+If all entries are filtered out, the joiner still has no adds and uses `emptyValue`. This provides a clear empty-state display to the user.
 
-## 21. Delimiter có trong dữ liệu: không có escaping tự động
+## 21. Delimiter Inside Data: No Automatic Escaping
 
-Giả sử muốn CSV:
+Suppose you want CSV:
 
 ~~~text
 name,comment
 "Doe, Jane","hello"
 ~~~
 
-Nếu viết:
+If you write:
 
 ~~~java
 new StringJoiner(",")
@@ -1175,27 +1175,27 @@ new StringJoiner(",")
         .add("hello");
 ~~~
 
-Kết quả là:
+The result is:
 
 ~~~text
 Doe, Jane,hello
 ~~~
 
-Chuỗi này **không bảo đảm là hai trường CSV hợp lệ**, vì bản thân trường đầu chứa dấu phẩy. StringJoiner chỉ chèn delimiter; nó không biết quy tắc CSV.
+This string is **not guaranteed to represent two valid CSV fields**, because the first field itself contains a comma. `StringJoiner` only inserts the delimiter; it has no knowledge of CSV rules.
 
-Tương tự:
+Similarly:
 
-- **JSON:** Không tự đặt dấu nháy hoặc escape backslash/quotes/control characters.
-- **SQL:** Không tránh SQL injection; không dùng StringJoiner để tạo query từ dữ liệu không tin cậy. Dùng `PreparedStatement`/parameterized query.
-- **HTML:** Không escape nội dung để chèn vào HTML an toàn.
-- **URI:** Không tự URL-encode.
-- **Tệp/Path:** Không thay thế `Path.resolve(...)` của NIO.
+- **JSON:** Does not automatically add quotes or escape backslashes/quotes/control characters.
+- **SQL:** Does not prevent SQL injection; do not use `StringJoiner` to build queries from untrusted data. Use `PreparedStatement`/parameterized queries.
+- **HTML:** Does not escape content for safe HTML insertion.
+- **URI:** Does not automatically URL-encode.
+- **File/Path:** Does not replace NIO's `Path.resolve(...)`.
 
-### 21.1. Ví dụ nhỏ về CSV quoting
+### 21.1. Small Example of CSV Quoting
 
-Nếu buộc phải minh họa cách ghép các trường CSV đã được trích dẫn đúng, có thể dùng một hàm escape theo quy tắc double-quote cơ bản. Với dữ liệu ngoài thực tế, đặc biệt khi xuất cho spreadsheet, cần xét thêm **CSV formula injection** và đặc tả của công cụ đích.
+If you need to illustrate joining properly quoted CSV fields, you can use a basic double-quote escaping helper. For real-world data, especially spreadsheet exports, also consider **CSV formula injection** and the target tool's specification.
 
-Lưu thành **CsvJoinerDemo.java**:
+Save as **CsvJoinerDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -1233,39 +1233,39 @@ java CsvJoinerDemo
 "Doe, Jane","a""b","simple"
 ~~~
 
-**Giải thích:** QuoteCsv đặt dấu `"` quanh trường và nhân đôi dấu `"` bên trong theo quy tắc CSV double-quote cơ bản. StringJoiner chỉ đảm nhiệm nối các trường **đã escape** bằng dấu phẩy.
+**Explanation:** `quoteCsv` surrounds each field with `"` and doubles internal `"` characters per basic CSV double-quote rules. `StringJoiner` only handles joining the **already-escaped** fields with commas.
 
-**Không coi helper ngắn này là thư viện CSV production đầy đủ**: cần chính sách cho null, newline, encoding, formula injection, nội dung không tin cậy và CSV dialect cụ thể. Với dữ liệu nghiêm túc, dùng thư viện CSV phù hợp, được duy trì và cấu hình đúng.
+**Do not treat this short helper as a complete production CSV library**: you need policies for nulls, newlines, encoding, formula injection, untrusted content, and specific CSV dialects. For serious data, use a well-maintained, properly configured CSV library.
 
-### 21.2. StringJoiner cũng không làm sạch dữ liệu
+### 21.2. StringJoiner Does Not Sanitize Data Either
 
-Nếu một element chứa prefix, suffix hoặc delimiter, các ký tự đó được giữ nguyên. Đó là hành vi đúng của một API nối chuỗi. Nếu yêu cầu định dạng phải phân tích cú pháp được, sử dụng escaping/serializer ở lớp tương ứng.
+If an element contains the prefix, suffix, or delimiter, those characters are preserved verbatim. That is the correct behavior for a string-joining API. If the format must remain parseable, apply escaping/serialization at the appropriate layer.
 
-## 22. Các trường hợp null gây exception và không gây exception
+## 22. Null Cases That Throw vs. Do Not Throw
 
-| Lời gọi | Kết quả |
+| Call | Result |
 |---|---|
 | `new StringJoiner(null)` | NullPointerException |
 | `new StringJoiner(",", null, "]")` | NullPointerException |
 | `new StringJoiner(",", "[", null)` | NullPointerException |
 | `joiner.setEmptyValue(null)` | NullPointerException |
-| `joiner.add(null)` | Thêm literal `"null"` |
+| `joiner.add(null)` | Appends literal `"null"` |
 | `joiner.merge(null)` | NullPointerException |
 | `String.join(null, "A", "B")` | NullPointerException |
 | `String.join(",", (CharSequence[]) null)` | NullPointerException |
-| `String.join(",", "A", null)` | Thêm literal `"null"` |
+| `String.join(",", "A", null)` | Appends literal `"null"` |
 
-**Không suy ra từ việc `add(null)` được phép rằng mọi API StringJoiner đều chấp nhận null.** Chỉ một số thao tác có semantics đặc biệt cho null element.
+**Do not conclude from `add(null)` being allowed that every `StringJoiner` API accepts null.** Only certain operations have special semantics for null elements.
 
-### 22.1. Unit test lỗi phải kiểm tra đúng method
+### 22.1. Error Unit Tests Must Test the Right Method
 
-Một test muốn chứng minh constructor null delimiter phải gọi constructor với tham số null, không gọi `add(null)`. Ngược lại, một test muốn chứng minh `add(null)` phải assert chuỗi chứa `"null"`, không assert NullPointerException.
+A test proving a null delimiter in the constructor fails must call the constructor with null, not `add(null)`. Conversely, a test verifying `add(null)` must assert the string contains `"null"`, not assert a `NullPointerException`.
 
-## 23. Test các hợp đồng quan trọng bằng chương trình độc lập
+## 23. Testing Key Contracts with a Standalone Program
 
-Không cần thư viện ngoài để kiểm tra những kết quả xác định.
+No external libraries are required to verify deterministic outcomes.
 
-Lưu thành **StringJoinerContractTest.java**:
+Save as **StringJoinerContractTest.java**:
 
 ~~~java
 import java.util.StringJoiner;
@@ -1364,40 +1364,40 @@ PASS length-equals-string-length
 PASS string-join
 ~~~
 
-**Giải thích:** Các asserts kiểm tra sự khác nhau giữa empty state và empty element; custom emptyValue; null; merge; prefix/suffix và length. Không có các giả định về thread scheduling, locale hoặc filesystem.
+**Explanation:** The assertions verify the difference between empty state and empty element; custom `emptyValue`; null; merge; prefix/suffix; and length. There are no assumptions about thread scheduling, locale, or filesystem.
 
-**Mở rộng đề xuất:** Thêm test `merge` từ donor đã `add("")`; thêm test `setEmptyValue(null)` và `merge(null)` ném NullPointerException; thêm test copies của mutable CharSequence.
+**Suggested extensions:** Add a test merging a donor that called `add("")`; add tests verifying `setEmptyValue(null)` and `merge(null)` throw `NullPointerException`; add tests verifying copies of mutable `CharSequence` inputs.
 
-## 24. Những điều StringJoiner không tự làm
+## 24. Things StringJoiner Does Not Do Automatically
 
-Không nên đánh đồng StringJoiner với một trình format hoặc parser đầy đủ.
+Do not equate `StringJoiner` with a full formatter or parser.
 
-- **Không sort:** thứ tự phần tử theo thứ tự gọi add (hoặc nội dung merge được nhận).
-- **Không deduplicate:** thêm `"A"` hai lần vẫn có hai phần tử.
-- **Không trim:** `" A "` giữ nguyên khoảng trắng.
-- **Không skip null:** null chuyển thành `"null"`.
-- **Không skip empty string:** `add("")` vẫn là thêm phần tử.
-- **Không escape CSV/JSON/HTML/SQL.**
-- **Không validate business IDs hoặc giá trị số.**
-- **Không cung cấp public element count hoặc `isEmpty()`.**
-- **Không cung cấp `remove`, `clear` hay `reset` cho các phần tử đã thêm.**
-- **Không bảo đảm thread-safe cho shared concurrent mutation.**
-- **Không xuất trực tiếp sang file/socket;** kết quả là String được xây trong bộ nhớ.
-- **Không tự thêm ký tự xuống dòng** trừ khi delimiter/prefix/suffix/element chứa chúng.
+- **Does not sort:** element order follows `add` call order (or received merged content).
+- **Does not deduplicate:** adding `"A"` twice still produces two elements.
+- **Does not trim:** `" A "` retains its whitespace.
+- **Does not skip null:** null becomes `"null"`.
+- **Does not skip empty strings:** `add("")` still adds an element.
+- **Does not escape CSV/JSON/HTML/SQL.**
+- **Does not validate business IDs or numeric values.**
+- **Does not expose a public element count or `isEmpty()`.**
+- **Does not provide `remove`, `clear`, or `reset` for added elements.**
+- **Does not guarantee thread safety for shared concurrent mutation.**
+- **Does not stream directly to files/sockets;** the result is a String built in memory.
+- **Does not add newline characters automatically** unless delimiter/prefix/suffix/element contains them.
 
-Nếu muốn logic lọc, sắp xếp, format hoặc escaping, thực hiện **trước khi add** hoặc sử dụng một pipeline/serializer phù hợp.
+If you want filtering, sorting, formatting, or escaping logic, perform it **before calling `add`** or use an appropriate pipeline/serializer.
 
-## 25. Thiết kế format đầu ra: phân biệt “không dữ liệu” và “dữ liệu có giá trị rỗng”
+## 25. Output Format Design: Distinguishing "No Data" vs. "Data with Empty Value"
 
-Xem ba case:
+Consider three cases:
 
 ~~~text
-Case A: Không có record nào
-Case B: Có một record, field name = ""
-Case C: Có một record, field name = null
+Case A: No records at all
+Case B: One record, field name = ""
+Case C: One record, field name = null
 ~~~
 
-Nếu gọi:
+If you use:
 
 ~~~java
 StringJoiner j =
@@ -1405,310 +1405,310 @@ StringJoiner j =
                 .setEmptyValue("NO_DATA");
 ~~~
 
-thì:
+then:
 
-| Input | Cách add | Output |
+| Input | How Added | Output |
 |---|---|---|
-| A | Không gọi add | `NO_DATA` |
+| A | `add` not called | `NO_DATA` |
 | B | `add("")` | `[]` |
 | C | `add(null)` | `[null]` |
 
-Một chuỗi hiển thị có thể **đánh mất sự khác biệt dữ liệu** nếu caller chỉ nhìn văn bản. Trong API domain, giữ **cấu trúc dữ liệu gốc** như `List`, `Optional` hoặc DTO nếu cần phân biệt đầy đủ. `StringJoiner` phù hợp với **presentation**, không phải giải pháp thay thế cho data model.
+A display string can **lose data distinctions** if the caller only inspects text. In domain APIs, preserve the **original data structure** such as `List`, `Optional`, or DTOs when full distinction is required. `StringJoiner` fits **presentation**, not as a replacement for a data model.
 
-### 25.1. Vì sao không dùng chuỗi `"null"` để đánh dấu null nội bộ?
+### 25.1. Why Not Use `"null"` Internally to Mark Null?
 
-Dữ liệu hợp lệ có thể đúng là `"null"`, nên kết quả không thể phân biệt:
+Valid data might literally be `"null"`, making the output indistinguishable:
 
 ~~~java
 joiner.add(null);
 joiner.add("null");
 ~~~
 
-Nếu cả hai đều chuyển thành cùng văn bản, phía nhận không còn biết cái nào là null Java. Muốn trao đổi dữ liệu, dùng serializer có type/escaping rõ ràng thay vì tự sáng tạo giao thức với StringJoiner.
+If both turn into the same text, the receiver can no longer tell which was a Java null. For data exchange, use a serializer with explicit types/escaping rather than inventing a protocol on top of `StringJoiner`.
 
-## 26. Một vài nguyên tắc hiệu năng và bộ nhớ
+## 26. Performance and Memory Guidelines
 
-StringJoiner hợp lý để xây các chuỗi ngắn/vừa trong một scope đơn luồng. Tuy nhiên:
+`StringJoiner` is suitable for building short-to-medium strings within a single-threaded scope. However:
 
-1. **Mỗi phần tử đều được sao chép vào trạng thái nội bộ**, không tự giữ live CharSequence.
-2. **toString() tạo biểu diễn String** của trạng thái hiện tại; gọi lặp trong vòng cập nhật lớn có thể làm nhiều công việc thừa.
-3. **Tiếp tục add sau toString() vẫn hợp lệ**, vì joiner không bị đóng/finalize bởi toString.
-4. **Không giữ toàn bộ dữ liệu không giới hạn** nếu output rất lớn và có thể gây áp lực bộ nhớ.
-5. **Không tự chèn delimiter bằng tay khi dùng add**, vì StringJoiner đã tự làm.
-6. **Không dùng `parallelStream().forEach(sharedJoiner::add)`** như một collector an toàn; dùng `Collectors.joining` hoặc cơ chế đồng bộ nếu thật sự cần.
-7. **Không chọn StringJoiner để encode JSON/CSV** nếu định dạng đích có escaping phức tạp — serializer đúng thường đáng tin cậy hơn.
-8. **Không xem length như byte length**; UTF-8 và UTF-16 có kích thước khác nhau.
+1. **Every element is copied into internal state**, not kept as a live `CharSequence` reference.
+2. **`toString()` creates a String representation** of the current state; calling it repeatedly inside a large update loop can do redundant work.
+3. **Continuing to call `add` after `toString()` remains valid**, as `toString` does not close or finalize the joiner.
+4. **Do not accumulate unbounded data** if the output is huge and could cause memory pressure.
+5. **Do not manually insert delimiters when calling `add`**, because `StringJoiner` does that automatically.
+6. **Do not use `parallelStream().forEach(sharedJoiner::add)`** as a safe collector; use `Collectors.joining` or proper synchronization if truly shared.
+7. **Do not pick `StringJoiner` to encode JSON/CSV** when the target format involves complex escaping—a proper serializer is far more reliable.
+8. **Do not treat `length()` as byte length**; UTF-8 and UTF-16 have different sizes.
 
-Nếu cần đo hiệu năng giữa StringJoiner, StringBuilder và Collectors.joining, benchmark với workload thật bằng JMH. Không kết luận chỉ từ một vòng lặp rất ngắn vì JIT và allocation ảnh hưởng kết quả.
+If you need to compare performance between `StringJoiner`, `StringBuilder`, and `Collectors.joining`, benchmark with real workloads using JMH. Do not draw conclusions from a tiny loop because JIT compilation and allocations affect the results.
 
-## 27. Sai lầm thường gặp
+## 27. Common Mistakes
 
-### Sai lầm 1 — Nhầm thứ tự constructor
+### Mistake 1 — Mixing Up Constructor Parameter Order
 
-**Sai:** nghĩ tham số đầu là prefix.
+**Wrong:** thinking the first parameter is the prefix.
 
-**Đúng:** `new StringJoiner(delimiter, prefix, suffix)`.
+**Right:** `new StringJoiner(delimiter, prefix, suffix)`.
 
-### Sai lầm 2 — Tưởng delimiter nằm ở cuối
+### Mistake 2 — Thinking the Delimiter Appears at the End
 
-`add("A").add("B")` với delimiter `","` cho `"A,B"`, không phải `"A,B,"`.
+`add("A").add("B")` with delimiter `","` yields `"A,B"`, not `"A,B,"`.
 
-### Sai lầm 3 — Hiểu `setEmptyValue` là thêm một phần tử
+### Mistake 3 — Thinking `setEmptyValue` Adds an Element
 
-Nó chỉ đổi chuỗi biểu diễn khi chưa có element; không làm joiner trở thành nonempty.
+It only changes the string representation when no elements exist; it does not make the joiner non-empty.
 
-### Sai lầm 4 — Tưởng `add("")` không thay đổi trạng thái
+### Mistake 4 — Thinking `add("")` Leaves the State Unchanged
 
-Nó đánh dấu joiner đã có phần tử; custom emptyValue không còn áp dụng.
+It marks the joiner as having an element; custom `emptyValue` no longer applies.
 
-### Sai lầm 5 — Tưởng `add(null)` ném lỗi
+### Mistake 5 — Thinking `add(null)` Throws an Error
 
-`add(null)` chuyển thành `"null"`; nhưng constructor với null và `setEmptyValue(null)` lại ném NullPointerException.
+`add(null)` becomes `"null"`; however, null arguments to constructors and `setEmptyValue(null)` throw `NullPointerException`.
 
-### Sai lầm 6 — Dùng `length()` để đếm số element
+### Mistake 6 — Using `length()` to Count Elements
 
-Length là độ dài biểu diễn String theo UTF-16, có tính cả delimiter/prefix/suffix hoặc emptyValue.
+`length()` is the UTF-16 length of the String representation, including delimiters, prefix/suffix, or `emptyValue`.
 
-### Sai lầm 7 — Tưởng `merge` giữ prefix/suffix của donor
+### Mistake 7 — Thinking `merge` Preserves the Donor's Prefix/Suffix
 
-Nó loại wrapper của donor và nhận nội dung.
+It strips the donor's wrappers and keeps its content.
 
-### Sai lầm 8 — Tưởng donor rỗng có custom emptyValue sẽ được thêm vào
+### Mistake 8 — Thinking an Empty Donor's Custom `emptyValue` Gets Merged
 
-`merge(emptyDonor)` là no-op, không thêm emptyValue của donor.
+`merge(emptyDonor)` is a no-op and does not add the donor's `emptyValue`.
 
-### Sai lầm 9 — Tưởng donor có `add("")` vẫn rỗng
+### Mistake 9 — Thinking a Donor That Called `add("")` Is Still Empty
 
-Nó đã có element theo trạng thái API. Merge nó có thể làm receiver mất trạng thái custom emptyValue dù chuỗi đóng góp không có ký tự.
+It already has an element by API state. Merging it can cause the receiver to lose its custom `emptyValue` even though the contributed string has zero characters.
 
-### Sai lầm 10 — Tưởng hai joiner khác delimiter sẽ tự chuẩn hóa tất cả element
+### Mistake 10 — Thinking Two Joiners with Different Delimiters Normalize All Elements
 
-Nội dung donor dùng delimiter của chính donor được đưa vào receiver như một phần nội dung.
+Donor content using the donor's own delimiter is inserted into the receiver as a single content piece.
 
-### Sai lầm 11 — Tưởng merge xóa donor
+### Mistake 11 — Thinking `merge` Clears the Donor
 
-Donor vẫn giữ nội dung đã thêm.
+The donor retains all elements added to it.
 
-### Sai lầm 12 — Tưởng `String.join` có prefix/suffix
+### Mistake 12 — Thinking `String.join` Supports Prefix/Suffix
 
-Nó chỉ cung cấp delimiter; chọn StringJoiner hoặc Collectors.joining overload ba tham số nếu cần wrapper.
+It only provides a delimiter; choose `StringJoiner` or the three-parameter `Collectors.joining` overload if wrappers are needed.
 
-### Sai lầm 13 — Tưởng `Collectors.joining` có `setEmptyValue`
+### Mistake 13 — Thinking `Collectors.joining` Has `setEmptyValue`
 
-Collector không phải StringJoiner; overload chuẩn không cho custom emptyValue.
+A `Collector` is not a `StringJoiner`; standard overloads do not support a custom `emptyValue`.
 
-### Sai lầm 14 — Tưởng `String.join` tự bỏ phần tử null
+### Mistake 14 — Thinking `String.join` Skips Null Elements
 
-Nó đưa ra `"null"`, cần tiền xử lý nếu muốn lọc.
+It outputs `"null"`, so preprocess if filtering is needed.
 
-### Sai lầm 15 — Dùng `List.of("A", null)` trong test
+### Mistake 15 — Using `List.of("A", null)` in Tests
 
-List.of không cho null, nên lỗi xảy ra trước khi gọi StringJoiner/String.join.
+`List.of` forbids nulls, so an exception occurs before `StringJoiner`/`String.join` is even called.
 
-### Sai lầm 16 — Tưởng `StringJoiner` làm CSV/JSON escaping
+### Mistake 16 — Thinking `StringJoiner` Escapes CSV/JSON
 
-Không; delimiter trong dữ liệu được giữ nguyên, cần escaping/serializer.
+No; delimiters inside data are kept verbatim, so escaping/serialization is required.
 
-### Sai lầm 17 — Dùng StringJoiner để nối SQL query từ user input
+### Mistake 17 — Using StringJoiner to Concatenate User Input into SQL Queries
 
-Đừng đưa dữ liệu chưa parameterize vào SQL string; dùng PreparedStatement.
+Do not put unparameterized data into SQL strings; use `PreparedStatement`.
 
-### Sai lầm 18 — Chia sẻ một joiner mutable và cập nhật từ nhiều threads không đồng bộ
+### Mistake 18 — Sharing a Mutable Joiner Across Threads Without Synchronization
 
-Không có bảo đảm concurrent mutation an toàn. Dùng state cục bộ hoặc collector/framework phù hợp.
+There is no thread-safety guarantee for concurrent mutation. Use thread-local state or an appropriate collector/framework.
 
-### Sai lầm 19 — Kết luận StringJoiner luôn nhanh hơn StringBuilder
+### Mistake 19 — Concluding StringJoiner Is Always Faster Than StringBuilder
 
-Không được bảo đảm; hiệu năng phụ thuộc workload, complexity và allocation.
+Not guaranteed; performance depends on workload, complexity, and allocations.
 
-### Sai lầm 20 — Dùng `toString().isEmpty()` để suy ra chưa từng add
+### Mistake 20 — Using `toString().isEmpty()` to Infer Nothing Was Added
 
-Một joiner có thể đã add("") mà chuỗi vẫn rỗng khi không có wrapper.
+A joiner without wrappers can have `add("")` called and still produce an empty string.
 
-### Sai lầm 21 — Đếm ký tự hiển thị qua length()
+### Mistake 21 — Counting Displayed Characters with `length()`
 
-Length là UTF-16 code units; một supplementary character có thể chiếm 2 units.
+`length()` measures UTF-16 code units; a supplementary character can take 2 units.
 
-### Sai lầm 22 — Gọi `setEmptyValue` để reset joiner
+### Mistake 22 — Calling `setEmptyValue` to Reset a Joiner
 
-Nó không xóa phần tử cũ. Muốn bắt đầu lại, tạo StringJoiner mới.
+It does not remove old elements. To start over, create a new `StringJoiner`.
 
-### Sai lầm 23 — Tự gọi `.add(",")` giữa các phần tử
+### Mistake 23 — Manually Calling `.add(",")` Between Elements
 
-Delimiter được chèn tự động; add một dấu phẩy chỉ thêm một element mang dấu phẩy, dẫn đến dấu thừa.
+The delimiter is inserted automatically; adding a comma adds an element containing a comma, causing extra delimiters.
 
-### Sai lầm 24 — Không quy định chính sách xử lý null/blank
+### Mistake 24 — Not Defining a Null/Blank Policy
 
-Dữ liệu rỗng có thể có nghĩa khác nhau tùy domain. Chọn rule trước khi add, không âm thầm normalize.
+Empty data can mean different things depending on the domain. Pick rules before calling `add` rather than silently normalizing.
 
-## 28. Checklist sử dụng StringJoiner trong production
+## 28. Production Checklist for StringJoiner
 
-- [ ] Đã xác định delimiter/prefix/suffix và đúng thứ tự constructor.
-- [ ] Khi không có element, output mong muốn là prefix+suffix hay custom emptyValue?
-- [ ] Có phân biệt **không có phần tử** và **có một phần tử `""`** không?
-- [ ] Đã định nghĩa null policy: hiển thị, bỏ, thay marker hay từ chối?
-- [ ] Có cần bỏ whitespace-only hoặc giữ nguyên?
-- [ ] Nếu merge, đã xác định delimiter của donor và hành vi với donor rỗng?
-- [ ] Không trông chờ donor prefix/suffix xuất hiện sau merge.
-- [ ] Không dùng length() như element count hoặc byte length.
-- [ ] Không dựa vào cập nhật sau của StringBuilder nguồn để thay đổi joiner.
-- [ ] Không chia sẻ một joiner mutable cho nhiều writers không đồng bộ.
-- [ ] Nếu output là CSV/JSON/HTML/SQL, đã có encoder/serializer đúng định dạng?
-- [ ] Nếu order quan trọng, đã xác định thứ tự add hoặc encounter order của stream?
-- [ ] Không tự giả định collector trên unordered stream cho thứ tự cố định.
-- [ ] Không materialize chuỗi quá lớn trong bộ nhớ nếu có giải pháp streaming.
-- [ ] Test đầy đủ các case: zero element, one empty element, two empty elements, null element, different delimiters, empty merge, Unicode.
-- [ ] Phân biệt Java 8 API gốc với tiện ích Java 9/11/16+ trong code.
-- [ ] Khi hiển thị dữ liệu người dùng, không dùng StringJoiner thay escaping/security validation.
+- [ ] Have delimiter/prefix/suffix and exact constructor parameter order been confirmed?
+- [ ] When there are no elements, is the desired output `prefix+suffix` or a custom `emptyValue`?
+- [ ] Have you distinguished **no elements** from **one `""` element**?
+- [ ] Is a null policy defined: display, skip, placeholder, or reject?
+- [ ] Should whitespace-only values be skipped or preserved?
+- [ ] If merging, have you verified the donor's delimiter and empty-donor behavior?
+- [ ] Are you not expecting the donor's prefix/suffix to appear after a merge?
+- [ ] Are you avoiding using `length()` as an element count or byte length?
+- [ ] Are you not relying on later mutations to a source `StringBuilder` to update the joiner?
+- [ ] Are you avoiding sharing a mutable joiner across multiple unsynchronized writers?
+- [ ] If the output is CSV/JSON/HTML/SQL, is a proper format encoder/serializer used?
+- [ ] If ordering matters, have you ensured add order or stream encounter order?
+- [ ] Are you avoiding assuming a collector on an unordered stream yields deterministic order?
+- [ ] Are you avoiding materializing huge strings in memory when a streaming solution exists?
+- [ ] Are edge cases thoroughly tested: zero elements, one empty element, two empty elements, null element, different delimiters, empty merge, Unicode?
+- [ ] Have you distinguished original Java 8 APIs from Java 9/11/16+ utilities in your code?
+- [ ] When displaying user data, are you avoiding treating `StringJoiner` as a substitute for escaping or security validation?
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài 1 — Prefix/suffix
+### Exercise 1 — Prefix/Suffix
 
-Tạo `StringJoiner(" / ", "<", ">")`, add `A`, `B`, `C`. Dự đoán output và tổng `length()`.
+Create `StringJoiner(" / ", "<", ">")`, add `A`, `B`, `C`. Predict the output and total `length()`.
 
-### Bài 2 — Empty state
+### Exercise 2 — Empty State
 
-Tạo `StringJoiner(",", "[", "]").setEmptyValue("EMPTY")`. Gọi toString trước add, sau add(""), sau add("") lần thứ hai. Giải thích tại sao `"EMPTY"` biến mất từ lần add đầu tiên.
+Create `StringJoiner(",", "[", "]").setEmptyValue("EMPTY")`. Call `toString` before adding, after `add("")`, and after a second `add("")`. Explain why `"EMPTY"` disappears starting from the very first add.
 
-### Bài 3 — Null policy
+### Exercise 3 — Null Policy
 
-Với `Arrays.asList("A", null, "", "B")`, hãy tạo hai kết quả: một giữ literal null và một bỏ cả null, blank. So sánh số delimiter.
+Given `Arrays.asList("A", null, "", "B")`, produce two outputs: one keeping literal null and one skipping both null and blank. Compare the delimiter counts.
 
-### Bài 4 — Merge khác delimiter
+### Exercise 4 — Merge Different Delimiters
 
-Receiver dùng `,` và wrapper `[ ]`, donor dùng `|` và wrapper `< >`. Donor add `x`, `y`. Merge vào receiver đã add `A`. Dự đoán output của cả hai joiner sau merge.
+Receiver uses `,` and `[ ]` wrappers; donor uses `|` and `< >` wrappers. Donor adds `x`, `y`. Merge into receiver after adding `A`. Predict the output of both joiners after the merge.
 
-### Bài 5 — Merge donor rỗng
+### Exercise 5 — Merge Empty Donor
 
-Donor có `setEmptyValue("DONOR_EMPTY")` nhưng chưa add. Merge vào receiver có `setEmptyValue("NO_DATA")`. Receiver có thay đổi trạng thái không?
+Donor has `setEmptyValue("DONOR_EMPTY")` with nothing added. Merge into receiver that has `setEmptyValue("NO_DATA")`. Does the receiver's state change?
 
-### Bài 6 — Merge donor có một empty element
+### Exercise 6 — Merge Donor with One Empty Element
 
-Donor đã `add("")`, receiver chưa add và có custom emptyValue. Sau merge, receiver có còn hiển thị custom emptyValue không?
+Donor called `add("")`; receiver has nothing added and has a custom `emptyValue`. After merging, does the receiver still display its custom `emptyValue`?
 
-### Bài 7 — Count và length
+### Exercise 7 — Count and Length
 
-Viết code thêm hai element rỗng với delimiter `","`. Tại sao length không bằng số elements? Muốn đếm elements chính xác, cần làm gì?
+Write code adding two empty elements with delimiter `","`. Why does `length()` not equal the element count? What must you do to count elements accurately?
 
-### Bài 8 — CharSequence mutable
+### Exercise 8 — Mutable CharSequence
 
-Truyền StringBuilder làm delimiter và element, sau đó thay đổi StringBuilder. Chứng minh joiner vẫn chứa bản sao nội dung ban đầu.
+Pass a `StringBuilder` as delimiter and element, then mutate the `StringBuilder`. Prove that the joiner still holds a copy of the initial content.
 
-### Bài 9 — So sánh ba API
+### Exercise 9 — Compare Three APIs
 
-Dùng `String.join`, `StringJoiner`, `Collectors.joining` để xuất `A|B|C`. Chọn cách phù hợp nếu dữ liệu sẵn trong Stream và cần `[A|B|C]`.
+Use `String.join`, `StringJoiner`, and `Collectors.joining` to output `A|B|C`. Pick the right one if data is already in a Stream and `[A|B|C]` is needed.
 
-### Bài 10 — Không có dữ liệu trong UI
+### Exercise 10 — No Data in UI
 
-Viết hàm trả `(không có)` nếu list trống, và `[Lan; Mai]` nếu có dữ liệu. Nếu list chỉ chứa `" "` thì chính sách của bạn là gì?
+Write a method returning `(none)` if the list is empty, and `[Lan; Mai]` if it has data. If the list contains only `" "`, what should your policy be?
 
-### Bài 11 — Escaping CSV
+### Exercise 11 — CSV Escaping
 
-Có input `Doe, Jane` và `a"b`. Tại sao `StringJoiner(",").add(...)` trực tiếp không đủ? Viết hàm CSV quoting phù hợp cho ví dụ cơ bản.
+Given inputs `Doe, Jane` and `a"b`. Why is `StringJoiner(",").add(...)` directly insufficient? Write a CSV quoting helper suitable for the basic example.
 
-### Bài 12 — Unicode
+### Exercise 12 — Unicode
 
-Một element là Unicode supplementary character. Dự đoán sự khác nhau giữa `length()` và `codePointCount()` khi có prefix/suffix.
+An element is a Unicode supplementary character. Predict the difference between `length()` and `codePointCount()` when prefix/suffix are present.
 
-### Bài 13 — Tính thứ tự
+### Exercise 13 — Ordering
 
-Ghép stream từ `List.of("B","A","C")` bằng Collectors.joining. Nếu muốn alphabet, hãy thêm `.sorted()` trước collect. Điều gì xảy ra với unordered stream?
+Join a stream from `List.of("B","A","C")` using `Collectors.joining`. To get alphabetical order, add `.sorted()` before `collect`. What happens with an unordered stream?
 
-### Bài 14 — Thread safety
+### Exercise 14 — Thread Safety
 
-Giải thích vì sao không nên gọi `sharedJoiner.add` từ 20 threads cùng lúc. Đề xuất một collector hoặc một thiết kế sở hữu joiner theo từng task.
+Explain why `sharedJoiner.add` must not be called concurrently from 20 threads. Propose a collector or a per-task joiner ownership design.
 
-### Bài 15 — Reset
+### Exercise 15 — Reset
 
-Sau khi add hai phần tử, bạn muốn dùng cùng cấu hình cho một danh sách mới. Có thể gọi `setEmptyValue` để xóa các phần tử cũ không? Cách đúng?
+After adding two elements, you want to reuse the same configuration for a new list. Can you call `setEmptyValue` to clear the old elements? What is the right approach?
 
-## 30. Câu hỏi ôn tập và đáp án
+## 30. Review Questions and Answers
 
-**1. Constructor ba tham số có thứ tự gì?** — `delimiter, prefix, suffix`.
+**1. What is the parameter order of the three-argument constructor?** — `delimiter, prefix, suffix`.
 
-**2. Khi chưa add, joiner có wrapper `[ ]` trả gì?** — `"[]"` nếu chưa setEmptyValue.
+**2. Before any add, what does a joiner with `[ ]` wrappers return?** — `"[]"` if `setEmptyValue` has not been called.
 
-**3. Khi chưa add, joiner chỉ có delimiter trả gì?** — Chuỗi rỗng `""`.
+**3. Before any add, what does a delimiter-only joiner return?** — The empty string `""`.
 
-**4. setEmptyValue làm gì?** — Đổi biểu diễn khi joiner đang rỗng theo trạng thái API.
+**4. What does `setEmptyValue` do?** — Changes the representation when the joiner is empty by API state.
 
-**5. setEmptyValue có tự thêm một element không?** — Không.
+**5. Does `setEmptyValue` add an element by itself?** — No.
 
-**6. add("") có đánh dấu joiner không rỗng không?** — Có.
+**6. Does `add("")` mark the joiner as non-empty?** — Yes.
 
-**7. add(null) thêm gì?** — Literal `"null"`.
+**7. What does `add(null)` append?** — The literal `"null"`.
 
-**8. setEmptyValue(null) làm gì?** — Ném NullPointerException.
+**8. What does `setEmptyValue(null)` do?** — Throws `NullPointerException`.
 
-**9. merge(null) làm gì?** — Ném NullPointerException.
+**9. What does `merge(null)` do?** — Throws `NullPointerException`.
 
-**10. merge donor rỗng có thêm emptyValue của donor không?** — Không, no-op.
+**10. Does merging an empty donor add the donor's `emptyValue`?** — No, it is a no-op.
 
-**11. merge donor khác delimiter có giữ delimiter của donor trong nội dung không?** — Có.
+**11. Does merging a donor with a different delimiter keep the donor's delimiter inside its content?** — Yes.
 
-**12. merge donor có giữ prefix/suffix của donor không?** — Không.
+**12. Does merging a donor keep the donor's prefix/suffix?** — No.
 
-**13. merge có xóa donor không?** — Không.
+**13. Does `merge` clear the donor?** — No.
 
-**14. length đo gì?** — `toString().length()`, theo UTF-16 code units.
+**14. What does `length` measure?** — `toString().length()`, in UTF-16 code units.
 
-**15. length có cho số element đã add không?** — Không.
+**15. Does `length` give the number of added elements?** — No.
 
-**16. CharSequence mutable thay đổi sau add có tự sửa joiner không?** — Không; nội dung đã được sao chép.
+**16. Does mutating a `CharSequence` after `add` modify the joiner?** — No; the content has been copied.
 
-**17. toString có đóng băng joiner không?** — Không; joiner tiếp tục add được.
+**17. Does `toString` freeze the joiner?** — No; the joiner can continue receiving `add` calls.
 
-**18. String.join có wrapper prefix/suffix không?** — Không.
+**18. Does `String.join` support prefix/suffix wrappers?** — No.
 
-**19. Collectors.joining có thể nhận delimiter, prefix, suffix không?** — Có, overload ba tham số.
+**19. Can `Collectors.joining` accept delimiter, prefix, and suffix?** — Yes, via the three-parameter overload.
 
-**20. Empty stream collect joining với prefix `[` suffix `]` cho gì?** — `"[]"`.
+**20. What does collecting an empty stream with `joining` using prefix `[` and suffix `]` return?** — `"[]"`.
 
-**21. Standard Collectors.joining có setEmptyValue trực tiếp không?** — Không.
+**21. Does standard `Collectors.joining` support `setEmptyValue` directly?** — No.
 
-**22. String.join trên null element xử lý thế nào?** — Thêm literal `"null"`.
+**22. How does `String.join` handle a null element?** — Appends the literal `"null"`.
 
-**23. StringJoiner có tự escape CSV/JSON không?** — Không.
+**23. Does `StringJoiner` automatically escape CSV/JSON?** — No.
 
-**24. Một joiner mutable có nên được nhiều thread add đồng thời không đồng bộ không?** — Không.
+**24. Should multiple threads concurrently call `add` on an unsynchronized mutable joiner?** — No.
 
-**25. Tại sao cần test empty element khác zero elements?** — Cả hai có thể hiển thị giống nhau nhưng khác trạng thái và ảnh hưởng delimiter/emptyValue.
+**25. Why should an empty element be tested separately from zero elements?** — Both can produce identical text yet differ in state and affect delimiter insertion and `emptyValue`.
 
-**26. Delimiter có được xem như regex không?** — Không, chèn nguyên văn.
+**26. Is the delimiter treated as a regex?** — No, it is inserted verbatim.
 
-**27. Thứ tự add có được giữ trong kết quả không?** — Có đối với các lời gọi add tuần tự; Stream collector tuân theo encounter order khi nguồn có thứ tự.
+**27. Is `add` order preserved in the output?** — Yes for sequential `add` calls; Stream collectors follow encounter order when the source is ordered.
 
-**28. Nếu cần một chuỗi mới sau khi đã add, dùng setEmptyValue để reset được không?** — Không; tạo StringJoiner mới.
+**28. If you need a new string after adding elements, can you use `setEmptyValue` to reset?** — No; create a new `StringJoiner`.
 
-**29. StringBuilder nguồn biến đổi sau constructor có tự làm delimiter khác đi không?** — Không, StringJoiner sao chép các ký tự cấu hình.
+**29. Does mutating a source `StringBuilder` after constructor execution change the joiner's delimiter?** — No, `StringJoiner` copies the configured characters.
 
-**30. Null trong business domain có nên mặc định luôn thành text `"null"` không?** — Chỉ khi đó là chính sách mong muốn; thường cần lọc, marker hoặc validation rõ.
+**30. Should null in a business domain always default to the text `"null"`?** — Only when that is the desired policy; usually filtering, an explicit marker, or validation is required.
 
-## 31. Tổng kết
+## 31. Summary
 
-**StringJoiner là lựa chọn hiện hành cho việc ghép nhiều đoạn ký tự theo delimiter, với prefix/suffix và cách xử lý đặc biệt cho trường hợp chưa có phần tử.** Tuy nhiên, các trường hợp **zero elements, empty string element, null element và custom emptyValue** có semantics khác nhau; không được gộp chung.
+**`StringJoiner` is the current standard choice for joining text segments by a delimiter, with prefix/suffix and special handling for the zero-elements state.** However, **zero elements, an empty-string element, a null element, and a custom `emptyValue`** have distinct semantics and must not be conflated.
 
-Những quy tắc cốt lõi:
+Core rules:
 
-- `new StringJoiner(delimiter, prefix, suffix)` — delimiter nằm **giữa**, wrapper nằm **ngoài**.
-- Khi chưa add, mặc định `toString()` trả `prefix + suffix`, hoặc `""` nếu không có wrapper.
-- `setEmptyValue(value)` thay cả biểu diễn khi **chưa có phần tử**, không chèn value thành element.
-- `add("")` làm joiner **không còn rỗng**; `add(null)` thêm chữ `"null"`.
-- `merge(other)` **bỏ prefix/suffix của other**, giữ nội dung bên trong; donor rỗng không ảnh hưởng receiver.
-- Với donor khác delimiter, nội dung donor được nối theo delimiter riêng rồi đưa vào receiver.
-- `length()` đo **UTF-16 character units của chuỗi biểu diễn**, không phải số phần tử hoặc độ rộng hiển thị.
-- StringJoiner sao chép CharSequence khi nhận cấu hình và phần tử; `toString()` tạo String nhưng joiner vẫn mutable.
-- Dùng `String.join` cho bài toán đơn giản không wrapper, `Collectors.joining` cho Stream pipeline, StringJoiner khi cần add tuần tự và custom emptyValue.
-- Không dùng StringJoiner thay CSV/JSON/HTML/SQL escaping hay validation dữ liệu.
-- Không chia sẻ joiner mutable giữa nhiều writers không có đồng bộ.
-- Dùng unit tests cho empty/null/merge/copy/length; xác định null/blank policy trước khi tạo chuỗi.
+- `new StringJoiner(delimiter, prefix, suffix)` — the delimiter sits **between**, and the wrappers sit **outside**.
+- Before adding anything, `toString()` defaults to `prefix + suffix`, or `""` without wrappers.
+- `setEmptyValue(value)` replaces the entire representation when **no elements exist**; it does not insert `value` as an element.
+- `add("")` makes the joiner **non-empty**; `add(null)` appends `"null"`.
+- `merge(other)` **strips `other`'s prefix/suffix** and keeps its inner content; an empty donor has no effect on the receiver.
+- With a donor using a different delimiter, the donor's content is joined by its own delimiter and added into the receiver.
+- `length()` measures **UTF-16 character units of the string representation**, not element count or visual width.
+- `StringJoiner` copies `CharSequence` values for configuration and elements; `toString()` produces a `String`, while the joiner stays mutable.
+- Use `String.join` for simple wrapper-free cases, `Collectors.joining` for Stream pipelines, and `StringJoiner` when incremental adding and custom `emptyValue` are needed.
+- Do not use `StringJoiner` in place of CSV/JSON/HTML/SQL escaping or data validation.
+- Do not share a mutable joiner among multiple writers without synchronization.
+- Write unit tests for empty/null/merge/copy/length cases; define your null/blank policy before building strings.
 
-### Tài liệu chính thức hiện hành
+### Current Official Documentation
 
-- [Oracle Java SE 26 — StringJoiner: constructors, add, merge, setEmptyValue, length và toString](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/StringJoiner.html)
-- [Oracle Java SE 26 — String.join và Unicode String semantics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
+- [Oracle Java SE 26 — StringJoiner: constructors, add, merge, setEmptyValue, length, and toString](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/StringJoiner.html)
+- [Oracle Java SE 26 — String.join and Unicode String semantics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
 - [Oracle Java SE 26 — Collectors.joining](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Stream và encounter order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 26 — Stream and encounter order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 26 — CharSequence](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html)
-- [Oracle Java SE 26 — Objects và null validation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
+- [Oracle Java SE 26 — Objects and null validation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)

@@ -1,105 +1,105 @@
-# Hoàn thành mã và tra cứu tài liệu ngay trong phiên JShell
+# Code Completion and API Documentation Lookup Directly in a JShell Session
 
-JShell là công cụ tương tác của JDK. Ngoài việc chạy từng snippet Java, JShell còn hỗ trợ hoàn thành mã, gợi ý import, xem tài liệu API tại vị trí nhập liệu, chỉnh sửa snippet và chạy lại mã đã nhập. Những thao tác này giúp khám phá API và thử nghiệm ý tưởng ngay trong phiên làm việc.
+JShell is an interactive tool in the JDK. Besides running Java snippets one by one, JShell supports code completion, import suggestions, inline API documentation viewing at the input position, snippet editing, and rerunning entered code. These operations help explore APIs and test ideas right inside the session.
 
-Các tính năng trong bài thuộc JShell hiện hành, được đưa vào JDK từ Java 9 và tiếp tục được hỗ trợ trong các JDK mới.
+The features in this guide belong to current JShell, introduced in the JDK in Java 9 and continuously supported in newer JDKs.
 
-## 1. Hoàn thành mã bằng phím Tab
+## 1. Code Completion with the Tab Key
 
-Khi đang nhập trong dấu nhắc JShell, nhấn **Tab** sau một phần tên Java hoặc lệnh JShell. Công cụ có thể hoàn thành:
+While typing at the JShell prompt, press **Tab** after a partial Java name or JShell command. The tool can complete:
 
-- Tên identifier Java như biến, phương thức, lớp hoặc package.
-- Tên lệnh JShell, ví dụ tiền tố `/li` có thể hoàn thành thành `/list`.
-- Một số đối số của lệnh JShell, tùy ngữ cảnh.
+- Java identifier names such as variables, methods, classes, or packages.
+- JShell command names, for example the prefix `/li` can complete to `/list`.
+- Certain JShell command arguments, depending on context.
 
-Nếu có nhiều lựa chọn, JShell hiển thị các khả năng phù hợp để bạn chọn hoặc nhập thêm ký tự nhằm thu hẹp kết quả.
+If there are multiple choices, JShell displays the matching possibilities so you can choose or type more characters to narrow the results.
 
-Ví dụ, tại dấu nhắc tương tác:
+For example, at the interactive prompt:
 
 ```
 jshell> System.out.pr<Tab>
 ```
 
-JShell có thể đưa ra các tên bắt đầu bằng `pr`, chẳng hạn `print`, `printf` và `println`. Đây là cách hoàn thành tên phương thức trên đối tượng `System.out`.
+JShell can suggest names starting with `pr`, such as `print`, `printf`, and `println`. This is how you complete method names on the `System.out` object.
 
-Hoàn thành mã phụ thuộc vào ngữ cảnh hiện tại, các import, classpath và những kiểu mà JShell có thể truy cập. Tab giúp nhập tên chính xác nhanh hơn; nó không tự sửa mọi lỗi cú pháp hoặc thêm thư viện chưa có trên classpath.
+Code completion depends on the current context, imports, classpath, and types accessible to JShell. Tab helps enter exact names faster; it does not automatically fix all syntax errors or add libraries not yet on the classpath.
 
-## 2. Xem tài liệu API ngay tại vị trí nhập
+## 2. Viewing API Documentation at the Input Position
 
-Sau khi nhấn Tab để xem hoặc hoàn thành một identifier, nhấn **Tab thêm một lần nữa**. Nếu có tài liệu phù hợp, JShell hiển thị documentation của identifier đó ngay trong phiên.
+After pressing Tab to view or complete an identifier, press **Tab one more time**. If matching documentation is available, JShell displays that identifier's documentation right in the session.
 
-Quy trình thường dùng:
+Common workflow:
 
-1. Nhập một phần tên kiểu hoặc phương thức.
-2. Nhấn Tab để xem các tên phù hợp.
-3. Nhấn Tab lần nữa để xem documentation nếu JShell có thể cung cấp.
-4. Tiếp tục nhập đối số và đánh giá snippet.
+1. Type part of a type or method name.
+2. Press Tab to see matching names.
+3. Press Tab again to view documentation if JShell can provide it.
+4. Continue entering arguments and evaluating the snippet.
 
-Tài liệu không nhất thiết xuất hiện cho mọi tên. Kết quả phụ thuộc vào ngữ cảnh, symbol được chọn và tài liệu mà môi trường JDK có thể truy cập. Nếu có nhiều lựa chọn, hãy hoàn thành đúng identifier trước khi yêu cầu xem tài liệu.
+Documentation does not necessarily appear for every name. Results depend on the context, the selected symbol, and the documentation accessible to the JDK environment. If there are multiple choices, complete the exact identifier before requesting documentation.
 
-Cách này hữu ích khi chưa nhớ chữ ký phương thức hoặc muốn kiểm tra API ngay trong lúc thử nghiệm. Nội dung documentation có thể cho biết mô tả và thông tin API liên quan mà không cần chuyển sang trình duyệt.
+This is useful when you do not remember a method signature or want to check an API while experimenting. The documentation content can show descriptions and related API information without switching to a browser.
 
-## 3. Gợi ý import cho identifier chưa được nhận diện
+## 3. Import Suggestions for Unresolved Identifiers
 
-Khi nhập một identifier chưa được resolve, có thể dùng tổ hợp **Shift+Tab rồi nhấn `i`** để yêu cầu JShell đề xuất import.
+When you enter an unresolved identifier, you can use **Shift+Tab then `i`** to ask JShell to suggest imports.
 
-JShell tìm các kiểu phù hợp dựa trên nội dung classpath hiện tại. Nếu có nhiều gợi ý, công cụ đánh số các lựa chọn. Nhập chữ số tương ứng để thêm import; nhấn `0` nếu không muốn thêm import nào.
+JShell searches for matching types based on the current classpath contents. If there are multiple suggestions, the tool numbers the choices. Enter the corresponding digit to add the import; press `0` if you do not want to add any import.
 
-Ví dụ, `Duration` thuộc package `java.time`, package này không nằm trong nhóm import mặc định thường dùng của JShell. Khi identifier chưa được nhận diện, thao tác gợi ý import có thể đề xuất `java.time.Duration` nếu kiểu đó có trên classpath.
+For example, `Duration` belongs to the `java.time` package, which is not in JShell's commonly used default imports. When the identifier is unresolved, the import suggestion action can propose `java.time.Duration` if that type is on the classpath.
 
-Sau khi thêm import, có thể dùng tên ngắn:
+After adding the import, you can use the short name:
 
 ```
 Duration elapsed = Duration.ofSeconds(30);
 elapsed.toMinutes()
 ```
 
-Kết quả của biểu thức `elapsed.toMinutes()` là `0` vì 30 giây chưa đủ một phút. Ví dụ minh họa việc sử dụng kiểu sau khi import; thao tác gợi ý import được thực hiện bằng phím trong phiên tương tác, không phải bằng câu lệnh Java trong file.
+The result of the expression `elapsed.toMinutes()` is `0` because 30 seconds is less than one minute. The example illustrates using a type after importing it; the import suggestion operation is performed with keys in an interactive session, not by a Java statement in a file.
 
-Gợi ý import chỉ tìm kiểu có thể truy cập trong classpath. Nếu dependency không có sẵn, JShell không tự tải hoặc cài thư viện thay bạn.
+Import suggestions only search for types accessible on the classpath. If a dependency is unavailable, JShell does not automatically download or install the library for you.
 
-## 4. Chuyển biểu thức thành khai báo biến hoặc phương thức
+## 4. Converting Expressions into Variable or Method Declarations
 
-JShell có các phím tắt Shift+Tab giúp chuyển đoạn mã hiện tại thành một dạng khai báo khác:
+JShell has Shift+Tab shortcuts that convert the current code into another declaration form:
 
-| Phím | Khi dùng | Kết quả |
+| Key | When to use | Result |
 |---|---|---|
-| Shift+Tab rồi `v` | Sau một biểu thức hoàn chỉnh | Chuyển biểu thức thành khai báo biến; kiểu được suy ra từ kiểu kết quả. |
-| Shift+Tab rồi `m` | Sau biểu thức hoặc câu lệnh hoàn chỉnh | Chuyển nội dung thành khai báo phương thức; nếu là biểu thức, kiểu trả về được suy ra. |
-| Shift+Tab rồi `i` | Sau một identifier chưa resolve | Đề xuất import có thể giải quyết identifier đó. |
+| Shift+Tab then `v` | After a complete expression | Converts the expression into a variable declaration; the type is inferred from the result type. |
+| Shift+Tab then `m` | After a complete expression or statement | Converts the content into a method declaration; if it is an expression, the return type is inferred. |
+| Shift+Tab then `i` | After an unresolved identifier | Suggests imports that can resolve that identifier. |
 
-Ví dụ, nhập biểu thức:
+For example, enter the expression:
 
 ```
 "hello".length()
 ```
 
-Sau đó nhấn Shift+Tab, thả phím Shift và nhấn `v`. JShell chuyển biểu thức thành khai báo biến với kiểu dựa trên kiểu trả về `int`. Tên biến được tạo trong nội dung chuyển đổi có thể được chỉnh sửa trước khi đánh giá.
+Then press Shift+Tab, release Shift, and press `v`. JShell converts the expression into a variable declaration with the type based on the `int` return type. The variable name generated in the converted text can be edited before evaluation.
 
-Với biểu thức:
+For the expression:
 
 ```
 "hello".toUpperCase()
 ```
 
-Shift+Tab rồi `m` yêu cầu JShell chuyển biểu thức thành một khai báo phương thức. Kiểu trả về được suy ra từ kiểu `String` của biểu thức. Đây là cách nhanh để biến một thử nghiệm thành phương thức có thể gọi lại.
+Shift+Tab then `m` asks JShell to convert the expression into a method declaration. The return type is inferred from the expression's `String` type. This is a quick way to turn an experiment into a reusable callable method.
 
-Các tổ hợp này được xử lý tại dấu nhắc tương tác. Chúng là thao tác bàn phím của JShell, không phải cú pháp để đưa vào file Java hoặc file JShell chạy tự động.
+These combinations are handled at the interactive prompt. They are JShell keyboard operations, not syntax to put into Java files or automated JShell script files.
 
-## 5. Chỉnh sửa snippet trong trình soạn thảo
+## 5. Editing Snippets in an Editor
 
-Khi snippet đã dài hoặc cần chỉnh sửa nhiều dòng, dùng lệnh `/edit` để mở nội dung trong trình soạn thảo bên ngoài:
+When a snippet grows long or needs multi-line editing, use the `/edit` command to open its contents in an external editor:
 
-- `/edit` mở các snippet đang hoạt động mà bạn đã nhập hoặc nạp bằng `/open`.
-- `/edit <id>` chỉnh sửa snippet theo ID.
-- `/edit <name>` chỉnh sửa snippet theo tên.
-- `/edit -all` mở tất cả snippet, gồm cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo.
+- `/edit` opens active snippets that you entered or loaded with `/open`.
+- `/edit <id>` edits a snippet by ID.
+- `/edit <name>` edits a snippet by name.
+- `/edit -all` opens all snippets, including failed, overwritten, dropped, and startup snippets.
 
-Dùng `/list` để xem ID và nội dung trước khi chọn snippet cần chỉnh sửa.
+Use `/list` to view IDs and contents before choosing the snippet to edit.
 
-### 5.1. Cấu hình trình soạn thảo
+### 5.1. Configuring the Editor
 
-Lệnh `/set editor` cấu hình chương trình được dùng bởi `/edit`:
+The `/set editor` command configures the program used by `/edit`:
 
 ```
 /set editor
@@ -108,60 +108,60 @@ Lệnh `/set editor` cấu hình chương trình được dùng bởi `/edit`:
 /set editor -wait <command>
 ```
 
-`<command>` là lệnh hệ điều hành để khởi chạy trình soạn thảo. Có thể thêm đối số của editor sau tên chương trình. JShell thêm file tạm cần chỉnh sửa vào cuối danh sách đối số.
+`<command>` is the operating system command to launch the editor. You can add editor arguments after the program name. JShell appends the temporary file to edit at the end of the argument list.
 
-Nếu chưa cấu hình editor, JShell kiểm tra lần lượt các biến môi trường `JSHELLEDITOR`, `VISUAL` và `EDITOR`. Nếu không có cấu hình hoặc biến môi trường phù hợp, công cụ dùng editor đơn giản tích hợp sẵn.
+If no editor is configured, JShell checks the `JSHELLEDITOR`, `VISUAL`, and `EDITOR` environment variables in order. If no suitable configuration or environment variable exists, the tool uses the built-in simple editor.
 
-Tùy chọn `-wait` hữu ích với editor khởi chạy cửa sổ riêng rồi trả quyền điều khiển ngay. Tùy chọn `-retain` giữ cấu hình cho các lần chạy JShell tiếp theo. Xem `/help /set editor` để biết cú pháp chi tiết.
+The `-wait` option is useful with editors that launch a separate window and return control immediately. The `-retain` option keeps the configuration for future JShell runs. See `/help /set editor` for detailed syntax.
 
-## 6. Tra cứu lệnh và phím tắt bằng /help
+## 6. Looking Up Commands and Shortcuts with /help
 
-`/help` là hệ thống trợ giúp tích hợp của JShell:
+`/help` is JShell's built-in help system:
 
-| Lệnh | Nội dung |
+| Command | Content |
 |---|---|
-| `/help` | Danh sách lệnh và các chủ đề trợ giúp. |
-| `/help <command>` | Tài liệu cho một lệnh cụ thể. |
-| `/help shortcuts` | Các phím tắt hoàn thành mã và thao tác nhanh. |
-| `/help keys` | Điều hướng, sửa dòng và thao tác lịch sử. |
-| `/help id` | Cách nhận diện và sử dụng ID snippet. |
-| `/help rerun` | Cách đánh giá lại snippet đã nhập. |
+| `/help` | List of commands and help topics. |
+| `/help <command>` | Documentation for a specific command. |
+| `/help shortcuts` | Code completion and quick-action shortcuts. |
+| `/help keys` | Navigation, line editing, and history operations. |
+| `/help id` | How to identify and use snippet IDs. |
+| `/help rerun` | How to re-evaluate previously entered snippets. |
 
-`/?` là dạng viết tắt của `/help`. Ví dụ, `/? /li` hiển thị trợ giúp cho lệnh khớp với tiền tố đó. Nếu có nhiều kết quả phù hợp, JShell có thể hiển thị nhiều phần trợ giúp.
+`/?` is an abbreviation for `/help`. For example, `/? /li` displays help for commands matching that prefix. If there are multiple matches, JShell may display multiple help sections.
 
-Cần phân biệt hai dạng tra cứu:
+Distinguish two types of lookup:
 
-- **Tài liệu lệnh JShell:** dùng `/help` để tìm cách dùng các lệnh điều khiển của công cụ.
-- **Tài liệu Java API:** dùng hoàn thành identifier bằng Tab rồi nhấn Tab thêm lần nữa nếu documentation có sẵn.
+- **JShell command documentation:** use `/help` to find how to use the tool's control commands.
+- **Java API documentation:** use Tab identifier completion and then press Tab an additional time if documentation is available.
 
-## 7. Dùng lại snippet và tìm trong lịch sử
+## 7. Reusing Snippets and Searching History
 
-Khi thử nghiệm API, thường cần đánh giá lại đoạn mã vừa nhập hoặc quay lại một snippet cũ. JShell hỗ trợ:
+When experimenting with an API, you often need to re-evaluate just-entered code or go back to an older snippet. JShell supports:
 
-- `/!`: chạy lại snippet gần nhất.
-- `/<id>`: chạy lại snippet theo ID hoặc một khoảng ID.
-- `/-<n>`: chạy lại snippet thứ n tính ngược từ lịch sử.
-- `/history`: xem lịch sử nhập lệnh và snippet.
-- **Ctrl+R**: tìm ngược trong lịch sử theo chuỗi ký tự.
+- `/!`: rerun the most recent snippet.
+- `/<id>`: rerun a snippet by ID or a range of IDs.
+- `/-<n>`: rerun the nth snippet counting backward in history.
+- `/history`: view the history of entered commands and snippets.
+- **Ctrl+R**: reverse search in history by character string.
 
-Ví dụ, nếu vừa nhập một biểu thức kiểm tra và muốn đánh giá lại, dùng `/!`. Nếu muốn chạy lại một khai báo hoặc biểu thức cũ, xem ID bằng `/list` rồi dùng `/<id>`.
+For example, if you just entered a test expression and want to evaluate it again, use `/!`. If you want to rerun an older declaration or expression, check its ID with `/list` and then use `/<id>`.
 
-Các thao tác chạy lại sẽ thực thi snippet lần nữa. Nếu snippet có tác dụng phụ như ghi file, gửi yêu cầu mạng hoặc cập nhật dữ liệu, hãy cân nhắc trước khi chạy lại.
+Rerun operations execute the snippet again. If the snippet has side effects such as writing files, sending network requests, or updating data, think carefully before rerunning.
 
-## 8. Quy trình thực hành trong một phiên
+## 8. Practical Workflow in a Session
 
-Một quy trình ngắn để khám phá API:
+A short workflow for exploring an API:
 
-1. Khởi chạy JShell bằng `jshell --feedback concise`.
-2. Nhập một biểu thức hoặc khai báo nhỏ để tạo ngữ cảnh.
-3. Dùng Tab để hoàn thành tên biến, kiểu hoặc phương thức.
-4. Nhấn Tab lần nữa để xem documentation nếu có.
-5. Dùng Shift+Tab rồi `i` khi cần import cho identifier chưa resolve.
-6. Dùng Shift+Tab rồi `v` hoặc `m` để chuyển biểu thức thành khai báo.
-7. Dùng `/vars`, `/list` và `/history` để kiểm tra trạng thái và lịch sử.
-8. Dùng `/edit` khi cần chỉnh sửa nhiều dòng, hoặc `/!` để chạy lại snippet gần nhất.
+1. Launch JShell with `jshell --feedback concise`.
+2. Enter a small expression or declaration to establish context.
+3. Use Tab to complete variable, type, or method names.
+4. Press Tab again to view documentation if available.
+5. Use Shift+Tab then `i` when an import is needed for an unresolved identifier.
+6. Use Shift+Tab then `v` or `m` to turn an expression into a declaration.
+7. Use `/vars`, `/list`, and `/history` to inspect state and history.
+8. Use `/edit` when multi-line editing is needed, or `/!` to rerun the most recent snippet.
 
-Ví dụ khởi tạo ngữ cảnh:
+Example initializing context:
 
 ```
 String greeting = "Hello, JShell";
@@ -170,25 +170,25 @@ greeting.toUpperCase()
 /help shortcuts
 ```
 
-Sau khi khai báo `greeting`, có thể gõ `greeting.toUp` rồi nhấn Tab để xem hoàn thành phương thức phù hợp. Nhấn Tab thêm lần nữa nếu muốn xem documentation. Kết quả biểu thức được lưu trong scratch variable, vì vậy nó cũng có thể được kiểm tra bằng `/vars`.
+After declaring `greeting`, you can type `greeting.toUp` and press Tab to see matching method completions. Press Tab again if you want to view documentation. The expression result is stored in a scratch variable, so it can also be inspected with `/vars`.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-1. **Nhấn Tab khi không ở dấu nhắc tương tác:** hoàn thành mã là thao tác bàn phím trong phiên JShell. File JShell chạy tự động không thể chờ người dùng nhấn Tab giữa lúc thực thi.
-2. **Mong Tab luôn có một kết quả duy nhất:** một tiền tố có thể khớp nhiều identifier. Nhập thêm ký tự hoặc xem danh sách gợi ý.
-3. **Mong lần nhấn Tab thứ hai luôn có documentation:** JShell chỉ hiển thị tài liệu khi có và phù hợp với identifier hiện tại.
-4. **Nhầm /help với tài liệu API đầy đủ:** /help giải thích lệnh và phím tắt của JShell; documentation của Java API được yêu cầu thông qua thao tác hoàn thành identifier.
-5. **Cho rằng gợi ý import tự tải dependency:** Shift+Tab rồi i chỉ đề xuất import từ nội dung classpath có thể truy cập.
-6. **Dùng phím tắt IDE trong JShell:** JShell có bộ phím tắt riêng, đặc biệt Tab và các tổ hợp Shift+Tab. Xem `/help shortcuts` thay vì giả định phím tắt của IDE cũng áp dụng.
-7. **Chỉnh sửa snippet nhưng không kiểm tra trạng thái:** sau khi dùng /edit, xem lại bằng /list và /vars để hiểu những khai báo đang có hiệu lực.
-8. **Chạy lại snippet có tác dụng phụ:** /!, /<id> và /-<n> thực thi mã thêm một lần. Kiểm tra nội dung trước khi chạy lại.
+1. **Pressing Tab when not at an interactive prompt:** code completion is a keyboard action in a JShell session. Automated JShell script files cannot wait for a user to press Tab mid-execution.
+2. **Expecting Tab to always yield a single result:** a prefix can match multiple identifiers. Type more characters or inspect the suggestion list.
+3. **Expecting the second Tab press to always show documentation:** JShell only displays documentation when it exists and matches the current identifier.
+4. **Confusing /help with full API documentation:** /help explains JShell commands and shortcuts; Java API documentation is requested through identifier completion.
+5. **Assuming import suggestions download dependencies automatically:** Shift+Tab then i only suggests imports from accessible classpath contents.
+6. **Using IDE shortcuts in JShell:** JShell has its own shortcut set, especially Tab and Shift+Tab combinations. Check `/help shortcuts` rather than assuming IDE shortcuts apply.
+7. **Editing snippets without checking state:** after using /edit, review with /list and /vars to understand which declarations are active.
+8. **Rerunning snippets with side effects:** /!, /<id>, and /-<n> execute the code one more time. Inspect the contents before rerunning.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Tab hoàn thành identifier Java, lệnh JShell và một số đối số lệnh.
-- Nhấn Tab thêm lần nữa để xem documentation nếu có.
-- Shift+Tab rồi `v` chuyển biểu thức thành khai báo biến; Shift+Tab rồi `m` chuyển thành khai báo phương thức.
-- Shift+Tab rồi `i` đề xuất import cho identifier chưa resolve dựa trên classpath.
-- `/edit` mở snippet trong editor; `/set editor` cấu hình editor.
-- `/help` tra cứu lệnh và phím tắt; Tab lần hai hỗ trợ xem tài liệu Java API.
-- `/!`, `/<id>`, `/-<n>` và Ctrl+R giúp lặp lại hoặc tìm snippet trong lịch sử.
+- Tab completes Java identifiers, JShell commands, and some command arguments.
+- Press Tab a second time to view documentation if available.
+- Shift+Tab then `v` converts an expression into a variable declaration; Shift+Tab then `m` converts it into a method declaration.
+- Shift+Tab then `i` suggests imports for an unresolved identifier based on the classpath.
+- `/edit` opens snippets in an editor; `/set editor` configures the editor.
+- `/help` looks up commands and shortcuts; a second Tab helps view Java API documentation.
+- `/!`, `/<id>`, `/-<n>`, and Ctrl+R help repeat or find snippets in history.

@@ -1,33 +1,33 @@
-# Kiểu generic và AnnotatedType của thành phần record qua Reflection
+# Generic Types and `AnnotatedType` of Record Components via Reflection
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and Scope
 
-Một record Java khai báo trạng thái bằng **các thành phần (record components)** nằm trong header:
+A Java record declares its state using **record components** in its header:
 
 ~~~java
 record Response<T>(String requestId, List<T> results) {}
 ~~~
 
-Khi cần xây dựng công cụ tự động như bộ ánh xạ dữ liệu, tạo schema, kiểm tra annotation hoặc serialization, chỉ nhìn kiểu `String`, `List` ở mức `Class<?>` thường chưa đủ. Ta còn muốn biết:
+When building automated tools such as data mappers, schema generators, annotation checkers, or serializers, looking only at `String` or `List` at the `Class<?>` level is often not enough. You also want to know:
 
-- Component `results` được khai báo là `List<T>`, không chỉ là `List`.
-- `T` là một **biến kiểu (type variable)** của record generic, có giới hạn kiểu (*bounds*) nếu đã khai báo.
-- Một annotation có thể gắn trực tiếp với **component** hoặc với **vị trí sử dụng kiểu (type use)**, kể cả kiểu lồng trong `List<...>`.
-- Reflection trả về các đại diện khác nhau cho **kiểu sau erasure**, **cấu trúc generic**, và **cây kiểu có annotation**.
+- Component `results` is declared as `List<T>`, not merely `List`.
+- `T` is a **type variable** of a generic record, with *bounds* if declared.
+- An annotation can be attached directly to the **component** or to a **type-use** position, including nested types inside `List<...>`.
+- Reflection returns different representations for the **erased type**, the **generic structure**, and the **annotated type tree**.
 
-Bộ API trọng tâm của bài là `Class.isRecord()`, `Class.getRecordComponents()` và các phương thức của `java.lang.reflect.RecordComponent`:
+The core APIs in this lesson are `Class.isRecord()`, `Class.getRecordComponents()`, and the methods of `java.lang.reflect.RecordComponent`:
 
 - `getName()`, `getType()`;
 - `getGenericType()`;
 - `getAnnotatedType()`;
 - `getAnnotation(...)` / `getDeclaredAnnotations()`;
-- `getAccessor()` và `getDeclaringRecord()` khi cần liên kết với member.
+- `getAccessor()` and `getDeclaringRecord()` when linking to members is needed.
 
-**Tính hiện hành:** Record xuất hiện ở Java 14 dưới dạng preview, rồi được chuẩn hóa từ **Java 16**. `RecordComponent` và các API reflection record là tính năng chuẩn từ Java 16 và vẫn áp dụng trên các JDK hiện đại. Mọi ví dụ chạy được trong bài chọn **Java 17+**, không sử dụng cú pháp hay cờ preview cũ.
+**Currency:** Records appeared in Java 14 as a preview feature, then were standardized in **Java 16**. `RecordComponent` and the record reflection APIs have been standard features since Java 16 and remain applicable on modern JDKs. All runnable examples in this lesson target **Java 17+**, without using legacy preview syntax or flags.
 
-## 2. Lấy metadata thành phần từ một record
+## 2. Retrieving Component Metadata from a Record
 
-Để đọc component, bắt đầu từ chính `Class<?>` của record:
+To read components, start from the record's `Class<?>` itself:
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -48,27 +48,27 @@ class ReadComponents {
 }
 ~~~
 
-Đây là đoạn Java minh họa có thể đặt trong cùng tệp (các type cấp package không phải `public`). Khi gọi `ReadComponents.inspect()`, stdout gồm hai dòng: `key` và `value`, theo thứ tự xuất hiện trong header.
+This is an illustrative Java snippet that can be placed in the same file (package-private top-level types are not `public`). When `ReadComponents.inspect()` is called, stdout consists of two lines: `key` and `value`, in the order they appear in the header.
 
-Một số nguyên tắc quan trọng:
+Several important rules:
 
-1. `isRecord()` chỉ đúng với loại đã được khai báo là record.
-2. `getRecordComponents()` trả một mảng `RecordComponent[]` theo **thứ tự khai báo trong header**.
-3. Với **record rỗng** như `record Empty() {}`, mảng có độ dài `0`.
-4. Với **lớp không phải record**, `getRecordComponents()` trả **`null`**. Đừng gọi `.length` hoặc duyệt mảng trước khi kiểm tra.
-5. `RecordComponent` là **metadata mô tả một component**, không phải một đối tượng chứa giá trị cụ thể của component. Để gọi accessor trên một instance, dùng `getAccessor()` trả về `Method` rồi áp dụng reflection phù hợp.
+1. `isRecord()` is true only for types declared as records.
+2. `getRecordComponents()` returns a `RecordComponent[]` array in **header declaration order**.
+3. For an **empty record** such as `record Empty() {}`, the array has length `0`.
+4. For a **non-record class**, `getRecordComponents()` returns **`null`**. Do not access `.length` or iterate over the array before checking.
+5. `RecordComponent` is **metadata describing a component**, not an object holding a concrete value of that component. To invoke the accessor on an instance, use `getAccessor()` returning a `Method` and apply reflection appropriately.
 
-### 2.1. Component và các thành viên sinh ra từ header
+### 2.1. Components and Members Generated from the Header
 
 ~~~java
 record Pair<A, B>(A left, B right) {}
 ~~~
 
-Java cung cấp các field `private final` cho `left` và `right`, accessor `left()` / `right()` và canonical constructor. Nhưng `RecordComponent` **khác** với `java.lang.reflect.Field` và `java.lang.reflect.Method`. Khi cần mô tả chính xác **header** và generic declaration của component, dùng `RecordComponent` làm điểm xuất phát. Khi cần hành vi của accessor, dùng `getAccessor()` rồi mới làm việc với đối tượng `Method`.
+Java provides `private final` fields for `left` and `right`, accessors `left()` / `right()`, and the canonical constructor. However, `RecordComponent` **differs** from `java.lang.reflect.Field` and `java.lang.reflect.Method`. When you need to describe the exact **header** and generic declaration of a component, use `RecordComponent` as your starting point. When you need accessor behavior, use `getAccessor()` and then work with the `Method` object.
 
-## 3. Ba góc nhìn về kiểu component
+## 3. Three Views of a Component's Type
 
-Giả sử:
+Suppose:
 
 ~~~java
 record Bounded<T extends Number>(
@@ -78,40 +78,40 @@ record Bounded<T extends Number>(
 ) {}
 ~~~
 
-Bảng sau so sánh các API:
+The following table compares the APIs:
 
-| API | Kiểu trả về | Giữ generic? | Giữ type-use annotations? | Mục đích |
+| API | Return type | Preserves generics? | Preserves type-use annotations? | Purpose |
 | --- | --- | --- | --- | --- |
-| `getType()` | `Class<?>` | Không: cho **erasure** | Không | Biết kiểu runtime được khai báo ở dạng class/array |
-| `getGenericType()` | `java.lang.reflect.Type` | Có: `T`, `List<T>`, wildcard, generic array | Không | Đọc **cấu trúc generic** của component |
-| `getAnnotatedType()` | `java.lang.reflect.AnnotatedType` | Có: `getType()` của đối tượng này trả `Type` biểu diễn khai báo | Có, nếu annotation được lưu ở runtime | Đọc **cây kiểu có annotation**, gồm kiểu tham số/lồng nhau |
+| `getType()` | `Class<?>` | No: yields **erasure** | No | Know the declared runtime type as a class/array |
+| `getGenericType()` | `java.lang.reflect.Type` | Yes: `T`, `List<T>`, wildcards, generic arrays | No | Read the **generic structure** of the component |
+| `getAnnotatedType()` | `java.lang.reflect.AnnotatedType` | Yes: this object's `getType()` returns the `Type` representing the declaration | Yes, if annotations are retained at runtime | Read the **annotated type tree**, including parameterized/nested types |
 
-Với `Bounded<T extends Number>`:
+With `Bounded<T extends Number>`:
 
-- Component `numbers`: `getType()` cho `List.class`; `getGenericType()` biểu diễn `List<T>`.
-- Component `latest`: `getType()` cho `Number.class` vì `T` có giới hạn trên `Number`; `getGenericType()` là biến kiểu tên `T`.
-- Component `label`: `getType()` cho `String.class`; `getGenericType()` thường là đối tượng `Class` đại diện `String` vì không có cấu trúc generic cần giữ.
+- Component `numbers`: `getType()` yields `List.class`; `getGenericType()` represents `List<T>`.
+- Component `latest`: `getType()` yields `Number.class` because `T` has upper bound `Number`; `getGenericType()` is a type variable named `T`.
+- Component `label`: `getType()` yields `String.class`; `getGenericType()` is typically the `Class` object representing `String` because there is no generic structure to preserve.
 
-**Phân biệt hai phương thức cùng tên `getType()`:**
-- `component.getType()` trả `Class<?>` đã xóa thông tin generic.
-- `component.getAnnotatedType().getType()` trả `Type` của biểu diễn kiểu có annotation; nó có thể là `ParameterizedType`, `TypeVariable`, v.v., **không tương đương** với erasure của `component.getType()`.
+**Distinguishing two methods with the same name `getType()`:**
+- `component.getType()` returns the erased `Class<?>`.
+- `component.getAnnotatedType().getType()` returns the `Type` of the annotated type representation; it can be a `ParameterizedType`, `TypeVariable`, etc., **not equivalent** to the erasure from `component.getType()`.
 
-Đây là khác biệt thiết yếu khi viết code phản chiếu generic.
+This is an essential distinction when writing generic reflection code.
 
-## 4. Kiểu `Type` và các trường hợp phải xử lý
+## 4. The `Type` Hierarchy and Cases to Handle
 
-`getGenericType()` trả giao diện `Type`. Không nên ép trực tiếp kết quả về `Class<?>` cho mọi component. Tùy khai báo, nó có thể thuộc các nhóm:
+`getGenericType()` returns the `Type` interface. Do not cast the result directly to `Class<?>` for every component. Depending on the declaration, it can fall into several categories:
 
-| Dạng khai báo | Đại diện thường gặp trong Reflection | Cách truy cập có ích |
+| Declaration form | Common Reflection representation | Useful accessors |
 | --- | --- | --- |
-| `String name`, `int count` | `Class<?>` | `getTypeName()` hoặc kiểm tra class |
+| `String name`, `int count` | `Class<?>` | `getTypeName()` or class checks |
 | `List<String> names` | `ParameterizedType` | `getRawType()`, `getActualTypeArguments()` |
 | `T value` | `TypeVariable<?>` | `getName()`, `getBounds()` |
-| `List<? extends Number> values` | `ParameterizedType` chứa `WildcardType` | `getUpperBounds()`, `getLowerBounds()` |
+| `List<? extends Number> values` | `ParameterizedType` containing `WildcardType` | `getUpperBounds()`, `getLowerBounds()` |
 | `T[] values` | `GenericArrayType` | `getGenericComponentType()` |
-| `int[] values` | `Class<?>` mảng | `getComponentType()` |
+| `int[] values` | Array `Class<?>` | `getComponentType()` |
 
-Ví dụ kiểm tra an toàn khi gặp `List<String>`:
+Example of safely checking `List<String>`:
 
 ~~~java
 import java.lang.reflect.ParameterizedType;
@@ -133,13 +133,13 @@ class GenericInspector {
 }
 ~~~
 
-Đây là đoạn minh họa cần bổ sung import `java.util.List` khi đặt vào tệp độc lập. Khi gọi `GenericInspector.inspect()`, hai dòng là `java.util.List` và `java.lang.String`.
+This illustrative snippet needs `import java.util.List` when placed in a standalone file. When `GenericInspector.inspect()` is called, the two lines are `java.util.List` and `java.lang.String`.
 
-Với `TypeVariable<?>`, các bounds có thể chứa type khác chứ không nhất thiết là một `Class` đơn giản. Với wildcard `? extends T`, đọc giới hạn trên qua `WildcardType.getUpperBounds()`; với `? super T`, đọc giới hạn dưới qua `getLowerBounds()`. Mã xử lý tổng quát nên kiểm tra đúng dạng kiểu trước khi ép kiểu.
+For `TypeVariable<?>`, bounds can contain other types rather than necessarily a simple `Class`. For wildcard `? extends T`, read upper bounds via `WildcardType.getUpperBounds()`; for `? super T`, read lower bounds via `getLowerBounds()`. General-purpose processing code should check the exact type form before casting.
 
-## 5. `AnnotatedType` là gì và khác annotation trên component thế nào?
+## 5. What Is `AnnotatedType` and How Does It Differ from Component Annotations?
 
-Java hỗ trợ annotation đặt trên **vị trí sử dụng kiểu**, không chỉ trên một khai báo field, method hay record component. Ví dụ:
+Java supports annotations placed at **type-use positions**, not only on a field, method, or record component declaration. For example:
 
 ~~~java
 record Sample<T>(
@@ -147,42 +147,42 @@ record Sample<T>(
 ) {}
 ~~~
 
-Đây là đoạn **trích minh họa**: `Column` và `TypeHint` cần được định nghĩa trước (phần 6 cung cấp chương trình hoàn chỉnh).
+This is an **illustrative excerpt**: `Column` and `TypeHint` must be defined beforehand (Section 6 provides the complete program).
 
-Hai annotation có mục đích khác nhau:
+The two annotations serve different purposes:
 
-- `@Column("items")` gắn với **khai báo component**. Nếu annotation có `@Target(RECORD_COMPONENT)` và `@Retention(RUNTIME)`, tra bằng `component.getAnnotation(Column.class)` hoặc `getDeclaredAnnotations()`.
-- `@TypeHint("element")` gắn với **cách sử dụng kiểu `T`** bên trong đối số generic của `List`. Nếu có `@Target(TYPE_USE)` và `@Retention(RUNTIME)`, phải đọc từ **`component.getAnnotatedType()`**, rồi đi sâu tới đối số generic.
+- `@Column("items")` is attached to the **component declaration**. If the annotation has `@Target(RECORD_COMPONENT)` and `@Retention(RUNTIME)`, query it via `component.getAnnotation(Column.class)` or `getDeclaredAnnotations()`.
+- `@TypeHint("element")` is attached to the **use of type `T`** inside the generic argument of `List`. If it has `@Target(TYPE_USE)` and `@Retention(RUNTIME)`, it must be read from **`component.getAnnotatedType()`**, then navigating down to the generic argument.
 
-### 5.1. Hai vị trí metadata riêng biệt
+### 5.1. Two Separate Metadata Locations
 
-Một annotation trên component **không đồng nghĩa** annotation trên type use. `RecordComponent.getAnnotations()` và `getDeclaredAnnotations()` biểu diễn **declaration annotations** trên component. Muốn đọc **type-use annotations**, dùng `getAnnotatedType().getAnnotations()` trên đúng nút kiểu cần xét.
+An annotation on a component **is not the same as** an annotation on a type use. `RecordComponent.getAnnotations()` and `getDeclaredAnnotations()` represent **declaration annotations** on the component. To read **type-use annotations**, use `getAnnotatedType().getAnnotations()` on the exact type node of interest.
 
-Trong cùng một khai báo có thể tồn tại cả hai loại metadata. Java còn có quy tắc lan truyền annotation từ record component tới field/accessor/constructor parameter tương ứng theo `@Target` thích hợp; sự lan truyền phụ thuộc loại annotation và khai báo member. Để kiểm tra **component gốc**, đừng đoán metadata từ field hoặc accessor: đọc `RecordComponent`.
+Both kinds of metadata can coexist in the same declaration. Java also defines rules for propagating annotations from a record component to the corresponding field/accessor/constructor parameter according to appropriate `@Target` settings; propagation depends on the annotation type and member declarations. To inspect the **original component**, do not guess metadata from fields or accessors: read `RecordComponent`.
 
-### 5.2. Vì sao phải có `@Retention(RUNTIME)`?
+### 5.2. Why Is `@Retention(RUNTIME)` Required?
 
-Một annotation muốn xuất hiện trong Reflection khi chương trình chạy cần retention `RUNTIME`. Retention mặc định là `CLASS`, nên đừng suy luận “trong mã nguồn có annotation” thì `getAnnotation(...)` chắc chắn tìm thấy nó lúc chạy.
+An annotation must have `RUNTIME` retention to appear in Reflection while the program runs. The default retention is `CLASS`, so do not deduce "the annotation is in the source code, therefore `getAnnotation(...)` will definitely find it at runtime."
 
-`@Target(TYPE_USE)` quyết định **được đặt annotation tại vị trí dùng kiểu**; `@Target(RECORD_COMPONENT)` quyết định **được đặt trên khai báo record component**. Đây là các điều kiện khác nhau. `TYPE_USE` cũng không tự động làm việc kiểm tra null/validation: annotation chỉ là metadata, cần chương trình hoặc framework thực sự đọc và áp dụng quy tắc.
+`@Target(TYPE_USE)` governs **whether an annotation can be placed at a type-use position**; `@Target(RECORD_COMPONENT)` governs **whether it can be placed on a record component declaration**. These are distinct conditions. `TYPE_USE` also does not perform null checking or validation automatically: annotations are purely metadata, requiring a program or framework to read them and enforce rules.
 
-### 5.3. Dạng cây của `AnnotatedType`
+### 5.3. Tree Structure of `AnnotatedType`
 
-`AnnotatedType` là gốc cho nhiều biểu diễn:
+`AnnotatedType` is the root for several representations:
 
-| Dạng | API bổ sung | Thí dụ |
+| Form | Additional API | Example |
 | --- | --- | --- |
 | `AnnotatedParameterizedType` | `getAnnotatedActualTypeArguments()` | `List<@TypeHint T>` |
-| `AnnotatedTypeVariable` | `getAnnotatedBounds()` | Cách dùng type variable `T` với các bound liên quan |
+| `AnnotatedTypeVariable` | `getAnnotatedBounds()` | Use of type variable `T` with related bounds |
 | `AnnotatedWildcardType` | `getAnnotatedUpperBounds()`, `getAnnotatedLowerBounds()` | `@TypeHint ? extends T` |
 | `AnnotatedArrayType` | `getAnnotatedGenericComponentType()` | `T @TypeHint []` |
-| `AnnotatedType` đơn giản | `getType()`, `getAnnotations()` | `@TypeHint String` |
+| Simple `AnnotatedType` | `getType()`, `getAnnotations()` | `@TypeHint String` |
 
-**Annotation nằm ở tầng nào thì đọc ở tầng đó**. Nếu `List<@TypeHint String>`, annotation nằm ở **`String`**, không phải ở đối tượng `List` bên ngoài. Nếu `T @TypeHint []`, annotation nằm ở **chiều mảng** được đánh dấu; muốn đi tới kiểu phần tử `T` thì dùng `getAnnotatedGenericComponentType()`.
+**Read an annotation at the exact level where it sits**. In `List<@TypeHint String>`, the annotation sits on **`String`**, not on the outer `List` object. In `T @TypeHint []`, the annotation sits on the annotated **array dimension**; to reach element type `T`, call `getAnnotatedGenericComponentType()`.
 
-## 6. Ví dụ hoàn chỉnh (Java 17+): generic, annotated wildcard và generic array
+## 6. Complete Example (Java 17+): Generics, Annotated Wildcards, and Generic Arrays
 
-Lưu toàn bộ chương trình dưới đây vào tệp **`RecordGenericReflectionDemo.java`**. Ví dụ sử dụng hai annotation riêng: `Column` cho record component declaration và `TypeHint` cho các vị trí dùng kiểu. Nó còn cho thấy việc **xóa kiểu generic** ở runtime.
+Save the entire program below to **`RecordGenericReflectionDemo.java`**. The example uses two separate annotations: `Column` for record component declarations and `TypeHint` for type-use positions. It also demonstrates **generic type erasure** at runtime.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -282,14 +282,14 @@ public class RecordGenericReflectionDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 RecordGenericReflectionDemo.java
 java RecordGenericReflectionDemo
 ~~~
 
-**Stdout chính xác đã được kiểm chứng:**
+**Exact verified stdout:**
 
 ~~~text
 Record: true
@@ -311,11 +311,11 @@ Runtime instance class: Report
 Nonrecord components null: true
 ~~~
 
-Ví dụ đã được biên dịch thành công với `javac --release 17` và chạy đúng stdout ở trên.
+The example compiled cleanly with `javac --release 17` and produced the exact stdout shown above.
 
-## 7. Giải thích từng kết quả của chương trình
+## 7. Explaining Each Output of the Program
 
-### 7.1. `items`: kiểu generic có annotation ở đối số `T`
+### 7.1. `items`: Generic Type with an Annotation on Argument `T`
 
 Header:
 
@@ -323,17 +323,17 @@ Header:
 @Column("items") List<@TypeHint("element") T> items
 ~~~
 
-Phản chiếu cho biết:
+Reflection reveals:
 
-- `getType().getTypeName()` là `java.util.List`. Đây là **kiểu đã xóa generic**.
-- `getGenericType().getTypeName()` là `java.util.List<T>`. Đây là **khai báo có generic**.
-- `getAnnotation(Column.class).value()` là `items` vì `Column` được gắn với declaration và lưu ở runtime.
-- `getAnnotatedType()` đại diện cho `List<@TypeHint T>`; ở nút ngoài, đối tượng thường có dạng `AnnotatedParameterizedType`.
-- `getAnnotatedActualTypeArguments()[0]` đi vào **đối số kiểu đầu tiên** (`T`); gọi `getAnnotation(TypeHint.class)` tại nút này nhận `element`.
+- `getType().getTypeName()` is `java.util.List`. This is the **erased type**.
+- `getGenericType().getTypeName()` is `java.util.List<T>`. This is the **generic declaration**.
+- `getAnnotation(Column.class).value()` is `items` because `Column` is attached to the declaration and retained at runtime.
+- `getAnnotatedType()` represents `List<@TypeHint T>`; at the outer node, the object is typically an `AnnotatedParameterizedType`.
+- `getAnnotatedActualTypeArguments()[0]` enters the **first type argument** (`T`); calling `getAnnotation(TypeHint.class)` at this node retrieves `element`.
 
-Nếu chỉ gọi `component.getAnnotation(TypeHint.class)` thì kết quả `null` vì `TypeHint` có `@Target(TYPE_USE)`, không phải annotation declaration của component.
+Calling `component.getAnnotation(TypeHint.class)` alone returns `null` because `TypeHint` has `@Target(TYPE_USE)`, not a component declaration annotation.
 
-### 7.2. `latest`: biến kiểu có giới hạn
+### 7.2. `latest`: Bounded Type Variable
 
 Header:
 
@@ -341,15 +341,15 @@ Header:
 @Column("latest") @TypeHint("component") T latest
 ~~~
 
-`T extends Number` là type parameter của `Report`. Vì vậy:
+`T extends Number` is a type parameter of `Report`. Therefore:
 
-- `getType()` cho `Number.class`: erasure của `T` lấy **giới hạn trên đầu tiên** `Number`.
-- `getGenericType()` cho `TypeVariable<?>` tên `T`, **không tự đổi thành `Integer`** khi một instance được khởi tạo với `Report<Integer>`.
-- `getAnnotatedType().getAnnotation(TypeHint.class)` lấy annotation trên **vị trí dùng kiểu `T`** ở chính component, trả `component`.
+- `getType()` yields `Number.class`: erasure of `T` takes the **first upper bound** `Number`.
+- `getGenericType()` yields a `TypeVariable<?>` named `T`, and **does not automatically turn into `Integer`** when an instance is constructed with `Report<Integer>`.
+- `getAnnotatedType().getAnnotation(TypeHint.class)` reads the annotation on the **use of type `T`** at the component itself, returning `component`.
 
-`@TypeHint("component")` là metadata cho **cách dùng `T` tại component này**. Nó không tự biến `T` thành một kiểu mới và không thêm điều kiện runtime nào.
+`@TypeHint("component")` is metadata for **how `T` is used at this component**. It does not turn `T` into a new type or add any runtime constraint.
 
-### 7.3. `history`: type-use annotation nằm trên wildcard lồng nhau
+### 7.3. `history`: Type-Use Annotation on a Nested Wildcard
 
 Header:
 
@@ -357,7 +357,7 @@ Header:
 @Column("history") Map<String, List<@TypeHint("wildcard") ? extends T>> history
 ~~~
 
-Các lớp generic lần lượt là:
+The generic layers are:
 
 ~~~text
 Map<String, List<? extends T>>
@@ -366,15 +366,15 @@ Map<String, List<? extends T>>
                                          └─ upper bound → T
 ~~~
 
-Code phản chiếu đi đúng qua ba bước:
+The reflection code walks through three exact steps:
 
-1. `Map` bên ngoài → `AnnotatedParameterizedType`.
-2. Đối số thứ hai (`List`) → `AnnotatedParameterizedType` lồng nhau.
-3. Đối số thứ nhất của `List` (`? extends T`) → `AnnotatedWildcardType`. Annotation `@TypeHint("wildcard")` nằm ở **nút wildcard**, nên đọc từ chính nút này.
+1. Outer `Map` → `AnnotatedParameterizedType`.
+2. Second argument (`List`) → nested `AnnotatedParameterizedType`.
+3. First argument of `List` (`? extends T`) → `AnnotatedWildcardType`. The `@TypeHint("wildcard")` annotation sits on the **wildcard node**, so it is read directly from this node.
 
-`wildcard.getAnnotatedUpperBounds()[0].getType().getTypeName()` trả `T` vì giới hạn trên của wildcard là biến kiểu đó. Đừng nhầm annotation trên wildcard với annotation ở giới hạn trên: chúng là **hai vị trí khác nhau** trong cú pháp.
+`wildcard.getAnnotatedUpperBounds()[0].getType().getTypeName()` returns `T` because the wildcard's upper bound is that type variable. Do not confuse an annotation on the wildcard with an annotation on the upper bound: they are **two different syntactic positions**.
 
-### 7.4. `GenericArray<T>`: mảng generic
+### 7.4. `GenericArray<T>`: Generic Array
 
 Header:
 
@@ -382,31 +382,31 @@ Header:
 public record GenericArray<T>(T @TypeHint("array") [] values) {}
 ~~~
 
-- `getGenericType() instanceof GenericArrayType` là `true` vì component có kiểu `T[]` với phần tử generic.
-- `getAnnotatedType() instanceof AnnotatedArrayType` là `true` vì đây là dạng mảng trong cây annotated type.
-- `getAnnotatedType().getAnnotation(TypeHint.class)` nhận `array`, vì annotation được gắn **vào chiều mảng** theo vị trí `T @TypeHint("array") []`.
-- `getAnnotatedGenericComponentType().getType().getTypeName()` trả `T`, là kiểu của phần tử.
-- `getType()` của component là kiểu mảng sau erasure (ở đây `Object[]` vì `T` không có bound cụ thể).
+- `getGenericType() instanceof GenericArrayType` is `true` because the component has type `T[]` with a generic element.
+- `getAnnotatedType() instanceof AnnotatedArrayType` is `true` because this is an array form in the annotated type tree.
+- `getAnnotatedType().getAnnotation(TypeHint.class)` receives `array`, because the annotation is attached **to the array dimension** per `T @TypeHint("array") []`.
+- `getAnnotatedGenericComponentType().getType().getTypeName()` returns `T`, which is the element type.
+- `getType()` of the component is the erased array type (here `Object[]` because `T` has no explicit bound).
 
-Đối với mảng nhiều chiều, mỗi tầng mảng có thể có annotation riêng; cần đi theo `getAnnotatedGenericComponentType()` lần lượt thay vì nhìn một annotation duy nhất ở tầng ngoài.
+For multi-dimensional arrays, each array level can carry its own annotations; you must traverse `getAnnotatedGenericComponentType()` step by step rather than looking only at a single annotation on the outermost level.
 
-### 7.5. Record instance generic không cho bạn biết `Integer` qua `getClass()`
+### 7.5. A Generic Record Instance Does Not Tell You `Integer` via `getClass()`
 
-Dù tạo:
+Even when creating:
 
 ~~~java
 Report<Integer> instance = new Report<>(List.of(1), 1, Map.of());
 ~~~
 
-`instance.getClass()` vẫn đại diện cho **lớp `Report`**. Metadata header vẫn nói `T`, không trở thành `Integer` chỉ vì một instance dùng `Report<Integer>`. Đây là hệ quả của **type erasure**.
+`instance.getClass()` still represents **class `Report`**. Header metadata still says `T`; it does not become `Integer` merely because an instance uses `Report<Integer>`. This is a consequence of **type erasure**.
 
-Muốn suy ra kiểu cụ thể trong một hệ thống serializer/schema, đôi khi phải xem **điểm khai báo kiểu có tham số** ở một field, method return type, hoặc đầu vào được framework cung cấp, rồi xây dựng ánh xạ `T -> Integer`. Chỉ gọi `getRecordComponents()` trên `Report.class` **không đủ** để biết kiểu tham số của từng instance.
+To infer concrete types in a serializer/schema system, you sometimes must inspect a **parameterized type declaration site** on a field, method return type, or input provided by a framework, and build a `T -> Integer` mapping. Calling `getRecordComponents()` on `Report.class` alone **is not enough** to know each instance's type arguments.
 
-## 8. Cách khám phá và xử lý `Type` / `AnnotatedType` an toàn
+## 8. Exploring and Handling `Type` / `AnnotatedType` Safely
 
-### 8.1. Lặp theo tên component thay vì gắn cứng chỉ số
+### 8.1. Looking Up Components by Name Instead of Hardcoding Indices
 
-Ví dụ thực hành phía trên dùng `components[0]`, `components[1]`, `components[2]` để minh họa trên header đã biết. Với library hỗ trợ nhiều record khác nhau, nên tìm component theo tên:
+The practical example above uses `components[0]`, `components[1]`, `components[2]` to illustrate on a known header. In a library supporting arbitrary records, look up components by name:
 
 ~~~java
 static RecordComponent findComponent(Class<?> type, String name) {
@@ -422,16 +422,16 @@ static RecordComponent findComponent(Class<?> type, String name) {
 }
 ~~~
 
-Đây là **method minh họa**, cần import `java.lang.reflect.RecordComponent` và đặt trong lớp phù hợp. Nó không giả định component nằm ở vị trí số mấy, và cho lỗi rõ ràng nếu đầu vào sai.
+This is an **illustrative method**, requiring `import java.lang.reflect.RecordComponent` and placement in an appropriate class. It does not assume which index a component occupies, and gives a clear error on invalid input.
 
-### 8.2. Luôn kiểm tra dạng kiểu trước khi ép
+### 8.2. Always Check the Type Kind Before Casting
 
 ~~~java
 AnnotatedType annotated = component.getAnnotatedType();
 
 if (annotated instanceof AnnotatedParameterizedType p) {
     AnnotatedType[] args = p.getAnnotatedActualTypeArguments();
-    // Đi vào các nút args khi cần đọc type-use annotations.
+    // Descend into args nodes when reading type-use annotations.
 } else if (annotated instanceof AnnotatedArrayType a) {
     AnnotatedType element = a.getAnnotatedGenericComponentType();
 } else if (annotated instanceof AnnotatedWildcardType w) {
@@ -439,68 +439,68 @@ if (annotated instanceof AnnotatedParameterizedType p) {
 }
 ~~~
 
-Đây là **đoạn minh họa** trong method có biến `component` kiểu `RecordComponent` và các import `java.lang.reflect.*` thích hợp. Không phải mọi `AnnotatedType` đều là `AnnotatedParameterizedType`. Ép kiểu vội sẽ ném `ClassCastException` khi gặp component đơn giản, mảng, wildcard hoặc type variable.
+This is an **illustrative snippet** inside a method having variable `component` of type `RecordComponent` and appropriate `java.lang.reflect.*` imports. Not every `AnnotatedType` is an `AnnotatedParameterizedType`. Casting rashly throws `ClassCastException` on simple, array, wildcard, or type-variable components.
 
-Khi xử lý **nested generic tree** tổng quát, có thể xây dựng hàm đệ quy qua các interface chuyên biệt, nhưng phải tránh vòng lặp khi type variable có bound tự tham chiếu, ví dụ `T extends Comparable<T>`. Với bài toán cụ thể, duyệt đúng những nhánh cần đọc thường dễ kiểm soát hơn.
+When handling a general **nested generic tree**, you can write a recursive function across the specialized interfaces, but you must avoid infinite loops when a type variable has self-referential bounds, such as `T extends Comparable<T>`. For specific tasks, traversing only the branches you need to read is usually easier to control.
 
-### 8.3. Đọc annotation đúng tầng
+### 8.3. Reading Annotations at the Right Level
 
-Hai đoạn sau hỏi hai câu khác nhau:
+The following two lines ask two different questions:
 
 ~~~java
-// Hỏi annotation gắn vào khai báo component.
+// Queries an annotation attached to the component declaration.
 Column declaration = component.getAnnotation(Column.class);
 
-// Hỏi annotation trên kiểu ngoài cùng của component.
+// Queries an annotation on the outermost type of the component.
 TypeHint topLevelTypeUse =
         component.getAnnotatedType().getAnnotation(TypeHint.class);
 ~~~
 
-Nếu annotation nằm ở `List<@TypeHint String>`, `topLevelTypeUse` có thể là `null` dù annotation tồn tại bên trong đối số generic. Phải dùng `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` để vào **nút `String`**.
+If the annotation is in `List<@TypeHint String>`, `topLevelTypeUse` can be `null` even though the annotation exists inside the generic argument. You must use `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` to enter the **`String` node**.
 
-Lưu ý: mã này là **trích minh họa** với kiểu `Column`, `TypeHint`, `component` đã được khai báo trong chương trình đầy đủ.
+Note: this code is an **illustrative excerpt** using `Column`, `TypeHint`, and `component` already declared in the complete program.
 
-## 9. Ứng dụng thực tế
+## 9. Practical Applications
 
-### 9.1. Bộ tạo schema
+### 9.1. Schema Generators
 
-Một bộ tạo schema có thể duyệt từng component theo thứ tự header, lấy tên qua `getName()`, cấu trúc generic qua `getGenericType()`, rồi xét annotation runtime để quyết định tên cột hoặc quy tắc dữ liệu.
+A schema generator can iterate through components in header order, obtain names via `getName()`, generic structure via `getGenericType()`, and then inspect runtime annotations to determine column names or data rules.
 
-Ví dụ với `List<T>`, nếu chỉ dùng `getType() == List.class`, schema sẽ mất thông tin về `T`. Khi bản khai báo có dạng `List<String>`, `ParameterizedType` giữ được `String`. Khi là `List<T>`, hệ thống phải giữ hoặc giải quyết `T` từ ngữ cảnh generic.
+For example, with `List<T>`, if you only use `getType() == List.class`, the schema loses information about `T`. When the declaration is `List<String>`, `ParameterizedType` preserves `String`. When it is `List<T>`, the system must preserve or resolve `T` from the generic context.
 
-### 9.2. Kiểm tra annotation phân tầng
+### 9.2. Layered Annotation Inspection
 
-Một công cụ kiểm tra kiểu có thể đặt annotation trên:
-- **Component declaration**, ví dụ `@Column("items")` để quy định mapping.
-- **Outer type use**, ví dụ `@TypeHint T value` để diễn đạt một quy tắc trên cách dùng kiểu của component.
-- **Inner type use**, ví dụ `List<@TypeHint String>`.
-- **Wildcard hoặc mảng**, ví dụ `List<@TypeHint ? extends Number>` và `String @TypeHint []`.
+A type-checking tool can place annotations on:
+- **Component declaration**, e.g. `@Column("items")` to specify mapping.
+- **Outer type use**, e.g. `@TypeHint T value` to express a rule on how the component's type is used.
+- **Inner type use**, e.g. `List<@TypeHint String>`.
+- **Wildcard or array**, e.g. `List<@TypeHint ? extends Number>` and `String @TypeHint []`.
 
-Không đủ chỉ gọi `getAnnotations()` tại component nếu hệ thống cần nhìn cả annotation trên **kiểu tham số sâu bên trong**. Tuy nhiên, annotation chỉ lưu metadata; validation sẽ chỉ xảy ra khi code/framework đọc nó và thực thi quy tắc tương ứng.
+Simply calling `getAnnotations()` on the component is insufficient if the system needs to see annotations on **deeply nested type parameters**. However, annotations only store metadata; validation only happens when code/frameworks read them and apply the corresponding rules.
 
-### 9.3. Mapping và serialization không nên giả định mọi generic đều đã cụ thể
+### 9.3. Mapping and Serialization Should Not Assume All Generics Are Concrete
 
-Với `Report<T>`, metadata có `T` và `? extends T`. Một mapper muốn biết kiểu phần tử thực tế cần giữ ngữ cảnh thay thế type variable. Không nên tự suy đoán `T` là `Integer` từ một giá trị chạy qua một phương thức, bởi quan hệ đó không được lưu trực tiếp trên `Class` của record.
+With `Report<T>`, the metadata has `T` and `? extends T`. A mapper that needs the actual element type must retain type-variable substitution context. Do not guess that `T` is `Integer` from a single value passing through a method, because that relationship is not stored directly on the record's `Class`.
 
-## 10. Những lỗi thường gặp và cách sửa
+## 10. Common Mistakes and How to Fix Them
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| `getRecordComponents()` trên class thường rồi duyệt trực tiếp | Class không phải record trả `null` | Kiểm tra `isRecord()` hoặc `null` trước |
-| `(Class<?>) component.getGenericType()` với `List<T>` | Generic type là `ParameterizedType`, không phải `Class` | Kiểm tra `instanceof ParameterizedType` và đọc type args |
-| `getType()` trả `Number` nhưng muốn `Integer` | `T extends Number` bị erasure theo bound | Đọc `getGenericType()` và giải quyết type variable ở ngữ cảnh khai báo |
-| Nhìn `getAnnotations()` mà không thấy `@TypeHint` | Đang hỏi declaration annotation, annotation thực tế là TYPE_USE | Đọc `getAnnotatedType()` ở nút tương ứng |
-| Gọi `getAnnotatedType().getAnnotation(...)` chỉ một lần | Annotation có thể ở đối số `List<...>` sâu hơn | Duyệt `AnnotatedParameterizedType` và các kiểu lồng |
-| Quên `@Retention(RUNTIME)` | Annotation không khả dụng ở runtime reflection | Định nghĩa retention đúng khi cần phản chiếu runtime |
-| Gắn `@Target(RECORD_COMPONENT)` rồi kỳ vọng nó ở type argument | Target này áp dụng cho khai báo component | Dùng `TYPE_USE` cho vị trí kiểu |
-| Ép mọi `AnnotatedType` về `AnnotatedParameterizedType` | Còn có array, wildcard, type variable, simple type | Dùng `instanceof` trước khi ép |
-| Lấy `Report.class` rồi kỳ vọng thấy `Integer` của instance | Generic bị erasure, class metadata chỉ biết `T` | Lấy kiểu tham số từ declaration site có đủ ngữ cảnh |
-| Coi annotation là kiểm tra null tự động | Annotation chỉ mô tả metadata | Tích hợp validator hoặc logic tự kiểm tra |
-| Đọc type-use annotation ở wildcard thay vì bound, hoặc ngược lại | Các nút trong cây khác nhau | Đọc đúng `AnnotatedWildcardType` và bounds |
+| Calling `getRecordComponents()` on a regular class and iterating directly | Non-record classes return `null` | Check `isRecord()` or `null` first |
+| `(Class<?>) component.getGenericType()` on `List<T>` | The generic type is `ParameterizedType`, not `Class` | Check `instanceof ParameterizedType` and read type args |
+| `getType()` returns `Number` when expecting `Integer` | `T extends Number` erases to its bound | Read `getGenericType()` and resolve the type variable from declaration context |
+| Checking `getAnnotations()` and not finding `@TypeHint` | Querying declaration annotations when the annotation is `TYPE_USE` | Read `getAnnotatedType()` at the corresponding node |
+| Calling `getAnnotatedType().getAnnotation(...)` only once | The annotation may be deeper inside `List<...>` arguments | Traverse `AnnotatedParameterizedType` and nested types |
+| Forgetting `@Retention(RUNTIME)` | The annotation is unavailable to runtime reflection | Define proper retention when runtime reflection is needed |
+| Placing `@Target(RECORD_COMPONENT)` and expecting it on a type argument | That target applies to the component declaration | Use `TYPE_USE` for type positions |
+| Casting every `AnnotatedType` to `AnnotatedParameterizedType` | Array, wildcard, type variable, and simple types also exist | Use `instanceof` before casting |
+| Taking `Report.class` and expecting to see `Integer` from an instance | Generics undergo erasure; class metadata only knows `T` | Obtain parameterized types from a declaration site with full context |
+| Treating an annotation as automatic null checking | Annotations only describe metadata | Integrate a validator or explicit check logic |
+| Reading a type-use annotation on a wildcard instead of its bound, or vice versa | Different nodes in the tree | Read the right `AnnotatedWildcardType` and bounds |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Xét record:
+Consider the record:
 
 ~~~java
 import java.util.List;
@@ -512,33 +512,33 @@ record Container<T extends CharSequence>(
 ) {}
 ~~~
 
-1. `values`: `getType()` là kiểu nào? `getGenericType()` biểu diễn gì?
-2. `primary`: `getType()` trả `CharSequence.class` hay `String.class`? Vì sao?
-3. `output`: type argument thứ nhất thuộc loại nào khi lấy từ `ParameterizedType`?
-4. Nếu khởi tạo `new Container<String>(...)`, liệu `Container.class.getRecordComponents()` có tự chuyển `T` thành `String` không?
-5. Nếu thêm annotation chỉ có `@Target(TYPE_USE)` vào bên trong `List<...>`, nên gọi `getAnnotation(...)` trên `RecordComponent` hay đi qua `getAnnotatedType()`?
+1. `values`: what type does `getType()` return? What does `getGenericType()` represent?
+2. `primary`: does `getType()` return `CharSequence.class` or `String.class`? Why?
+3. `output`: what kind of type is the first type argument when retrieved from `ParameterizedType`?
+4. If you instantiate `new Container<String>(...)`, does `Container.class.getRecordComponents()` automatically turn `T` into `String`?
+5. If you add an annotation that only has `@Target(TYPE_USE)` inside `List<...>`, should you call `getAnnotation(...)` on `RecordComponent` or traverse `getAnnotatedType()`?
 
-**Đáp án và lý do:**
+**Answers and Explanations:**
 
-1. `values` có erasure `List.class`, còn `getGenericType()` biểu diễn `List<T>`.
-2. `primary` có erasure `CharSequence.class` vì bound trên là `CharSequence`; `T` không tự là `String`.
-3. `? super T` là `WildcardType`; nó có giới hạn dưới `T`. Khi dùng annotated reflection, nút tương ứng có thể là `AnnotatedWildcardType`.
-4. Không. `Container.class` giữ tham số kiểu `T` ở khai báo lớp, không lưu ràng buộc kiểu cụ thể của từng instance.
-5. Dùng `getAnnotatedType()` rồi đi đến đối số generic tương ứng. `RecordComponent.getAnnotation(...)` phục vụ annotation **trên declaration**.
+1. `values` has erasure `List.class`, while `getGenericType()` represents `List<T>`.
+2. `primary` has erasure `CharSequence.class` because the upper bound is `CharSequence`; `T` does not automatically become `String`.
+3. `? super T` is a `WildcardType`; it has lower bound `T`. When using annotated reflection, the corresponding node can be `AnnotatedWildcardType`.
+4. No. `Container.class` keeps type parameter `T` in the class declaration and does not store per-instance concrete type bindings.
+5. Use `getAnnotatedType()` and navigate to the corresponding generic argument. `RecordComponent.getAnnotation(...)` serves **declaration** annotations.
 
-## 12. Ghi nhớ trọng tâm
+## 12. Key Takeaways
 
-- `getType()` cho **kiểu sau erasure** dưới dạng `Class<?>`.
-- `getGenericType()` cho **`Type`**, giữ cấu trúc generic như `List<T>`, `? extends T`, `T[]`.
-- `getAnnotatedType()` cho **`AnnotatedType`**, cho phép đọc type-use annotations trên **cả cây kiểu**, gồm tham số generic, wildcard, bounds và chiều mảng.
-- `getAnnotation(...)` trên `RecordComponent` dùng cho **declaration annotations** của component; không thay thế `getAnnotatedType()`.
-- Muốn annotation xuất hiện khi chạy cần retention phù hợp, thông thường `@Retention(RUNTIME)`; `TYPE_USE` và `RECORD_COMPONENT` có vai trò riêng.
-- Generic record tuân theo **type erasure**: `Report<Integer>` không biến metadata `Report.class` thành `Report<Integer>`.
-- Trước khi đọc metadata, kiểm tra `isRecord()` và dạng của `Type` / `AnnotatedType`; với library tổng quát, tìm component theo tên hoặc theo metadata thay vì gắn cứng chỉ số.
+- `getType()` gives the **erased type** as a `Class<?>`.
+- `getGenericType()` gives a **`Type`**, preserving generic structure such as `List<T>`, `? extends T`, `T[]`.
+- `getAnnotatedType()` gives an **`AnnotatedType`**, allowing you to read type-use annotations across **the entire type tree**, including generic arguments, wildcards, bounds, and array dimensions.
+- `getAnnotation(...)` on `RecordComponent` is for component **declaration annotations**; it does not replace `getAnnotatedType()`.
+- To appear at runtime, an annotation needs appropriate retention, typically `@Retention(RUNTIME)`; `TYPE_USE` and `RECORD_COMPONENT` serve distinct roles.
+- Generic records follow **type erasure**: `Report<Integer>` does not turn `Report.class` metadata into `Report<Integer>`.
+- Before reading metadata, check `isRecord()` and the kind of `Type` / `AnnotatedType`; in general-purpose libraries, locate components by name or metadata rather than hardcoding indices.
 
-**Nguồn chính thức:**
+**Official Sources:**
 - [Java SE 17 — `java.lang.reflect.RecordComponent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html).
 - [Java SE 17 — `AnnotatedType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html).
-- [Java SE 17 — `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html), [`AnnotatedWildcardType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedWildcardType.html) và [`AnnotatedArrayType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedArrayType.html).
-- [Java SE 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html), bao gồm cấu trúc component và quy tắc annotation.
-- [Java Language Specification SE 25 — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10).
+- [Java SE 17 — `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html), [`AnnotatedWildcardType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedWildcardType.html), and [`AnnotatedArrayType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedArrayType.html).
+- [Java SE 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html), including component structure and annotation rules.
+- [Java Language Specification SE 25 — §8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10).

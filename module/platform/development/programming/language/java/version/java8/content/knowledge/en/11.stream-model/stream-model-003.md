@@ -1,12 +1,12 @@
-# Thực thi lười và thời điểm bắt đầu duyệt trong Java Stream
+# Lazy Evaluation and When Traversal Begins in Java Streams
 
-## 1. Hiểu đúng tính lazy của Stream
+## 1. Properly Understanding Stream Laziness
 
-Một trong những đặc điểm quan trọng nhất của **Java Stream API** là **thực thi lười** (*lazy evaluation*): việc gọi các **intermediate operations** như `filter()`, `map()`, `flatMap()` hoặc `sorted()` mới chỉ **thiết lập một pipeline**. Chúng chưa yêu cầu xử lý lần lượt các phần tử của nguồn ngay tại thời điểm khai báo.
+One of the most important characteristics of the **Java Stream API** is **lazy evaluation**: calling **intermediate operations** such as `filter()`, `map()`, `flatMap()`, or `sorted()` only **sets up a pipeline**. They do not request element-by-element processing of the source immediately at declaration time.
 
-Hầu hết việc duyệt nguồn bắt đầu khi chương trình gọi một **terminal operation** như `collect()`, `forEach()`, `reduce()`, `sum()`, `findFirst()` hoặc `anyMatch()`. Đến lúc này, Stream có thể kết hợp các thao tác, xử lý mỗi phần tử qua nhiều stage, dừng sớm và thậm chí bỏ qua một số stage khi kết quả không thay đổi.
+Most source traversal begins when the program invokes a **terminal operation** such as `collect()`, `forEach()`, `reduce()`, `sum()`, `findFirst()`, or `anyMatch()`. At that point, the Stream can fuse operations, process each element through multiple stages, stop early, and even skip certain stages when the result does not change.
 
-Ví dụ:
+For example:
 
 ```java
 List<String> names = Arrays.asList("An", "Binh", "Chi");
@@ -15,26 +15,26 @@ Stream<String> pipeline = names.stream()
         .filter(name -> name.length() >= 3)
         .map(String::toUpperCase);
 
-// Đến đây chưa cần chạy filter hoặc map trên phần tử nào.
+// Up to here, filter or map need not run on any element yet.
 
 List<String> result = pipeline
         .collect(Collectors.toList());
 
-// Lúc collect, pipeline được thực thi để tạo kết quả.
+// Upon collect, the pipeline is executed to produce the result.
 ```
 
-Đoạn này cần các import `java.util.*` và `java.util.stream.*`. Với nguồn dữ liệu đã cho, `result` là `["BINH", "CHI"]`. Ví dụ không cần hai vòng lặp riêng để tạo một danh sách đã lọc rồi một danh sách đã viết hoa; Stream có thể kết hợp các stage theo kiểu xử lý tuần tự qua từng phần tử.
+This snippet requires imports `java.util.*` and `java.util.stream.*`. Given the input data, `result` is `["BINH", "CHI"]`. The example does not need two separate loops to build a filtered list and then an uppercase list; Stream can fuse stages to process elements sequentially one by one.
 
-**Phân biệt hai thời điểm:**
+**Distinguish two moments:**
 
-1. **Xây pipeline:** tạo nguồn Stream và nối các intermediate operations. Java có thể đánh giá các biểu thức đối số, kiểm tra tham số và thiết lập metadata tại đây, nhưng các hàm `filter`/`map` chưa phải duyệt phần tử.
-2. **Yêu cầu kết quả:** gọi terminal operation, khiến Stream thực hiện những thao tác cần thiết để cho kết quả. **Không đồng nghĩa terminal luôn duyệt hết mọi phần tử**, vì có short-circuit và tối ưu hóa.
+1. **Building the pipeline:** creating the Stream source and chaining intermediate operations. Java may evaluate argument expressions, validate parameters, and set up metadata here, but `filter`/`map` functions do not yet have to traverse elements.
+2. **Requesting the result:** calling the terminal operation, causing the Stream to perform the operations required to produce a result. **This does not mean a terminal always traverses every element**, because of short-circuiting and optimizations.
 
-Quy tắc này vẫn được mô tả trong Java SE hiện hành, không phải hành vi chỉ có ở Java 8.
+This rule is still documented in current Java SE, not behavior exclusive to Java 8.
 
-## 2. Cấu trúc một Stream pipeline
+## 2. Structure of a Stream Pipeline
 
-Một Stream pipeline thường gồm ba thành phần:
+A Stream pipeline typically consists of three components:
 
 ```text
 SOURCE
@@ -49,27 +49,27 @@ TERMINAL OPERATION
   collect / reduce / count / sum / findFirst / ...
      |
      v
-RESULT hoặc hiệu ứng đã yêu cầu
+RESULT or requested effect
 ```
 
-### 2.1. Source: nơi dữ liệu đến từ đâu?
+### 2.1. Source: Where Does the Data Come From?
 
-Nguồn Stream có thể là:
+A Stream source can be:
 
 - Collection: `list.stream()`, `set.stream()`.
 - Array: `Arrays.stream(array)`.
-- Dãy số: `IntStream.range(0, n)`.
-- Tập phần tử định sẵn: `Stream.of("a", "b")`.
+- Numeric range: `IntStream.range(0, n)`.
+- Fixed set of elements: `Stream.of("a", "b")`.
 - Generator: `Stream.generate(supplier)`, `Stream.iterate(seed, next)`.
-- I/O: `Files.lines(path)` hoặc những stream khác gắn với tài nguyên.
+- I/O: `Files.lines(path)` or other resource-backed streams.
 
-**Nguồn Stream không nhất thiết đã nằm hoàn toàn trong bộ nhớ.** Một Stream có thể duyệt khi cần hoặc biểu diễn dãy phần tử không hữu hạn. Bởi vậy, chính sách lazy/short-circuit có giá trị đặc biệt đối với nguồn lớn hoặc vô hạn.
+**A Stream source does not necessarily reside entirely in memory.** A Stream can traverse on demand or represent an unbounded sequence of elements. Therefore, lazy/short-circuit policies are especially valuable for large or infinite sources.
 
-Tuy nhiên, **lazy traversal không có nghĩa mọi tác vụ tạo nguồn đều bị trì hoãn**. Ví dụ `Files.lines(path)` có thể mở tài nguyên I/O ngay lúc gọi factory; nó không chờ terminal operation mới mở file. Ngoài ra, các đối số của `Stream.of(...)` được Java đánh giá trước khi phương thức factory được gọi.
+However, **lazy traversal does not mean every source-creation task is deferred**. For example, `Files.lines(path)` may open the I/O resource immediately when the factory method is called; it does not wait for the terminal operation to open the file. Additionally, arguments to `Stream.of(...)` are evaluated by Java before the factory method is invoked.
 
-### 2.2. Intermediate: mô tả phép biến đổi, chưa xuất kết quả cuối
+### 2.2. Intermediate: Describing Transformations Without Emitting Final Results
 
-Một intermediate operation nhận Stream và trả một Stream để ghép tiếp:
+An intermediate operation accepts a Stream and returns a Stream for further chaining:
 
 ```java
 Stream<String> filtered = names.stream()
@@ -78,51 +78,51 @@ Stream<String> filtered = names.stream()
 Stream<Integer> lengths = filtered.map(String::length);
 ```
 
-Các thao tác `filter` và `map` ở đây đều **lazy**: chưa thực hiện hàm predicate/mapper cho các phần tử nguồn. Việc tạo các biến `filtered`, `lengths` cũng không cho phép bạn duyệt cùng một Stream nhiều lần; mỗi pipeline là cơ chế tiêu thụ một lần.
+Both `filter` and `map` here are **lazy**: neither predicate nor mapper has executed on the source elements yet. Creating the variables `filtered` and `lengths` also does not allow you to traverse the same Stream multiple times; each pipeline is a single-use mechanism.
 
-Các intermediate operations quan trọng:
+Key intermediate operations:
 
-| Operation | Vai trò | Nhóm chính |
+| Operation | Role | Primary Category |
 | --- | --- | --- |
-| `filter(predicate)` | Giữ những phần tử đạt điều kiện | Stateless, lazy |
-| `map(mapper)` | Biến đổi mỗi phần tử | Stateless, lazy |
-| `mapToInt(mapper)` | Biến đổi sang primitive stream | Stateless, lazy |
-| `flatMap(mapper)` | Mở rộng mỗi phần tử thành một stream con rồi làm phẳng | Lazy, dạng nội dung có thể thay đổi số phần tử |
-| `peek(action)` | Gắn một hành động quan sát phần tử | Stateless, lazy; lưu ý optimization |
-| `distinct()` | Loại phần tử trùng lặp theo `equals` | Stateful, lazy |
-| `sorted()` | Tạo thứ tự sắp xếp | Stateful, lazy |
-| `limit(n)` | Chỉ cho phép nhiều nhất `n` phần tử qua stage | Short-circuiting intermediate |
-| `skip(n)` | Bỏ qua `n` phần tử đầu | Stateful intermediate theo quy định API |
-| `takeWhile(predicate)` | Giữ prefix còn đạt điều kiện | Java 9+, short-circuiting intermediate |
-| `dropWhile(predicate)` | Bỏ prefix đạt điều kiện đầu tiên | Java 9+, stateful intermediate |
+| `filter(predicate)` | Keeps elements satisfying the condition | Stateless, lazy |
+| `map(mapper)` | Transforms each element | Stateless, lazy |
+| `mapToInt(mapper)` | Transforms to a primitive stream | Stateless, lazy |
+| `flatMap(mapper)` | Expands each element into a sub-stream then flattens | Lazy, content form can change element count |
+| `peek(action)` | Attaches an observation action to elements | Stateless, lazy; note optimization |
+| `distinct()` | Removes duplicate elements per `equals` | Stateful, lazy |
+| `sorted()` | Establishes sorted order | Stateful, lazy |
+| `limit(n)` | Allows at most `n` elements through the stage | Short-circuiting intermediate |
+| `skip(n)` | Skips the first `n` elements | Stateful intermediate per API spec |
+| `takeWhile(predicate)` | Keeps the prefix still satisfying the condition | Java 9+, short-circuiting intermediate |
+| `dropWhile(predicate)` | Drops the initial prefix satisfying the condition | Java 9+, stateful intermediate |
 
-**Phiên bản:** các ví dụ chạy độc lập bên dưới dùng thao tác có từ Java 8. `takeWhile`/`dropWhile` chỉ được nhắc để định hướng Java 9+ và được gắn rõ yêu cầu source level.
+**Versioning:** the standalone runnable examples below use operations available since Java 8. `takeWhile`/`dropWhile` are mentioned for Java 9+ orientation and clearly marked with their source-level requirement.
 
-### 2.3. Terminal: yêu cầu một kết quả hoặc hành động
+### 2.3. Terminal: Requesting a Result or Action
 
-Một terminal operation không trả một Stream để nối thêm nữa theo cùng pipeline, mà yêu cầu xử lý hoặc mở quyền duyệt:
+A terminal operation does not return a Stream for further chaining on the same pipeline; instead, it requests processing or grants traversal control:
 
-| Terminal operation | Kiểu kết quả/vai trò | Có thể kết thúc sớm? |
+| Terminal operation | Result Type / Role | Can Finish Early? |
 | --- | --- | --- |
-| `collect(collector)` | Gom về collection/summary | Thường cần toàn bộ đầu vào cần thiết |
-| `toArray()` | Tạo mảng | Thường cần các phần tử kết quả |
-| `reduce(...)` | Gộp các phần tử | Thường cần duyệt các phần tử liên quan |
-| `count()` | Đếm phần tử | **Có thể tối ưu mà không duyệt** |
-| `forEach(action)` | Thực hiện action trên các phần tử được duyệt | Không phải short-circuit terminal |
-| `forEachOrdered(action)` | Action theo encounter order nếu có | Không phải short-circuit terminal |
-| `findFirst()` | Lấy phần tử đầu theo encounter order nếu tồn tại | Có |
-| `findAny()` | Lấy một phần tử bất kỳ | Có |
-| `anyMatch(predicate)` | Có phần tử thỏa điều kiện hay không | Có |
-| `allMatch(predicate)` | Mọi phần tử có thỏa không | Có |
-| `noneMatch(predicate)` | Không phần tử nào thỏa hay không | Có |
-| `min(comparator)` / `max(comparator)` | Giá trị cực trị | Thường cần xét đầu vào cần thiết |
-| `iterator()` / `spliterator()` | Trao quyền duyệt cho client | **Ngoại lệ: terminal không eager** |
+| `collect(collector)` | Collects into a collection/summary | Usually requires all needed inputs |
+| `toArray()` | Creates an array | Usually requires resulting elements |
+| `reduce(...)` | Combines elements | Usually requires traversing relevant elements |
+| `count()` | Counts elements | **Can optimize without traversing** |
+| `forEach(action)` | Performs action on traversed elements | Not a short-circuit terminal |
+| `forEachOrdered(action)` | Action in encounter order if present | Not a short-circuit terminal |
+| `findFirst()` | Gets first element in encounter order if present | Yes |
+| `findAny()` | Gets any element | Yes |
+| `anyMatch(predicate)` | Whether any element matches | Yes |
+| `allMatch(predicate)` | Whether all elements match | Yes |
+| `noneMatch(predicate)` | Whether no element matches | Yes |
+| `min(comparator)` / `max(comparator)` | Extremum value | Usually needs to inspect necessary inputs |
+| `iterator()` / `spliterator()` | Hands traversal control to the client | **Exception: non-eager terminal** |
 
-Các terminal operations thường là eager, theo nghĩa hoàn thành phép tính trước khi trả; hai **escape-hatch** `iterator()` và `spliterator()` là ngoại lệ quan trọng. Chúng trả công cụ duyệt cho code bên ngoài, khiến công việc với phần tử có thể diễn ra khi client sử dụng iterator/spliterator sau đó.
+Terminal operations are typically eager, meaning they complete the computation before returning; the two **escape hatches** `iterator()` and `spliterator()` are important exceptions. They return a traversal tool to external code, so element work can occur afterward as the client uses the iterator/spliterator.
 
-## 3. Ví dụ có thể kiểm chứng: chưa có terminal thì chưa chạy lambda xử lý phần tử
+## 3. Verifiable Example: Without a Terminal, Element-Processing Lambdas Do Not Run
 
-Đoạn mã dưới đây có log trong `filter` và `map` để minh họa sự khác biệt giữa **xây pipeline** và **duyệt pipeline**:
+The code below places logs inside `filter` and `map` to illustrate the difference between **building a pipeline** and **traversing a pipeline**:
 
 ```java
 List<String> languages =
@@ -146,7 +146,7 @@ List<String> result =
 System.out.println("result " + result);
 ```
 
-Với **sequential Stream**, nguồn `List` có encounter order và phần tử chỉ lọc/đổi chuỗi theo đúng nội dung đã định, thứ tự quan sát ở ví dụ này là:
+With a **sequential Stream**, a `List` source with encounter order, and elements filtered/transformed strictly as defined, the observed order in this example is:
 
 ```text
 build
@@ -160,32 +160,32 @@ filter js
 result [JAVA, KOTLIN]
 ```
 
-Chú ý:
+Note:
 
-- `"build"` và `"before collect"` xuất hiện trước mọi log từ `filter`/`map`.
-- `filter java` được theo ngay bởi `map java`; pipeline không cần chạy hết `filter` cho tất cả phần tử rồi mới chạy `map` cho tất cả phần tử.
-- `"go"` và `"js"` bị loại tại `filter` nên không được đưa sang `map`.
-- `collect(Collectors.toList())` làm phát sinh kết quả `[JAVA, KOTLIN]`.
+- `"build"` and `"before collect"` appear before any logs from `filter`/`map`.
+- `filter java` is immediately followed by `map java`; the pipeline does not have to run `filter` across all elements before running `map` across all elements.
+- `"go"` and `"js"` are rejected at `filter` and thus never passed to `map`.
+- `collect(Collectors.toList())` produces the result `[JAVA, KOTLIN]`.
 
-**Nhấn mạnh:** đặt `println` trong callback chỉ phù hợp để *quan sát một ví dụ có kiểm soát*. Không xây logic nghiệp vụ dựa trên việc mỗi callback của `map` hoặc `peek` bắt buộc sẽ được gọi — JDK có quyền loại bỏ stage nếu chứng minh không ảnh hưởng kết quả. Ở trường hợp trên, `filter` cần kiểm tra độ dài và `map` cần tạo chuỗi thực tế cho `collect`, nên đó là ví dụ dạy cơ chế duyệt dễ hiểu; câu chuyện tối ưu hóa ở mục 7 sẽ làm rõ giới hạn.
+**Emphasis:** putting `println` inside callbacks is only suitable for *observing a controlled example*. Do not build business logic assuming every `map` or `peek` callback will necessarily be invoked — the JDK is allowed to elide stages if it can prove the result is unaffected. In the case above, `filter` must check length and `map` must produce the actual strings for `collect`, making it a clear teaching example of traversal mechanics; the optimization discussion in Section 7 clarifies the boundaries.
 
-## 4. Khi terminal được gọi, Stream có luôn duyệt tất cả phần tử?
+## 4. When a Terminal Is Called, Does the Stream Always Traverse All Elements?
 
-**Không.** “Terminal operation bắt đầu quá trình đánh giá” không đồng nghĩa “tất cả phần tử nguồn sẽ được thăm” hoặc “mọi callback trong pipeline sẽ được chạy”.
+**No.** "A terminal operation starts evaluation" does not mean "every source element will be visited" or "every callback in the pipeline will run."
 
-Có ba lý do quan trọng:
+There are three key reasons:
 
-1. **Short-circuit:** có thể biết kết quả sau khi duyệt một prefix hoặc một phần nguồn.
-2. **Stage stateful:** một số stage như `sorted` có thể cần đọc/buffer gần như toàn bộ nguồn trước khi xuất phần tử tiếp theo; vì vậy mức độ duyệt phụ thuộc thứ tự stage.
-3. **Tối ưu hóa dựa vào metadata:** một số terminal như `count()` có thể trả kết quả nhờ kích thước nguồn đã biết mà không áp dụng từng callback.
+1. **Short-circuiting:** the result may be known after traversing a prefix or part of the source.
+2. **Stateful stages:** stages like `sorted` may need to read/buffer nearly the entire source before emitting the next element; thus traversal extent depends on stage order.
+3. **Metadata-based optimizations:** terminals like `count()` can return a result using the known source size without applying individual callbacks.
 
-Ngoài ra, nguồn có thể **rỗng**, nên một terminal như `anyMatch` trả `false` mà không gọi predicate lần nào. Không được suy ra số lần gọi callback chỉ từ tên terminal.
+Additionally, the source may be **empty**, so a terminal like `anyMatch` returns `false` without invoking the predicate at all. Never infer callback invocation counts solely from the terminal operation's name.
 
-## 5. Short-circuit: dừng ngay khi có đủ thông tin
+## 5. Short-Circuit: Stopping as Soon as Enough Information Is Available
 
-### 5.1. `limit(n)` cho phép kết thúc một nguồn dài
+### 5.1. `limit(n)` Allows Terminating a Long Source
 
-`limit(2)` là intermediate operation lazy nhưng có khả năng short-circuit. Nó chỉ cho phép tối đa hai phần tử đầu của stream **tại chính vị trí đặt `limit`**.
+`limit(2)` is a lazy intermediate operation with short-circuiting capability. It allows at most the first two elements of the stream **at the exact position where `limit` is placed**.
 
 ```java
 List<Integer> odds = Stream.of(1, 2, 3, 4, 5, 6)
@@ -196,9 +196,9 @@ List<Integer> odds = Stream.of(1, 2, 3, 4, 5, 6)
 // odds = [1, 3]
 ```
 
-Với nguồn sequential có encounter order, pipeline chỉ cần xem `1`, `2`, `3` để tìm được hai phần tử lẻ. Không phải xử lý `4`, `5`, `6`. Cơ chế này có thể giảm đáng kể thời gian và lượng dữ liệu cần đọc.
+With a sequential source having encounter order, the pipeline only needs to inspect `1`, `2`, `3` to find the first two odd numbers. It does not need to process `4`, `5`, `6`. This mechanism can significantly reduce time and data read.
 
-**Thứ tự stage rất quan trọng:**
+**Stage order matters greatly:**
 
 ```java
 List<Integer> a = Stream.of(1, 2, 3, 4, 5)
@@ -214,9 +214,9 @@ List<Integer> b = Stream.of(1, 2, 3, 4, 5)
 // b = [2]
 ```
 
-`a` giới hạn **hai số chẵn sau khi lọc**; `b` giới hạn **hai phần tử nguồn đầu tiên rồi mới lọc**. Đây là hai nghiệp vụ khác nhau, không thể tùy ý hoán đổi `filter` và `limit` để tối ưu.
+`a` limits to **two even numbers after filtering**; `b` limits to **the first two source elements and then filters**. These are two different business semantics; you cannot arbitrarily swap `filter` and `limit` for optimization.
 
-### 5.2. `findFirst()` có thể không cần xem hết nguồn
+### 5.2. `findFirst()` May Not Need to Inspect the Entire Source
 
 ```java
 Optional<String> found = Stream.of(
@@ -224,14 +224,14 @@ Optional<String> found = Stream.of(
     .filter(s -> s.length() >= 4)
     .findFirst();
 
-// found = Optional["java"] về mặt giá trị.
+// found = Optional["java"] in terms of value.
 ```
 
-Trong source đã cho, `java` là phần tử đầu tiên đạt điều kiện, nên khi pipeline sequential không có stage buộc duyệt hết, chỉ cần xem đến nó. `findFirst()` trả `Optional<String>`; nếu không có phần tử phù hợp, trả `Optional.empty()`.
+In the given source, `java` is the first matching element, so when a sequential pipeline has no stage forcing full traversal, it only needs to inspect up to it. `findFirst()` returns `Optional<String>`; if no matching element exists, it returns `Optional.empty()`.
 
-Không nên suy luận rằng `findFirst` chắc chắn chỉ đọc một phần tử. Nếu trước nó có `sorted()` hoặc một stage stateful cần toàn bộ nguồn, kết quả có thể đòi hỏi duyệt/buffer rất nhiều phần tử.
+Do not assume `findFirst` always reads only one element. If preceded by `sorted()` or a stateful stage requiring the entire source, producing the result may require traversing/buffering many elements.
 
-### 5.3. Các matcher thường kết thúc sớm
+### 5.3. Matchers Often Terminate Early
 
 ```java
 boolean any = Stream.of(2, 4, 7, 9)
@@ -244,33 +244,33 @@ boolean none = Stream.of(2, 4, 7)
         .noneMatch(n -> n < 0); // true
 ```
 
-- `anyMatch` có thể dừng khi gặp một phần tử **đúng**.
-- `allMatch` có thể dừng khi gặp một phần tử **sai**.
-- `noneMatch` có thể dừng khi gặp một phần tử **đúng**.
+- `anyMatch` can stop upon finding one **true** element.
+- `allMatch` can stop upon finding one **false** element.
+- `noneMatch` can stop upon finding one **true** element.
 
-Với Stream rỗng:
+On an empty Stream:
 
-| Biểu thức | Kết quả | Predicate được gọi? |
+| Expression | Result | Is Predicate Called? |
 | --- | --- | --- |
-| `Stream.empty().anyMatch(p)` | `false` | Không |
-| `Stream.empty().allMatch(p)` | `true` | Không |
-| `Stream.empty().noneMatch(p)` | `true` | Không |
+| `Stream.empty().anyMatch(p)` | `false` | No |
+| `Stream.empty().allMatch(p)` | `true` | No |
+| `Stream.empty().noneMatch(p)` | `true` | No |
 
-Trong bảng, `p` đại diện một predicate hợp lệ; các dòng là biểu thức minh họa với kiểu generic phù hợp. Tính chất của `allMatch`/`noneMatch` trên tập rỗng tương ứng với khái niệm “đúng một cách hiển nhiên” (*vacuous truth*) của lượng từ logic.
+In the table, `p` represents a valid predicate; the rows are illustrative expressions with appropriate generic types. The behavior of `allMatch`/`noneMatch` on an empty set corresponds to *vacuous truth* in logical quantification.
 
-### 5.4. `findAny()` không có cam kết chọn phần tử đầu
+### 5.4. `findAny()` Makes No Commitment to Pick the First Element
 
-`findAny()` cho phép trả **một** phần tử bất kỳ, đặc biệt để tối ưu trên parallel streams. Đừng dùng nó thay cho `findFirst()` khi nghiệp vụ yêu cầu phần tử đầu theo encounter order.
+`findAny()` is allowed to return **any** element, especially to optimize parallel streams. Do not use it as a substitute for `findFirst()` when business logic requires the first element in encounter order.
 
-Trong sequential stream của một implementation cụ thể, `findAny` có thể trùng với phần tử đầu, nhưng **không nên lập hợp đồng dựa vào điều đó**. Việc sắp thứ tự input không tự biến `findAny` thành một terminal có nghĩa “first”.
+In a sequential stream of a specific implementation, `findAny` may happen to match the first element, but **you should not build a contract on that**. Ordering the input does not automatically turn `findAny` into a terminal meaning "first."
 
-## 6. Stateless và stateful: đều lazy nhưng chi phí khác nhau
+## 6. Stateless and Stateful: Both Lazy, Different Costs
 
-### 6.1. Stateless intermediate operations
+### 6.1. Stateless Intermediate Operations
 
-`map`, `filter` và nhiều phép biến đổi khác có thể xử lý một phần tử mà không cần nhớ toàn bộ những phần tử đã qua. Với Stream tuần tự, các stage stateless thường được **fuse** thành một đường xử lý trên từng phần tử.
+`map`, `filter`, and many other transformations can process an element without needing to remember all previously seen elements. With sequential Streams, stateless stages are typically **fused** into a single per-element processing path.
 
-Ví dụ:
+For example:
 
 ```java
 long count = Stream.of("a", "abcd", "xy", "java")
@@ -279,13 +279,13 @@ long count = Stream.of("a", "abcd", "xy", "java")
         .count();
 ```
 
-`filter` thay đổi số phần tử, vì vậy để tính đúng `count` trong trường hợp chung, Stream phải xác định phần tử nào qua bộ lọc. Nhưng phép biến đổi `map(String::toUpperCase)` **không thay đổi số lượng**, nên một implementation được phép bỏ việc tạo các chuỗi viết hoa nếu không ảnh hưởng kết quả `count`. Kết quả vẫn là `2`.
+`filter` changes the element count, so to compute `count` accurately in general, the Stream must determine which elements pass the filter. However, `map(String::toUpperCase)` **does not change the count**, so an implementation is permitted to skip creating uppercase strings if it does not affect the `count` result. The result is still `2`.
 
-Điều này cho thấy **các thao tác không được cam kết chạy từng callback chỉ vì có terminal**.
+This demonstrates that **operations are not guaranteed to run every callback merely because a terminal is present**.
 
-### 6.2. Stateful intermediate operations
+### 6.2. Stateful Intermediate Operations
 
-Các stage như `sorted()` và `distinct()` có thể cần thông tin từ nhiều phần tử.
+Stages such as `sorted()` and `distinct()` may need information from multiple elements.
 
 ```java
 List<Integer> sorted = Stream.of(5, 2, 4, 1)
@@ -295,24 +295,24 @@ List<Integer> sorted = Stream.of(5, 2, 4, 1)
 // sorted = [1, 2, 4, 5]
 ```
 
-Để sắp xếp đúng một nguồn hữu hạn, implementation nhìn chung cần biết các phần tử đầu vào trước khi có thể xuất phần tử đầu tiên sau sắp xếp. Vì vậy `sorted` **vẫn là một intermediate operation lazy**, nhưng khi pipeline thực sự được duyệt, nó có thể **buffer toàn bộ đầu vào**.
+To sort a finite source properly, an implementation generally needs to know the input elements before it can emit the first sorted element. Thus `sorted` **is still a lazy intermediate operation**, but when the pipeline is actually traversed, it may **buffer the entire input**.
 
-`distinct()` cần theo dõi những phần tử đã gặp để loại trùng. Mức độ bộ nhớ và chiến lược duyệt phụ thuộc nguồn, encounter order, parallel/sequential và các tối ưu hóa có thể áp dụng.
+`distinct()` must track elements already seen to remove duplicates. Memory usage and traversal strategy depend on the source, encounter order, parallel/sequential mode, and applicable optimizations.
 
-### 6.3. Không dùng `sorted()` vô điều kiện trên nguồn vô hạn
+### 6.3. Do Not Use Unconditional `sorted()` on an Infinite Source
 
 ```java
 Stream<Integer> infinite =
         Stream.iterate(0, n -> n + 1);
 
-// Thiết kế nguy hiểm: cần xét vô hạn phần tử
-// trước khi sorted có thể đưa ra kết quả đầu tiên.
+// Dangerous design: needs to inspect infinite elements
+// before sorted can produce its first result.
 // infinite.sorted().limit(5).collect(Collectors.toList());
 ```
 
-Đây là đoạn minh họa cảnh báo, **không thực thi** dòng bị comment. Nguồn `iterate` ở ví dụ là vô hạn; một phép sắp xếp đầy đủ trước `limit` không thể chờ “đọc xong nguồn” trong thời gian hữu hạn.
+This is a warning illustration; **do not execute** the commented line. The `iterate` source here is infinite; a full sort before `limit` cannot wait to "finish reading the source" in finite time.
 
-Nếu nghiệp vụ chỉ cần năm phần tử đầu rồi sắp xếp chúng, thứ tự cần là:
+If the requirement is simply to take the first five elements and sort them, the required order is:
 
 ```java
 List<Integer> finite = Stream.iterate(0, n -> n + 1)
@@ -323,11 +323,11 @@ List<Integer> finite = Stream.iterate(0, n -> n + 1)
 // finite = [0, 1, 2, 3, 4]
 ```
 
-Việc đặt `limit` trước `sorted` không chỉ là tối ưu: nó **thay đổi phạm vi dữ liệu được sắp xếp**, và chỉ đúng nếu đáp ứng yêu cầu nghiệp vụ.
+Placing `limit` before `sorted` is not merely an optimization: it **changes the scope of data being sorted**, and is only right if it matches business requirements.
 
-## 7. Trường hợp đặc biệt: `count()` có thể không duyệt nguồn
+## 7. Special Case: `count()` May Not Traverse the Source
 
-Oracle Javadoc của `Stream.count()` nêu rõ: implementation **được phép không thực thi pipeline** nếu tính được kết quả trực tiếp từ nguồn. Chẳng hạn, với `List` đã biết kích thước và intermediate operation chỉ thay đổi phần tử mà **không thêm hoặc bỏ phần tử**, số lượng phần tử có thể xác định mà không duyệt.
+The Oracle Javadoc for `Stream.count()` explicitly states that an implementation **may choose not to execute the pipeline** if it can compute the result directly from the source. For example, with a sized `List` and intermediate operations that only transform elements without **adding or removing elements**, the element count can be determined without traversal.
 
 ```java
 List<String> values = Arrays.asList("A", "B", "C");
@@ -339,13 +339,13 @@ long count = values.stream()
 System.out.println("count=" + count);
 ```
 
-**Không được dựa vào việc ba chữ `A`, `B`, `C` sẽ được in.** `peek` chỉ có side effect, còn `count` có thể được tính trực tiếp bằng kích thước 3; implementation hiện đại có thể bỏ hẳn `peek`. Phần in duy nhất mà chương trình được bảo đảm ở ví dụ là `count=3`.
+**Do not rely on the three letters `A`, `B`, `C` being printed.** `peek` only performs a side effect, while `count` can be computed directly from size 3; modern implementations can omit `peek` altogether. The only output guaranteed in this example is `count=3`.
 
-Tương tự, với `map` không làm đổi số lượng, callback có thể không được gọi nếu kết quả cuối cùng chỉ cần đếm. Điều này là **hành vi hợp lệ theo hợp đồng Stream**, không phải bug.
+Similarly, with a `map` that does not change element count, the callback might not be called if the final result only needs the count. This is **valid behavior under the Stream contract**, not a bug.
 
-### 7.1. Vì sao thêm `filter` làm tình huống khác?
+### 7.1. Why Does Adding `filter` Change the Situation?
 
-`filter` có thể loại phần tử; số lượng sau lọc không thể luôn suy ra chỉ từ kích thước nguồn:
+`filter` can drop elements; the post-filter count cannot generally be deduced solely from the source size:
 
 ```java
 long longNames = Arrays.asList("A", "AB", "ABC")
@@ -354,22 +354,22 @@ long longNames = Arrays.asList("A", "AB", "ABC")
         .count(); // 2
 ```
 
-Để trả kết quả đúng nói chung, Stream phải biết những phần tử đạt predicate; `count` không thể đơn giản dùng kích thước nguồn 3 như ở ví dụ `peek`.
+To return the correct result in general, the Stream must determine which elements satisfy the predicate; `count` cannot simply use the source size of 3 as in the `peek` example.
 
-Tuy nhiên, **vẫn không nên dùng side effect trong predicate như một hợp đồng đếm số lần gọi**. Các tối ưu hóa và hình thức thực thi là quyền của implementation, trong khi kết quả nghiệp vụ phải biểu đạt bằng phép toán thuần.
+Even so, **you still should not rely on side effects inside a predicate as a call-count contract**. Optimizations and execution strategies belong to the implementation, while business results must be expressed via pure operations.
 
-### 7.2. Hướng dẫn thực tế
+### 7.2. Practical Guidelines
 
-- Cần **đếm**: dùng `count()` và sử dụng giá trị trả về.
-- Cần **chuyển đổi dữ liệu**: dùng `map` rồi `collect`/`reduce` tùy mục tiêu.
-- Cần **ghi log từng phần tử được xử lý** theo hợp đồng cụ thể: thiết kế cơ chế logging tại vị trí tiêu thụ phù hợp và kiểm soát parallelism, không trông chờ `peek().count()`.
-- Cần **hiệu ứng cho mỗi phần tử**: `forEach`/`forEachOrdered` có ngữ nghĩa terminal phù hợp hơn, nhưng vẫn phải quan tâm thứ tự và thread-safety.
+- Need to **count**: use `count()` and use its return value.
+- Need to **transform data**: use `map` then `collect`/`reduce` as appropriate.
+- Need to **log every processed element** under an explicit contract: design logging at an appropriate consumption point and control parallelism, rather than expecting `peek().count()`.
+- Need **per-element side effects**: `forEach`/`forEachOrdered` provide clearer terminal semantics, while still requiring attention to ordering and thread safety.
 
-**Nội dung chính cần nhớ:** terminal operation là **điểm bắt đầu đánh giá kết quả** theo mô hình pipeline, không phải một lệnh bắt buộc “gọi toàn bộ lambda trong từng stage”.
+**Key point to remember:** a terminal operation is the **trigger point for evaluating the result** under the pipeline model, not a command requiring "invoke every lambda in every stage."
 
-## 8. `iterator()` và `spliterator()`: ngoại lệ của tính eager
+## 8. `iterator()` and `spliterator()`: Exceptions to Eagerness
 
-Đa số terminal operations thực hiện phép tính trước khi trả về. Nhưng `BaseStream.iterator()` và `spliterator()` là hai **escape-hatch terminal operations**: chúng cung cấp quyền điều khiển việc duyệt cho bên ngoài pipeline.
+Most terminal operations perform the computation before returning. However, `BaseStream.iterator()` and `spliterator()` are two **escape-hatch terminal operations**: they hand traversal control to code outside the pipeline.
 
 ```java
 Stream<String> stream = Stream.of("a", "b")
@@ -377,30 +377,30 @@ Stream<String> stream = Stream.of("a", "b")
 
 Iterator<String> it = stream.iterator();
 
-// Các phần tử được yêu cầu khi client duyệt iterator.
+// Elements are requested as the client advances the iterator.
 String first = it.next();  // "A"
 String second = it.next(); // "B"
 ```
 
-Gọi `iterator()` không đồng nghĩa với việc đã tự động hoàn tất toàn bộ công việc của stream như `collect()`. Với một số pipeline, việc chuẩn bị nguồn hoặc buffer có thể xảy ra ở các thời điểm khác nhau; điểm quan trọng là **client còn điều khiển quá trình lấy phần tử**.
+Calling `iterator()` does not mean all stream work has already completed automatically like `collect()`. Depending on the pipeline, source preparation or buffering may occur at different times; the crucial point is that **the client controls pulling elements**.
 
-`spliterator()` tương tự ở chỗ cho phép code bên ngoài gọi `tryAdvance`, `forEachRemaining`, v.v. Nhưng khi tự quản lý spliterator, bạn cũng phải tự xử lý vấn đề tiêu thụ, encounter order, đặc tính chia tách và đóng tài nguyên nếu có.
+`spliterator()` is similar in letting external code call `tryAdvance`, `forEachRemaining`, etc. However, when managing a spliterator manually, you must also handle consumption, encounter order, splitting characteristics, and closing resources if any.
 
-Không suy luận rằng `stream.iterator()` trả về một iterator có thể dùng để “reset stream”. Một Stream đã lấy terminal theo mô hình tiêu thụ một lần; nó không phải collection tái duyệt vô hạn.
+Do not infer that `stream.iterator()` returns an iterator capable of "resetting the stream." Once a Stream has had a terminal called, it follows the single-use model; it is not an infinitely re-traversable collection.
 
-## 9. Stream không được tái sử dụng sau khi đã tiêu thụ
+## 9. Streams Cannot Be Reused After Consumption
 
-Một Stream thường chỉ có **một vòng đời duyệt**. Sau terminal operation, pipeline được xem là đã tiêu thụ. Không gọi terminal khác trên cùng đối tượng Stream để dùng lại nguồn.
+A Stream normally has **one traversal lifecycle**. After a terminal operation, the pipeline is considered consumed. Do not call another terminal on the same Stream object to reuse the source.
 
 ```java
 Stream<String> s = Stream.of("x", "y");
 long count = s.count(); // 2
 
-// KHÔNG ĐƯỢC TÁI SỬ DỤNG STREAM:
+// DO NOT REUSE THE STREAM:
 // s.forEach(System.out::println);
 ```
 
-Một implementation có thể phát hiện và ném `IllegalStateException`, nhưng tài liệu API cũng nhấn mạnh không phải mọi trường hợp reuse đều dễ phát hiện. Viết đúng là tạo Stream mới từ nguồn:
+An implementation may detect this and throw `IllegalStateException`, though the API documentation also emphasizes that not every reuse case is easily detected. The right way is to create a new Stream from the source:
 
 ```java
 List<String> values = Arrays.asList("x", "y");
@@ -410,26 +410,26 @@ List<String> copy =
         values.stream().collect(Collectors.toList());
 ```
 
-Ở đây có **hai Stream độc lập** từ cùng `List`, không phải một Stream được reset sau terminal.
+Here there are **two independent Streams** from the same `List`, not one Stream reset after a terminal.
 
-### 9.1. Intermediate operations cũng là một phần của mô hình single-use
+### 9.1. Intermediate Operations Are Also Part of the Single-Use Model
 
-Không nên dùng một Stream chung làm hai nhánh:
+Do not branch one shared Stream into two pipelines:
 
 ```java
 Stream<String> base = Stream.of("a", "bb", "ccc");
 
 Stream<String> longer = base.filter(s -> s.length() > 1);
 
-// SAI VỀ MÔ HÌNH SỬ DỤNG STREAM:
+// WRONG UNDER THE STREAM USAGE MODEL:
 // Stream<Integer> sizes = base.map(String::length);
 ```
 
-Đừng hiểu “filter chưa chạy vì lazy” thành “base vẫn có thể tạo nhiều pipeline rẽ nhánh”. Hợp đồng yêu cầu một Stream được vận hành một lần, gồm cả intermediate operations. Nếu cần hai kết quả độc lập, hãy tạo hai Stream từ nguồn có thể tái tạo hoặc sử dụng một collector thích hợp.
+Do not interpret "filter hasn't run yet because it is lazy" as "base can still spawn multiple branching pipelines." The contract requires a Stream to be operated on once, including intermediate operations. If you need two independent results, create two Streams from a reproducible source or use an appropriate collector.
 
-## 10. Nguồn dữ liệu và thời điểm bắt đầu duyệt
+## 10. Data Sources and When Traversal Starts
 
-### 10.1. Pipeline lazy nhưng biểu thức tạo nguồn vẫn có thể chạy ngay
+### 10.1. The Pipeline Is Lazy, Yet Source-Creation Expressions May Run Immediately
 
 ```java
 static String createValue() {
@@ -440,9 +440,9 @@ static String createValue() {
 Stream<String> s = Stream.of(createValue());
 ```
 
-Đây là đoạn minh họa: `createValue()` được đánh giá **trước khi** `Stream.of(...)` được gọi vì quy tắc đánh giá đối số của Java. Không có terminal operation nào ở đây, nhưng side effect của **biểu thức tạo nguồn** đã xảy ra.
+This is an illustrative snippet: `createValue()` is evaluated **before** `Stream.of(...)` is invoked due to Java's argument evaluation rules. There is no terminal operation here, yet the side effect of the **source-creation expression** has already occurred.
 
-Khác với generator:
+Contrast this with a generator:
 
 ```java
 Stream<String> generated = Stream.generate(() -> {
@@ -451,35 +451,35 @@ Stream<String> generated = Stream.generate(() -> {
 });
 ```
 
-`Supplier` của `Stream.generate` được dùng **khi pipeline cần phần tử**. Chỉ gọi `Stream.generate(supplier)` không có nghĩa generator đã chạy để tạo toàn bộ dữ liệu. `generate` là nguồn vô hạn theo hợp đồng trừ khi bị giới hạn/short-circuit; đừng dùng `collect(toList())` trực tiếp trên một generator vô hạn mà không có cách hoàn tất.
+The `Supplier` in `Stream.generate` is invoked **when the pipeline needs elements**. Simply calling `Stream.generate(supplier)` does not mean the generator has run to produce all data. `generate` is an infinite source by contract unless bounded/short-circuited; never call `collect(toList())` directly on an infinite generator without a way to terminate.
 
-### 10.2. Một ví dụ về late-binding trên collection
+### 10.2. A Late-Binding Example on Collections
 
-Theo Oracle package documentation, những nguồn collection well-behaved thường tránh duyệt nguồn cho tới khi terminal bắt đầu. Với `ArrayList`:
+According to the Oracle package documentation, well-behaved collection sources typically avoid traversing the source until the terminal operation begins. With `ArrayList`:
 
 ```java
 List<String> items =
         new ArrayList<>(Arrays.asList("A", "B"));
 
 Stream<String> stream = items.stream();
-items.add("C"); // Thay đổi trước khi bắt đầu terminal.
+items.add("C"); // Modified before the terminal begins.
 
 List<String> collected =
         stream.collect(Collectors.toList());
 
-// Với nguồn collection chuẩn này: [A, B, C].
+// With this standard collection source: [A, B, C].
 ```
 
-Lưu ý:
+Note:
 
-- Đây không phải giấy phép **thay đổi collection khi traversal đang diễn ra**.
-- `ArrayList` không phải concurrent collection; sửa nguồn trong callback hoặc từ thread khác trong lúc pipeline đang chạy có thể gây kết quả sai hoặc `ConcurrentModificationException`.
-- Không phải mọi source do thư viện bên ngoài tạo đều late-binding giống nguồn collection chuẩn. Cần xem hợp đồng `Spliterator`/supplier cụ thể.
-- Nếu bạn thực sự cần snapshot, hãy sao chép dữ liệu thành cấu trúc snapshot trước khi xây pipeline, thay vì trông chờ thời điểm đánh giá ngầm.
+- This is not a license to **modify the collection while traversal is in progress**.
+- `ArrayList` is not a concurrent collection; modifying the source inside a callback or from another thread while the pipeline is running can cause incorrect results or `ConcurrentModificationException`.
+- Not every source created by third-party libraries is late-binding like standard collection sources. Check the specific `Spliterator`/supplier contract.
+- If you truly need a snapshot, copy the data into a snapshot structure before building the pipeline rather than relying on implicit evaluation timing.
 
-### 10.3. I/O Streams: lazy không tự đóng tài nguyên
+### 10.3. I/O Streams: Laziness Does Not Auto-Close Resources
 
-`Files.lines(Path)` có thể mở file hoặc tài nguyên gắn với I/O khi tạo stream. Dù các dòng có thể được đọc khi pipeline duyệt, **người gọi vẫn phải đóng Stream**:
+`Files.lines(Path)` may open a file or I/O resource when creating the stream. Even though lines are read as the pipeline traverses, **the caller must still close the Stream**:
 
 ```java
 static long nonEmptyLines(java.nio.file.Path path)
@@ -494,149 +494,149 @@ static long nonEmptyLines(java.nio.file.Path path)
 }
 ```
 
-Đây là **một method minh họa** cần import `java.util.stream.Stream` hoặc tên đầy đủ tương ứng. `try-with-resources` bảo đảm đóng stream ngay cả khi có exception; một terminal operation như `count()` **không tự đồng nghĩa close stream**. Với stream dựa trên collection/array, thường không có tài nguyên bên ngoài cần đóng; với stream gắn với I/O, cần quản lý vòng đời cụ thể.
+This is an **illustrative method** requiring `java.util.stream.Stream` imported or fully qualified. `try-with-resources` guarantees closing the stream even when an exception occurs; a terminal operation like `count()` **does not automatically close the stream**. For collection/array-backed streams, there are typically no external resources to close; for I/O-backed streams, explicit lifecycle management is required.
 
-## 11. Stream vô hạn: lazy kết hợp short-circuit
+## 11. Infinite Streams: Laziness Combined with Short-Circuiting
 
-Một Stream có thể đại diện một dãy vô hạn:
+A Stream can represent an infinite sequence:
 
-```java
+~~~java
 Stream<Integer> numbers = Stream.iterate(1, n -> n + 1);
-```
+~~~
 
-Nếu chỉ yêu cầu năm phần tử:
+If only five elements are requested:
 
-```java
+~~~java
 int sum = Stream.iterate(1, n -> n + 1)
         .limit(5)
         .mapToInt(Integer::intValue)
         .sum();
 
 // sum = 1 + 2 + 3 + 4 + 5 = 15
-```
+~~~
 
-`limit(5)` là stage short-circuit; terminal `sum` nhận tập hữu hạn được giới hạn, nên kết thúc.
+`limit(5)` is a short-circuiting stage; the terminal `sum` receives a finite bounded set and therefore finishes.
 
-Nhưng:
+However:
 
-```java
-// TRÁNH: pipeline không có điều kiện kết thúc hữu hạn.
+~~~java
+// AVOID: pipeline has no finite termination condition.
 // Stream.iterate(1, n -> n + 1).count();
-```
+~~~
 
-Trong ví dụ cảnh báo, nguồn không kết thúc và không có short-circuit hữu hiệu. `count()` không thể tự đoán số phần tử vô hạn để hoàn tất bình thường. Tránh chạy ví dụ đó trong ứng dụng.
+In this warning example, the source never ends and has no effective short-circuit. `count()` cannot guess an infinite element count to complete normally. Avoid running such code in applications.
 
-### 11.1. `takeWhile` và `dropWhile` là tiện ích Java 9+
+### 11.1. `takeWhile` and `dropWhile` Are Java 9+ Utilities
 
-Nếu dự án dùng Java 9 trở lên:
+If the project uses Java 9 or later:
 
-```java
+~~~java
 List<Integer> prefix = Stream.iterate(1, n -> n + 1)
         .takeWhile(n -> n < 5)
         .collect(Collectors.toList());
 
 // prefix = [1, 2, 3, 4]
-```
+~~~
 
-`takeWhile` lấy prefix còn thỏa điều kiện, nên có thể kết thúc khi gặp một phần tử không đạt. **Cú pháp/API này không có trong Java 8**, vì vậy chương trình minh họa độc lập vẫn dùng `limit` để bảo toàn khả năng biên dịch với Java 8.
+`takeWhile` takes the prefix still matching the condition, so it can stop upon hitting a non-matching element. **This syntax/API does not exist in Java 8**, so standalone demo programs still use `limit` to preserve Java 8 compilation compatibility.
 
-`dropWhile` cũng được giới thiệu từ Java 9, nhưng không tự bảo đảm một Stream vô hạn sẽ kết thúc: nếu điều kiện luôn đúng và nguồn vô hạn, operation có thể tiếp tục bỏ phần tử mãi. Không thể gộp mọi operation mang chữ “while” thành short-circuit trong mọi bối cảnh.
+`dropWhile` was also introduced in Java 9, but does not itself guarantee an infinite Stream will finish: if the predicate is always true and the source is infinite, the operation can keep dropping elements forever. Do not group every operation containing "while" as short-circuiting in every context.
 
-## 12. Sequential và parallel: lazy như nhau, thứ tự duyệt có thể khác
+## 12. Sequential and Parallel: Equally Lazy, Traversal Order May Differ
 
-`stream()` thường tạo **sequential stream**; `parallelStream()` hoặc `parallel()` yêu cầu **parallel execution mode**. Cả hai đều dùng mô hình intermediate lazy và terminal.
+`stream()` normally creates a **sequential stream**; `parallelStream()` or `parallel()` requests **parallel execution mode**. Both use lazy intermediates and terminals.
 
-Tuy nhiên, trong parallel pipeline:
+However, in a parallel pipeline:
 
-- Phần tử có thể được xử lý trên nhiều thread.
-- Thứ tự chạy side effects trong `map`/`filter`/`peek` không nhất thiết giống encounter order.
-- Các stage stateful như `sorted`/`distinct` hoặc ordered `limit` có thể làm tăng buffering/synchronization.
-- `findAny()` có thể trả một phần tử khác giữa các lần chạy.
-- Short-circuit có thể **đụng tới nhiều phần tử hơn mức nhỏ nhất** vì công việc song song đã được lên lịch.
+- Elements may be processed across multiple threads.
+- Execution order of side effects in `map`/`filter`/`peek` need not match encounter order.
+- Stateful stages like `sorted`/`distinct` or ordered `limit` may increase buffering/synchronization.
+- `findAny()` can return different elements across runs.
+- Short-circuiting may **touch more elements than the minimum** because parallel work has already been scheduled.
 
-**Không nên suy ra** rằng `parallel().limit(2)` chỉ luôn gọi predicate đúng hai lần, hoặc rằng `peek` của các phần tử sẽ in theo thứ tự nguồn.
+**Do not assume** that `parallel().limit(2)` will always invoke the predicate exactly twice, or that `peek` over elements will print in source order.
 
-### 12.1. `forEach` và `forEachOrdered`
+### 12.1. `forEach` and `forEachOrdered`
 
-`forEach` là terminal operation dùng cho side effect trên mỗi phần tử được duyệt, nhưng trên parallel stream thứ tự có thể khác:
+`forEach` is a terminal operation for side effects on each traversed element, but on a parallel stream the order may vary:
 
-```java
+~~~java
 Stream.of("a", "b", "c")
         .parallel()
         .forEach(System.out::println);
-```
+~~~
 
-Đầu ra có thể khác thứ tự `a,b,c`. Nếu cần thứ tự theo encounter order:
+Output may differ from `a,b,c`. If encounter order is required:
 
-```java
+~~~java
 Stream.of("a", "b", "c")
         .parallel()
         .forEachOrdered(System.out::println);
-```
+~~~
 
-`forEachOrdered` bảo đảm tôn trọng encounter order **nếu nguồn có encounter order**; điều này có thể làm giảm lợi ích parallel. Cả hai không phải cách thay thế phù hợp cho `collect` khi mục tiêu là tạo dữ liệu mới để tiếp tục xử lý.
+`forEachOrdered` guarantees respecting encounter order **if the source has encounter order**; this may reduce parallel gains. Neither is an appropriate substitute for `collect` when the goal is producing new data for further processing.
 
-### 12.2. Side effects nên stateless và không can thiệp nguồn
+### 12.2. Side Effects Should Be Stateless and Non-Interfering
 
-`Predicate`/`Function` truyền cho Stream nên **non-interfering** (không sửa nguồn đang duyệt) và trong hầu hết trường hợp **stateless**.
+A `Predicate`/`Function` passed to a Stream should be **non-interfering** (not modifying the source being traversed) and in most cases **stateless**.
 
-Thiết kế dễ gây lỗi:
+Error-prone design:
 
-```java
+~~~java
 List<String> source = new ArrayList<>(
         Arrays.asList("a", "b", "c"));
 
-// KHÔNG NÊN: sửa chính source trong pipeline.
+// AVOID: modifying the source itself inside the pipeline.
 // source.stream()
 //       .peek(source::remove)
 //       .count();
-```
+~~~
 
-Ví dụ trên là anti-pattern. Một số terminal hoặc metadata có thể loại bỏ `peek`, khiến code có vẻ “không sao” ở lần chạy này, nhưng chuyển terminal hoặc nguồn dữ liệu sẽ bộc lộ hành vi không hợp lệ. Không dùng side effect trong intermediate operation để làm nghiệp vụ quan trọng.
+The example above is an anti-pattern. Some terminals or metadata can elide `peek`, making the code look "okay" in one run, while changing the terminal or data source exposes invalid behavior. Do not use side effects in intermediate operations for critical business logic.
 
-Đúng hơn:
+Better:
 
-```java
+~~~java
 List<String> normalized = source.stream()
         .map(s -> s.toUpperCase(Locale.ROOT))
         .collect(Collectors.toList());
-```
+~~~
 
-Pipeline tạo collection mới mà không sửa collection gốc. Cách này dễ kiểm thử, dễ reason và có khả năng tối ưu tốt hơn.
+The pipeline creates a new collection without modifying the original collection. This is easier to test, easier to reason about, and offers better optimization potential.
 
-## 13. Lỗi và thời điểm xuất hiện exception
+## 13. Errors and When Exceptions Appear
 
-Tính lazy cũng ảnh hưởng **khi nào exception phát sinh**. Nếu một lambda trong intermediate operation ném exception khi xử lý phần tử, lỗi thường xảy ra **khi pipeline đánh giá phần tử đó**, chứ không phải ngay lúc đăng ký lambda.
+Laziness also affects **when exceptions are thrown**. If a lambda inside an intermediate operation throws an exception while processing an element, the error typically occurs **when the pipeline evaluates that element**, rather than immediately when registering the lambda.
 
-```java
+~~~java
 Stream<Integer> pipeline = Stream.of("2", "bad", "4")
         .map(Integer::parseInt);
 
-// Đến đây map chưa parse các chuỗi.
+// Up to here, map has not parsed the strings yet.
 
-// terminal cần giá trị nên sẽ gặp "bad":
+// terminal needs values so it will hit "bad":
 // List<Integer> values = pipeline.collect(Collectors.toList());
-```
+~~~
 
-Đoạn bị comment, nếu chạy, thường ném `NumberFormatException` tại lúc xử lý `"bad"` trong terminal. Nhưng không rút ra rằng mọi terminal chắc chắn ném lỗi từ `map`:
+The commented section, if run, normally throws `NumberFormatException` when processing `"bad"` inside the terminal. However, do not conclude that every terminal definitely throws the error from `map`:
 
-- Short-circuit có thể **không bao giờ chạm tới** phần tử gây lỗi.
-- Tối ưu hóa (như `count` trên nguồn có kích thước biết trước) có thể **bỏ qua cả mapper** nếu không ảnh hưởng kết quả.
-- Một số exception do **tham số đầu vào không hợp lệ của intermediate method** hoặc **biểu thức đối số** có thể xuất hiện **ngay khi xây pipeline**.
+- Short-circuiting may **never reach** the offending element.
+- Optimizations (like `count` on a source with known size) may **skip the mapper altogether** if it does not affect the result.
+- Some exceptions from **invalid arguments to an intermediate method** or **argument expressions** can occur **immediately when building the pipeline**.
 
-Ví dụ:
+For example:
 
-```java
-// Có thể ném NullPointerException ngay khi gọi filter
-// vì predicate không được phép null:
+~~~java
+// Can throw NullPointerException immediately upon calling filter
+// because predicate must not be null:
 // Stream.of("a").filter(null);
-```
+~~~
 
-Do đó, khi debug lỗi, phân biệt **thời điểm cấu hình pipeline** với **thời điểm xử lý từng phần tử**. Không dựa vào side effect hay exception chưa xuất hiện để khẳng định một stage “đã chạy”.
+Therefore, when debugging errors, distinguish **pipeline configuration time** from **element-processing time**. Do not rely on side effects or the absence of an exception to claim a stage "has already run."
 
-## 14. Chương trình Java hoàn chỉnh: thời điểm bắt đầu duyệt
+## 14. Complete Java Program: When Traversal Begins
 
-Tạo file **`LazyStreamTraversalDemo.java`**. Chương trình dùng Java 8-compatible Stream API và hoạt động trên JDK 17+. Các output minh họa được chọn trong ngữ cảnh **sequential**, với nguồn `List`/`Stream.of` có encounter order, để kiểm tra rõ thời điểm thực thi.
+Create the file **`LazyStreamTraversalDemo.java`**. The program uses Java 8-compatible Stream APIs and runs on JDK 17+. The illustrative outputs are chosen in a **sequential** context, with `List`/`Stream.of` sources having encounter order, to clearly inspect execution timing.
 
 ```java
 import java.util.Arrays;
@@ -708,14 +708,14 @@ public class LazyStreamTraversalDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac LazyStreamTraversalDemo.java
 java LazyStreamTraversalDemo
 ```
 
-**Stdout của chương trình:**
+**Program stdout:**
 
 ```text
 1. create
@@ -745,137 +745,137 @@ next B
 count 3
 ```
 
-**Đọc output theo từng phần:**
+**Reading the output section by section:**
 
-1. `1. create` xuất hiện trước khi tạo pipeline. Sau bước này, không có log `filter` hay `map`.
-2. `2. before collect` tiếp tục xuất hiện mà không có log từ callback. Điều đó minh họa **xây pipeline không duyệt nguồn**.
-3. Khi `collect` thực thi, từng phần tử đi qua `filter`; các phần tử đạt điều kiện mới đi qua `map`; cuối cùng tạo `[JAVA, KOTLIN]`.
-4. Ở `filter(...).limit(2)`, chỉ cần kiểm tra `1`, `2`, `3` để lấy hai số lẻ; dừng trước `4`. Kết quả `[1, 3]`.
-5. `anyMatch` gặp số lẻ `7` ngay ở phần tử thứ hai. Predicate không cần xét `8` hoặc `9`; trả `true`.
-6. `Stream.iterate` là nguồn vô hạn nhưng `limit(5)` tạo phần dữ liệu hữu hạn để `sum` trả 15.
-7. `iterator()` trao quyền duyệt cho client; hai lời gọi `next()` lần lượt trả `A` rồi `B`. Không có việc thu thập sẵn toàn bộ danh sách kết quả.
-8. `count()` trên một Stream mới trả 3. Ví dụ không đoán callback nào sẽ được gọi khi tính đếm; nó chỉ quan tâm kết quả.
+1. `1. create` appears before creating the pipeline. After this step, no `filter` or `map` logs appear.
+2. `2. before collect` continues to appear without callback logs. This illustrates **building a pipeline does not traverse the source**.
+3. When `collect` executes, each element passes through `filter`; matching elements proceed to `map`; finally `[JAVA, KOTLIN]` is created.
+4. In `filter(...).limit(2)`, checking `1`, `2`, `3` suffices to obtain two odd numbers; it stops before `4`. Result `[1, 3]`.
+5. `anyMatch` encounters the odd number `7` at the second element. The predicate need not inspect `8` or `9`; returns `true`.
+6. `Stream.iterate` is an infinite source, but `limit(5)` creates a finite data portion for `sum` to return 15.
+7. `iterator()` hands traversal control to the client; two `next()` calls return `A` then `B` respectively. There is no upfront collection of the whole result list.
+8. `count()` on a new Stream returns 3. The example makes no assumption about which callbacks are invoked while counting; it cares only about the result.
 
-Ví dụ có log trong `filter` để dạy cơ chế sequential pipeline; việc đưa các callback có side effect vào logic thực tế không được khuyến nghị. Với những callback có thể bị loại bỏ trong tối ưu hóa, đặc biệt `peek` hoặc `map` chỉ phục vụ một `count`, không được dựa vào log như hành vi được bảo đảm.
+The example includes logs in `filter` to teach sequential pipeline mechanics; placing side-effecting callbacks in real logic is discouraged. For callbacks that can be elided in optimizations—especially `peek` or `map` serving only a `count`—never rely on logs as guaranteed behavior.
 
-## 15. Bảng thời điểm: lời gọi nào thực sự gây duyệt?
+## 15. Timing Table: Which Calls Actually Cause Traversal?
 
-| Lời gọi | Có duyệt phần tử nguồn ngay không? | Ghi chú |
+| Call | Traverses Source Elements Immediately? | Notes |
 | --- | --- | --- |
-| `list.stream()` | Thông thường chưa | Tạo Stream từ collection; các nguồn chuẩn thường late-binding |
-| `Stream.of(value)` | Không duyệt pipeline | Nhưng các biểu thức đối số đã được đánh giá trước |
-| `Stream.generate(supplier)` | Chưa gọi generator chỉ vì tạo Stream | Supplier được yêu cầu khi cần phần tử |
-| `stream.filter(predicate)` | **Không** | Intermediate lazy |
-| `stream.map(mapper)` | **Không** | Intermediate lazy |
-| `stream.sorted()` | **Không** | Intermediate lazy nhưng khi duyệt có thể buffer toàn nguồn |
-| `stream.limit(n)` | **Không** | Intermediate short-circuiting |
-| `stream.collect(...)` | Bắt đầu yêu cầu kết quả | Thường duyệt các phần tử cần thiết |
-| `stream.findFirst()` | Bắt đầu yêu cầu kết quả | Có thể dừng sớm |
-| `stream.anyMatch(...)` | Bắt đầu yêu cầu kết quả | Có thể dừng sớm |
-| `stream.count()` | **Có thể không cần duyệt** | Dùng kích thước nguồn/metadata nếu hợp lệ |
-| `stream.iterator()` | **Không eager theo nghĩa terminal thông thường** | Client chủ động duyệt iterator |
-| `stream.spliterator()` | **Không eager theo nghĩa terminal thông thường** | Client chủ động duyệt spliterator |
-| `Files.lines(path)` | Có thể mở tài nguyên ở lúc tạo | Phải close sau sử dụng |
-| `stream.close()` | Không phải terminal xử lý phần tử | Giải phóng tài nguyên/thực thi close handlers theo hợp đồng |
+| `list.stream()` | Normally not yet | Creates Stream from collection; standard sources are usually late-binding |
+| `Stream.of(value)` | Does not traverse pipeline | But argument expressions have already been evaluated |
+| `Stream.generate(supplier)` | Does not call generator just by creating Stream | Supplier is invoked when elements are needed |
+| `stream.filter(predicate)` | **No** | Lazy intermediate |
+| `stream.map(mapper)` | **No** | Lazy intermediate |
+| `stream.sorted()` | **No** | Lazy intermediate, but during traversal may buffer whole source |
+| `stream.limit(n)` | **No** | Short-circuiting intermediate |
+| `stream.collect(...)` | Starts requesting result | Usually traverses needed elements |
+| `stream.findFirst()` | Starts requesting result | Can stop early |
+| `stream.anyMatch(...)` | Starts requesting result | Can stop early |
+| `stream.count()` | **May not need traversal** | Uses source size/metadata if valid |
+| `stream.iterator()` | **Not eager in the usual terminal sense** | Client drives iterator traversal |
+| `stream.spliterator()` | **Not eager in the usual terminal sense** | Client drives spliterator traversal |
+| `Files.lines(path)` | May open resource upon creation | Must close after use |
+| `stream.close()` | Not an element-processing terminal | Releases resources/runs close handlers per contract |
 
-Trong bảng, “chưa duyệt” chỉ là **chưa xử lý các phần tử nguồn theo pipeline**. Nó không phủ nhận việc biểu thức đối số, factory source, validation hoặc tạo resource có thể chạy ngay.
+In the table, "not yet traversed" only means **not yet processing source elements along the pipeline**. It does not negate that argument expressions, source factories, validation, or resource creation may run immediately.
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common Misconceptions
 
-### Hiểu lầm 1: “`map()` chạy ngay khi gọi”
+### Misconception 1: "`map()` runs immediately when called"
 
-Sai. `map` tạo một stage trung gian. Callback được đánh giá khi phần tử thực sự cần được xử lý, và có thể không chạy trong pipeline mà implementation tối ưu bỏ được stage.
+False. `map` creates an intermediate stage. The callback is evaluated when an element actually needs processing, and might not run at all in pipelines where the implementation can optimize the stage away.
 
-### Hiểu lầm 2: “Cứ gọi terminal là duyệt hết nguồn”
+### Misconception 2: "Calling a terminal always traverses the entire source"
 
-Sai. `findFirst`, `anyMatch`, `limit` và nhiều tình huống short-circuit giúp dừng sớm. `count` còn có thể trả kết quả từ metadata mà không duyệt.
+False. `findFirst`, `anyMatch`, `limit`, and many short-circuit situations stop early. `count` can even return a result from metadata without traversing.
 
-### Hiểu lầm 3: “Lazy tức là không tốn CPU/memory khi pipeline chạy”
+### Misconception 3: "Lazy means zero CPU/memory cost when the pipeline runs"
 
-Sai. `sorted`/`distinct` là intermediate lazy nhưng có thể cần xử lý và lưu nhiều phần tử **sau khi traversal bắt đầu**. Lazy không đồng nghĩa không có chi phí hay tự tối ưu mọi trường hợp.
+False. `sorted`/`distinct` are lazy intermediates yet can require processing and storing many elements **after traversal starts**. Laziness does not mean zero cost or automatic optimization of every case.
 
-### Hiểu lầm 4: “`peek()` được bảo đảm in mọi phần tử”
+### Misconception 4: "`peek()` is guaranteed to print every element"
 
-Sai. `peek` là intermediate; khi terminal có thể tính kết quả bằng cách bỏ qua traversal, side effect có thể không được thực hiện. Không dùng `peek` làm logging bắt buộc, audit, ghi database hoặc cập nhật counter nghiệp vụ.
+False. `peek` is an intermediate; when a terminal can compute its result by skipping traversal, side effects may not run. Do not use `peek` for mandatory logging, auditing, database writes, or updating business counters.
 
-### Hiểu lầm 5: “Stream luôn là danh sách trong bộ nhớ”
+### Misconception 5: "A Stream is always an in-memory list"
 
-Sai. Stream có thể biểu diễn generator vô hạn hoặc các dòng từ file. Nó là **mô hình tính toán/duyệt**, không phải collection lưu trữ toàn bộ phần tử.
+False. A Stream can represent an infinite generator or lines from a file. It is a **computation/traversal model**, not a collection storing all elements.
 
-### Hiểu lầm 6: “Một Stream lazy nên dùng đi dùng lại được”
+### Misconception 6: "A lazy Stream can be used over and over again"
 
-Sai. Dù callback chưa thực thi, Stream không được thiết kế như một collection có thể rewind hoặc chia nhánh tùy ý. Tạo Stream mới từ nguồn khi cần một lượt xử lý khác.
+False. Even if callbacks have not executed yet, a Stream is not designed as a collection that can be rewound or branched arbitrarily. Create a new Stream from the source when another pass is needed.
 
-### Hiểu lầm 7: “`iterator()` không phải terminal”
+### Misconception 7: "`iterator()` is not a terminal"
 
-Không chính xác. `iterator()` và `spliterator()` thuộc nhóm **terminal escape-hatch operations**, nhưng khác nhiều terminal khác vì việc duyệt có thể được client điều khiển sau khi phương thức trả về.
+Inaccurate. `iterator()` and `spliterator()` belong to **terminal escape-hatch operations**, differing from many other terminals because traversal can be driven by the client after the method returns.
 
-### Hiểu lầm 8: “`Files.lines` lazy nên không cần close”
+### Misconception 8: "`Files.lines` is lazy so it does not need closing"
 
-Sai. Tạo nguồn có thể mở tài nguyên, còn terminal không tự bảo đảm close. Dùng `try-with-resources` cho Stream gắn với I/O.
+False. Creating the source may open a resource, and a terminal does not guarantee closing it. Use `try-with-resources` for I/O-backed Streams.
 
-### Hiểu lầm 9: “Có thể đổi thứ tự `limit` và `filter` tùy ý”
+### Misconception 9: "You can freely swap the order of `limit` and `filter`"
 
-Sai. `filter(...).limit(2)` lấy hai phần tử phù hợp đầu tiên; `limit(2).filter(...)` chỉ lọc trên hai phần tử đầu nguồn. Kết quả và số phần tử được xét có thể khác.
+False. `filter(...).limit(2)` takes the first two matching elements; `limit(2).filter(...)` filters only the first two source elements. Both results and inspected elements can differ.
 
-### Hiểu lầm 10: “`parallel` vẫn thực thi predicate theo thứ tự in ra”
+### Misconception 10: "`parallel` still runs predicates in print order"
 
-Sai. Parallel stream vẫn lazy trước terminal, nhưng thứ tự chạy callback và thread được dùng không phải hợp đồng encounter order giống log sequential. Dùng các terminal có ngữ nghĩa thứ tự rõ khi thật sự cần.
+False. Parallel streams are still lazy before the terminal, but callback execution order and threads used are not an encounter-order contract like sequential logs. Use terminals with explicit ordering semantics when genuinely needed.
 
-### Hiểu lầm 11: “Nguồn collection không thể thay đổi từ lúc gọi `stream()`”
+### Misconception 11: "The source collection cannot change once `stream()` is called"
 
-Không đúng một cách tổng quát. Nhiều nguồn chuẩn có tính late-binding và có thể phản ánh thay đổi trước terminal. Nhưng **không** vì thế mà được sửa nguồn khi pipeline đang duyệt.
+Not true in general. Many standard sources are late-binding and can reflect changes made prior to the terminal operation. However, **do not** take that as permission to modify the source while the pipeline is traversing.
 
-### Hiểu lầm 12: “Chưa thấy exception tức là mapper không có lỗi”
+### Misconception 12: "Seeing no exception means the mapper has no bugs"
 
-Không chắc. Mapper có thể chưa được gọi hoặc đã bị tối ưu bỏ qua, đặc biệt khi terminal không cần giá trị biến đổi. Test cần chọn terminal thực sự sử dụng kết quả mapper, không chỉ gọi `count()`.
+Not certain. The mapper might not have been called yet or might have been optimized away, especially when the terminal does not need the transformed values. Tests must pick a terminal that actually uses the mapper's results, not just call `count()`.
 
-## 17. Cách thiết kế pipeline dễ hiểu và an toàn
+## 17. Designing Understandable and Safe Pipelines
 
-Khi code xử lý dữ liệu bằng Stream, hãy làm theo trình tự:
+When writing data-processing code with Streams, follow this sequence:
 
-1. **Xác định mục tiêu kết quả** trước khi chọn terminal: thu collection, tổng, đếm, tìm phần tử hay phát sinh hiệu ứng.
-2. **Tạo nguồn** phù hợp với khả năng hữu hạn/vô hạn và tài nguyên cần quản lý.
-3. **Giữ intermediate operations là phép biến đổi thuần** nếu có thể: không sửa source, không phụ thuộc biến mutable bên ngoài.
-4. **Đặt các stage đúng thứ tự ngữ nghĩa**: `filter` trước hay sau `limit` có thể đổi kết quả; `sorted` trước `limit` có thể tạo chi phí lớn.
-5. **Chọn short-circuit khi chỉ cần một phần kết quả**: `findFirst`, `anyMatch`, `limit` thay vì tự động thu toàn bộ vào List.
-6. **Không làm logic quan trọng trong `peek`**: tối ưu hóa có thể bỏ các callback.
-7. **Đừng giả định số lần gọi callback**: tập trung kiểm tra giá trị kết quả, đặc biệt với `parallel`/`count`.
-8. **Tạo Stream mới cho mỗi lượt tiêu thụ** nếu nguồn cho phép, không tái sử dụng Stream đã có intermediate/terminal.
-9. **Đóng nguồn I/O** trong `try-with-resources`, đừng kỳ vọng laziness xử lý vòng đời tài nguyên.
-10. **Test cả nguồn rỗng, nguồn dài, lỗi mapper, short-circuit và ordering** để tránh hành vi tình cờ từ một runtime.
-11. **Kiểm thử hiệu năng với dữ liệu thật**: stateful stages có thể gây buffering; parallelism không mặc nhiên nhanh hơn.
-12. **Dùng API đúng phiên bản**: `filter/map/limit/collect/findFirst` có từ Java 8; `takeWhile/dropWhile` cần Java 9+; `Stream.toList()` là Java 16+.
+1. **Define the target result** before picking a terminal: collect into a collection, sum, count, find an element, or cause an effect.
+2. **Create a source** suited to finiteness/infiniteness and required resource management.
+3. **Keep intermediate operations pure transformations** if possible: do not modify the source, do not depend on external mutable variables.
+4. **Place stages in semantically accurate order**: `filter` before or after `limit` can alter results; `sorted` before `limit` can incur heavy cost.
+5. **Choose short-circuiting when only part of the result is needed**: `findFirst`, `anyMatch`, `limit` instead of automatically collecting everything into a List.
+6. **Avoid critical logic in `peek`**: optimizations can elide callbacks.
+7. **Do not assume callback invocation counts**: focus on verifying resulting values, especially with `parallel`/`count`.
+8. **Create a new Stream for each consumption pass** if the source permits; do not reuse a Stream that already has intermediate or terminal operations attached.
+9. **Close I/O sources** in `try-with-resources`; do not expect laziness to manage resource lifetimes.
+10. **Test empty sources, long sources, mapper errors, short-circuiting, and ordering** to avoid relying on accidental runtime behavior.
+11. **Benchmark performance with real data**: stateful stages can cause buffering; parallelism is not automatically faster.
+12. **Use version-appropriate APIs**: `filter/map/limit/collect/findFirst` since Java 8; `takeWhile/dropWhile` require Java 9+; `Stream.toList()` is Java 16+.
 
-### 17.1. Khi nào nên dùng for-loop thay cho Stream?
+### 17.1. When Should a `for`-Loop Be Used Instead of a Stream?
 
-Stream rất phù hợp khi mô hình là **lọc → chuyển đổi → tổng hợp** với hàm thuần. Một vòng lặp có thể dễ đọc hơn nếu nghiệp vụ phụ thuộc nhiều state được cập nhật tuần tự, có nhiều nhánh break/continue phức tạp hoặc cần kiểm soát tài nguyên theo từng bước. Không nên đổi mọi vòng lặp thành Stream chỉ để có “cú pháp hiện đại”.
+Streams fit well when the model is **filter → transform → aggregate** with pure functions. A loop can be more readable when business logic relies on multiple sequentially updated states, complex `break`/`continue` branches, or step-by-step resource control. Do not turn every loop into a Stream merely for "modern syntax."
 
-Ngược lại, không nên từ chối Stream vì hiểu sai rằng tất cả intermediate stages luôn tạo collection tạm. Các stage stateless có thể được fuse trong một lần duyệt, giúp giảm công việc không cần thiết.
+Conversely, do not reject Streams due to the misconception that every intermediate stage allocates a temporary collection. Stateless stages can fuse into a single pass, reducing unnecessary work.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Với `stream.filter(p).map(f)` nhưng chưa gọi terminal, predicate `p` và mapper `f` đã xử lý các phần tử nguồn chưa?
-2. Vì sao `filter` và `map` thường có thể chạy xen kẽ trên từng phần tử thay vì cần hai vòng lặp toàn bộ?
-3. `findFirst()` có được phép dừng trước khi xem hết nguồn không? Trường hợp nào `sorted()` đứng trước làm chi phí tăng mạnh?
-4. `Stream.iterate(0,n->n+1).limit(5).count()` có luôn chạy mapper hoặc hàm next đúng số lần mà bạn tự đoán không?
-5. Vì sao `stream.peek(log).count()` không phải một cơ chế log bắt buộc?
-6. Tại sao `iterator()` được xếp là terminal nhưng vẫn cho phép client duyệt sau đó?
-7. Nếu nguồn là `List` và muốn chạy hai phép tính độc lập, nên dùng cùng Stream hai lần hay tạo hai Stream mới?
-8. Sự khác nhau giữa `filter(even).limit(2)` và `limit(2).filter(even)` là gì?
-9. `Files.lines(path)` có thể tạo tài nguyên gì ngay khi gọi factory? Khi nào cần đóng?
-10. Với một nguồn vô hạn và stage `sorted` trước `limit`, điều gì khiến chương trình có thể không kết thúc?
-11. Nếu source có encounter order, `parallel().forEach(...)` có bảo đảm in đúng thứ tự đó không?
-12. Tại sao thay đổi một `ArrayList` từ bên trong callback Stream là hành vi không an toàn?
-13. Nếu `count()` trả đúng kích thước nhưng `map` không chạy, đó là lỗi hay hành vi hợp lệ?
-14. Khi nào `Stream.generate` gọi Supplier của nó so với việc đánh giá một biểu thức truyền vào `Stream.of(...)`?
-15. Vì sao “lười” không đồng nghĩa “không có side effect nào trong lúc tạo pipeline”?
+1. With `stream.filter(p).map(f)` and no terminal called yet, have predicate `p` and mapper `f` processed the source elements?
+2. Why can `filter` and `map` often run interleaved per element instead of requiring two full loops?
+3. Is `findFirst()` allowed to stop before inspecting the entire source? When does a preceding `sorted()` sharply increase cost?
+4. Does `Stream.iterate(0,n->n+1).limit(5).count()` always invoke the mapper or `next` function the exact number of times you guess?
+5. Why is `stream.peek(log).count()` not a reliable mandatory logging mechanism?
+6. Why is `iterator()` classified as terminal yet still allows the client to traverse afterward?
+7. If the source is a `List` and you want to run two independent computations, should you reuse the same Stream twice or create two new Streams?
+8. What is the difference between `filter(even).limit(2)` and `limit(2).filter(even)`?
+9. What resource might `Files.lines(path)` create immediately when the factory is called? When must it be closed?
+10. With an infinite source and a `sorted` stage before `limit`, what prevents the program from terminating?
+11. If the source has encounter order, does `parallel().forEach(...)` guarantee printing in that order?
+12. Why is mutating an `ArrayList` from inside a Stream callback unsafe behavior?
+13. If `count()` returns the correct size while `map` did not run, is that a bug or valid behavior?
+14. When does `Stream.generate` invoke its `Supplier` compared to evaluating an expression passed to `Stream.of(...)`?
+15. Why does "lazy" not mean "no side effects can happen while building the pipeline"?
 
-**Kết luận:** intermediate operations của Java Stream là **lazy**: chúng dựng kế hoạch tính toán, không thực hiện duyệt phần tử nguồn ngay. Terminal operation thường là **điểm kích hoạt yêu cầu kết quả**, nhưng việc duyệt có thể dừng sớm, cần buffer ở stage stateful hoặc được tối ưu tránh hoàn toàn. Hai escape hatches `iterator()` và `spliterator()` đặc biệt cho phép client điều khiển thời điểm lấy phần tử. Viết pipeline hiệu quả đòi hỏi hiểu **thời điểm dữ liệu thực sự được yêu cầu, thứ tự stage, khả năng short-circuit, ràng buộc single-use và quản lý tài nguyên**, chứ không chỉ nhớ câu “Stream chạy khi có terminal”.
+**Conclusion:** Java Stream intermediate operations are **lazy**: they construct a computation plan without immediately traversing source elements. A terminal operation is normally the **trigger point requesting a result**, though traversal can stop early, buffer at stateful stages, or be optimized away completely. The two escape hatches `iterator()` and `spliterator()` uniquely allow the client to control when elements are pulled. Writing effective pipelines requires understanding **when data is actually requested, stage ordering, short-circuiting potential, single-use constraints, and resource management**—not just memorizing "Streams run at the terminal."
 
-## Tài liệu chuẩn
+## Authoritative References
 
-- Java SE 26, **`java.util.stream` package summary** — laziness, nguồn, intermediate/terminal, stateful, short-circuit, non-interference, side effects: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
-- Java SE 26, **`Stream` API** — terminal operations, `count()` optimization và stream reuse: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
-- Java SE 26, **`BaseStream` API** — `iterator()`, `spliterator()` và `close()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/BaseStream.html
-- Java SE 26, **`Files.lines` API** — tài nguyên I/O và yêu cầu close: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path)
+- Java SE 26, **`java.util.stream` package summary** — laziness, sources, intermediate/terminal, stateful, short-circuiting, non-interference, side effects: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
+- Java SE 26, **`Stream` API** — terminal operations, `count()` optimization, and stream reuse: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
+- Java SE 26, **`BaseStream` API** — `iterator()`, `spliterator()`, and `close()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/BaseStream.html
+- Java SE 26, **`Files.lines` API** — I/O resources and close requirements: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path)

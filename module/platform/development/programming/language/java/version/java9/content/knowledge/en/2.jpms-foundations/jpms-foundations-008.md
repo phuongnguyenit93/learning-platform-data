@@ -1,93 +1,93 @@
-# Chọn ranh giới mô-đun theo trách nhiệm và hợp đồng công khai
+# Choosing Module Boundaries by Responsibility and Public Contract
 
-Trong JPMS, một mô-đun tốt gom những thành phần cùng phục vụ một trách nhiệm, công bố đúng hợp đồng mà phần khác cần sử dụng và giữ chi tiết triển khai ở bên trong. Ranh giới này quyết định module nào sở hữu chức năng nào, module khác được phép phụ thuộc vào phần nào và thay đổi nội bộ có thể lan đến đâu.
+In JPMS, a well-designed module groups components serving a single responsibility, exposes the exact contract that other parts need to use, and keeps implementation details internal. This boundary determines which module owns which functionality, which parts other modules may depend on, and how far internal changes can propagate.
 
-Mục tiêu không phải tạo thật nhiều module. Mục tiêu là làm cho cấu trúc phụ thuộc phản ánh kiến trúc của hệ thống, để mỗi phần có trách nhiệm rõ, API có thể duy trì và thay đổi được kiểm soát.
+The goal is not to create as many modules as possible. The goal is to make the dependency structure reflect the system's architecture, so each part has a clear responsibility, maintainable APIs, and controlled change impact.
 
-Phạm vi bài học dùng JPMS hiện hành và ví dụ có thể biên dịch bằng Java 17 trở lên. Các module trong ví dụ chạy trong cùng một JVM.
+The scope of this lesson uses current JPMS and examples compilable with Java 17 or later. Modules in the examples run within the same JVM.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định trách nhiệm và ranh giới hợp lý cho từng module.
-- Phân biệt API công khai với package và class triển khai nội bộ.
-- Thiết kế hướng phụ thuộc không tạo vòng và không làm lộ chi tiết không cần thiết.
-- Chọn khi nào dùng module API, module triển khai hoặc service provider.
-- Đọc module descriptor và hiểu cách `requires`, `exports`, `uses`, `provides` hỗ trợ ranh giới.
-- Đánh giá ranh giới module bằng các tiêu chí cohesion, coupling, quyền sở hữu dữ liệu và khả năng thay đổi.
+- Determine reasonable responsibilities and boundaries for each module.
+- Distinguish public APIs from internal implementation packages and classes.
+- Design dependency directions that avoid cycles and do not expose unnecessary details.
+- Choose when to use an API module, an implementation module, or a service provider.
+- Read module descriptors and understand how `requires`, `exports`, `uses`, and `provides` support boundaries.
+- Evaluate module boundaries using criteria of cohesion, coupling, data ownership, and modifiability.
 
-## 1. Ranh giới mô-đun là gì?
+## 1. What Is a Module Boundary?
 
-Một module là một đơn vị có tên, có thể khai báo dependency và xác định package nào được công bố. Trong JPMS, module descriptor `module-info.java` mô tả các quan hệ đó.
+A module is a named unit that can declare dependencies and specify which packages are exposed. In JPMS, the module descriptor `module-info.java` describes those relationships.
 
-Ranh giới module có hai mặt:
+A module boundary has two sides:
 
-1. **Ranh giới trách nhiệm:** module chịu trách nhiệm cho một nhóm chức năng có ý nghĩa. Các thành phần bên trong thường thay đổi cùng nhau vì phục vụ cùng một mục đích.
-2. **Ranh giới truy cập:** module công bố một hợp đồng đủ dùng cho module khác; phần còn lại được giữ nội bộ.
+1. **Responsibility boundary:** the module is responsible for a meaningful group of functions. Components inside usually change together because they serve the same purpose.
+2. **Access boundary:** the module exposes a contract sufficient for other modules; the rest is kept internal.
 
-Một module có thể chứa nhiều package và nhiều class. Package giúp tổ chức namespace và phạm vi truy cập trong mã nguồn; module bổ sung ranh giới ở cấp cao hơn, giữa các nhóm package. Chỉ tạo thư mục hoặc package mới chưa tạo ra ranh giới JPMS.
+A module can contain multiple packages and many classes. Packages organize namespaces and access scopes in source code; modules add a higher-level boundary between groups of packages. Merely creating new directories or packages does not create a JPMS boundary.
 
-### 1.1. Trách nhiệm phải có ý nghĩa nghiệp vụ hoặc kỹ thuật rõ ràng
+### 1.1. Responsibilities Must Have Clear Business or Technical Meaning
 
-Ví dụ, trong hệ thống bán hàng, các trách nhiệm có thể gồm:
+For example, in a sales system, responsibilities might include:
 
-- Catalog: quản lý thông tin sản phẩm và khả năng tra cứu.
-- Ordering: tiếp nhận và quản lý đơn hàng.
-- Billing: tính tiền và xử lý hóa đơn.
-- Identity: xác thực và thông tin định danh.
+- Catalog: managing product information and lookup capabilities.
+- Ordering: receiving and managing orders.
+- Billing: calculating totals and handling invoices.
+- Identity: authentication and identity information.
 
-Đây là các năng lực khác nhau, có quy tắc và lý do thay đổi khác nhau. Chúng có thể là ứng viên module nếu có API và dependency đủ rõ.
+These are distinct capabilities with different rules and reasons to change. They can be module candidates if their APIs and dependencies are sufficiently clear.
 
-Một module không nhất thiết tương ứng với một màn hình, một controller, một bảng database hoặc một class. Những cách chia đó thường phản ánh chi tiết triển khai hơn là trách nhiệm ổn định.
+A module does not necessarily correspond to one screen, one controller, one database table, or one class. Those divisions typically reflect implementation details rather than stable responsibilities.
 
-### 1.2. Cohesion và coupling
+### 1.2. Cohesion and Coupling
 
-Hai khái niệm giúp đánh giá ranh giới:
+Two concepts help evaluate boundaries:
 
-- **Cohesion (tính gắn kết):** các thành phần trong cùng module có liên quan chặt chẽ đến một trách nhiệm hay không.
-- **Coupling (mức phụ thuộc):** một module cần biết bao nhiêu chi tiết của module khác để hoàn thành công việc.
+- **Cohesion:** whether components within the same module closely relate to a single responsibility.
+- **Coupling:** how many details of another module one module needs to know to accomplish its work.
 
-Ranh giới tốt thường có cohesion cao bên trong và coupling thấp ở bên ngoài. Nếu một thay đổi nghiệp vụ thường xuyên buộc nhiều module cùng sửa, có thể trách nhiệm đang bị chia sai hoặc hợp đồng công khai chưa phù hợp.
+Good boundaries generally have high internal cohesion and low external coupling. If a business change frequently forces multiple modules to be edited together, responsibilities may be poorly split or public contracts may be inappropriate.
 
-Ví dụ, logic tính giá và chính sách giảm giá thường thuộc cùng một năng lực pricing. Nếu đặt chúng ở nhiều module không có hợp đồng rõ, các module có thể phải truy cập trực tiếp vào dữ liệu và quy tắc nội bộ của nhau.
+For example, pricing calculation logic and discount policies usually belong to the same pricing capability. Placing them across multiple modules without clear contracts may force modules to directly access each other's internal data and rules.
 
-### 1.3. Ranh giới dựa trên lý do thay đổi
+### 1.3. Boundaries Based on Reasons to Change
 
-Hãy xem xét các thay đổi thường xảy ra:
+Consider changes that frequently occur:
 
-- Quy tắc nào thường thay đổi cùng nhau?
-- Phần nào có vòng đời phát triển riêng?
-- Phần nào cần được kiểm thử và phát hành cùng nhau?
-- Nhóm nào chịu trách nhiệm duy trì hợp đồng?
-- Thành phần nào có thể thay thế mà không buộc phần gọi sửa?
+- Which rules usually change together?
+- Which parts have an independent development lifecycle?
+- Which parts need to be tested and released together?
+- Which team is responsible for maintaining the contract?
+- Which component can be swapped without forcing callers to change?
 
-Các class thường thay đổi cùng nhau có thể thuộc cùng một module. Các phần có lý do thay đổi độc lập có thể là ứng viên tách riêng, nếu việc tách không tạo ra quá nhiều giao tiếp và dependency.
+Classes that usually change together can belong to the same module. Parts with independent reasons to change can be candidates for separation, provided splitting does not introduce excessive communication and dependencies.
 
-Không nên quyết định chỉ dựa trên số dòng mã hoặc số class. Module lớn vẫn có thể hợp lý nếu trách nhiệm thống nhất; module nhỏ vẫn có thể không hợp lý nếu nó chỉ tách một class mà không tạo ra hợp đồng có giá trị.
+Do not decide based solely on lines of code or class count. A large module can still make sense if its responsibility is unified; a small module can still make no sense if it merely isolates one class without creating a valuable contract.
 
-## 2. Thiết kế hợp đồng công khai
+## 2. Designing the Public Contract
 
-### 2.1. Hợp đồng là phần module cam kết cung cấp
+### 2.1. The Contract Is What the Module Commits to Provide
 
-Hợp đồng công khai là những kiểu, phương thức và quy tắc sử dụng mà module cho phép bên ngoài dựa vào. Trong JPMS, package phải được export thì kiểu public trong package đó mới có thể được module khác truy cập theo cách thông thường.
+The public contract consists of the types, methods, and usage rules that the module allows outsiders to rely upon. In JPMS, a package must be exported before `public` types in that package can be accessed by other modules in the standard way.
 
-Một hợp đồng tốt cần:
+A good contract should:
 
-- Thể hiện đúng năng lực module cung cấp.
-- Có tên và kiểu dữ liệu dễ hiểu.
-- Chỉ công bố các thao tác mà bên gọi thực sự cần.
-- Không buộc bên gọi biết cách lưu trữ hoặc xử lý nội bộ.
-- Có thể duy trì khi module thay đổi triển khai.
-- Có quy tắc lỗi và ý nghĩa dữ liệu rõ ràng.
+- Accurately represent the capability the module provides.
+- Have easy-to-understand names and data types.
+- Expose only operations that callers genuinely need.
+- Not force callers to know internal storage or processing details.
+- Remain maintainable when the module changes its implementation.
+- Have clear error semantics and data meanings.
 
-Ví dụ, module catalog có thể công bố `ProductCatalog` với thao tác tìm sản phẩm. Bên gọi cần biết cách tìm và nhận kết quả; bên gọi không cần biết dữ liệu được lấy từ bộ nhớ, database hay dịch vụ khác.
+For example, a catalog module might expose `ProductCatalog` with an operation to search products. Callers need to know how to query and receive results; callers do not need to know whether data comes from memory, a database, or another service.
 
-### 2.2. Công bố interface hoặc kiểu API phù hợp
+### 2.2. Exposing Appropriate Interfaces or API Types
 
-Interface có ích khi module muốn xác định một hợp đồng có thể có nhiều triển khai. Record hoặc class bất biến có ích khi cần truyền dữ liệu qua ranh giới.
+Interfaces are useful when a module wants to define a contract that can have multiple implementations. Records or immutable classes are useful when passing data across boundaries.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.catalog.api;
@@ -107,125 +107,125 @@ package com.acme.catalog.api;
 public record Product(String id, String name, int price) { }
 ~~~
 
-Module khác phụ thuộc vào kiểu trong package API. Việc triển khai interface có thể thay đổi mà bên gọi vẫn giữ nguyên cách sử dụng nếu hợp đồng không đổi.
+Other modules depend on types in the API package. The interface implementation can change while callers keep the same usage as long as the contract does not change.
 
-Không phải API nào cũng cần interface. Nếu chỉ có một cách thực hiện ổn định và không có nhu cầu thay thế hoặc mở rộng, một class công khai có thể đơn giản hơn. Tạo interface cho mọi class sẽ làm hợp đồng phình to và tăng số kiểu phải duy trì.
+Not every API needs an interface. If there is only one stable way to implement it and no need for substitution or extension, a public class may be simpler. Creating an interface for every class bloats the contract and increases the number of types to maintain.
 
-### 2.3. Giữ chi tiết triển khai ở package không export
+### 2.3. Keep Implementation Details in Unexported Packages
 
-Một module có thể chứa package API và nhiều package nội bộ:
+A module can contain an API package and multiple internal packages:
 
 ~~~text
 catalog.module
-├── com.acme.catalog.api       # được export
-├── com.acme.catalog.internal  # nội bộ
-├── com.acme.catalog.storage   # nội bộ
-└── com.acme.catalog.mapping   # nội bộ
+├── com.acme.catalog.api       # exported
+├── com.acme.catalog.internal  # internal
+├── com.acme.catalog.storage   # internal
+└── com.acme.catalog.mapping   # internal
 ~~~
 
-Module khác chỉ truy cập các package được export. Những package còn lại có thể chứa repository, adapter, mapper, cache, thuật toán và helper riêng.
+Other modules can only access exported packages. The remaining packages can hold repositories, adapters, mappers, caches, algorithms, and private helpers.
 
-Đừng export toàn bộ package chỉ để tiện gọi. Mỗi package được export mở rộng bề mặt API và có thể trở thành cam kết mà module phải duy trì. Hãy thêm export khi có một nhu cầu sử dụng bên ngoài rõ ràng.
+Do not export every package just for calling convenience. Each exported package expands the API surface and can become a commitment the module must uphold. Add an export only when there is a clear external usage need.
 
-### 2.4. Phân biệt exports và opens
+### 2.4. Distinguish `exports` and `opens`
 
-- `exports` cho phép module khác truy cập các kiểu public trong package được công bố.
-- `opens` cho phép truy cập phản chiếu sâu vào package theo quy tắc JPMS; nó không thay thế hợp đồng API thông thường.
+- `exports` allows other modules to access `public` types in the published package.
+- `opens` allows deep reflective access into a package under JPMS rules; it does not replace a normal API contract.
 
-Chỉ mở package khi có nhu cầu phản chiếu cụ thể, chẳng hạn một thành phần cần đọc hoặc tạo đối tượng qua reflection. Nếu module cần mở cho một module xác định, có thể dùng qualified opens thay vì mở cho tất cả. Không dùng `opens` để thay cho thiết kế API công khai.
+Open a package only when there is a specific reflection need, such as a component needing to read or instantiate objects via reflection. If a package needs to be opened for a specific module, use qualified `opens` rather than opening to all. Do not use `opens` as a substitute for public API design.
 
-### 2.5. Tránh để API rò rỉ chi tiết nội bộ
+### 2.5. Avoid Leaking Internal Details in the API
 
-Một API sẽ khó thay đổi nếu kiểu trả về hoặc tham số của nó phụ thuộc trực tiếp vào triển khai bên trong. Ví dụ, nếu module catalog trả về class `InternalDatabaseRow`, mọi module gọi sẽ bị ràng buộc vào cấu trúc database.
+An API becomes hard to change if its return types or parameters depend directly on internal implementation. For example, if the catalog module returns an `InternalDatabaseRow` class, every calling module becomes bound to the database structure.
 
-Hãy dùng kiểu thuộc hợp đồng công khai như `Product`, `ProductSummary` hoặc interface nghiệp vụ. Không đưa connection, entity nội bộ, class cache hoặc kiểu riêng của thư viện triển khai ra ngoài nếu bên gọi không thực sự cần chúng.
+Use types belonging to the public contract such as `Product`, `ProductSummary`, or domain interfaces. Do not expose connections, internal entities, cache classes, or implementation-library-specific types if callers do not genuinely need them.
 
-Cũng cần tránh tạo một module `common` hoặc `shared` chứa mọi kiểu dùng chung. Một module dùng chung quá lớn dễ trở thành nơi tập trung dependency và khiến mọi module phụ thuộc vào nhau. Chỉ đưa vào API chung những kiểu có ý nghĩa ổn định và thật sự thuộc hợp đồng giữa các bên.
+Also avoid creating a `common` or `shared` module containing every shared type. An overly large shared module easily becomes a dependency hub and couples every module together. Put into shared APIs only types with stable meaning that genuinely belong to the contract between parties.
 
-## 3. Thiết kế hướng phụ thuộc
+## 3. Designing Dependency Direction
 
-### 3.1. Module sử dụng phụ thuộc vào hợp đồng
+### 3.1. Consuming Modules Depend on the Contract
 
-Một hướng thiết kế phổ biến là:
+A common design direction is:
 
 ~~~text
-Ứng dụng / module điều phối
+Application / orchestrating module
           |
           v
        API module
           ^
           |
-Module triển khai
+Implementation module
 ~~~
 
-Module triển khai phụ thuộc vào API để thực hiện hợp đồng. Module sử dụng cũng phụ thuộc vào API. Nhờ vậy, module sử dụng không cần phụ thuộc vào class triển khai cụ thể.
+The implementation module depends on the API to fulfill the contract. The consuming module also depends on the API. As a result, the consuming module does not need to depend on concrete implementation classes.
 
-Đây là một cách áp dụng nguyên tắc phụ thuộc vào abstraction. JPMS không tự thiết kế đồ thị đúng thay cho bạn; module descriptor chỉ khai báo và giúp JVM/trình biên dịch thực thi các quan hệ đã chọn.
+This is a way to apply the principle of depending on abstractions. JPMS does not automatically design the right graph for you; module descriptors merely declare and help the JVM/compiler enforce the chosen relationships.
 
-### 3.2. Tránh dependency vòng
+### 3.2. Avoid Circular Dependencies
 
-Nếu A cần B và B lại cần A, hai module bị gắn chặt. Việc biên dịch, kiểm thử và thay đổi riêng từng module trở nên khó khăn; trách nhiệm có thể đã được chia chưa đúng.
+If A needs B and B in turn needs A, the two modules are tightly coupled. Compiling, testing, and changing each module independently become difficult; responsibilities may not have been split properly.
 
-Khi thấy dependency vòng:
+When spotting a circular dependency:
 
-1. Xác định phần hợp đồng thực sự được dùng chung.
-2. Đưa hợp đồng đó vào một module API có trách nhiệm rõ.
-3. Cho các module cần dùng phụ thuộc vào API.
-4. Đưa phần điều phối lên module cấp cao hơn nếu quan hệ giữa hai bên là một quy trình.
-5. Nếu hai phần luôn thay đổi và phát hành cùng nhau, cân nhắc giữ chúng trong cùng một module.
+1. Identify the contract that is genuinely shared.
+2. Place that contract into an API module with a clear responsibility.
+3. Have modules that need it depend on the API.
+4. Move orchestration up to a higher-level module if the relationship between the two sides is a workflow.
+5. If the two parts always change and release together, consider keeping them in the same module.
 
-Không tạo module API rỗng chỉ để phá vòng dependency. Module mới phải có một hợp đồng có ý nghĩa và một lý do tồn tại.
+Do not create an empty API module merely to break a dependency cycle. A new module must have a meaningful contract and a reason to exist.
 
-### 3.3. Hạn chế phụ thuộc ngược từ tầng thấp lên tầng cao
+### 3.3. Limit Upward Dependencies from Low Layers to High Layers
 
-Ví dụ, module storage không nên phụ thuộc vào module app chỉ để gọi một callback hoặc lấy cấu hình. Hãy xác định hợp đồng mà storage cần và đặt nó ở vị trí phù hợp trong đồ thị kiến trúc.
+For example, a storage module should not depend on an app module just to invoke a callback or fetch configuration. Define the contract that storage needs and place it in an appropriate position in the architectural graph.
 
-Nếu module thấp tầng biết quá nhiều về ứng dụng, nó khó tái sử dụng và khó kiểm thử độc lập. Module cấp cao nên chịu trách nhiệm điều phối các năng lực, còn module cung cấp năng lực giữ quy tắc và dữ liệu thuộc trách nhiệm của mình.
+If a low-level module knows too much about the application, it is hard to reuse and hard to test independently. High-level modules should orchestrate capabilities, while capability-providing modules hold the rules and data belonging to their responsibility.
 
-### 3.4. Không tạo split package
+### 3.4. Do Not Create Split Packages
 
-Split package xảy ra khi cùng một package name xuất hiện trong nhiều module. Đây là nguồn gây mơ hồ và xung đột khi sử dụng module path. Mỗi package nên có một chủ sở hữu rõ ràng.
+A split package occurs when the same package name appears in multiple modules. This is a source of ambiguity and conflicts when using the module path. Each package should have a single clear owner.
 
-Khi tách một package hiện có thành module, cần xác định module nào sở hữu package đó và di chuyển các class liên quan cùng nhau. Không chia một package thành nhiều module rồi trông đợi JPMS hợp nhất chúng.
+When splitting an existing package into modules, determine which module owns that package and move related classes together. Do not divide one package across multiple modules and expect JPMS to merge them.
 
-### 3.5. Dùng requires transitive có chủ đích
+### 3.5. Use `requires transitive` Intentionally
 
-Thông thường, `requires` khai báo dependency trực tiếp của module. `requires transitive` còn cho phép module đọc một dependency được truyền tiếp đến module phụ thuộc vào nó.
+Normally, `requires` declares a direct dependency of a module. `requires transitive` additionally lets modules depending on this module read a propagated dependency.
 
-Chỉ dùng `requires transitive` khi kiểu trong API công khai của module buộc bên sử dụng cũng phải đọc module dependency đó. Nếu chỉ dùng dependency trong triển khai nội bộ, `requires` là đủ. Dùng transitive tùy tiện sẽ làm lộ dependency và mở rộng đồ thị mà bên sử dụng phải mang theo.
+Use `requires transitive` only when a type in the module's public API forces consumers to also read that dependency module. If the dependency is used only in internal implementation, `requires` is enough. Using `transitive` arbitrarily leaks dependencies and enlarges the graph consumers must carry.
 
-## 4. Khi nào nên tạo API module và module triển khai riêng?
+## 4. When Should API and Implementation Be Separate Modules?
 
-Tách API và triển khai thành các module riêng có ích khi:
+Separating API and implementation into distinct modules is helpful when:
 
-- Nhiều ứng dụng cần dùng chung một hợp đồng.
-- Có nhiều cách triển khai hợp lệ, ví dụ in-memory, file hoặc remote.
-- Muốn bên sử dụng không phụ thuộc vào package triển khai.
-- Cần thay provider theo môi trường hoặc cấu hình.
-- API cần được duy trì ổn định hơn tốc độ thay đổi của triển khai.
+- Multiple applications need to share a single contract.
+- Multiple valid implementations exist, such as in-memory, file, or remote.
+- You want consumers not to depend on implementation packages.
+- Providers need to be swapped by environment or configuration.
+- The API needs to remain more stable than the rate of change of implementations.
 
-Không cần tách nếu API và triển khai luôn được sử dụng cùng nhau, không có bên dùng độc lập và việc tách chỉ tạo thêm module rỗng. Có thể giữ package API và package nội bộ trong cùng một module; JPMS vẫn kiểm soát được package nào được export.
+There is no need to split if the API and implementation are always used together, have no independent consumers, and splitting only creates extra empty modules. You can keep the API package and internal packages in the same module; JPMS still controls which packages are exported.
 
-### 4.1. ServiceLoader cho điểm mở rộng
+### 4.1. `ServiceLoader` for Extension Points
 
-Khi module sử dụng chỉ cần một hợp đồng và không cần biết class triển khai cụ thể, có thể dùng `ServiceLoader`:
+When a consuming module only needs a contract and does not need to know concrete implementation classes, `ServiceLoader` can be used:
 
-- API module khai báo interface dịch vụ.
-- Module triển khai cung cấp implementation.
-- Module ứng dụng khai báo `uses`.
-- Module provider khai báo `provides ... with ...`.
+- The API module declares the service interface.
+- The implementation module supplies the implementation.
+- The application module declares `uses`.
+- The provider module declares `provides ... with ...`.
 
-Cách này giảm phụ thuộc trực tiếp từ ứng dụng đến class triển khai. Nó hữu ích cho plugin nội bộ, adapter hoặc nhiều provider. Nếu chỉ có một implementation cố định và không cần khả năng thay thế, gọi trực tiếp API có thể đơn giản hơn.
+This approach removes direct compile-time dependencies from the application to implementation classes. It is useful for internal plugins, adapters, or multiple providers. If there is only one fixed implementation and substitutability is not needed, calling the API directly may be simpler.
 
-## 5. Ví dụ chạy được: tách hợp đồng catalog khỏi triển khai
+## 5. Runnable Example: Separating Catalog Contract from Implementation
 
-Ví dụ gồm ba module:
+The example comprises three modules:
 
-- `catalog.api`: sở hữu hợp đồng `ProductCatalog` và kiểu dữ liệu `Product`.
-- `catalog.memory`: triển khai hợp đồng bằng dữ liệu trong bộ nhớ; package triển khai không export.
-- `catalog.app`: sử dụng hợp đồng thông qua `ServiceLoader`, không import class triển khai.
+- `catalog.api`: owns the `ProductCatalog` contract and `Product` data type.
+- `catalog.memory`: implements the contract with in-memory data; implementation package is not exported.
+- `catalog.app`: uses the contract via `ServiceLoader`, without importing implementation classes.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -244,7 +244,7 @@ src/
         └── Main.java
 ~~~
 
-### 5.1. Module catalog.api
+### 5.1. Module `catalog.api`
 
 File `src/catalog.api/module-info.java`:
 
@@ -276,9 +276,9 @@ public interface ProductCatalog {
 }
 ~~~
 
-Module này công bố đúng một package API. Bên sử dụng biết Product và ProductCatalog; nó không biết dữ liệu được lưu ở đâu.
+This module exposes exactly one API package. Consumers know `Product` and `ProductCatalog`; they do not know where the data is stored.
 
-### 5.2. Module catalog.memory
+### 5.2. Module `catalog.memory`
 
 File `src/catalog.memory/module-info.java`:
 
@@ -319,9 +319,9 @@ public final class InMemoryProductCatalog implements ProductCatalog {
 }
 ~~~
 
-Module triển khai khai báo `requires catalog.api` vì nó thực hiện hợp đồng. Nó khai báo provider bằng `provides`. Package `com.acme.catalog.memory` không được export nên ứng dụng không thể truy cập implementation theo cách thông thường.
+The implementation module declares `requires catalog.api` because it implements the contract. It declares the provider with `provides`. Package `com.acme.catalog.memory` is not exported, so the application cannot access the implementation in the ordinary way.
 
-### 5.3. Module catalog.app
+### 5.3. Module `catalog.app`
 
 File `src/catalog.app/module-info.java`:
 
@@ -361,18 +361,18 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng chỉ phụ thuộc vào API. Nó không import hoặc tạo `InMemoryProductCatalog`. Provider được tìm thông qua hợp đồng dịch vụ.
+The application depends only on the API. It does not import or instantiate `InMemoryProductCatalog`. The provider is discovered through the service contract.
 
-### 5.4. Biên dịch và chạy bằng Java 17+
+### 5.4. Compiling and Running with Java 17+
 
-Từ thư mục chứa `src`, chạy:
+From the directory containing `src`, run:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m catalog.api,catalog.memory,catalog.app
 java --module-path out -m catalog.app/com.acme.catalog.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 catalog=in-memory
@@ -380,96 +380,96 @@ count=2
 products=[Keyboard, Mouse]
 ~~~
 
-Ví dụ chứng minh:
+The example demonstrates:
 
-1. Hợp đồng API có module riêng và chỉ export package cần thiết.
-2. Module triển khai phụ thuộc vào API, nhưng ứng dụng không phụ thuộc vào package triển khai.
-3. Ứng dụng yêu cầu service contract; provider đăng ký implementation qua module descriptor.
-4. Có thể thay provider bằng một module khác thực hiện cùng hợp đồng mà không phải sửa mã gọi, miễn là hành vi và hợp đồng được giữ tương thích.
+1. The API contract has its own module and exports only the necessary package.
+2. The implementation module depends on the API, whereas the application does not depend on the implementation package.
+3. The application requests the service contract; the provider registers the implementation via its module descriptor.
+4. The provider can be replaced with another module implementing the same contract without modifying calling code, provided behavior and contract remain compatible.
 
-Nếu ứng dụng chỉ có một implementation cố định và không cần cơ chế provider, có thể đơn giản hóa bằng cách đặt API và implementation trong cùng module hoặc gọi implementation qua một factory được export. Hãy chọn mức tách phù hợp với nhu cầu thật.
+If an application has only one fixed implementation and does not need a provider mechanism, it can be simplified by placing the API and implementation in the same module or invoking the implementation via an exported factory. Choose the level of separation suited to real needs.
 
-## 6. Quy trình chọn ranh giới module trong dự án
+## 6. Process for Choosing Module Boundaries in a Project
 
-### Bước 1: Liệt kê năng lực và trách nhiệm
+### Step 1: List Capabilities and Responsibilities
 
-Ghi lại các use case, quy tắc nghiệp vụ và thành phần chính. Gom các thành phần cùng phục vụ một năng lực; đánh dấu phần chỉ là tiện ích kỹ thuật dùng chung.
+Write down the use cases, business rules, and main components. Group components serving the same capability; mark parts that are merely shared technical utilities.
 
-Không bắt đầu bằng cách tạo module cho từng package hiện tại. Cấu trúc package có thể phản ánh lịch sử phát triển chứ chưa chắc phản ánh ranh giới tốt.
+Do not start by creating a module for every existing package. The package structure may reflect development history rather than good boundaries.
 
-### Bước 2: Xác định quyền sở hữu
+### Step 2: Identify Ownership
 
-Với mỗi nhóm chức năng, xác định:
+For each functional group, identify:
 
-- Ai sở hữu quy tắc và dữ liệu?
-- Ai được phép thay đổi trạng thái?
-- Module khác cần gọi thao tác nào?
-- Thành phần nào chỉ là chi tiết triển khai?
-- Phần nào có thể thay đổi độc lập?
+- Who owns the rules and data?
+- Who is allowed to mutate state?
+- Which operations do other modules need to call?
+- Which components are purely implementation details?
+- Which parts can change independently?
 
-Một module nên có quyền sở hữu rõ đối với trách nhiệm của mình. Nếu nhiều module cùng sửa trực tiếp một trạng thái hoặc cùng giữ một bản sao quy tắc, cần xem lại ranh giới.
+A module should have clear ownership of its responsibility. If multiple modules directly mutate the same state or maintain duplicate copies of rules, revisit the boundary.
 
-### Bước 3: Viết hợp đồng trước khi công bố package
+### Step 3: Write the Contract Before Publishing Packages
 
-Xác định các kiểu dữ liệu, interface và thao tác mà bên ngoài thực sự cần. Kiểm tra xem API có làm lộ class triển khai, kiểu database hoặc dependency không cần thiết hay không.
+Determine the data types, interfaces, and operations that outsiders genuinely need. Check whether the API exposes implementation classes, database types, or unnecessary dependencies.
 
-Hãy xem hợp đồng từ góc nhìn của người sử dụng: họ cần hoàn thành use case nào, cần dữ liệu nào và cần xử lý lỗi ra sao? Không công bố method chỉ vì class triển khai đang có method đó.
+Review the contract from the consumer's perspective: which use cases do they need to complete, what data do they need, and how should they handle errors? Do not expose a method merely because the implementation class happens to have it.
 
-### Bước 4: Vẽ đồ thị phụ thuộc
+### Step 4: Sketch the Dependency Graph
 
-Vẽ module nào cần API của module nào. Hướng phụ thuộc nên dễ giải thích, không có vòng và không kéo dependency triển khai lên module ứng dụng một cách không cần thiết.
+Sketch which module needs which module's API. Dependency direction should be easy to explain, acyclic, and free of unnecessarily pulling implementation dependencies up to the application module.
 
-Kiểm tra các trường hợp:
-- Module chỉ dùng một kiểu API nhưng phải phụ thuộc cả module triển khai.
-- Module thấp tầng phải biết module ứng dụng.
-- Nhiều module phụ thuộc vào một module common quá lớn.
-- Cùng một package xuất hiện ở nhiều module.
-- API công khai làm lộ một dependency cần `requires transitive` nhưng descriptor chưa khai báo đúng.
+Check for these cases:
+- A module uses only one API type but has to depend on an entire implementation module.
+- A low-level module has to know about the application module.
+- Many modules depend on an oversized `common` module.
+- The same package appears in multiple modules.
+- A public API exposes a dependency that requires `requires transitive`, yet the descriptor does not declare it properly.
 
-### Bước 5: Giữ package nội bộ và giới hạn export
+### Step 5: Keep Packages Internal and Limit Exports
 
-Đưa class triển khai vào package nội bộ. Chỉ export package hợp đồng. Chỉ mở package cho reflection khi có yêu cầu cụ thể và có thể xác định module được phép truy cập.
+Move implementation classes into internal packages. Export only contract packages. Open packages for reflection only when there is a specific requirement and the authorized modules can be identified.
 
-### Bước 6: Kiểm chứng bằng thay đổi thật
+### Step 6: Validate with Real Changes
 
-Thử thay implementation mà không sửa module gọi. Thử thêm một module provider mới nếu kiến trúc cần mở rộng. Kiểm tra rằng thay đổi nội bộ không buộc bên sử dụng truy cập package nội bộ.
+Try swapping an implementation without editing the calling module. Try adding a new provider module if the architecture needs extensibility. Verify that internal changes do not force consumers to access internal packages.
 
-Một ranh giới chỉ có ý nghĩa khi nó giảm sự phụ thuộc trong các thay đổi thật, không chỉ làm module descriptor trông gọn.
+A boundary is meaningful only when it reduces coupling during real changes, not merely when it makes module descriptors look neat.
 
-### Bước 7: Đưa quy tắc vào review
+### Step 7: Incorporate Rules into Code Reviews
 
-Khi review thay đổi, kiểm tra:
+When reviewing changes, check:
 
-- Module có đang nhận thêm trách nhiệm không liên quan?
-- API có công bố kiểu nội bộ không?
-- Dependency mới có đi đúng hướng không?
-- Có dependency vòng hoặc split package không?
-- Có thể giữ thay đổi bên trong module không?
-- Tên module, package và API có diễn tả đúng trách nhiệm không?
+- Is a module taking on unrelated responsibilities?
+- Does the API expose internal types?
+- Do new dependencies follow the right direction?
+- Are there circular dependencies or split packages?
+- Can the change be kept inside the module?
+- Do module, package, and API names accurately express their responsibilities?
 
-## 7. Các dấu hiệu ranh giới đang được chọn sai
+## 7. Signs That Boundaries Are Poorly Chosen
 
-| Dấu hiệu | Vấn đề có thể có | Hướng xử lý |
-| --- | --- | --- |
-| Mỗi thay đổi nhỏ phải sửa nhiều module | Trách nhiệm bị chia vụn hoặc API không phù hợp | Gom phần thường thay đổi cùng nhau hoặc thiết kế lại hợp đồng |
-| Module export gần như mọi package | Rò rỉ chi tiết triển khai | Giữ package nội bộ và thu nhỏ API |
-| Module ứng dụng import class triển khai cụ thể | Phụ thuộc vào implementation | Phụ thuộc API hoặc dùng service provider khi cần |
-| Có dependency vòng | Hướng trách nhiệm chưa rõ | Tách hợp đồng có ý nghĩa hoặc đặt điều phối ở tầng phù hợp |
-| Module common chứa nhiều quy tắc nghiệp vụ | Trách nhiệm sở hữu bị mờ | Chuyển quy tắc về module nghiệp vụ sở hữu nó |
-| Module chỉ có một class và không có ranh giới hữu ích | Tách quá nhỏ | Cân nhắc gộp vào module có cùng trách nhiệm |
-| Nhiều module cùng sửa một trạng thái | Quyền sở hữu dữ liệu không rõ | Chọn một module sở hữu thao tác thay đổi và công bố API |
+| Sign | Potential Issue | Remediation |
+|---|---|---|
+| Every small change requires editing multiple modules | Responsibilities are fragmented or the API is unsuitable | Merge parts that frequently change together or redesign the contract |
+| A module exports nearly every package | Leaked implementation details | Keep packages internal and shrink the API |
+| The application module imports concrete implementation classes | Coupling to implementation | Depend on the API or use a service provider when appropriate |
+| Circular dependencies exist | Direction of responsibility is unclear | Extract a meaningful contract or place orchestration at the right layer |
+| A `common` module contains many business rules | Ownership is blurred | Move rules back to the business module that owns them |
+| A module has only one class and no useful boundary | Overly fine-grained split | Consider merging into a module with the same responsibility |
+| Multiple modules mutate the same state | Data ownership is unclear | Choose one module to own the mutation operation and expose an API |
 
-## 8. Checklist tự đánh giá
+## 8. Self-Assessment Checklist
 
-- [ ] Giải thích được ranh giới trách nhiệm khác với ranh giới package như thế nào.
-- [ ] Đánh giá được cohesion và coupling khi quyết định tách module.
-- [ ] Xác định được các thành phần thường thay đổi cùng nhau.
-- [ ] Nêu được hợp đồng công khai và lý do cần giữ nó nhỏ.
-- [ ] Phân biệt `exports` với `opens`.
-- [ ] Biết vì sao không nên export package triển khai.
-- [ ] Thiết kế được hướng phụ thuộc từ module sử dụng đến API.
-- [ ] Nhận diện dependency vòng và split package.
-- [ ] Biết khi nào nên tách API và implementation.
-- [ ] Đọc được ví dụ `uses` và `provides` với ServiceLoader.
-- [ ] Biết kiểm chứng ranh giới bằng cách thay implementation mà không sửa bên gọi.
-- [ ] Không tạo module chỉ để tăng số lượng hoặc phản ánh máy móc cấu trúc thư mục.
+- [ ] Can explain how a responsibility boundary differs from a package boundary.
+- [ ] Can evaluate cohesion and coupling when deciding to split modules.
+- [ ] Can identify components that frequently change together.
+- [ ] Can articulate the public contract and why it must stay small.
+- [ ] Distinguish `exports` from `opens`.
+- [ ] Know why implementation packages should not be exported.
+- [ ] Can design dependency direction from consuming module to API.
+- [ ] Can spot circular dependencies and split packages.
+- [ ] Know when to separate API and implementation.
+- [ ] Can read the `uses` and `provides` example with `ServiceLoader`.
+- [ ] Know how to validate boundaries by swapping an implementation without modifying callers.
+- [ ] Do not create modules merely to increase module count or mechanically mirror directory structure.

@@ -1,47 +1,47 @@
-# Tạo launcher cho ứng dụng mô-đun
+# Creating a Launcher for a Modular Application
 
-Một ứng dụng Java dạng mô-đun được khởi chạy bằng tên module và lớp main. Java launcher phân giải module cùng các dependency trên module path, sau đó gọi điểm vào của chương trình. Với JPMS, có thể chạy trực tiếp các module đã biên dịch, đóng gói thành modular JAR, tạo runtime image bằng jlink hoặc đóng gói thành ứng dụng phân phối bằng jpackage.
+A modular Java application is launched using a module name and a main class. The Java launcher resolves the module along with its dependencies on the module path, then invokes the program's entry point. With JPMS, you can run compiled modules directly, package them into modular JARs, create a runtime image with `jlink`, or package them into a distributable application with `jpackage`.
 
-Bài học này hướng dẫn cách chuẩn bị module descriptor, biên dịch, chạy và phân phối một ứng dụng mô-đun bằng các công cụ hiện hành của JDK. Các ví dụ dùng Java 17 trở lên.
+This lesson guides you through preparing module descriptors, compiling, running, and distributing a modular application using current JDK tools. The examples use Java 17 or later.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt classpath và module path khi khởi chạy ứng dụng.
-- Xác định module name, main class và cách khai báo điểm vào.
-- Chạy module đã biên dịch bằng tùy chọn --module.
-- Đóng gói modular JAR có main class và chạy JAR trên module path.
-- Tạo runtime image và launcher riêng bằng jlink.
-- Đóng gói app image hoặc bộ cài đặt bằng jpackage.
-- Truyền JVM options và application arguments đúng vị trí.
-- Kiểm tra module graph và xử lý lỗi khởi chạy phổ biến.
+- Distinguish between classpath and module path when launching an application.
+- Identify module name, main class, and how to declare an entry point.
+- Run compiled modules using the `--module` option.
+- Package a modular JAR with a main class and run the JAR on the module path.
+- Create a runtime image and custom launcher using `jlink`.
+- Package an app image or installer using `jpackage`.
+- Pass JVM options and application arguments in their proper positions.
+- Inspect the module graph and troubleshoot common launch errors.
 
-## 1. Launcher của ứng dụng mô-đun
+## 1. Modular Application Launcher
 
-### 1.1. Vai trò của Java launcher
+### 1.1. Role of the Java Launcher
 
-Java launcher khởi động JVM và chuyển quyền điều khiển đến điểm vào ứng dụng. Khi khởi chạy một named module, launcher cần biết module gốc, module path, main class, JVM options và tham số ứng dụng.
+The Java launcher starts the JVM and transfers control to the application entry point. When launching a named module, the launcher needs to know the root module, module path, main class, JVM options, and application arguments.
 
-Cú pháp thường dùng:
+Common syntax:
 
 ~~~text
 java [JVM options] --module-path <path> --module <module>[/<main-class>] [application arguments]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --module-path mods --module launcher.app/com.acme.launcher.Main one two
 ~~~
 
-Trong đó, --module-path chỉ vị trí các module; --module chọn module cần chạy; launcher.app là module name; com.acme.launcher.Main là main class; one và two là đối số của ứng dụng.
+Here, `--module-path` specifies where modules are located; `--module` selects the module to run; `launcher.app` is the module name; `com.acme.launcher.Main` is the main class; `one` and `two` are application arguments.
 
-Có thể dùng dạng ngắn -p thay cho --module-path và -m thay cho --module.
+You can use the short forms `-p` for `--module-path` and `-m` for `--module`.
 
-### 1.2. Điểm vào ứng dụng
+### 1.2. Application Entry Point
 
-Với Java 17, điểm vào thông dụng là phương thức public static void main(String[] args):
+In Java 17, the standard entry point is `public static void main(String[] args)`:
 
 ~~~java
 package com.acme.launcher;
@@ -53,13 +53,13 @@ public final class Main {
 }
 ~~~
 
-Nếu module có nhiều lớp chứa main method, lệnh khởi chạy cần chọn đúng lớp hoặc module metadata phải xác định main class mặc định.
+If a module contains multiple classes with a `main` method, the launch command must select the right class or module metadata must define a default main class.
 
-Main class không cần nằm trong package export chỉ để Java launcher gọi nó. Export điều chỉnh khả năng truy cập package từ module khác; launcher có thể khởi chạy main class thuộc package không export trong module được chọn.
+The main class does not need to reside in an exported package solely for the Java launcher to invoke it. `exports` controls package accessibility from other modules; the launcher can invoke a main class belonging to a non-exported package in the selected module.
 
-### 1.3. Module descriptor
+### 1.3. Module Descriptor
 
-Một ứng dụng có thể tách API và launcher:
+An application can separate its API and launcher:
 
 ~~~text
 src/
@@ -71,7 +71,7 @@ src/
     └── com/acme/launcher/Main.java
 ~~~
 
-Module API công bố package chứa hợp đồng:
+The API module exports the package containing the contract:
 
 ~~~java
 module greeting.api {
@@ -79,7 +79,7 @@ module greeting.api {
 }
 ~~~
 
-Module launcher khai báo dependency:
+The launcher module declares the dependency:
 
 ~~~java
 module launcher.app {
@@ -87,19 +87,19 @@ module launcher.app {
 }
 ~~~
 
-Khi chạy launcher.app, JPMS phân giải greeting.api theo module graph. Package chứa Main không cần export nếu không có module khác cần truy cập package đó.
+When running `launcher.app`, JPMS resolves `greeting.api` according to the module graph. The package containing `Main` does not need to be exported if no other module needs to access that package.
 
-## 2. Module path và classpath
+## 2. Module Path and Classpath
 
-### 2.1. Module path
+### 2.1. Module Path
 
-Module path là nơi Java launcher tìm named modules. Các phần tử phổ biến gồm:
+The module path is where the Java launcher searches for named modules. Common elements include:
 
-- Thư mục chứa exploded modules đã biên dịch.
-- Modular JAR có module-info.class.
-- Thư mục chứa các modular JAR.
+- Directories containing compiled exploded modules.
+- Modular JARs containing `module-info.class`.
+- Directories containing modular JARs.
 
-Ví dụ module path dạng exploded modules:
+Example module path with exploded modules:
 
 ~~~text
 mods/
@@ -111,7 +111,7 @@ mods/
     └── com/acme/launcher/Main.class
 ~~~
 
-Hoặc module path chứa JAR:
+Or a module path containing JARs:
 
 ~~~text
 mods/
@@ -119,62 +119,62 @@ mods/
 └── launcher.app.jar
 ~~~
 
-Trên Windows, nhiều phần tử module path được phân cách bằng dấu chấm phẩy. Trên Linux và macOS, dùng dấu hai chấm. Đặt giá trị trong dấu ngoặc kép nếu đường dẫn có khoảng trắng.
+On Windows, multiple module path entries are separated by a semicolon. On Linux and macOS, use a colon. Enclose the value in quotes if a path contains spaces.
 
 ### 2.2. Classpath
 
-Classpath vẫn được hỗ trợ cho ứng dụng chạy trong unnamed module:
+The classpath is still supported for applications running in the unnamed module:
 
 ~~~bash
 java -cp "lib/*;classes" com.acme.launcher.Main
 ~~~
 
-Cách chạy này không yêu cầu ứng dụng được định nghĩa thành named module và không áp dụng đầy đủ ranh giới module của JPMS.
+This mode of running does not require the application to be defined as a named module and does not enforce full JPMS module boundaries.
 
-Với ứng dụng đã thiết kế bằng module-info.java, hãy đặt module trên module path và khởi chạy bằng -m/--module để JVM sử dụng module descriptor cùng các dependency đã khai báo.
+For applications designed with `module-info.java`, place the modules on the module path and launch with `-m`/`--module` so the JVM uses module descriptors along with declared dependencies.
 
-### 2.3. Không nhầm -jar với module launch
+### 2.3. Do Not Confuse `-jar` with Module Launch
 
-Một modular JAR có thể chứa module-info.class, nhưng java -jar đi theo chế độ executable JAR dựa trên manifest Main-Class và classpath. Các dependency trong requires không được phân giải như module dependencies trên module path.
+A modular JAR may contain `module-info.class`, but `java -jar` runs in executable JAR mode based on the manifest `Main-Class` and the classpath. Dependencies in `requires` are not resolved as module dependencies on the module path.
 
-Nếu ứng dụng phụ thuộc greeting.api nhưng chỉ chạy bằng java -jar, có thể gặp NoClassDefFoundError khi greeting.api chỉ nằm trên module path. Với ứng dụng mô-đun, dùng --module-path và -m.
+If an application depends on `greeting.api` yet is launched with `java -jar`, it can encounter `NoClassDefFoundError` when `greeting.api` is only on the module path. For modular applications, use `--module-path` and `-m`.
 
-## 3. Biên dịch và chạy exploded modules
+## 3. Compiling and Running Exploded Modules
 
-### 3.1. Biên dịch nhiều module
+### 3.1. Compiling Multiple Modules
 
-Từ thư mục dự án có cấu trúc src, dùng javac:
+From the project directory with the `src` structure, use `javac`:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m greeting.api,launcher.app
 ~~~
 
-- --release 17 biên dịch theo API và bytecode tương thích Java 17.
-- --module-source-path src chỉ thư mục chứa source của các module.
-- -d out là thư mục nhận kết quả biên dịch.
-- -m liệt kê các module cần biên dịch.
+- `--release 17` compiles for Java 17 compatible API and bytecode.
+- `--module-source-path src` specifies the directory containing the modules' source files.
+- `-d out` is the directory receiving compiled output.
+- `-m` lists the modules to compile.
 
-Sau khi biên dịch, out chứa một thư mục cho từng module. Có thể dùng trực tiếp thư mục này làm module path.
+After compilation, `out` contains one directory per module. You can use this directory directly as a module path.
 
-### 3.2. Khởi chạy module
+### 3.2. Launching a Module
 
-Chỉ rõ module và main class:
+Specify the module and main class explicitly:
 
 ~~~bash
 java --module-path out --module launcher.app/com.acme.launcher.Main one two
 ~~~
 
-Nếu module đã có main class metadata, có thể chỉ định module name:
+If the module already has main class metadata, you can specify just the module name:
 
 ~~~bash
 java --module-path out --module launcher.app one two
 ~~~
 
-Với exploded modules được biên dịch trực tiếp bằng javac, ModuleMainClass thường chưa được thiết lập. Khi đó hãy chỉ rõ main class sau dấu gạch chéo.
+For exploded modules compiled directly with `javac`, `ModuleMainClass` is usually not set yet. In that case, specify the main class explicitly after the slash.
 
-### 3.3. Application arguments
+### 3.3. Application Arguments
 
-Mọi đối số nằm sau module target được chuyển tới main method qua String[] args:
+All arguments after the module target are passed to the `main` method via `String[] args`:
 
 ~~~java
 public static void main(String[] args) {
@@ -184,223 +184,223 @@ public static void main(String[] args) {
 }
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 java --module-path out -m launcher.app/com.acme.launcher.Main --profile production 8080
 ~~~
 
-truyền ba phần tử vào args: --profile, production và 8080. Launcher không diễn giải chúng thành JVM options sau khi đã xác định application entry point.
+passes three elements into `args`: `--profile`, `production`, and `8080`. The launcher does not interpret them as JVM options once the application entry point has been identified.
 
-## 4. Main class mặc định trong modular JAR
+## 4. Default Main Class in a Modular JAR
 
-### 4.1. Chỉ định main class trên command line
+### 4.1. Specifying the Main Class on the Command Line
 
-Cách rõ ràng nhất là ghi module name và main class:
+The most explicit way is to write both the module name and main class:
 
 ~~~bash
 java --module-path mods -m launcher.app/com.acme.launcher.Main
 ~~~
 
-Cách này không cần metadata main class trong module. Nó hữu ích khi module có nhiều entry point hoặc muốn chọn một chế độ chạy cụ thể.
+This approach requires no main class metadata inside the module. It is useful when a module has multiple entry points or when selecting a specific run mode.
 
-### 4.2. Ghi main class vào modular JAR
+### 4.2. Recording the Main Class in a Modular JAR
 
-Công cụ jar hỗ trợ tùy chọn --main-class. Khi tạo modular JAR, tùy chọn này ghi main class vào module metadata:
+The `jar` tool supports the `--main-class` option. When creating a modular JAR, this option writes the main class into the module metadata:
 
 ~~~bash
 jar --create --file mods/launcher.app.jar --main-class com.acme.launcher.Main -C out/launcher.app .
 ~~~
 
-Kiểm tra metadata:
+Inspect the metadata:
 
 ~~~bash
 jar --describe-module --file mods/launcher.app.jar
 ~~~
 
-Kết quả có dòng main-class com.acme.launcher.Main nếu metadata được ghi đúng.
+The output includes the line `main-class com.acme.launcher.Main` if the metadata was recorded properly.
 
-### 4.3. Chạy mà không cần ghi tên main class
+### 4.3. Running Without Specifying the Main Class Name
 
-Khi modular JAR có main class metadata, có thể chạy:
+When a modular JAR has main class metadata, you can run:
 
 ~~~bash
 java --module-path mods -m launcher.app
 ~~~
 
-Launcher dùng main class đã khai báo trong module. Nếu module không có metadata và lệnh không chỉ định class, launcher không thể xác định điểm vào.
+The launcher uses the main class declared in the module. If the module lacks metadata and the command does not specify a class, the launcher cannot determine the entry point.
 
-## 5. Đóng gói và chạy modular JAR
+## 5. Packaging and Running Modular JARs
 
-### 5.1. Đóng gói module API và launcher
+### 5.1. Packaging the API and Launcher Modules
 
-Sau khi biên dịch vào out, tạo modular JAR:
+After compiling into `out`, create the modular JARs:
 
 ~~~bash
 jar --create --file mods/greeting.api.jar -C out/greeting.api .
 jar --create --file mods/launcher.app.jar --main-class com.acme.launcher.Main -C out/launcher.app .
 ~~~
 
-Module path lúc này chứa greeting.api.jar và launcher.app.jar.
+The module path now contains `greeting.api.jar` and `launcher.app.jar`.
 
-### 5.2. Chạy modular JAR
+### 5.2. Running Modular JARs
 
-Dùng module path và module name:
+Use the module path and module name:
 
 ~~~bash
 java --module-path mods -m launcher.app
 ~~~
 
-Hoặc chọn main class rõ ràng:
+Or specify the main class explicitly:
 
 ~~~bash
 java --module-path mods -m launcher.app/com.acme.launcher.Main
 ~~~
 
-Launcher đọc module descriptor và class trực tiếp từ modular JAR; không cần giải nén JAR.
+The launcher reads the module descriptor and classes directly from the modular JAR; there is no need to extract the JAR.
 
-### 5.3. So sánh các chế độ chạy
+### 5.3. Comparing Launch Modes
 
-| Cách chạy | Cơ chế |
+| Launch Command | Mechanism |
 | --- | --- |
-| java --module-path mods -m launcher.app | Khởi chạy named module và phân giải requires trên module path |
-| java --module-path mods -m launcher.app/com.acme.launcher.Main | Khởi chạy named module và chọn main class rõ ràng |
-| java -jar launcher.app.jar | Khởi chạy executable JAR theo manifest Main-Class và classpath |
+| `java --module-path mods -m launcher.app` | Launches named module and resolves `requires` on the module path |
+| `java --module-path mods -m launcher.app/com.acme.launcher.Main` | Launches named module and selects main class explicitly |
+| `java -jar launcher.app.jar` | Launches executable JAR via manifest `Main-Class` and classpath |
 
-Tùy chọn -jar không thay thế việc phân giải module dependencies. Nếu chạy JAR theo classpath, phải cung cấp dependencies theo classpath riêng; module-info không tự làm việc đó.
+The `-jar` option does not replace module dependency resolution. If running a JAR via the classpath, dependencies must be supplied via the classpath separately; `module-info` does not do this automatically.
 
-## 6. Tạo runtime image bằng jlink
+## 6. Creating a Runtime Image with jlink
 
-### 6.1. Vai trò của jlink
+### 6.1. Role of jlink
 
-jlink kết hợp module ứng dụng với các module nền tảng cần thiết từ JDK để tạo runtime image tùy chỉnh. Image có thể chứa launcher riêng nhờ tùy chọn --launcher.
+`jlink` combines application modules with required platform modules from the JDK to create a custom runtime image. The image can include a custom launcher via the `--launcher` option.
 
-Lợi ích:
+Benefits:
 
-- Phân phối ứng dụng cùng runtime phù hợp.
-- Không yêu cầu máy đích cài riêng một JDK đầy đủ.
-- Chỉ đưa các module cần thiết vào runtime image.
-- Tạo launcher ngắn gọn thay cho lệnh java dài.
+- Distribute the application together with an appropriate runtime.
+- Do not require the target machine to install a separate full JDK.
+- Include only the required modules in the runtime image.
+- Create a concise launcher command instead of a long `java` command.
 
-jlink tạo runtime image, không tự tạo bộ cài đặt MSI, DMG hoặc DEB.
+`jlink` creates a runtime image; it does not directly generate MSI, DMG, or DEB installers.
 
-### 6.2. Chọn module gốc
+### 6.2. Selecting Root Modules
 
-jlink bắt đầu từ module chỉ định bằng --add-modules rồi phân giải các dependency requires cần thiết.
+`jlink` starts from the modules specified with `--add-modules` and resolves required `requires` dependencies.
 
-Nếu launcher.app requires greeting.api, thêm launcher.app làm root sẽ đưa greeting.api vào image khi module có trên module path và graph hợp lệ.
+If `launcher.app` requires `greeting.api`, adding `launcher.app` as a root brings `greeting.api` into the image when the module is on the module path and the graph is valid.
 
-Nếu ứng dụng dùng service provider và cần liên kết provider trong image, có thể cân nhắc --bind-services. Chỉ bật khi service binding phù hợp với cấu hình ứng dụng.
+If the application uses service providers and needs providers linked inside the image, consider `--bind-services`. Enable it only when service binding fits the application configuration.
 
-### 6.3. Tạo image trên Windows
+### 6.3. Creating an Image on Windows
 
-Từ thư mục dự án có mods chứa modular JAR, dùng PowerShell:
+From the project directory where `mods` contains the modular JARs, use PowerShell:
 
 ~~~powershell
 $modulePath = "$env:JAVA_HOME\jmods;mods"
 jlink --module-path $modulePath --add-modules launcher.app --launcher catalog=launcher.app/com.acme.launcher.Main --output image
 ~~~
 
-Launcher được tạo trong image/bin. Trên Windows có thể chạy:
+The launcher is generated inside `image/bin`. On Windows, you can run:
 
 ~~~powershell
 .\image\bin\catalog.bat one two
 ~~~
 
-### 6.4. Tạo image trên Linux hoặc macOS
+### 6.4. Creating an Image on Linux or macOS
 
-Trên hệ điều hành dùng dấu hai chấm để phân cách module path:
+On operating systems that use a colon to separate module path entries:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:mods" --add-modules launcher.app --launcher catalog=launcher.app/com.acme.launcher.Main --output image
 ~~~
 
-Chạy launcher:
+Run the launcher:
 
 ~~~bash
 ./image/bin/catalog one two
 ~~~
 
-Launcher dùng runtime đi kèm image. Nếu cần runtime image cho một phiên bản Java cụ thể, hãy dùng jlink và module nền tảng từ đúng JDK mục tiêu.
+The launcher uses the runtime bundled with the image. If you need a runtime image for a specific Java version, use `jlink` and platform modules from that exact target JDK.
 
-### 6.5. Tùy chọn tối ưu image
+### 6.5. Image Optimization Options
 
-Một số tùy chọn jlink:
+Some `jlink` options:
 
-- --strip-debug loại bỏ thông tin debug.
-- --no-header-files loại bỏ header files.
-- --no-man-pages loại bỏ man pages.
-- --compress=2 bật mức nén được hỗ trợ.
-- --list-plugins hiển thị plugin jlink có sẵn trong JDK.
+- `--strip-debug` removes debug information.
+- `--no-header-files` removes header files.
+- `--no-man-pages` removes man pages.
+- `--compress=2` enables a supported compression level.
+- `--list-plugins` displays `jlink` plugins available in the JDK.
 
-Chỉ bật tùy chọn sau khi kiểm tra nhu cầu phân phối và khả năng chẩn đoán. Không loại bỏ dữ liệu cần thiết cho quy trình hỗ trợ lỗi.
+Enable options only after verifying distribution needs and diagnostic requirements. Do not strip data needed for troubleshooting workflows.
 
-## 7. Đóng gói bằng jpackage
+## 7. Packaging with jpackage
 
-### 7.1. Vai trò của jpackage
+### 7.1. Role of jpackage
 
-jpackage tạo gói phân phối cho ứng dụng Java. Công cụ có thể tạo application image hoặc bộ cài đặt phù hợp với nền tảng. Với ứng dụng mô-đun, cung cấp module path và module/main class.
+`jpackage` creates distribution packages for Java applications. The tool can produce an application image or an installer suited to the platform. For modular applications, supply the module path and module/main class.
 
-App image thường chứa launcher, ứng dụng và runtime cần thiết. Người dùng có thể chạy launcher mà không cần tự viết lệnh java.
+An app image typically contains the launcher, application, and required runtime. Users can run the launcher without manually writing a `java` command.
 
-### 7.2. Tạo app image từ modular modules
+### 7.2. Creating an App Image from Modular Modules
 
-Khi mods chứa greeting.api.jar và launcher.app.jar:
+When `mods` contains `greeting.api.jar` and `launcher.app.jar`:
 
 ~~~bash
 jpackage --type app-image --name Catalog --dest packages --module-path mods --module launcher.app/com.acme.launcher.Main
 ~~~
 
-Thư mục packages chứa application image với launcher tương ứng. Trên Windows, launcher thường là file EXE trong thư mục app image.
+The `packages` directory contains the application image with the corresponding launcher. On Windows, the launcher is typically an EXE file inside the app image directory.
 
-### 7.3. Tạo bộ cài đặt
+### 7.3. Creating Installers
 
-Tùy nền tảng và môi trường build, jpackage hỗ trợ các loại gói như:
+Depending on the platform and build environment, `jpackage` supports package types such as:
 
-| Nền tảng | Loại gói thường dùng |
+| Platform | Commonly Used Package Types |
 | --- | --- |
-| Windows | exe, msi |
-| macOS | dmg, pkg |
-| Linux | deb, rpm |
+| Windows | `exe`, `msi` |
+| macOS | `dmg`, `pkg` |
+| Linux | `deb`, `rpm` |
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~powershell
 jpackage --type msi --name Catalog --dest packages --module-path mods --module launcher.app/com.acme.launcher.Main
 ~~~
 
-Bộ cài đặt chỉ tạo được khi công cụ đóng gói và môi trường build đáp ứng yêu cầu của nền tảng. Hãy chạy jpackage trên hệ điều hành mục tiêu và kiểm tra tùy chọn nền tảng trước khi phát hành.
+Installers can only be built when the packaging tools and build environment satisfy the platform's requirements. Run `jpackage` on the target operating system and verify platform options before release.
 
-### 7.4. Thông tin phân phối
+### 7.4. Distribution Metadata
 
-jpackage có các tùy chọn cấu hình tên ứng dụng, phiên bản, vendor, icon, thư mục đích và shortcut. Chỉ thêm thông tin phù hợp với quy trình phát hành thực tế.
+`jpackage` provides options to configure the application name, version, vendor, icon, destination directory, and shortcuts. Add only metadata appropriate for the actual release workflow.
 
-Nếu đã tạo runtime image riêng bằng jlink, có thể thiết kế quy trình đóng gói sử dụng runtime image đó. Cần đảm bảo runtime image và module ứng dụng tương thích.
+If you have already created a custom runtime image with `jlink`, you can design a packaging workflow that uses that runtime image. Ensure the runtime image and application modules are compatible.
 
-## 8. JVM options và cấu hình lúc chạy
+## 8. JVM Options and Runtime Configuration
 
-### 8.1. Phân biệt JVM options và application arguments
+### 8.1. Distinguishing JVM Options and Application Arguments
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 java [JVM options] --module-path <path> --module <module>[/<main-class>] [application arguments]
 ~~~
 
-JVM options nằm trước module target. Application arguments nằm sau module target.
+JVM options come before the module target. Application arguments come after the module target.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xms128m -Xmx512m -Dapp.env=production --module-path mods -m launcher.app/com.acme.launcher.Main --port 8080
 ~~~
 
-- -Xms128m và -Xmx512m cấu hình heap.
-- -Dapp.env=production đặt system property.
-- --module-path và -m chọn module.
-- --port 8080 là tham số ứng dụng.
+- `-Xms128m` and `-Xmx512m` configure the heap.
+- `-Dapp.env=production` sets a system property.
+- `--module-path` and `-m` select the module.
+- `--port 8080` are application arguments.
 
-Trong Java:
+In Java:
 
 ~~~java
 String environment = System.getProperty("app.env");
@@ -408,15 +408,15 @@ System.out.println("environment=" + environment);
 System.out.println("first argument=" + args[0]);
 ~~~
 
-### 8.2. Chẩn đoán module resolution
+### 8.2. Diagnosing Module Resolution
 
-Khi ứng dụng không khởi chạy được, dùng:
+When the application fails to launch, use:
 
 ~~~bash
 java --show-module-resolution --module-path mods -m launcher.app/com.acme.launcher.Main
 ~~~
 
-Một số lệnh kiểm tra khác:
+Other useful inspection commands:
 
 ~~~bash
 java --validate-modules --module-path mods
@@ -425,23 +425,23 @@ java --describe-module launcher.app
 jar --describe-module --file mods/launcher.app.jar
 ~~~
 
-- --show-module-resolution hiển thị quá trình phân giải module.
-- --validate-modules kiểm tra module graph trên module path được cung cấp.
-- --list-modules liệt kê các module runtime quan sát được.
-- --describe-module hiển thị thông tin module cụ thể.
-- jar --describe-module kiểm tra descriptor trong JAR.
+- `--show-module-resolution` displays the module resolution process.
+- `--validate-modules` validates the module graph on the supplied module path.
+- `--list-modules` lists observable runtime modules.
+- `--describe-module` displays details for a specific module.
+- `jar --describe-module` inspects the descriptor inside a JAR.
 
-### 8.3. Tùy chọn quyền truy cập bổ sung
+### 8.3. Additional Access Options
 
-Các tùy chọn --add-reads, --add-exports và --add-opens có thể thay đổi readability, export hoặc reflection access trong một lần chạy. Chúng hữu ích cho chẩn đoán hoặc tích hợp có chủ đích với thư viện cần quyền đặc biệt.
+Options `--add-reads`, `--add-exports`, and `--add-opens` can alter readability, exports, or reflection access for a single run. They are useful for diagnostics or intentional integration with libraries requiring special access.
 
-Không thêm các tùy chọn này để che lỗi thiết kế module. Hãy sửa module-info.java hoặc thiết kế API khi ứng dụng cần quyền truy cập lâu dài và hợp lệ.
+Do not add these options to hide module design flaws. Fix `module-info.java` or the API design when the application needs legitimate long-term access.
 
-## 9. Launcher script
+## 9. Launcher Scripts
 
-### 9.1. Script Windows
+### 9.1. Windows Script
 
-Khi phân phối các module trong thư mục mods, có thể tạo run-app.bat:
+When distributing modules in a `mods` directory, you can create `run-app.bat`:
 
 ~~~bat
 @echo off
@@ -449,11 +449,11 @@ set "APP_HOME=%~dp0"
 java --module-path "%APP_HOME%mods" -m launcher.app/com.acme.launcher.Main %*
 ~~~
 
-Script dùng thư mục chứa chính nó để tìm module path. Nếu phân phối runtime image riêng, có thể gọi java.exe trong runtime đi kèm image.
+The script uses its own directory to locate the module path. If distributing a custom runtime image, invoke `java.exe` from the runtime bundled in the image.
 
-### 9.2. Script Linux hoặc macOS
+### 9.2. Linux or macOS Script
 
-Có thể tạo run-app.sh:
+You can create `run-app.sh`:
 
 ~~~bash
 #!/usr/bin/env sh
@@ -461,21 +461,21 @@ APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 exec java --module-path "$APP_DIR/mods" -m launcher.app/com.acme.launcher.Main "$@"
 ~~~
 
-Cấp quyền thực thi:
+Grant execute permissions:
 
 ~~~bash
 chmod +x run-app.sh
 ~~~
 
-Script giúp người dùng chạy ứng dụng bằng một lệnh ngắn. Với sản phẩm phân phối rộng, jlink hoặc jpackage thường phù hợp hơn vì có thể đóng gói runtime và launcher theo cấu trúc chuẩn.
+Scripts help users run the application with a short command. For broad product distribution, `jlink` or `jpackage` is usually better suited because it packages the runtime and launcher in a standard structure.
 
-## 10. Ví dụ hoàn chỉnh: biên dịch, chạy, JAR và runtime image
+## 10. Complete Example: Compiling, Running, JAR, and Runtime Image
 
-Ví dụ có hai module: greeting.api công bố interface Greeter; launcher.app yêu cầu greeting.api và chứa main class.
+This example has two modules: `greeting.api` exports the `Greeter` interface; `launcher.app` requires `greeting.api` and contains the main class.
 
-### 10.1. Source code
+### 10.1. Source Code
 
-File src/greeting.api/module-info.java:
+File `src/greeting.api/module-info.java`:
 
 ~~~java
 module greeting.api {
@@ -483,7 +483,7 @@ module greeting.api {
 }
 ~~~
 
-File src/greeting.api/com/acme/greeting/api/Greeter.java:
+File `src/greeting.api/com/acme/greeting/api/Greeter.java`:
 
 ~~~java
 package com.acme.greeting.api;
@@ -493,7 +493,7 @@ public interface Greeter {
 }
 ~~~
 
-File src/launcher.app/module-info.java:
+File `src/launcher.app/module-info.java`:
 
 ~~~java
 module launcher.app {
@@ -501,7 +501,7 @@ module launcher.app {
 }
 ~~~
 
-File src/launcher.app/com/acme/launcher/Main.java:
+File `src/launcher.app/com/acme/launcher/Main.java`:
 
 ~~~java
 package com.acme.launcher;
@@ -520,9 +520,9 @@ public final class Main {
 }
 ~~~
 
-### 10.2. Biên dịch và chạy exploded modules
+### 10.2. Compiling and Running Exploded Modules
 
-Từ thư mục chứa src:
+From the directory containing `src`:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m greeting.api,launcher.app
@@ -538,9 +538,9 @@ greeting=Hello, Ada!
 args=one,two
 ~~~
 
-### 10.3. Tạo modular JAR và chạy
+### 10.3. Creating Modular JARs and Running
 
-Tạo các JAR:
+Create the JARs:
 
 ~~~bash
 jar --create --file mods/greeting.api.jar -C out/greeting.api .
@@ -548,13 +548,13 @@ jar --create --file mods/launcher.app.jar --main-class com.acme.launcher.Main -C
 jar --describe-module --file mods/launcher.app.jar
 ~~~
 
-Khởi chạy module bằng main class đã lưu trong metadata:
+Launch the module using the main class stored in metadata:
 
 ~~~bash
 java --module-path mods -m launcher.app one two
 ~~~
 
-Stdout giống ví dụ exploded modules:
+Stdout matches the exploded modules example:
 
 ~~~text
 launcher=modular-app
@@ -563,9 +563,9 @@ greeting=Hello, Ada!
 args=one,two
 ~~~
 
-### 10.4. Tạo runtime image
+### 10.4. Creating a Runtime Image
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $modulePath = "$env:JAVA_HOME\jmods;mods"
@@ -582,36 +582,36 @@ greeting=Hello, Ada!
 args=one,two
 ~~~
 
-Runtime image đã chứa runtime và launcher catalog. Khi phân phối image, người dùng chạy launcher trong image/bin.
+The runtime image now contains the runtime and the `catalog` launcher. When distributing the image, users run the launcher inside `image/bin`.
 
-## 11. Lỗi thường gặp khi khởi chạy ứng dụng mô-đun
+## 11. Common Errors When Launching Modular Applications
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Module not found | Module path sai hoặc thiếu module JAR/thư mục module | Kiểm tra --module-path, tên module và nội dung JAR |
-| FindException hoặc ResolutionException | Dependency không có hoặc module graph xung đột | Kiểm tra requires và module path bằng --show-module-resolution |
-| Main method not found | Chọn sai main class hoặc class không có entry point phù hợp | Kiểm tra tên lớp và public static main(String[] args) |
-| Không xác định được main class | Module không có ModuleMainClass và lệnh không chỉ định class | Dùng -m module/main.class hoặc đóng gói bằng jar --main-class |
-| NoClassDefFoundError khi dùng -jar | Dependency mô-đun chỉ có trên module path nhưng ứng dụng được chạy theo classpath | Khởi chạy bằng --module-path và -m |
-| InvalidModuleDescriptorException | module-info.class hoặc descriptor trong JAR không hợp lệ | Biên dịch lại module và kiểm tra bằng jar --describe-module |
-| jlink không tìm thấy module | Thiếu JDK jmods hoặc module ứng dụng trong module path | Thêm đúng JDK jmods và module path ứng dụng |
-| jpackage không tạo được bộ cài | Loại gói hoặc công cụ nền tảng không có trên máy build | Chạy trên nền tảng mục tiêu và kiểm tra yêu cầu của loại gói |
+| Module not found | Wrong module path or missing module JAR/module directory | Check `--module-path`, module name, and JAR contents |
+| `FindException` or `ResolutionException` | Missing dependency or conflicting module graph | Check `requires` and module path with `--show-module-resolution` |
+| Main method not found | Wrong main class selected or class lacks proper entry point | Check class name and `public static void main(String[] args)` |
+| Cannot determine main class | Module lacks `ModuleMainClass` and command does not specify class | Use `-m module/main.class` or package with `jar --main-class` |
+| `NoClassDefFoundError` when using `-jar` | Modular dependency is only on the module path, yet app runs via classpath | Launch using `--module-path` and `-m` |
+| `InvalidModuleDescriptorException` | `module-info.class` or descriptor in JAR is invalid | Recompile module and check with `jar --describe-module` |
+| `jlink` cannot find module | Missing JDK `jmods` or application modules on module path | Add the proper JDK `jmods` and application module path |
+| `jpackage` cannot build installer | Package type or platform tools missing on build machine | Run on the target platform and check package type requirements |
 
-Khi gặp lỗi, hãy xác định đang lỗi ở bước tìm module, phân giải dependency, chọn main class hay khởi tạo runtime. Mỗi bước có cách kiểm tra riêng; thay đổi classpath hoặc thêm quyền module không giải quyết được mọi loại lỗi.
+When encountering an error, identify whether the failure occurs at finding modules, resolving dependencies, selecting the main class, or initializing the runtime. Each step has its own inspection method; changing the classpath or adding module permissions does not fix every kind of error.
 
-## 12. Checklist phát hành launcher
+## 12. Launcher Release Checklist
 
-- [ ] Mỗi module có tên và module-info.java hợp lệ.
-- [ ] Module launcher khai báo đầy đủ requires.
-- [ ] Main class và chữ ký main method đã được xác nhận.
-- [ ] Đã chọn module path và tên module đúng.
-- [ ] Application arguments được truyền sau module target.
-- [ ] Modular JAR có ModuleMainClass nếu muốn bỏ tên main class khỏi lệnh.
-- [ ] Không dùng -jar như cách thay thế module-path cho ứng dụng modular.
-- [ ] Đã kiểm tra module graph bằng --show-module-resolution hoặc --validate-modules.
-- [ ] Runtime image được tạo từ JDK mục tiêu bằng jlink.
-- [ ] Launcher của runtime image chạy được trên môi trường đích.
-- [ ] Nếu dùng jpackage, đã kiểm tra loại gói trên hệ điều hành mục tiêu.
-- [ ] Các JVM options và system properties cần thiết được cấu hình rõ.
-- [ ] Các tùy chọn add-reads/add-exports/add-opens chỉ được dùng khi có lý do cụ thể.
-- [ ] Đã kiểm thử từ đúng working directory và với đường dẫn có khoảng trắng.
+- [ ] Each module has a valid name and `module-info.java`.
+- [ ] The launcher module declares all required `requires`.
+- [ ] The main class and `main` method signature are verified.
+- [ ] The module path and module name are specified correctly.
+- [ ] Application arguments are passed after the module target.
+- [ ] The modular JAR has `ModuleMainClass` if omitting the main class name from the command.
+- [ ] `-jar` is not used as a substitute for `--module-path` in a modular application.
+- [ ] The module graph was verified with `--show-module-resolution` or `--validate-modules`.
+- [ ] The runtime image was created from the target JDK using `jlink`.
+- [ ] The runtime image launcher runs on the target environment.
+- [ ] If using `jpackage`, the package type was verified on the target operating system.
+- [ ] Required JVM options and system properties are clearly configured.
+- [ ] `add-reads`/`add-exports`/`add-opens` options are used only when there is a specific reason.
+- [ ] Tested from the proper working directory and with paths containing spaces.

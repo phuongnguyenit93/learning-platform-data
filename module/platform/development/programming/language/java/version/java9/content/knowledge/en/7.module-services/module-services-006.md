@@ -1,20 +1,20 @@
-# ServiceLoader.Provider, stream và thời điểm khởi tạo
+# ServiceLoader.Provider, stream, and Instantiation Timing
 
-JPMS cho phép một mô-đun sử dụng dịch vụ thông qua interface hoặc abstraction mà không cần phụ thuộc trực tiếp vào từng lớp triển khai. **ServiceLoader** tìm các provider đã đăng ký; từ Java 9, API này có thêm **ServiceLoader.Provider<S>** và **ServiceLoader.stream()** để ứng dụng xem thông tin kiểu provider, lọc hoặc sắp xếp lựa chọn trước khi tạo đối tượng.
+JPMS allows a module to consume a service through an interface or abstraction without depending directly on individual implementation classes. **ServiceLoader** discovers registered providers; since Java 9, this API also provides **ServiceLoader.Provider<S>** and **ServiceLoader.stream()** so an application can inspect provider type information, filter, or sort choices before creating objects.
 
-Điểm quan trọng của bài học là phân biệt ba thời điểm:
+The key point of this lesson is distinguishing three moments:
 
-1. Tạo đối tượng **ServiceLoader**.
-2. Khám phá provider và nhận các handle **Provider<S>**.
-3. Tạo instance dịch vụ bằng **Provider.get()** hoặc lấy instance qua **Iterator.next()**.
+1. Creating the **ServiceLoader** object.
+2. Discovering providers and obtaining **Provider<S>** handles.
+3. Creating the service instance with **Provider.get()** or obtaining an instance via **Iterator.next()**.
 
-Hiểu đúng thứ tự này giúp tránh khởi tạo những provider không được chọn, giảm side effect và kiểm soát thời điểm framework hoặc ứng dụng thực thi constructor/provider method.
+Understanding this order helps avoid instantiating unselected providers, reduces side effects, and controls when a framework or application executes a constructor or provider method.
 
-## 1. ServiceLoader và cơ chế provider
+## 1. ServiceLoader and the Provider Mechanism
 
-Một service thường được định nghĩa bằng interface hoặc kiểu cha mà ứng dụng sử dụng. Provider là thành phần cung cấp implementation của service đó.
+A service is typically defined by an interface or supertype used by the application. A provider is the component that supplies an implementation of that service.
 
-Ví dụ, mô-đun SPI khai báo:
+For example, an SPI module declares:
 
 ~~~java
 package com.example.spi;
@@ -24,9 +24,9 @@ public interface GreetingService {
 }
 ~~~
 
-Mô-đun ứng dụng chỉ cần biết **GreetingService**. Các implementation có thể được cung cấp bởi những mô-đun độc lập và được tìm thấy trong lúc chạy.
+The application module only needs to know **GreetingService**. Implementations can be supplied by independent modules and discovered at runtime.
 
-Trong JPMS, mô-đun tiêu thụ khai báo **uses**:
+In JPMS, the consuming module declares **uses**:
 
 ~~~java
 module com.example.app {
@@ -35,7 +35,7 @@ module com.example.app {
 }
 ~~~
 
-Mô-đun cung cấp khai báo **provides ... with ...**:
+The providing module declares **provides ... with ...**:
 
 ~~~java
 module com.example.provider {
@@ -45,15 +45,15 @@ module com.example.provider {
 }
 ~~~
 
-Với ứng dụng chạy trên classpath, ServiceLoader cũng hỗ trợ cấu hình provider qua tệp **META-INF/services/<tên-service-đầy-đủ>**. Với named module, nên khai báo quan hệ dịch vụ trong **module-info.java** để module system quản lý việc tìm provider.
+For applications running on the classpath, ServiceLoader also supports provider configuration via the file **META-INF/services/<fully-qualified-service-name>**. For named modules, declare service relationships in **module-info.java** so the module system manages provider discovery.
 
-ServiceLoader có thể tìm nhiều provider cho cùng một service. Ứng dụng không cần tạo trực tiếp implementation bằng cách gọi constructor cụ thể; nó yêu cầu ServiceLoader tìm provider theo service type.
+ServiceLoader can find multiple providers for the same service. The application does not need to instantiate implementations directly by calling concrete constructors; it asks ServiceLoader to locate providers by service type.
 
-## 2. ServiceLoader.Provider<S> là gì?
+## 2. What Is ServiceLoader.Provider<S>?
 
-Từ Java 9, **ServiceLoader.Provider<S>** biểu diễn một provider dưới dạng handle có thể xem kiểu trước khi lấy instance.
+Introduced in Java 9, **ServiceLoader.Provider<S>** represents a provider as a handle whose type can be inspected before obtaining an instance.
 
-API chính:
+Core API:
 
 ~~~java
 public interface ServiceLoader.Provider<S>
@@ -65,28 +65,28 @@ public interface ServiceLoader.Provider<S>
 }
 ~~~
 
-- **type()** trả về Class của kiểu provider. Nếu provider là lớp triển khai trực tiếp, đây là lớp triển khai. Nếu provider dùng provider method, đây là kiểu trả về của phương thức **provider()**.
-- **get()** lấy một instance của service từ provider. Với provider lớp, ServiceLoader khởi tạo lớp provider. Với provider method, ServiceLoader gọi phương thức factory đã khai báo.
-- Vì **Provider<S>** kế thừa **Supplier<S>**, handle cũng có phương thức **get()** theo hợp đồng Supplier.
+- **type()** returns the Class of the provider type. If the provider is a direct implementation class, this is the implementation class. If the provider uses a provider method, this is the return type of the **provider()** method.
+- **get()** obtains a service instance from the provider. For a class provider, ServiceLoader instantiates the provider class. For a provider method, ServiceLoader invokes the declared factory method.
+- Because **Provider<S>** extends **Supplier<S>**, the handle also has a **get()** method under the Supplier contract.
 
-Điểm khác nhau giữa service type và provider type:
+Difference between the service type and the provider type:
 
-- **GreetingService.class** là kiểu dịch vụ mà ứng dụng yêu cầu.
-- **EnglishGreetingService.class** hoặc **VietnameseGreetingService.class** là kiểu provider cụ thể mà ServiceLoader tìm được.
+- **GreetingService.class** is the service type requested by the application.
+- **EnglishGreetingService.class** or **VietnameseGreetingService.class** is the concrete provider type discovered by ServiceLoader.
 
-Nhờ **type()**, ứng dụng có thể xem tên lớp, annotation hoặc metadata của implementation trước khi gọi **get()**.
+Thanks to **type()**, the application can inspect the class name, annotations, or metadata of an implementation before calling **get()**.
 
 ## 3. ServiceLoader.stream()
 
-**stream()** trả về:
+**stream()** returns:
 
 ~~~java
 Stream<ServiceLoader.Provider<S>>
 ~~~
 
-Nó trả về stream các provider handle, không phải stream các instance service. Đây là khác biệt quan trọng so với việc lặp trực tiếp qua **ServiceLoader<S>**.
+It returns a stream of provider handles, not a stream of service instances. This is a crucial difference compared to iterating directly over **ServiceLoader<S>**.
 
-Ví dụ:
+Example:
 
 ~~~java
 ServiceLoader<GreetingService> loader =
@@ -97,11 +97,11 @@ loader.stream()
     .forEach(System.out::println);
 ~~~
 
-Đoạn code trên xem tên kiểu provider. Việc duyệt stream và gọi **type()** không yêu cầu ứng dụng gọi constructor của implementation hoặc provider method để lấy service instance.
+The snippet above inspects provider type names. Iterating the stream and calling **type()** does not require the application to invoke an implementation constructor or provider method to obtain a service instance.
 
-### 3.1. Lọc provider trước khi khởi tạo
+### 3.1. Filtering Providers Before Instantiation
 
-Giả sử có nhiều implementation và chỉ muốn dùng provider có kiểu **VietnameseGreetingService**:
+Suppose there are multiple implementations and you only want to use the provider with type **VietnameseGreetingService**:
 
 ~~~java
 ServiceLoader.Provider<GreetingService> selectedProvider =
@@ -116,16 +116,16 @@ ServiceLoader.Provider<GreetingService> selectedProvider =
 GreetingService service = selectedProvider.get();
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. ServiceLoader tìm các provider handle.
-2. **type()** cung cấp kiểu để điều kiện lọc kiểm tra.
-3. **findFirst()** chọn handle phù hợp.
-4. **get()** mới yêu cầu instance của provider được chọn.
+1. ServiceLoader locates the provider handles.
+2. **type()** supplies the type for the filter predicate to check.
+3. **findFirst()** selects the matching handle.
+4. **get()** only then requests an instance of the selected provider.
 
-Các provider bị loại bởi điều kiện lọc không cần được khởi tạo chỉ để kiểm tra kiểu.
+Providers eliminated by the filter predicate do not need to be instantiated just to inspect their types.
 
-Có thể xem toàn bộ kiểu provider trước khi lựa chọn:
+You can inspect all provider types before choosing:
 
 ~~~java
 List<ServiceLoader.Provider<GreetingService>> providers =
@@ -135,24 +135,24 @@ providers.forEach(provider ->
     System.out.println(provider.type().getName()));
 ~~~
 
-**toList()** ở đây thu thập các handle. Nó không biến chúng thành các **GreetingService** instance. Muốn có instance, phải gọi **get()** trên handle tương ứng.
+**toList()** here collects the handles. It does not turn them into **GreetingService** instances. To obtain an instance, you must call **get()** on the corresponding handle.
 
-## 4. Thời điểm khám phá và khởi tạo provider
+## 4. Provider Discovery and Instantiation Timing
 
-Cần tách biệt việc tìm provider với việc tạo đối tượng provider.
+Finding a provider should be separated from instantiating the provider object.
 
-| Thao tác | Việc xảy ra | Có tạo service instance? |
+| Operation | What Happens | Creates Service Instance? |
 |---|---|---|
-| **ServiceLoader.load(Service.class)** | Tạo loader và thiết lập ngữ cảnh tìm provider | Không |
-| **loader.stream()** | Tạo stream provider handle | Không |
-| **stream.filter(...)** | Xây dựng bước lọc của stream | Không; chưa duyệt stream |
-| Terminal operation như **toList()**, **findFirst()** | Duyệt provider handle cần thiết và khám phá kiểu provider | Không tự gọi get() |
-| **provider.type()** | Trả về kiểu provider | Không |
-| **provider.get()** | Khởi tạo provider hoặc gọi provider method | Có |
-| **iterator.hasNext()** | Kiểm tra và có thể tìm provider tiếp theo | Không tự khởi tạo instance mới |
-| **iterator.next()** | Trả về provider instance tiếp theo | Có nếu instance chưa nằm trong cache |
+| **ServiceLoader.load(Service.class)** | Creates the loader and sets up the provider lookup context | No |
+| **loader.stream()** | Creates a stream of provider handles | No |
+| **stream.filter(...)** | Builds the stream filter stage | No; stream not traversed yet |
+| Terminal operation such as **toList()**, **findFirst()** | Traverses required provider handles and discovers provider types | Does not call get() itself |
+| **provider.type()** | Returns the provider type | No |
+| **provider.get()** | Instantiates the provider or invokes the provider method | Yes |
+| **iterator.hasNext()** | Checks for and may locate the next provider | Does not instantiate a new instance itself |
+| **iterator.next()** | Returns the next provider instance | Yes if the instance is not yet cached |
 
-### 4.1. Tạo ServiceLoader chưa tạo provider
+### 4.1. Creating a ServiceLoader Does Not Instantiate Providers
 
 ~~~java
 ServiceLoader<GreetingService> loader =
@@ -161,36 +161,36 @@ ServiceLoader<GreetingService> loader =
 System.out.println("loader ready");
 ~~~
 
-Lệnh **load()** không tạo tất cả các implementation. Việc tìm và nạp thông tin provider được thực hiện khi loader được duyệt.
+Calling **load()** does not instantiate all implementations. Provider lookup and loading take place when the loader is traversed.
 
-Vì vậy, nếu provider có constructor ghi log hoặc thực hiện công việc tốn thời gian, chỉ tạo loader không làm các constructor đó chạy.
+Therefore, if a provider has a constructor that logs or performs expensive work, merely creating the loader does not run those constructors.
 
-### 4.2. Duyệt Provider stream chưa gọi get()
+### 4.2. Traversing the Provider Stream Does Not Call get()
 
 ~~~java
 List<ServiceLoader.Provider<GreetingService>> handles =
     loader.stream().toList();
 ~~~
 
-Terminal operation **toList()** buộc stream duyệt các provider cần thiết để tạo danh sách handle. ServiceLoader có thể cần nạp hoặc kiểm tra kiểu provider trong quá trình này, nhưng việc tạo handle không đồng nghĩa với tạo service instance.
+The terminal operation **toList()** forces the stream to traverse the required providers to build the list of handles. ServiceLoader may need to load or inspect provider types during this process, but creating handles does not mean creating service instances.
 
-Nếu constructor hoặc provider factory có side effect, chúng chưa được gọi chỉ vì ứng dụng đã thu thập các handle.
+If a constructor or provider factory has side effects, they are not invoked simply because the application collected the handles.
 
-### 4.3. get() là điểm yêu cầu instance
+### 4.3. get() Is Where an Instance Is Requested
 
 ~~~java
 GreetingService service = handles.get(0).get();
 ~~~
 
-Đây là thời điểm ứng dụng yêu cầu instance. Với provider lớp, constructor public không tham số được gọi. Với provider method, phương thức factory **provider()** được gọi để lấy đối tượng dịch vụ.
+This is when the application requests an instance. For a class provider, the public no-argument constructor is called. For a provider method, the **provider()** factory method is called to obtain the service object.
 
-Không nên giả định mọi provider sẽ được tạo sẵn khi **load()** hoặc **stream()** được gọi. Hãy gọi **get()** ở đúng thời điểm ứng dụng thật sự cần implementation.
+Do not assume all providers are pre-created when **load()** or **stream()** is called. Call **get()** at the exact point where the application actually needs the implementation.
 
-## 5. Provider lớp và provider method
+## 5. Class Providers and Provider Methods
 
-JPMS hỗ trợ hai cách khai báo provider phổ biến.
+JPMS supports two common ways to declare providers.
 
-### 5.1. Provider là lớp triển khai service
+### 5.1. Provider as a Service Implementation Class
 
 ~~~java
 package com.example.provider;
@@ -222,11 +222,11 @@ module com.example.provider {
 }
 ~~~
 
-Với provider lớp, lớp provider phải đáp ứng yêu cầu của ServiceLoader, gồm khả năng truy cập và constructor public không tham số. Khi **Provider.get()** được gọi, ServiceLoader tạo implementation bằng constructor đó.
+With a class provider, the provider class must meet ServiceLoader's requirements, including accessibility and a public no-argument constructor. When **Provider.get()** is called, ServiceLoader instantiates the implementation using that constructor.
 
-### 5.2. Provider method
+### 5.2. Provider Method
 
-Named module cũng có thể cung cấp một lớp factory có phương thức public static tên **provider()**. Phương thức không nhận tham số và trả về một kiểu triển khai service.
+A named module can also supply a factory class with a public static method named **provider()**. The method takes no parameters and returns a type that implements the service.
 
 ~~~java
 package com.example.provider;
@@ -273,19 +273,19 @@ module com.example.provider {
 }
 ~~~
 
-Trong trường hợp này, lớp được liệt kê sau **with** là lớp factory. Khi ServiceLoader gọi **Provider.type()**, kiểu được trả về là kiểu trả về của provider method, ở đây là **VietnameseGreetingService**. Khi gọi **Provider.get()**, ServiceLoader gọi **VietnameseGreetingFactory.provider()** để lấy service instance.
+In this case, the class listed after **with** is the factory class. When ServiceLoader calls **Provider.type()**, the returned type is the return type of the provider method—here, **VietnameseGreetingService**. When **Provider.get()** is called, ServiceLoader calls **VietnameseGreetingFactory.provider()** to obtain the service instance.
 
-Cách này hữu ích khi provider cần tạo đối tượng thông qua factory, cần lựa chọn cấu hình hoặc không thể dùng constructor public không tham số của implementation.
+This approach is useful when a provider needs to create objects via a factory, needs configuration-based selection, or cannot use a public no-argument constructor on the implementation.
 
-## 6. Ví dụ hoàn chỉnh: lọc provider và khởi tạo đúng lúc
+## 6. Complete Example: Filtering Providers and Instantiating at the Right Time
 
-Ví dụ có ba mô-đun:
+The example has three modules:
 
-- **com.example.spi** định nghĩa **GreetingService**.
-- **com.example.provider** cung cấp một provider lớp và một provider method.
-- **com.example.app** duyệt Provider stream, xem kiểu và chỉ lấy instance của provider được chọn.
+- **com.example.spi** defines **GreetingService**.
+- **com.example.provider** supplies one class provider and one provider method.
+- **com.example.app** traverses the Provider stream, inspects types, and retrieves an instance only for the selected provider.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -303,9 +303,9 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 6.1. Mô-đun SPI
+### 6.1. SPI Module
 
-Tệp **src/com.example.spi/module-info.java**:
+File **src/com.example.spi/module-info.java**:
 
 ~~~java
 module com.example.spi {
@@ -313,7 +313,7 @@ module com.example.spi {
 }
 ~~~
 
-Tệp **src/com.example.spi/com/example/spi/GreetingService.java**:
+File **src/com.example.spi/com/example/spi/GreetingService.java**:
 
 ~~~java
 package com.example.spi;
@@ -323,9 +323,9 @@ public interface GreetingService {
 }
 ~~~
 
-### 6.2. Mô-đun provider
+### 6.2. Provider Module
 
-Tệp **src/com.example.provider/module-info.java**:
+File **src/com.example.provider/module-info.java**:
 
 ~~~java
 module com.example.provider {
@@ -337,7 +337,7 @@ module com.example.provider {
 }
 ~~~
 
-Tệp **src/com.example.provider/com/example/provider/EnglishGreetingService.java**:
+File **src/com.example.provider/com/example/provider/EnglishGreetingService.java**:
 
 ~~~java
 package com.example.provider;
@@ -358,7 +358,7 @@ public final class EnglishGreetingService
 }
 ~~~
 
-Tệp **src/com.example.provider/com/example/provider/VietnameseGreetingService.java**:
+File **src/com.example.provider/com/example/provider/VietnameseGreetingService.java**:
 
 ~~~java
 package com.example.provider;
@@ -379,7 +379,7 @@ public final class VietnameseGreetingService
 }
 ~~~
 
-Tệp **src/com.example.provider/com/example/provider/VietnameseGreetingFactory.java**:
+File **src/com.example.provider/com/example/provider/VietnameseGreetingFactory.java**:
 
 ~~~java
 package com.example.provider;
@@ -394,9 +394,9 @@ public final class VietnameseGreetingFactory {
 }
 ~~~
 
-### 6.3. Mô-đun ứng dụng
+### 6.3. Application Module
 
-Tệp **src/com.example.app/module-info.java**:
+File **src/com.example.app/module-info.java**:
 
 ~~~java
 module com.example.app {
@@ -405,9 +405,9 @@ module com.example.app {
 }
 ~~~
 
-Ứng dụng chỉ yêu cầu mô-đun SPI. Nó không cần khai báo phụ thuộc trực tiếp tới mô-đun provider để tham chiếu implementation, vì việc tìm provider được thực hiện qua cơ chế dịch vụ.
+The application requires only the SPI module. It does not need to declare a direct dependency on the provider module to reference implementations, because provider lookup happens through the service mechanism.
 
-Tệp **src/com.example.app/com/example/app/Main.java**:
+File **src/com.example.app/com/example/app/Main.java**:
 
 ~~~java
 package com.example.app;
@@ -448,18 +448,18 @@ public final class Main {
 }
 ~~~
 
-### 6.4. Biên dịch và chạy
+### 6.4. Compiling and Running
 
-Yêu cầu JDK 17 trở lên. Chạy từ thư mục chứa **src**:
+Requires JDK 17 or later. Run from the directory containing **src**:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.spi,com.example.provider,com.example.app
 java --module-path out --add-modules com.example.provider -m com.example.app/com.example.app.Main
 ~~~
 
-**--add-modules com.example.provider** đưa mô-đun provider vào cấu hình chạy, trong khi ứng dụng chỉ khai báo **requires com.example.spi**.
+**--add-modules com.example.provider** brings the provider module into the runtime configuration while the application declares only **requires com.example.spi**.
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 loader-created
@@ -472,18 +472,18 @@ construct:Vietnamese
 Xin chao, JPMS!
 ~~~
 
-Hãy chú ý thứ tự:
+Pay attention to the order:
 
-- Sau **loader-created**, chưa có constructor nào chạy.
-- Sau khi thu thập hai provider handle và in kiểu, vẫn chưa có constructor hoặc factory nào chạy.
-- Sau **before-get**, ứng dụng mới gọi **get()** trên provider được chọn.
-- Factory tiếng Việt được gọi, sau đó implementation được tạo và trả lời.
+- After **loader-created**, no constructor has run yet.
+- After collecting both provider handles and printing their types, no constructor or factory has run yet.
+- Only after **before-get** does the application call **get()** on the selected provider.
+- The Vietnamese factory is invoked, and then the implementation is created and returns the greeting.
 
-Provider tiếng Anh không được khởi tạo trong luồng lựa chọn này vì ứng dụng chỉ gọi **get()** trên handle tiếng Việt. Ví dụ minh họa cách dùng metadata để chọn implementation trước khi tạo đối tượng.
+The English provider is not instantiated in this selection flow because the application only calls **get()** on the Vietnamese handle. The example illustrates how metadata can be used to choose an implementation before instantiating objects.
 
-## 7. So sánh stream() với iterator()
+## 7. Comparing stream() with iterator()
 
-ServiceLoader cũng triển khai **Iterable<S>**, nên có thể duyệt provider trực tiếp bằng iterator:
+ServiceLoader also implements **Iterable<S>**, so providers can be iterated directly using an iterator:
 
 ~~~java
 ServiceLoader<GreetingService> loader =
@@ -497,20 +497,20 @@ if (iterator.hasNext()) {
 }
 ~~~
 
-Hai cách duyệt có mục tiêu khác nhau:
+The two traversal styles serve different purposes:
 
-- **iterator()** trả về service instance. **hasNext()** kiểm tra provider tiếp theo và có thể thực hiện việc tìm/nạp metadata; **next()** trả về instance và khởi tạo provider khi cần.
-- **stream()** trả về **Provider<S>**. Ứng dụng có thể gọi **type()** để kiểm tra implementation trước, sau đó mới gọi **get()** cho provider được chọn.
+- **iterator()** returns service instances. **hasNext()** checks for the next provider and may perform metadata discovery/loading; **next()** returns an instance and instantiates the provider when needed.
+- **stream()** returns **Provider<S>**. The application can call **type()** to inspect an implementation first, and then call **get()** for the chosen provider.
 
-Iterator có thể trả các instance đã nằm trong cache của ServiceLoader trước khi tìm và khởi tạo provider tiếp theo. Vì vậy, khi kiểm tra thời điểm khởi tạo, cần phân biệt instance đã được tạo từ trước với provider mới được khám phá.
+An iterator may return instances already cached by ServiceLoader before discovering and instantiating subsequent providers. Therefore, when verifying instantiation timing, distinguish between previously created instances and newly discovered providers.
 
-Dùng **iterator()** khi ứng dụng muốn lấy các service instance theo lượt. Dùng **stream()** khi cần lọc, sắp xếp hoặc kiểm tra kiểu provider trước khi khởi tạo.
+Use **iterator()** when the application wants to obtain service instances one by one. Use **stream()** when you need to filter, sort, or inspect provider types before instantiation.
 
-## 8. Những cách dùng dễ làm khởi tạo quá sớm
+## 8. Usages That Cause Premature Instantiation
 
-### 8.1. Gọi get() trước khi lọc
+### 8.1. Calling get() Before Filtering
 
-Cách sau có thể tạo nhiều provider hơn mức cần thiết:
+The following approach can instantiate more providers than necessary:
 
 ~~~java
 GreetingService selected = loader.stream()
@@ -522,9 +522,9 @@ GreetingService selected = loader.stream()
     .orElseThrow();
 ~~~
 
-**map(Provider::get)** gọi **get()** trước khi điều kiện **filter** kiểm tra service instance. Vì vậy, mỗi provider được stream duyệt qua trước khi tìm thấy kết quả đều có thể bị khởi tạo.
+**map(Provider::get)** calls **get()** before the **filter** predicate checks the service instance. Consequently, every provider traversed by the stream before a match is found may be instantiated.
 
-Cách phù hợp khi cần lọc theo kiểu là lọc trên Provider handle trước:
+The right approach when filtering by type is to filter on the Provider handle first:
 
 ~~~java
 GreetingService selected = loader.stream()
@@ -536,7 +536,7 @@ GreetingService selected = loader.stream()
     .get();
 ~~~
 
-### 8.2. Duyệt trực tiếp ServiceLoader khi chỉ cần metadata
+### 8.2. Iterating ServiceLoader Directly When Only Metadata Is Needed
 
 ~~~java
 for (GreetingService service : loader) {
@@ -544,43 +544,43 @@ for (GreetingService service : loader) {
 }
 ~~~
 
-Vòng lặp trên lấy service instance. Nó phù hợp khi ứng dụng thực sự cần dùng từng service, nhưng không phù hợp nếu chỉ muốn xem kiểu provider hoặc lọc implementation trước khi tạo đối tượng.
+The loop above retrieves service instances. It is appropriate when the application genuinely needs to use each service, but not when you only want to inspect provider types or filter implementations before creating objects.
 
-Khi chỉ cần metadata, dùng **loader.stream()** và **Provider.type()**.
+When only metadata is needed, use **loader.stream()** and **Provider.type()**.
 
-### 8.3. Nghĩ rằng stream() luôn không có chi phí
+### 8.3. Assuming stream() Always Has Zero Cost
 
-Stream không tạo service instance chỉ vì ứng dụng lấy provider handle, nhưng việc khám phá provider vẫn có chi phí. ServiceLoader có thể phải đọc cấu hình, tìm provider trong module layer hoặc class loader, và nạp kiểu provider để cung cấp **Class** cho **type()**.
+A stream does not create service instances merely because the application obtains provider handles, but provider discovery still has a cost. ServiceLoader may need to read configuration, locate providers in a module layer or class loader, and load provider types to supply a **Class** for **type()**.
 
-Do đó, stream trì hoãn việc tạo service instance, không có nghĩa là mọi hoạt động khám phá đều miễn phí hoặc bị trì hoãn cho tới **get()**.
+Thus, a stream defers service instance creation, which does not mean all discovery work is free or deferred until **get()**.
 
-### 8.4. Không xử lý lỗi khi khám phá provider
+### 8.4. Not Handling Errors During Provider Discovery
 
-ServiceLoader thường phát hiện lỗi trong lúc duyệt thay vì ngay tại lời gọi **load()**. Các tình huống như provider không tồn tại, cấu hình sai, kiểu không tương thích hoặc constructor/provider method lỗi có thể dẫn đến **ServiceConfigurationError** khi provider được tìm hoặc khởi tạo.
+ServiceLoader typically surfaces errors during traversal rather than immediately at the **load()** call. Situations such as missing providers, invalid configuration, incompatible types, or failing constructors/provider methods can lead to **ServiceConfigurationError** when providers are located or instantiated.
 
-Đặt xử lý lỗi ở nơi thực sự duyệt stream hoặc gọi **get()**. Nếu việc tìm provider là một phần của quá trình khởi động ứng dụng, hãy ghi log service type, provider type và nguyên nhân để việc chẩn đoán rõ ràng.
+Place error handling where the stream is actually traversed or **get()** is called. If provider lookup is part of application startup, log the service type, provider type, and cause for clear diagnostics.
 
-## 9. Một số lưu ý khi dùng trong ứng dụng thực tế
+## 9. Practical Application Notes
 
-- **Lọc theo metadata ổn định:** nếu cần lựa chọn theo tính năng, phiên bản hoặc loại triển khai, nên định nghĩa metadata/annotation rõ ràng thay vì phụ thuộc vào thứ tự provider.
-- **Không dựa vào thứ tự khám phá:** khi nhiều provider cùng tồn tại, hãy sắp xếp hoặc áp dụng chính sách lựa chọn rõ ràng nếu thứ tự ảnh hưởng kết quả.
-- **Chọn ModuleLayer khi cần:** nếu provider nằm trong một module layer tùy chỉnh, dùng overload **ServiceLoader.load(layer, service)** để tìm provider trong layer được chỉ định.
-- **Chú ý cache của iterator:** iterator có thể trả instance đã được ServiceLoader tạo trước đó. **reload()** xóa cache của loader để các lần duyệt sau tải lại provider.
-- **Không chia sẻ ServiceLoader tùy tiện giữa nhiều thread:** các instance ServiceLoader không được thiết kế để dùng đồng thời an toàn từ nhiều thread. Hãy quản lý vòng đời và đồng bộ phù hợp.
-- **Quản lý lifecycle riêng:** ServiceLoader tìm và tạo provider; nó không tự định nghĩa quy tắc đóng tài nguyên của service. Nếu implementation giữ file, socket, thread hoặc connection, ứng dụng cần có hợp đồng lifecycle rõ ràng, chẳng hạn interface mở rộng **AutoCloseable**.
+- **Filter by stable metadata:** if selection must be based on capabilities, version, or implementation kind, define explicit metadata/annotations rather than depending on provider ordering.
+- **Do not rely on discovery order:** when multiple providers coexist, sort or apply an explicit selection policy if order affects results.
+- **Select ModuleLayer when needed:** if providers reside in a custom module layer, use the **ServiceLoader.load(layer, service)** overload to search providers in the specified layer.
+- **Watch out for iterator caching:** the iterator may return instances previously created by ServiceLoader. **reload()** clears the loader cache so subsequent traversals reload providers.
+- **Do not share ServiceLoader arbitrarily across threads:** ServiceLoader instances are not designed for safe concurrent use from multiple threads. Manage lifecycle and synchronization appropriately.
+- **Manage lifecycle separately:** ServiceLoader locates and creates providers; it does not define rules for closing a service's resources. If implementations hold files, sockets, threads, or connections, the application needs an explicit lifecycle contract, such as an interface extending **AutoCloseable**.
 
-## 10. Checklist lựa chọn và khởi tạo provider
+## 10. Checklist for Provider Selection and Instantiation
 
-- Service type được định nghĩa bằng interface hoặc abstraction mà ứng dụng cần.
-- Mô-đun tiêu thụ khai báo **uses** cho service type.
-- Mô-đun provider khai báo **provides ... with ...** và provider hợp lệ.
-- Dùng **ServiceLoader.load()** để tạo loader.
-- Dùng **stream()** khi cần xem hoặc lọc provider trước khi có instance.
-- Dùng **Provider.type()** để kiểm tra kiểu provider.
-- Chỉ gọi **Provider.get()** sau khi đã chọn provider.
-- Dùng **iterator()** khi cần lấy service instance trực tiếp; nhớ rằng **next()** có thể khởi tạo provider.
-- Không gọi **map(Provider::get)** trước khi lọc nếu không muốn khởi tạo các provider bị loại.
-- Xử lý lỗi khám phá và khởi tạo tại nơi stream được duyệt hoặc **get()** được gọi.
-- Quản lý lifecycle và tính an toàn đa luồng của service theo nhu cầu ứng dụng.
+- The service type is defined by the interface or abstraction needed by the application.
+- The consuming module declares **uses** for the service type.
+- The provider module declares **provides ... with ...** and valid providers.
+- Use **ServiceLoader.load()** to create the loader.
+- Use **stream()** when you need to inspect or filter providers before obtaining an instance.
+- Use **Provider.type()** to inspect the provider type.
+- Call **Provider.get()** only after choosing a provider.
+- Use **iterator()** when obtaining service instances directly; remember that **next()** may instantiate providers.
+- Do not call **map(Provider::get)** before filtering if you want to avoid instantiating rejected providers.
+- Handle discovery and instantiation errors where the stream is traversed or **get()** is called.
+- Manage service lifecycle and thread safety according to application requirements.
 
-**Nguyên tắc sử dụng:** **ServiceLoader.stream()** cho phép ứng dụng quyết định provider nào cần được khởi tạo. **Provider.type()** dùng để xem kiểu; **Provider.get()** là thao tác lấy instance. Khi lọc trước rồi mới gọi **get()**, ứng dụng có thể tránh khởi tạo các implementation không được chọn và giữ thời điểm tạo đối tượng trong tầm kiểm soát.
+**Usage principle:** **ServiceLoader.stream()** lets the application decide which provider should be instantiated. **Provider.type()** is used to inspect the type; **Provider.get()** is the operation that obtains the instance. By filtering first and calling **get()** afterward, an application avoids instantiating unselected implementations and keeps object creation timing under control.

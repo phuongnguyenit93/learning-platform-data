@@ -1,27 +1,27 @@
-# Trả kết quả bằng `Carrier.call` và `ScopedValue.CallableOp`
+# Returning Results with `Carrier.call` and `ScopedValue.CallableOp`
 
-## 1. Mục tiêu và phạm vi phiên bản
+## 1. Objectives and Version Scope
 
-Trong chương **Scoped Values** thuộc học phần `JAVA_VERSION_JAVA24`, chúng ta tìm hiểu cách truyền **ngữ cảnh chỉ đọc theo phạm vi thực thi** đến các phương thức sâu trong call stack mà không phải chuyển tham số qua mọi tầng. Bài này tập trung vào trường hợp **thao tác cần trả về kết quả**, bằng hai thành phần trong `java.lang`:
+In the **Scoped Values** chapter of the `JAVA_VERSION_JAVA24` module, we explore how to pass **read-only context along the execution scope** to methods deep in the call stack without forwarding parameters through every layer. This lesson focuses on the case where **an operation must return a result**, using two components in `java.lang`:
 
-- `ScopedValue.Carrier.call(...)`: thực thi một tác vụ **trong các binding được chỉ định**, nhận kết quả tác vụ và khôi phục binding sau khi kết thúc.
-- `ScopedValue.CallableOp<R, X>`: functional interface cho tác vụ **trả về `R`** và có thể khai báo **ném ngoại lệ kiểu `X`**.
+- `ScopedValue.Carrier.call(...)`: executes an operation **within the specified bindings**, receives the operation's result, and restores the bindings upon completion.
+- `ScopedValue.CallableOp<R, X>`: a functional interface for an operation that **returns `R`** and may declare **throwing an exception of type `X`**.
 
-Bạn sẽ biết cách tạo, sử dụng và lồng nhiều binding, nhận giá trị từ `call`, truyền tiếp checked exception mà không tự bọc thành `RuntimeException`, kiểm tra tính bất biến của `Carrier` và xử lý các lỗi khi binding kết thúc.
+You will learn how to create, use, and nest multiple bindings, receive values from `call`, propagate checked exceptions without wrapping them in `RuntimeException`, verify `Carrier` immutability, and handle errors when a binding ends.
 
-### Trạng thái tính năng cần nhớ
+### Feature Status to Remember
 
-| JDK | Trạng thái Scoped Values | Cách chạy ví dụ |
+| JDK | Scoped Values Status | How to Run Examples |
 | --- | --- | --- |
-| **Java 24** | **JEP 487 — Scoped Values (Fourth Preview)** | Cần `--enable-preview` cùng mức nguồn 24 |
-| **Java 25** | **JEP 506 — Scoped Values (chuẩn hóa)** | Không cần preview cho API này |
-| **Java 26 trở lên** | API chuẩn vẫn hiện diện và các quy tắc `Carrier.call` còn áp dụng | Biên dịch/chạy như API thông thường |
+| **Java 24** | **JEP 487 — Scoped Values (Fourth Preview)** | Requires `--enable-preview` with source level 24 |
+| **Java 25** | **JEP 506 — Scoped Values (Standardized)** | No preview flag needed for this API |
+| **Java 26 and later** | Standard API remains present and `Carrier.call` rules still apply | Compile/run like a regular API |
 
-**Lưu ý về kiến thức còn hiệu lực:** `Carrier` và `CallableOp` không phải API legacy. Cả hai vẫn được dùng sau khi Scoped Values chuẩn hóa trong Java 25. Bài học giải thích hành vi của Java 24 nhưng **ưu tiên ví dụ chạy trực tiếp với JDK 25+**, thay vì phụ thuộc preview của một bản JDK không LTS. Không nhầm trạng thái chuẩn hóa của Scoped Values với **Structured Concurrency**, vốn vẫn là preview ở các JDK gần đây. Các tính năng khác của học phần Java 24 như Stream Gatherers, Class-File API, cải tiến virtual threads, AOT và mật mã hậu lượng tử có vòng đời riêng; không suy ra cờ preview chung chỉ từ số phiên bản JDK.
+**Note on enduring knowledge:** `Carrier` and `CallableOp` are not legacy APIs. Both continue to be used after Scoped Values became standard in Java 25. This lesson explains Java 24 behavior while **preferring examples that run directly on JDK 25+**, rather than depending on a preview of a non-LTS JDK. Do not confuse the standardized status of Scoped Values with **Structured Concurrency**, which remains preview in recent JDKs. Other features in the Java 24 module such as Stream Gatherers, Class-File API, virtual thread improvements, AOT, and post-quantum cryptography have their own lifecycles; do not infer shared preview flags solely from the JDK version number.
 
-## 2. Vấn đề: phương thức sâu trong stack cần ngữ cảnh và phải trả dữ liệu
+## 2. Problem: Deep Stack Methods Need Context and Must Return Data
 
-Giả sử một request có mã theo dõi `requestId`. Controller gọi service, rồi service gọi bộ tạo báo cáo. Chỉ bộ tạo báo cáo cần đọc mã đó; việc truyền `requestId` qua từng chữ ký phương thức có thể khiến API rườm rà:
+Suppose a request carries a tracking code `requestId`. The controller calls a service, and the service calls a report builder. Only the report builder needs to read that code; passing `requestId` through every method signature can make the API verbose:
 
 ```text
 controller(requestId)
@@ -29,54 +29,54 @@ controller(requestId)
             └── reportBuilder(requestId) → String
 ```
 
-Với `ScopedValue`, controller ràng buộc một khóa với dữ liệu trong một **dynamic scope**. Các phương thức được gọi trực tiếp hoặc gián tiếp trong cùng luồng có quyền truy cập khóa có thể đọc giá trị:
+With `ScopedValue`, the controller binds a key to data in a **dynamic scope**. Methods called directly or indirectly in the same call flow that have access to the key can read the value:
 
 ```text
 ScopedValue.where(REQUEST_ID, "req-42").call(...)
     └── service()
-            └── reportBuilder() → đọc REQUEST_ID.get()
+            └── reportBuilder() → reads REQUEST_ID.get()
 
-call(...) → nhận String và kết thúc binding
+call(...) → receives String and ends binding
 ```
 
-Khác việc chỉ thực hiện side effect, mục tiêu ở đây là **trả kết quả trực tiếp** về caller. Đó là lý do dùng `Carrier.call` thay vì `Carrier.run`.
+Unlike performing only side effects, the goal here is to **return a result directly** to the caller. That is why `Carrier.call` is used instead of `Carrier.run`.
 
-**Quan trọng:** `call` thực thi tác vụ **đồng bộ trên luồng hiện tại**, không tự tạo virtual thread, executor hay chạy bất đồng bộ. Scoped Values giúp tổ chức ngữ cảnh; nếu cần chạy các tác vụ đồng thời, phải phối hợp với công cụ concurrency phù hợp.
+**Important:** `call` executes the operation **synchronously on the current thread**; it does not spawn a virtual thread, use an executor, or run asynchronously. Scoped Values help organize context; if concurrent execution is needed, combine them with appropriate concurrency tools.
 
-## 3. Hiểu chữ ký API chuẩn từ Java 25
+## 3. Understanding the Standard API Signatures Starting in Java 25
 
-### 3.1. `ScopedValue` và `Carrier`
+### 3.1. `ScopedValue` and `Carrier`
 
-Các phương thức liên quan:
+Relevant methods:
 
 ```java
-// Tạo khóa mới; ban đầu không được bind trên bất kỳ thread nào.
+// Creates a new key; initially unbound on any thread.
 static <T> ScopedValue<T> ScopedValue.newInstance()
 
-// Tạo Carrier chứa một ánh xạ khóa → giá trị.
+// Creates a Carrier containing one key → value mapping.
 static <T> ScopedValue.Carrier ScopedValue.where(
     ScopedValue<T> key, T value
 )
 
-// Thêm hoặc thay một ánh xạ vào Carrier mới; không sửa Carrier cũ.
+// Adds or replaces a mapping in a new Carrier; does not mutate the old Carrier.
 <T> ScopedValue.Carrier Carrier.where(ScopedValue<T> key, T value)
 
-// Thực thi một tác vụ trả kết quả trong dynamic scope tương ứng.
+// Executes a value-returning operation within the corresponding dynamic scope.
 <R, X extends Throwable> R Carrier.call(
     ScopedValue.CallableOp<? extends R, X> op
 ) throws X
 
-// Thực thi công việc không trả kết quả.
+// Executes an operation that returns no result.
 void Carrier.run(Runnable op)
 ```
 
-Đây là **chữ ký trình bày giản lược** nhằm nêu ý nghĩa kiểu; các khai báo thực tế nằm trên những kiểu tương ứng trong thư viện Java.
+These are **simplified presentation signatures** to illustrate type meaning; the actual declarations live on the corresponding types in the Java standard library.
 
-Một `Carrier` là **tập ánh xạ bất biến, thread-safe**. Tạo `Carrier` **chưa làm khóa được bind trong luồng**; chỉ khi gọi `run` hoặc `call`, các binding mới có hiệu lực trong thời gian thực thi thao tác.
+A `Carrier` is an **immutable, thread-safe collection of mappings**. Creating a `Carrier` **does not bind the keys in the thread yet**; only when `run` or `call` is invoked do the bindings take effect for the duration of the operation.
 
 ### 3.2. `ScopedValue.CallableOp<R, X>`
 
-Functional interface được định nghĩa về mặt ý nghĩa như sau (bên dưới **lược bỏ lớp bao ngoài `ScopedValue`**; tên đầy đủ khi sử dụng là `ScopedValue.CallableOp`):
+The functional interface is conceptually defined as follows (below, **the enclosing `ScopedValue` class is omitted**; the full name in usage is `ScopedValue.CallableOp`):
 
 ```java
 @FunctionalInterface
@@ -85,33 +85,33 @@ public interface CallableOp<R, X extends Throwable> {
 }
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `R` | Kiểu dữ liệu trả về của operation: `String`, `int` được boxing, `record`, `List`… |
-| `X extends Throwable` | Kiểu ngoại lệ operation được phép khai báo |
-| `call() throws X` | Phương thức trừu tượng duy nhất, dùng được lambda hoặc method reference |
-| `Carrier.call(op)` | Trả trực tiếp giá trị `R`; truyền tiếp ngoại lệ do operation ném |
+| `R` | Return type of the operation: `String`, boxed `int`, `record`, `List`… |
+| `X extends Throwable` | Exception type the operation is permitted to declare |
+| `call() throws X` | Single abstract method, usable with lambdas or method references |
+| `Carrier.call(op)` | Returns `R` directly; propagates exceptions thrown by the operation |
 
-Đây **không phải** `java.util.concurrent.Callable<V>`: kiểu `Callable` của package concurrent khai báo `call() throws Exception`, còn `ScopedValue.CallableOp<R, X>` giữ **tham số kiểu ngoại lệ `X`** để bộ biên dịch suy luận chính xác hơn. Bạn cũng không cần tạo `Future` hoặc gọi `get()` như với executor.
+This is **not** `java.util.concurrent.Callable<V>`: `Callable` in the concurrent package declares `call() throws Exception`, whereas `ScopedValue.CallableOp<R, X>` preserves the **exception type parameter `X`** for more precise compiler inference. You also do not need to create a `Future` or call `get()` as with an executor.
 
-### 3.3. `run` khác `call` thế nào?
+### 3.3. How Does `run` Differ from `call`?
 
-| Khía cạnh | `Carrier.run(Runnable)` | `Carrier.call(CallableOp<R,X>)` |
+| Aspect | `Carrier.run(Runnable)` | `Carrier.call(CallableOp<R,X>)` |
 | --- | --- | --- |
-| Giá trị trả về | `void` | `R` |
-| Functional interface | `Runnable`, phương thức `run()` | `ScopedValue.CallableOp<R,X>`, phương thức `call()` |
-| Checked exception | `Runnable.run()` không khai báo checked exception | `CallableOp.call()` có thể khai báo `throws X` |
-| Binding tự khôi phục | Có | Có |
-| Tác vụ chạy trên thread hiện tại | Có | Có |
-| Dùng cho | Ghi log, gọi phương thức `void` | Tính toán, đọc dữ liệu, tổng hợp và **trả kết quả** |
+| Return value | `void` | `R` |
+| Functional interface | `Runnable`, method `run()` | `ScopedValue.CallableOp<R,X>`, method `call()` |
+| Checked exceptions | `Runnable.run()` does not declare checked exceptions | `CallableOp.call()` can declare `throws X` |
+| Auto-restored binding | Yes | Yes |
+| Runs on current thread | Yes | Yes |
+| Used for | Logging, calling `void` methods | Computing, reading data, aggregating, and **returning results** |
 
-Chọn theo yêu cầu đầu ra, không dựa vào suy đoán rằng `call` “chạy song song” còn `run` “chạy tuần tự”: **cả hai không tự sinh thread**.
+Choose based on output requirements, not on an assumption that `call` "runs concurrently" while `run` "runs sequentially": **neither spawns threads on its own**.
 
-## 4. Ví dụ đầu tiên: trả `String` mà không phải truyền ngữ cảnh qua mọi hàm
+## 4. First Example: Returning a `String` Without Passing Context Through Every Function
 
-Tạo tệp `RequestMessage.java`:
+Create the file `RequestMessage.java`:
 
 ```java
 public class RequestMessage {
@@ -119,12 +119,12 @@ public class RequestMessage {
         ScopedValue.newInstance();
 
     private static String buildMessage() {
-        // Chỉ mã có quyền truy cập khóa REQUEST_ID mới đọc được binding.
-        return "Báo cáo của " + REQUEST_ID.get();
+        // Only code with access to the REQUEST_ID key can read the binding.
+        return "Report for " + REQUEST_ID.get();
     }
 
     private static String generateReport() {
-        // Không cần nhận requestId qua tham số.
+        // Does not need to accept requestId as a parameter.
         return buildMessage();
     }
 
@@ -135,41 +135,41 @@ public class RequestMessage {
 
     public static void main(String[] args) {
         System.out.println(handle("req-42"));
-        System.out.println("Bên ngoài scope: " + REQUEST_ID.isBound());
+        System.out.println("Outside scope: " + REQUEST_ID.isBound());
     }
 }
 ```
 
-Với **JDK 25 trở lên**:
+With **JDK 25 and later**:
 
 ```bash
 java --version
 java RequestMessage.java
 ```
 
-Kết quả:
+Output:
 
 ```text
-Báo cáo của req-42
-Bên ngoài scope: false
+Report for req-42
+Outside scope: false
 ```
 
-Phân tích tuần tự:
+Step-by-step analysis:
 
-1. `ScopedValue.newInstance()` tạo một **khóa**, không cung cấp giá trị mặc định.
-2. `ScopedValue.where(REQUEST_ID, requestId)` tạo một `Carrier` chứa mapping.
-3. `Carrier.call(RequestMessage::generateReport)` bind khóa **trong luồng gọi** và gọi method reference.
-4. `generateReport()` gọi `buildMessage()`; method sâu bên trong đọc `REQUEST_ID.get()` theo binding đang hoạt động.
-5. `generateReport()` trả chuỗi; `call()` trả **chính chuỗi đó** cho `handle()`.
-6. Khi `call()` rời scope, binding được khôi phục; `REQUEST_ID.isBound()` trả về `false` bên ngoài.
+1. `ScopedValue.newInstance()` creates a **key**, providing no default value.
+2. `ScopedValue.where(REQUEST_ID, requestId)` creates a `Carrier` holding the mapping.
+3. `Carrier.call(RequestMessage::generateReport)` binds the key **on the call flow** and invokes the method reference.
+4. `generateReport()` calls `buildMessage()`; the deeper method reads `REQUEST_ID.get()` from the active binding.
+5. `generateReport()` returns a string; `call()` returns **that exact string** to `handle()`.
+6. When `call()` exits the scope, the binding is restored; `REQUEST_ID.isBound()` returns `false` outside.
 
-**Không có cơ chế gán `REQUEST_ID.set(...)`:** Scoped Values không cho thay trực tiếp binding hiện tại như `ThreadLocal.set`. Khi muốn một giá trị khác, bạn mở **scope lồng nhau** với binding mới rồi để scope kết thúc tự khôi phục.
+**No `REQUEST_ID.set(...)` assignment mechanism exists:** Scoped Values do not let you directly overwrite the current binding like `ThreadLocal.set`. When you want a different value, you open a **nested scope** with a new binding and let scope exit restore the previous one automatically.
 
-## 5. Xử lý checked exception bằng `CallableOp<R, X>`
+## 5. Handling Checked Exceptions with `CallableOp<R, X>`
 
-Khả năng giữ kiểu ngoại lệ là đặc điểm chính của `Carrier.call`. Giả sử một tác vụ xử lý dữ liệu có thể ném `IOException`.
+Preserving exception types is a core feature of `Carrier.call`. Suppose a data-processing operation may throw `IOException`.
 
-Tạo `CheckedResult.java`:
+Create `CheckedResult.java`:
 
 ```java
 import java.io.IOException;
@@ -181,13 +181,13 @@ public class CheckedResult {
     static String readRecord() throws IOException {
         String source = SOURCE.get();
         if (source.isBlank()) {
-            throw new IOException("Nguồn dữ liệu trống");
+            throw new IOException("Data source is blank");
         }
-        return "Đã đọc: " + source;
+        return "Read: " + source;
     }
 
     static String process(String source) throws IOException {
-        // Interface này khai báo R=String và X=IOException.
+        // This interface declares R=String and X=IOException.
         ScopedValue.CallableOp<String, IOException> action =
             CheckedResult::readRecord;
 
@@ -199,29 +199,29 @@ public class CheckedResult {
             System.out.println(process("inbox"));
             System.out.println(process(""));
         } catch (IOException e) {
-            System.out.println("Lỗi I/O: " + e.getMessage());
+            System.out.println("I/O error: " + e.getMessage());
         }
-        System.out.println("Đã khôi phục: " + !SOURCE.isBound());
+        System.out.println("Restored: " + !SOURCE.isBound());
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Đã đọc: inbox
-Lỗi I/O: Nguồn dữ liệu trống
-Đã khôi phục: true
+Read: inbox
+I/O error: Data source is blank
+Restored: true
 ```
 
-**Những điều quan trọng:**
+**Key points:**
 
-- `CallableOp<String, IOException>` mô tả phép xử lý **trả `String` hoặc ném `IOException`**. Nó không biến exception thành một giá trị kiểu `String`.
-- `Carrier.call(action)` khai báo `throws X`, vì vậy `process(...)` có thể khai báo `throws IOException` và caller bắt đúng loại. **Không cần `ExecutionException`, `Future.get()` hay bọc thành `RuntimeException`**.
-- Ngay cả khi `readRecord()` ném `IOException`, binding `SOURCE` vẫn được khôi phục trước khi ngoại lệ đi ra `call()`.
-- Ví dụ dùng exception giả lập để kiểm chứng hợp đồng; trong ứng dụng thật, `readRecord()` có thể gọi `Files.readString(...)` hoặc API I/O khác có checked exception.
+- `CallableOp<String, IOException>` describes an operation that **returns `String` or throws `IOException`**. It does not convert exceptions into a `String` value.
+- `Carrier.call(action)` declares `throws X`, so `process(...)` can declare `throws IOException` and the caller catches the exact type. **No need for `ExecutionException`, `Future.get()`, or wrapping in `RuntimeException`**.
+- Even when `readRecord()` throws `IOException`, the `SOURCE` binding is still restored before the exception leaves `call()`.
+- The example uses a simulated exception to verify the contract; in real applications, `readRecord()` might call `Files.readString(...)` or other I/O APIs with checked exceptions.
 
-Bạn cũng có thể truyền lambda trực tiếp nếu bộ biên dịch có đủ ngữ cảnh:
+You can also pass a lambda directly if the compiler has enough context:
 
 ```java
 static String processInline(String source) throws java.io.IOException {
@@ -230,17 +230,17 @@ static String processInline(String source) throws java.io.IOException {
 }
 ```
 
-Đây là **phương thức bổ sung cho lớp `CheckedResult`** phía trên, không phải chương trình độc lập. Khi cần tái sử dụng hành vi hoặc muốn thể hiện rõ `X` trong API công khai, khai báo biến `CallableOp<R,X>` tường minh như ví dụ chính dễ đọc hơn.
+This is an **additional method for the `CheckedResult` class** above, not a standalone program. When behavior needs reuse or you want `X` clearly visible in a public API, declaring an explicit `CallableOp<R,X>` variable as in the main example is more readable.
 
-### `CallableOp` có thể trả `null` không?
+### Can `CallableOp` Return `null`?
 
-**Có.** Tài liệu API cho phép operation trả `null`. Tuy nhiên trong code nghiệp vụ, hãy xem xét trả `Optional<R>`, record thể hiện trạng thái hoặc ngoại lệ có ngữ nghĩa nếu `null` dễ gây hiểu nhầm. Việc trả `null` không ảnh hưởng đến cơ chế khôi phục binding.
+**Yes.** The API specification permits the operation to return `null`. However, in business code, consider returning `Optional<R>`, a status record, or a meaningful exception if `null` is likely to cause confusion. Returning `null` does not affect the binding restoration mechanism.
 
-## 6. Gắn nhiều giá trị vào cùng một `Carrier`
+## 6. Attaching Multiple Values to the Same `Carrier`
 
-Một request thực tế thường cần cả **request ID** lẫn **locale**. `Carrier.where(...)` có thể tạo một carrier mới chứa nhiều ánh xạ.
+A real request often needs both a **request ID** and a **locale**. `Carrier.where(...)` can build a new carrier containing multiple mappings.
 
-Tạo tệp `ReportContext.java`:
+Create the file `ReportContext.java`:
 
 ```java
 import java.util.Locale;
@@ -271,7 +271,7 @@ public class ReportContext {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 req-101@vi-VN
@@ -279,13 +279,13 @@ false
 false
 ```
 
-`Carrier` không nhất thiết chứa các giá trị cùng kiểu: một khóa có thể là `ScopedValue<String>`, khóa khác là `ScopedValue<Locale>` hoặc `ScopedValue<RequestContext>`. Tất cả được bind **đồng thời và nhất quán** trong operation truyền cho `call`.
+A `Carrier` does not have to contain values of the same type: one key can be `ScopedValue<String>`, another `ScopedValue<Locale>` or `ScopedValue<RequestContext>`. All are bound **simultaneously and consistently** during the operation passed to `call`.
 
-**Khuyến nghị:** nếu nhiều trường luôn đi cùng nhau và cùng vòng đời, có thể dùng một `record RequestContext(String id, Locale locale)` rồi bind vào một `ScopedValue<RequestContext>`. Đây là cách giảm số khóa riêng lẻ mà vẫn giữ một cấu trúc ngữ cảnh bất biến.
+**Recommendation:** if multiple fields always travel together and share the same lifecycle, you can use a `record RequestContext(String id, Locale locale)` and bind it to a single `ScopedValue<RequestContext>`. This reduces the number of individual keys while maintaining an immutable context structure.
 
-## 7. `Carrier` bất biến; tạo carrier không đồng nghĩa tạo binding
+## 7. `Carrier` Is Immutable; Creating a Carrier Does Not Create a Binding
 
-Tạo `CarrierImmutability.java`:
+Create `CarrierImmutability.java`:
 
 ```java
 public class CarrierImmutability {
@@ -310,7 +310,7 @@ public class CarrierImmutability {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 read
@@ -320,24 +320,24 @@ write
 false
 ```
 
-Đặc biệt cần phân biệt **hai phương thức `get`**:
+It is especially important to distinguish the **two `get` methods**:
 
-| Lời gọi | Đọc ở đâu? | Điều kiện |
+| Call | Where does it read from? | Condition |
 | --- | --- | --- |
-| `carrier.get(KEY)` | Giá trị **được lưu trong ánh xạ của Carrier** | Carrier phải có KEY; nếu không ném `NoSuchElementException` |
-| `KEY.get()` | Giá trị **đang được bind trên luồng hiện tại** | Luồng phải nằm trong scope đã bind KEY; nếu không ném `NoSuchElementException` |
-| `KEY.orElse(fallback)` | Binding trên luồng hiện tại, nếu không có thì dùng fallback | Không yêu cầu KEY đã được bind |
-| `KEY.isBound()` | Cho biết luồng hiện tại có binding hay không | Trả `boolean` |
+| `carrier.get(KEY)` | Value **stored in the Carrier's mapping** | Carrier must contain KEY; otherwise throws `NoSuchElementException` |
+| `KEY.get()` | Value **currently bound on the current thread** | Thread must be inside a scope where KEY is bound; otherwise throws `NoSuchElementException` |
+| `KEY.orElse(fallback)` | Binding on the current thread; if none, uses fallback | Does not require KEY to be bound |
+| `KEY.isBound()` | Reports whether the current thread has a binding | Returns `boolean` |
 
-Trong ví dụ trên, dù `original.get(MODE)` trả `"read"`, `MODE.isBound()` vẫn là `false` trước khi gọi `call`. Điều này ngăn nhầm lẫn phổ biến rằng `Carrier.where(...)` là thao tác giống `ThreadLocal.set(...)`.
+In the example above, even though `original.get(MODE)` returns `"read"`, `MODE.isBound()` is still `false` before `call` is invoked. This prevents the common misconception that `Carrier.where(...)` behaves like `ThreadLocal.set(...)`.
 
-**Ghi chú về `null`:** giá trị mapping có thể là `null`. Một khóa bind vào `null` vẫn được xem là **đã bind**; việc kiểm tra `isBound()` khác với kiểm tra `get() != null`. Đối với khóa chưa bind, `get()` ném `NoSuchElementException`. Không dùng `null` để biểu diễn một cách tùy tiện cả “không có binding” lẫn “có binding nhưng không có dữ liệu”.
+**Note on `null`:** a mapped value may be `null`. A key bound to `null` is still considered **bound**; checking `isBound()` differs from checking `get() != null`. For an unbound key, `get()` throws `NoSuchElementException`. Do not arbitrarily use `null` to represent both "no binding" and "bound with no data."
 
-## 8. Scope lồng nhau: rebinding và tự động khôi phục
+## 8. Nested Scopes: Rebinding and Automatic Restoration
 
-Binding trong Scoped Values có tính chất **động và có thể che khuất tạm thời (rebind)**. Khi scope bên trong kết thúc, giá trị trước đó xuất hiện lại.
+Bindings in Scoped Values are **dynamic and can be temporarily shadowed (rebound)**. When the inner scope ends, the previous value reappears.
 
-Tạo `NestedCalls.java`:
+Create `NestedCalls.java`:
 
 ```java
 public class NestedCalls {
@@ -360,45 +360,45 @@ public class NestedCalls {
         });
 
         System.out.println(result);
-        System.out.println("Ngoài scope: " + ENV.isBound());
+        System.out.println("Outside scope: " + ENV.isBound());
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 outer | inner | outer
-Ngoài scope: false
+Outside scope: false
 ```
 
-Giải thích:
+Explanation:
 
-1. `call` bên ngoài bind `ENV = "outer"`.
-2. `call` bên trong tạm bind `ENV = "inner"` và trả chuỗi tương ứng.
-3. Sau khi `call` bên trong kết thúc, binding trước đó `"outer"` được khôi phục.
-4. Khi `call` ngoài kết thúc, khóa trở lại trạng thái **không bind**.
+1. The outer `call` binds `ENV = "outer"`.
+2. The inner `call` temporarily binds `ENV = "inner"` and returns the corresponding string.
+3. After the inner `call` finishes, the previous binding `"outer"` is restored.
+4. When the outer `call` finishes, the key returns to the **unbound** state.
 
-**Không dùng rebinding để cập nhật trạng thái toàn cục.** Binding mới chỉ sống trong scope trong, không thay đổi carrier cũ hay binding của những luồng khác.
+**Do not use rebinding to update global state.** The new binding lives only inside the inner scope and does not mutate the old carrier or the bindings of other threads.
 
-### Hình dung stack binding
+### Visualizing the Binding Stack
 
 ```text
-Trước call:           ENV chưa bind
+Before call:           ENV unbound
     │
-    ├─ call(outer):   ENV → "outer"
+    ├─ call(outer):    ENV → "outer"
     │      │
     │      ├─ call(inner): ENV → "inner"
-    │      └─ kết thúc:    ENV → "outer"
+    │      └─ exits:       ENV → "outer"
     │
-    └─ kết thúc:      ENV chưa bind
+    └─ exits:          ENV unbound
 ```
 
-## 9. Ngoại lệ và khôi phục binding: kiểm thử không rò rỉ
+## 9. Exceptions and Binding Restoration: Leak-Free Testing
 
-`Carrier.call` khôi phục binding dù operation hoàn tất bình thường **hay ném ngoại lệ**. Đây là khác biệt thiết kế quan trọng với `ThreadLocal`, nơi lập trình viên phải tự `remove()` hoặc khôi phục giá trị trong `finally`.
+`Carrier.call` restores bindings whether the operation finishes normally **or throws an exception**. This is a key design difference from `ThreadLocal`, where developers must manually call `remove()` or restore values inside `finally`.
 
-Tạo `ScopeCleanup.java`:
+Create `ScopeCleanup.java`:
 
 ```java
 public class ScopeCleanup {
@@ -409,7 +409,7 @@ public class ScopeCleanup {
         ScopedValue.CallableOp<String, IllegalStateException> failing =
             () -> {
                 if (!"active".equals(CONTEXT.get())) {
-                    throw new AssertionError("Binding không chính xác");
+                    throw new AssertionError("Incorrect binding");
                 }
                 throw new IllegalStateException("demo");
             };
@@ -417,30 +417,30 @@ public class ScopeCleanup {
         try {
             ScopedValue.where(CONTEXT, "active").call(failing);
         } catch (IllegalStateException e) {
-            System.out.println("Đã nhận lỗi: " + e.getMessage());
+            System.out.println("Caught error: " + e.getMessage());
         }
 
-        System.out.println("Đã cleanup: " + !CONTEXT.isBound());
+        System.out.println("Cleaned up: " + !CONTEXT.isBound());
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Đã nhận lỗi: demo
-Đã cleanup: true
+Caught error: demo
+Cleaned up: true
 ```
 
-**Ranh giới bảo đảm:** cơ chế này dọn **binding**; nó **không** tự hoàn tác những side effect khác (ghi database, gửi HTTP request, chỉnh sửa đối tượng). Nếu operation thay đổi dữ liệu bên ngoài, vẫn cần transaction, quản lý tài nguyên, timeout và chính sách xử lý lỗi tương ứng.
+**Boundary of the guarantee:** this mechanism cleans up the **binding**; it **does not** automatically undo other side effects (database writes, HTTP requests sent, object mutations). If the operation alters external data, you still need transactions, resource management, timeouts, and appropriate error-handling policies.
 
-### Vấn đề `StructureViolationException`
+### The `StructureViolationException` Issue
 
-Trong trường hợp operation mở một `StructuredTaskScope` (API của Structured Concurrency còn preview ở các JDK hiện hành) nhưng **không đóng scope đó đúng cách**, Javadoc cho biết có thể phát hiện vi phạm cấu trúc và ném `StructureViolationException` khi `call` hoàn tất. Quy tắc này **không đòi phải dùng Structured Concurrency** để gọi `Carrier.call`; tất cả ví dụ độc lập trong bài chỉ sử dụng Scoped Values chuẩn và không cần bật preview trên JDK 25+.
+If an operation opens a `StructuredTaskScope` (the Structured Concurrency API, still preview in current JDKs) and **fails to close that scope properly**, the Javadoc notes that a structure violation may be detected and `StructureViolationException` thrown when `call` finishes. This rule **does not require using Structured Concurrency** to invoke `Carrier.call`; all standalone examples in this lesson use only standard Scoped Values and do not require enabling preview on JDK 25+.
 
-## 10. Dùng `CallableOp` với method reference và kiến trúc nhiều lớp
+## 10. Using `CallableOp` with Method References and Layered Architecture
 
-Điểm mạnh của `CallableOp` là cho phép xử lý nhiều tầng nhưng vẫn giữ kiểu kết quả và ngoại lệ:
+A strength of `CallableOp` is enabling multi-layer processing while preserving result and exception types:
 
 ```text
 HTTP handler
@@ -448,14 +448,14 @@ HTTP handler
          └─ service.execute()
               └─ repository.load()
                    └─ REQUEST.get()
-         ← trả Result, hoặc truyền IOException
-  ← binding được khôi phục
+         ← returns Result, or propagates IOException
+  ← binding is restored
 ```
 
-Một mẫu ngắn trong ứng dụng (các lớp `service`, `Result` là phần của ứng dụng):
+A short application pattern (`service` and `Result` classes belong to the application):
 
 ```java
-// Đoạn phác thảo, không phải chương trình độc lập.
+// Sketch snippet, not a standalone program.
 Result handle(RequestContext context) throws java.io.IOException {
     ScopedValue.CallableOp<Result, java.io.IOException> task =
         service::execute;
@@ -463,126 +463,126 @@ Result handle(RequestContext context) throws java.io.IOException {
 }
 ```
 
-Trong mã thực tế, khai báo khóa có phạm vi truy cập **hẹp** (chẳng hạn `private static final ScopedValue<RequestContext>`) và cung cấp API phương thức được kiểm soát thay vì công khai mọi khóa. Bất kỳ mã nào giữ được tham chiếu đến khóa đều có thể gọi `get()` khi có binding; **Scoped Values không tự là ranh giới bảo mật tuyệt đối**.
+In real code, declare keys with **narrow** visibility (such as `private static final ScopedValue<RequestContext>`) and expose controlled method APIs instead of making every key public. Any code holding a reference to a key can call `get()` when bound; **Scoped Values alone are not an absolute security boundary**.
 
-Nên dùng `record` hoặc đối tượng bất biến cho request metadata; `ScopedValue` không biến đối tượng mutable thành bất biến. Nếu bind một `ArrayList` rồi nhiều tác vụ con cùng sửa nó, bạn vẫn phải giải quyết data race và đồng bộ như bình thường.
+Use a `record` or immutable object for request metadata; `ScopedValue` does not turn mutable objects into immutable ones. If you bind an `ArrayList` and multiple child tasks modify it concurrently, you must still resolve data races and synchronization as usual.
 
-## 11. Liên hệ virtual threads và Structured Concurrency
+## 11. Relationship with Virtual Threads and Structured Concurrency
 
-Scoped Values **ràng buộc theo luồng đang thực thi**. Những hàm cùng call stack (gọi trực tiếp hoặc gián tiếp) trong scope có thể đọc bằng `get()`.
+Scoped Values **bind to the executing thread**. Functions in the same call stack (called directly or indirectly) within the scope can read them via `get()`.
 
-**Không phải mọi thread mới đều tự thừa hưởng binding.** Ví dụ gọi `Thread.ofVirtual().start(...)` hoặc gửi việc sang executor không tự tạo quan hệ kế thừa scoped binding như một `StructuredTaskScope`. Nếu cần dữ liệu trên một tác vụ độc lập, hãy bind một scope riêng bên trong tác vụ hoặc thiết kế truyền context tường minh.
+**Not every new thread automatically inherits bindings.** For instance, calling `Thread.ofVirtual().start(...)` or submitting work to an executor does not automatically establish scoped-binding inheritance like a `StructuredTaskScope`. If you need the data on an independent task, bind a separate scope inside that task or design explicit context passing.
 
-Trong **Structured Concurrency**, các subtask được fork từ scope hợp lệ có thể **thừa hưởng scoped bindings**, theo các quy tắc chụp binding khi scope được mở. Đây là cách mở rộng mô hình dynamic scope trên cây tác vụ. Nhưng API `StructuredTaskScope` đang dùng vẫn là **preview và khác nhau giữa Java 24/25/26/27**; không nên ghép một ví dụ `StructuredTaskScope` cũ với `ScopedValue` chuẩn mà không kiểm tra JDK đích.
+In **Structured Concurrency**, subtasks forked from a valid scope can **inherit scoped bindings**, following the rules of capturing bindings when the scope is opened. This extends the dynamic scope model across a task tree. However, the `StructuredTaskScope` API remains **preview and differs across Java 24/25/26/27**; do not mix an older `StructuredTaskScope` example with standard `ScopedValue` without checking the target JDK.
 
-Hãy phân biệt:
+Distinguish these tools:
 
-| Công cụ | Giá trị chính | Tình trạng |
+| Tool | Primary Value | Status |
 | --- | --- | --- |
-| `ScopedValue.where(...).call(...)` | Truyền ngữ cảnh ngắn hạn, lấy kết quả có kiểu, tự khôi phục | **Chuẩn từ JDK 25** |
-| Virtual threads | Nhiều tác vụ chờ I/O với chi phí thread nhẹ | **Chuẩn từ JDK 21** |
-| `Gatherers.mapConcurrent(...)` | Ánh xạ stream đồng thời, giới hạn mapper, bảo toàn thứ tự kết quả của nguồn có thứ tự | **Chuẩn từ JDK 24** |
-| `StructuredTaskScope` | Quản lý vòng đời một nhóm tác vụ cha–con, join/cancel | **Vẫn preview** trong JDK mới |
+| `ScopedValue.where(...).call(...)` | Short-lived context propagation, typed return value, automatic restoration | **Standard from JDK 25** |
+| Virtual threads | Many I/O-bound tasks with lightweight thread cost | **Standard from JDK 21** |
+| `Gatherers.mapConcurrent(...)` | Concurrent stream mapping, bounded mapper, preserves order for ordered sources | **Standard from JDK 24** |
+| `StructuredTaskScope` | Managing the lifecycle of a parent–child task group, join/cancel | **Still preview** in recent JDKs |
 
-Nếu nhu cầu chỉ là tính báo cáo trong cùng một thread, dùng `Carrier.call` **không cần** Structured Concurrency hay virtual threads. Không thêm concurrency chỉ vì bài học đề cập công nghệ mới.
+If the requirement is simply computing a report on a single thread, using `Carrier.call` **does not require** Structured Concurrency or virtual threads. Do not add concurrency merely because the lesson mentions newer technologies.
 
-## 12. Các lỗi thường gặp và cách khắc phục
+## 12. Common Errors and How to Fix Them
 
-### Lỗi `NoSuchElementException` khi gọi `KEY.get()`
+### `NoSuchElementException` When Calling `KEY.get()`
 
-**Nguyên nhân:** khóa chưa được bind trong thread hiện tại, hoặc đã rời dynamic scope. **Cách sửa:** bảo đảm phép đọc nằm bên trong `where(KEY,value).call(...)` hoặc `run(...)`; nếu giá trị tùy chọn, dùng `isBound()`/`orElse(...)` theo hợp đồng ứng dụng.
+**Cause:** the key is not bound in the current thread, or execution has left the dynamic scope. **Fix:** ensure the read occurs inside `where(KEY,value).call(...)` or `run(...)`; if the value is optional, use `isBound()`/`orElse(...)` per the application contract.
 
-### Nhầm `Carrier.get(KEY)` với `KEY.get()`
+### Confusing `Carrier.get(KEY)` with `KEY.get()`
 
-**Nguyên nhân:** `Carrier.get` chỉ đọc dữ liệu cấu hình của carrier, **không yêu cầu đang trong scope**. `KEY.get` đọc binding động của thread hiện tại. **Cách sửa:** dùng `carrier.get` để kiểm tra mapping trước khi chạy; dùng `KEY.get` trong hàm xử lý bên trong scope.
+**Cause:** `Carrier.get` only reads the carrier's configuration data and **does not require being inside a scope**. `KEY.get` reads the current thread's dynamic binding. **Fix:** use `carrier.get` to inspect a mapping before running; use `KEY.get` inside handler logic within the scope.
 
-### Dùng `run` nhưng muốn trả kết quả
+### Using `run` When Wanting to Return a Result
 
-**Nguyên nhân:** `Runnable.run()` trả `void`. **Cách sửa:** dùng `call(() -> compute())`, trả một kết quả có kiểu, không lấy dữ liệu bằng cách ghi vào biến mutable từ lambda chỉ để “truyền kết quả ra ngoài”.
+**Cause:** `Runnable.run()` returns `void`. **Fix:** use `call(() -> compute())` to return a typed result instead of extracting data by writing into a mutable variable from a lambda just to "pass a result out."
 
-### Tưởng `call` tự chuyển sang virtual thread
+### Thinking `call` Automatically Switches to a Virtual Thread
 
-**Nguyên nhân:** API không tự sinh thread. **Cách sửa:** nếu muốn chạy song song, thiết kế chiến lược task/executor hoặc Structured Concurrency riêng và quyết định cách mang context qua các ranh giới luồng.
+**Cause:** the API does not spawn threads on its own. **Fix:** if parallel execution is needed, design a separate task/executor or Structured Concurrency strategy and decide how to carry context across thread boundaries.
 
-### Đọc được key sau khi `call` đã kết thúc
+### Reading a Key After `call` Has Finished
 
-**Nguyên nhân:** nhầm dữ liệu trong `Carrier` với binding đang còn hiệu lực. **Cách sửa:** kết quả trả về từ `call` là dữ liệu bình thường và có thể giữ lại; **binding thì tự khôi phục**. Nếu cần dữ liệu context sau scope, truyền nó như một phần giá trị kết quả.
+**Cause:** confusing data held in a `Carrier` with an active binding. **Fix:** the value returned from `call` is normal data and can be retained; **the binding itself is restored**. If context data is needed after the scope, return it as part of the result value.
 
-### Lỗi preview trên JDK 24
+### Preview Errors on JDK 24
 
-**Nguyên nhân:** Scoped Values vẫn là preview ở JDK 24. **Cách sửa:** bật preview khi biên dịch/chạy trên **đúng JDK 24**. **Không giữ các cờ này cho riêng Scoped Values trên JDK 25+**.
+**Cause:** Scoped Values are still preview in JDK 24. **Fix:** enable preview when compiling/running on **JDK 24 itself**. **Do not keep these flags solely for Scoped Values on JDK 25+**.
 
-### Exception bị bọc sai hoặc bị nuốt
+### Exceptions Incorrectly Wrapped or Swallowed
 
-**Nguyên nhân:** cố dùng `Runnable` cho thao tác ném checked exception, hoặc bọc tất cả thành `RuntimeException` vì hiểu nhầm chữ ký. **Cách sửa:** khai báo `CallableOp<R, IOException>` và để `Carrier.call` truyền ngoại lệ theo kiểu `X`; caller vẫn chịu trách nhiệm xử lý lỗi.
+**Cause:** trying to use `Runnable` for an operation that throws a checked exception, or wrapping everything in `RuntimeException` due to misunderstanding the signature. **Fix:** declare `CallableOp<R, IOException>` and let `Carrier.call` propagate the exception of type `X`; the caller remains responsible for error handling.
 
-## 13. Kiểm thử và bài tập
+## 13. Testing and Exercises
 
-Các kiểm thử tối thiểu nên có trước khi dùng trong môi trường nhiều request:
+Minimal tests to have before using in a multi-request environment:
 
-1. **Kết quả:** `call` trả đúng kiểu và giá trị; không phụ thuộc vào biến toàn cục mutable.
-2. **Cleanup thành công:** sau `call` không còn binding khi ban đầu khóa chưa bind.
-3. **Cleanup thất bại:** operation ném checked exception; caller bắt được đúng loại và binding vẫn được khôi phục.
-4. **Rebinding:** scope ngoài `"outer"`, scope trong `"inner"`; sau scope trong phải đọc lại `"outer"`.
-5. **Carrier bất biến:** `carrier.where(KEY,newValue)` trả carrier mới, không thay đổi mapping trong carrier cũ.
-6. **Ngữ cảnh ở luồng khác:** xác nhận không mặc định thừa hưởng binding qua việc tạo thread tùy ý, kể cả virtual thread.
-7. **Khả năng tương thích:** ví dụ chạy không cần preview trên JDK 25+, trong khi JDK 24 yêu cầu đúng cờ preview.
+1. **Result:** `call` returns the right type and value; does not rely on mutable global variables.
+2. **Success cleanup:** after `call`, no binding remains if the key was initially unbound.
+3. **Failure cleanup:** the operation throws a checked exception; the caller catches the exact type and the binding is still restored.
+4. **Rebinding:** outer scope `"outer"`, inner scope `"inner"`; after the inner scope, `"outer"` must be read again.
+5. **Immutable Carrier:** `carrier.where(KEY,newValue)` returns a new carrier without altering mappings in the old carrier.
+6. **Context in other threads:** confirm bindings are not inherited by default across arbitrary thread creation, including virtual threads.
+7. **Compatibility:** examples run without preview on JDK 25+, while JDK 24 requires the proper preview flags.
 
-### Bài tập 1 — Trả về một record
+### Exercise 1 — Returning a Record
 
-Tạo `record Report(String requestId, int itemCount)`. Sử dụng `ScopedValue<String> REQUEST_ID` và `Carrier.call` để gọi phương thức tạo `Report`; trong phương thức đó, lấy request ID từ `REQUEST_ID.get()` và nhận `itemCount` từ tham số hoặc logic nghiệp vụ. In report rồi kiểm tra `REQUEST_ID.isBound() == false`.
+Create `record Report(String requestId, int itemCount)`. Use `ScopedValue<String> REQUEST_ID` and `Carrier.call` to invoke a method that constructs `Report`; inside that method, retrieve the request ID from `REQUEST_ID.get()` and take `itemCount` from a parameter or business logic. Print the report and verify `REQUEST_ID.isBound() == false`.
 
-### Bài tập 2 — Hai giá trị, một kết quả
+### Exercise 2 — Two Values, One Result
 
-Tạo `ScopedValue<String> USER` và `ScopedValue<java.util.Locale> LOCALE`; sử dụng `ScopedValue.where(USER, "An").where(LOCALE, Locale.forLanguageTag("vi-VN")).call(...)` để trả về chuỗi `"An/vi-VN"`. Đảm bảo cả hai binding đều đã khôi phục khi return.
+Create `ScopedValue<String> USER` and `ScopedValue<java.util.Locale> LOCALE`; use `ScopedValue.where(USER, "An").where(LOCALE, Locale.forLanguageTag("vi-VN")).call(...)` to return the string `"An/vi-VN"`. Ensure both bindings are restored upon return.
 
-### Bài tập 3 — Ngoại lệ kiểm tra
+### Exercise 3 — Checked Exceptions
 
-Tạo `ScopedValue.CallableOp<Integer, java.io.IOException>`. Nếu dữ liệu đã bind không hợp lệ, ném `IOException`; nếu hợp lệ, trả kết quả `Integer`. Xác nhận phương thức gọi phải khai báo `throws IOException` hoặc xử lý bằng `catch`.
+Create `ScopedValue.CallableOp<Integer, java.io.IOException>`. If the bound data is invalid, throw `IOException`; if valid, return an `Integer` result. Verify that the calling method must declare `throws IOException` or handle it with `catch`.
 
-### Bài tập 4 — So sánh với `ThreadLocal`
+### Exercise 4 — Comparison with `ThreadLocal`
 
-Viết lại một tiện ích hiện đang dùng `ThreadLocal<String>` để mang request ID qua ba lớp hàm. Đánh giá: ai được phép gán giá trị mới, điểm khôi phục, hành vi khi có exception, khả năng lộ ngữ cảnh khi sử dụng thread pool, và lựa chọn API ổn định theo JDK.
+Rewrite a utility currently using `ThreadLocal<String>` to carry a request ID across three function layers. Evaluate: who is allowed to assign a new value, the restoration point, behavior on exceptions, risk of context leakage when using a thread pool, and choosing a stable API by JDK version.
 
-**Đáp án định hướng:** `call` trả về trực tiếp kết quả operation; `CallableOp<R, X>` giữ kiểu checked exception; `Carrier` không bị mutate khi gọi `where`; rebinding tạo một dynamic scope mới và tự rollback về binding trước đó; `call` không tự tạo thread.
+**Guiding answers:** `call` returns the operation's result directly; `CallableOp<R, X>` preserves checked exception types; `Carrier` is not mutated when calling `where`; rebinding creates a new dynamic scope and automatically rolls back to the previous binding; `call` does not create threads on its own.
 
-## 14. Chạy theo phiên bản và nguồn tham khảo chính thức
+## 14. Running by Version and Official References
 
-### JDK 24 (bản preview để đối chiếu)
+### JDK 24 (Preview Version for Reference)
 
-Với tệp `RequestMessage.java`:
+With the file `RequestMessage.java`:
 
 ```bash
-# Chỉ khi đang dùng JDK 24.
+# Only when using JDK 24.
 java --version
 java --enable-preview --source 24 RequestMessage.java
 
-# Hoặc biên dịch trước rồi chạy bằng JDK 24.
+# Or compile first then run with JDK 24.
 javac --enable-preview --release 24 RequestMessage.java
 java --enable-preview RequestMessage
 ```
 
-### JDK 25 trở lên (API chuẩn)
+### JDK 25 and Later (Standard API)
 
 ```bash
 java --version
 java RequestMessage.java
 
-# Hoặc:
+# Or:
 javac RequestMessage.java
 java RequestMessage
 ```
 
-**Lưu ý:** lệnh `--enable-preview --release 24` chỉ phù hợp khi compiler là JDK 24, vì Java chỉ hỗ trợ kích hoạt preview tương ứng với **bản compiler hiện tại**. Trên JDK 25+, `ScopedValue`/`Carrier`/`CallableOp` đã là chuẩn nên không cần cờ này.
+**Note:** `--enable-preview --release 24` is only valid when the compiler is JDK 24, because Java only supports enabling preview for **the current compiler version**. On JDK 25+, `ScopedValue`/`Carrier`/`CallableOp` are standard, so these flags are unnecessary.
 
-Tài liệu tham khảo:
+References:
 
-- [OpenJDK — JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487): trạng thái tính năng trên JDK 24.
-- [Oracle JDK 24 — `ScopedValue`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.html) và [`ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.Carrier.html): chữ ký API và quy tắc rollback ở bản preview.
-- [Oracle JDK 24 — `ScopedValue.CallableOp`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.CallableOp.html): tham số kiểu kết quả và exception ở preview.
-- [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506): JDK 25 chuẩn hóa API.
-- [Oracle JDK 25 — `ScopedValue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [`Carrier`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html), [`CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html): quy tắc chính thức về binding, kiểu kết quả, ngoại lệ và thực thi.
-- [Oracle JDK 26 — `ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.Carrier.html): xác nhận `call` và `where` vẫn tồn tại trong JDK mới.
-- [Oracle JDK 25 — Scoped Values trong Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/scoped-values.html): mô hình sử dụng cho các phương thức và tác vụ con có cấu trúc.
+- [OpenJDK — JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487): feature status on JDK 24.
+- [Oracle JDK 24 — `ScopedValue`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.html) and [`ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.Carrier.html): API signatures and rollback rules in the preview release.
+- [Oracle JDK 24 — `ScopedValue.CallableOp`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.CallableOp.html): result and exception type parameters in preview.
+- [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506): JDK 25 standardization of the API.
+- [Oracle JDK 25 — `ScopedValue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [`Carrier`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html), [`CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html): official rules for binding, result types, exceptions, and execution.
+- [Oracle JDK 26 — `ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.Carrier.html): confirms `call` and `where` remain present in newer JDKs.
+- [Oracle JDK 25 — Scoped Values in the Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/scoped-values.html): usage patterns for methods and structured child tasks.
 
-**Ghi nhớ:** `ScopedValue.where(KEY,value)` tạo một **Carrier bất biến**; `Carrier.call(CallableOp<R,X>)` bind ngữ cảnh cho thời gian thực thi **đồng bộ**, **trả trực tiếp `R` hoặc truyền ngoại lệ `X`**, rồi tự khôi phục các binding dù thành công hay lỗi. Đây là cơ chế **chuẩn từ Java 25**, thích hợp cho dữ liệu ngữ cảnh chỉ đọc có vòng đời rõ ràng.
+**Key takeaway:** `ScopedValue.where(KEY,value)` creates an **immutable Carrier**; `Carrier.call(CallableOp<R,X>)` binds context for **synchronous** execution, **directly returns `R` or propagates exception `X`**, and then automatically restores bindings on both success and error. This is a **standard mechanism starting in Java 25**, well-suited for read-only context data with a well-defined lifecycle.

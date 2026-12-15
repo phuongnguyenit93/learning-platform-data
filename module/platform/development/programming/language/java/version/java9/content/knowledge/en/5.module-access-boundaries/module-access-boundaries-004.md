@@ -1,37 +1,37 @@
-# opens và quyền phản chiếu sâu vào thành viên
+# `opens` and Deep Reflective Access to Members
 
-Trong Java Platform Module System (JPMS), từ khóa **opens** xác định package nào được phép truy cập bằng reflection ở mức sâu. Đây là cơ chế quan trọng đối với framework cần đọc hoặc ghi field private, gọi constructor không public, tạo object từ metadata hoặc ánh xạ dữ liệu khi chạy.
+In the Java Platform Module System (JPMS), the **opens** keyword specifies which packages are permitted for deep reflective access. This is an important mechanism for frameworks that need to read or write private fields, invoke non-public constructors, instantiate objects from metadata, or map data at runtime.
 
-Từ Java 9, quyền truy cập giữa các module được kiểm soát rõ ràng. Một package có thể được export để module khác sử dụng API public trong mã Java thông thường, được open để module khác thực hiện deep reflection, hoặc được cấp cả hai quyền nếu kiến trúc thật sự cần. Hiểu đúng sự khác biệt này giúp ứng dụng vừa tương thích với framework vừa giữ được ranh giới đóng gói.
+Since Java 9, access between modules is explicitly controlled. A package can be exported so other modules can use its public API in standard Java code, opened so other modules can perform deep reflection, or granted both permissions if the architecture genuinely requires it. Understanding this distinction helps applications stay compatible with frameworks while preserving encapsulation boundaries.
 
-Các directive và API được trình bày dưới đây vẫn có trong JDK hiện đại. Ví dụ thực hành dùng cú pháp tương thích Java 17 trở lên.
+The directives and APIs covered below remain available in modern JDKs. The practical examples use syntax compatible with Java 17 and later.
 
-## 1. Reflection thông thường và deep reflection
+## 1. Standard Reflection vs. Deep Reflection
 
-Reflection cho phép chương trình kiểm tra class, method, constructor, field và annotation lúc chạy. Ví dụ, **Class.getDeclaredFields()** liệt kê các field được khai báo trực tiếp trong class, còn **getDeclaredConstructor()** tìm constructor theo kiểu tham số.
+Reflection allows a program to inspect classes, methods, constructors, fields, and annotations at runtime. For example, **Class.getDeclaredFields()** lists fields declared directly in a class, while **getDeclaredConstructor()** looks up a constructor by parameter types.
 
-Có hai mức truy cập cần phân biệt:
+Two levels of access must be distinguished:
 
-- **Truy cập thành viên vốn đã được phép:** chương trình dùng reflection để tìm và gọi một public method hoặc đọc một public field mà quy tắc truy cập Java và ranh giới module cho phép.
-- **Deep reflection:** chương trình yêu cầu reflection bỏ qua một phần kiểm tra truy cập thông thường để thao tác với thành viên private, package-private hoặc protected. Ví dụ điển hình là **Field.setAccessible(true)** hoặc **trySetAccessible()** trước khi đọc một field private.
+- **Accessing already-permitted members:** the program uses reflection to find and invoke a public method or read a public field that Java access rules and module boundaries already permit.
+- **Deep reflection:** the program asks reflection to bypass part of the normal access checks to operate on `private`, package-private, or `protected` members. A typical example is calling **Field.setAccessible(true)** or **trySetAccessible()** before reading a private field.
 
-Trước JPMS, nhiều thư viện có thể dùng reflection sâu trên classpath mà không phải khai báo package nào cho phép truy cập. Khi module system được áp dụng, một module có thể giữ package nội bộ đóng kín. Module khác không được tự ý truy cập sâu vào package đó chỉ vì đã lấy được đối tượng Class hoặc Field.
+Before JPMS, many libraries could use deep reflection on the classpath without declaring which packages permitted access. When the module system is applied, a module can keep internal packages closed. Other modules cannot arbitrarily perform deep access into that package merely because they obtained a `Class` or `Field` object.
 
-Directive **opens** là cách chủ động cấp quyền deep reflection ở cấp package. Quyền này được xác định trong module descriptor hoặc được bổ sung khi khởi chạy bằng tùy chọn **--add-opens**.
+The **opens** directive is the explicit way to grant deep reflection permission at the package level. This permission is defined in the module descriptor or added at launch time via the **--add-opens** option.
 
-## 2. Phân biệt exports và opens
+## 2. Distinguishing `exports` and `opens`
 
-**exports** và **opens** đều nói về package, nhưng phục vụ hai kiểu truy cập khác nhau.
+**exports** and **opens** both concern packages, but they serve two different kinds of access.
 
-| Directive | Mục đích | Truy cập mã Java thông thường | Deep reflection |
+| Directive | Purpose | Standard Java Code Access | Deep Reflection |
 |---|---|---|---|
-| **exports p;** | Công bố API public của package p | Có, cho module đọc module này | Không tự cấp quyền truy cập thành viên private |
-| **exports p to m;** | Công bố API public cho module m | Có, chỉ cho module được chỉ định | Không tự cấp quyền deep reflection |
-| **opens p;** | Mở package p cho reflection sâu | Không công bố API để import và biên dịch như exports | Có, cho mọi module |
-| **opens p to m;** | Mở package p cho module m | Không công bố API để import và biên dịch như exports | Có, chỉ cho module m |
-| **open module x { ... }** | Mở tất cả package của module x cho reflection sâu | Vẫn cần exports nếu module khác phải dùng API public | Có, cho mọi module |
+| **exports p;** | Publishes the public API of package p | Yes, for modules reading this module | Does not automatically grant access to private members |
+| **exports p to m;** | Publishes the public API to module m | Yes, only for the specified module | Does not automatically grant deep reflection |
+| **opens p;** | Opens package p for deep reflection | Does not publish an API to import and compile against like `exports` | Yes, for all modules |
+| **opens p to m;** | Opens package p to module m | Does not publish an API to import and compile against like `exports` | Yes, only for module m |
+| **open module x { ... }** | Opens all packages of module x for deep reflection | Still requires `exports` if other modules must use a public API | Yes, for all modules |
 
-Ví dụ, module có thể công bố API ổn định nhưng giữ implementation đóng kín:
+For example, a module can publish a stable API while keeping its implementation closed:
 
 ~~~java
 module com.example.orders {
@@ -40,20 +40,20 @@ module com.example.orders {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Module client có thể import và gọi các kiểu public trong **com.example.orders.api**, nếu nó đọc module **com.example.orders**.
-- Module **com.example.serializer** có thể dùng deep reflection với các kiểu trong **com.example.orders.internal**.
-- Các module khác không nhận quyền deep reflection vào package **internal**.
-- Quyền **opens** không làm package **internal** trở thành API có thể import trực tiếp khi biên dịch.
+- Client modules can import and call public types in **com.example.orders.api**, provided they read **com.example.orders**.
+- Module **com.example.serializer** can use deep reflection on types in **com.example.orders.internal**.
+- Other modules do not receive deep reflection rights into the **internal** package.
+- The **opens** permission does not turn the **internal** package into an API that can be directly imported at compile time.
 
-Một package có thể vừa được **exports** vừa được **opens** nếu hai nhu cầu đều tồn tại. Tuy nhiên, hãy cấp đúng quyền cần thiết cho từng package; mở toàn bộ package chỉ để một framework đọc một vài field sẽ làm yếu ranh giới module không cần thiết.
+A package can be both **exports** and **opens** if both needs exist. However, grant only the exact permission required for each package; opening an entire package just so one framework can read a few fields weakens module boundaries unnecessarily.
 
-## 3. Khai báo opens trong module-info.java
+## 3. Declaring `opens` in `module-info.java`
 
-Directive **opens** được đặt bên trong module declaration, trong tệp **module-info.java**. Có hai dạng chính.
+The **opens** directive is placed inside the module declaration in **module-info.java**. There are two main forms.
 
-### 3.1. Mở package cho mọi module
+### 3.1. Opening a Package to All Modules
 
 ~~~java
 module com.example.domain {
@@ -61,9 +61,9 @@ module com.example.domain {
 }
 ~~~
 
-Mọi module khác có thể dùng deep reflection vào các kiểu trong package **com.example.domain.model**. Cách này phù hợp khi nhiều framework hoặc plugin đáng tin cậy cần truy cập cùng một package và việc mở rộng quyền đó là một quyết định kiến trúc có chủ đích.
+Any other module can use deep reflection on types in the **com.example.domain.model** package. This approach is appropriate when multiple trusted frameworks or plugins need access to the same package and opening that permission broadly is an intentional architectural choice.
 
-### 3.2. Mở package có giới hạn
+### 3.2. Opening a Package Selectively
 
 ~~~java
 module com.example.domain {
@@ -73,13 +73,13 @@ module com.example.domain {
 }
 ~~~
 
-Đây là qualified opens. Chỉ các module **com.example.json** và **com.example.persistence** nhận quyền deep reflection vào package **com.example.domain.model**.
+This is a qualified `opens`. Only modules **com.example.json** and **com.example.persistence** receive deep reflection rights into **com.example.domain.model**.
 
-Qualified opens thường là lựa chọn tốt khi xác định được module framework hoặc module tích hợp cụ thể. Tên ở vế **to** là tên module thực tế, thường được khai báo trong **module-info.java** của module nhận quyền.
+Qualified `opens` is usually the better choice when specific framework or integration modules are known. The names in the **to** clause are actual module names, typically declared in the **module-info.java** of the receiving modules.
 
-### 3.3. open module
+### 3.3. `open module`
 
-Nếu tất cả package của một module đều cần mở cho reflection, có thể khai báo:
+If every package in a module needs to be opened for reflection, you can declare:
 
 ~~~java
 open module com.example.legacyintegration {
@@ -88,23 +88,23 @@ open module com.example.legacyintegration {
 }
 ~~~
 
-**open module** mở mọi package của module cho deep reflection từ các module khác. Các directive **exports**, **requires**, **uses** và **provides** vẫn có ý nghĩa bình thường.
+**open module** opens all packages of the module for deep reflection from other modules. Directives such as **exports**, **requires**, **uses**, and **provides** retain their normal meanings.
 
-Một open module không được khai báo thêm directive **opens** bên trong. Nếu chỉ một hoặc vài package cần mở, hãy dùng **opens** trên từng package để giới hạn quyền rõ ràng hơn.
+An `open module` cannot declare additional **opens** directives inside it. If only one or a few packages need to be opened, use **opens** on individual packages to restrict permissions more clearly.
 
-## 4. Dùng reflection API để kiểm tra và mở quyền truy cập
+## 4. Using Reflection APIs to Check and Enable Access
 
-Các API reflection thường gặp:
+Common reflection APIs:
 
-- **Class.getDeclaredField(name):** tìm field được khai báo trực tiếp trong class, kể cả field private.
-- **Field.trySetAccessible():** thử cho phép reflection bỏ qua kiểm tra truy cập Java thông thường. Trả về true nếu quyền truy cập được bật; trả về false nếu không thể bật.
-- **Field.setAccessible(true):** yêu cầu bật quyền truy cập. Nếu module không mở package cần thiết, thao tác có thể ném **InaccessibleObjectException**.
-- **Field.get(object):** đọc giá trị field sau khi quyền truy cập phù hợp đã được thiết lập.
-- **AccessibleObject.canAccess(object):** kiểm tra liệu đối tượng reflection hiện có thể truy cập thành viên với receiver được cung cấp hay không.
+- **Class.getDeclaredField(name):** finds a field declared directly in the class, including private fields.
+- **Field.trySetAccessible():** attempts to allow reflection to bypass normal Java access checks. Returns `true` if access was enabled; returns `false` if it could not be enabled.
+- **Field.setAccessible(true):** requests enabling access. If the module has not opened the required package, the operation may throw **InaccessibleObjectException**.
+- **Field.get(object):** reads the field value after appropriate access has been established.
+- **AccessibleObject.canAccess(object):** checks whether the reflection object can currently access the member with the supplied receiver.
 
-**trySetAccessible()** hữu ích khi ứng dụng muốn xử lý tình huống package chưa được mở một cách có kiểm soát. Nếu trả về false, chương trình có thể báo lỗi cấu hình dễ hiểu hoặc chuyển sang API public thay vì để lỗi xuất hiện muộn hơn.
+**trySetAccessible()** is useful when the application wants to handle an unopened package in a controlled way. If it returns `false`, the program can report a clear configuration error or fall back to a public API instead of failing later.
 
-Ví dụ:
+Example:
 
 ~~~java
 Field field = type.getDeclaredField("secret");
@@ -114,67 +114,67 @@ if (!field.trySetAccessible()) {
 Object value = field.get(instance);
 ~~~
 
-Lời gọi **getDeclaredField()** tự nó không đồng nghĩa đã được phép đọc field private. Quyền truy cập được kiểm tra khi chương trình cố gắng bỏ qua access check hoặc sử dụng thành viên. Vì vậy, hãy kiểm tra kết quả **trySetAccessible()** trước khi gọi **get**, **set** hoặc method tương ứng.
+Calling **getDeclaredField()** alone does not mean reading a private field is permitted. Access is checked when the program attempts to bypass access checks or use the member. Therefore, check the result of **trySetAccessible()** before calling **get**, **set**, or the corresponding method.
 
-**opens** không làm thay đổi modifier của field và không biến field private thành public. Nó cấp quyền cho reflection trong module được phép thực hiện thao tác sâu theo quy tắc của Java.
+**opens** does not alter a field's modifier and does not turn a private field into a public one. It grants permission for reflection in authorized modules to perform deep operations according to Java rules.
 
-## 5. Giới hạn quyền theo module và theo package
+## 5. Scoping Permissions by Module and by Package
 
-Khi kiểm tra một lỗi reflection, cần xác định ba thông tin:
+When investigating a reflection error, identify three pieces of information:
 
-1. **Module chứa class đích:** module sở hữu package có field, constructor hoặc method mà framework muốn truy cập.
-2. **Package chứa thành viên:** directive **opens** phải mở đúng package khai báo class đích. Mở package cha không tự động mở các package con.
-3. **Module thực hiện reflection:** nếu dùng qualified opens, tên module ở vế **to** phải khớp với module chứa mã reflection tại runtime.
+1. **Module containing the target class:** the module owning the package that has the field, constructor, or method the framework wants to access.
+2. **Package containing the member:** the **opens** directive must open the exact package declaring the target class. Opening a parent package does not automatically open subpackages.
+3. **Module performing reflection:** if using qualified `opens`, the module name in the **to** clause must match the module containing the reflection code at runtime.
 
-Ví dụ, các package sau là ba package độc lập:
+For example, the following packages are three independent packages:
 
 - **com.example.model**
 - **com.example.model.internal**
 - **com.example.model.internal.mapping**
 
-Khai báo **opens com.example.model.internal;** không mở **com.example.model.internal.mapping**. Nếu framework cần deep reflection vào cả hai package, phải mở từng package hoặc cân nhắc **open module** nếu toàn bộ module thực sự cần được mở.
+Declaring **opens com.example.model.internal;** does not open **com.example.model.internal.mapping**. If a framework needs deep reflection into both packages, each package must be opened individually, or consider **open module** if the entire module genuinely needs to be open.
 
-Với ứng dụng dùng classpath, thư viện thường thuộc unnamed module. Trong trường hợp đó, qualified opens trong module descriptor không thể ghi **ALL-UNNAMED** như tên module nhận quyền. Tùy chọn dòng lệnh **--add-opens** hỗ trợ trường hợp này.
+For applications using the classpath, libraries typically belong to the unnamed module. In that case, qualified `opens` in a module descriptor cannot list **ALL-UNNAMED** as a receiving module name. The **--add-opens** command-line option supports this case.
 
-## 6. Dùng --add-opens khi cần cấu hình lúc chạy
+## 6. Using `--add-opens` When Runtime Configuration Is Needed
 
-**--add-opens** là tùy chọn JVM để mở một package cho module khác mà không sửa module descriptor của module nguồn. Cú pháp:
+**--add-opens** is a JVM option to open a package to another module without modifying the source module's module descriptor. Syntax:
 
 ~~~text
 --add-opens <source-module>/<package>=<target-module>
 ~~~
 
-Ví dụ mở package **java.lang** của module **java.base** cho tất cả code chạy trên classpath:
+Example opening package **java.lang** of module **java.base** to all code running on the classpath:
 
 ~~~bash
 java --add-opens=java.base/java.lang=ALL-UNNAMED -jar application.jar
 ~~~
 
-Ví dụ mở package nội bộ của ứng dụng cho một module framework cụ thể:
+Example opening an application's internal package to a specific framework module:
 
 ~~~bash
 java --add-opens=com.example.domain/com.example.domain.internal=com.example.serializer -m com.example.app/com.example.app.Main
 ~~~
 
-Cần phân biệt:
+Keep these distinctions clear:
 
-- **source-module** là module sở hữu package cần mở.
-- **package** là tên package chính xác, không phải đường dẫn thư mục.
-- **target-module** là module được cấp quyền; **ALL-UNNAMED** dùng cho các thư viện chạy trong unnamed module.
-- Tùy chọn này có hiệu lực ở runtime của tiến trình được khởi chạy. Nó không thay thế **exports** để biên dịch mã import API public.
+- **source-module** is the module owning the package to open.
+- **package** is the exact package name, not a directory path.
+- **target-module** is the module being granted permission; **ALL-UNNAMED** is used for libraries running in the unnamed module.
+- This option takes effect at runtime for the launched process. It does not replace **exports** for compiling code that imports public APIs.
 
-**--add-opens** hữu ích trong quá trình chuyển đổi ứng dụng cũ hoặc khi thư viện bên thứ ba chưa hỗ trợ JPMS đầy đủ. Hãy xem đây là cấu hình tương thích có chủ đích: xác định package, module nhận quyền, lý do cần mở và phiên bản framework dự kiến loại bỏ cấu hình đó.
+**--add-opens** is useful during legacy application migration or when third-party libraries do not yet fully support JPMS. Treat it as an intentional compatibility configuration: document the package, target module, reason it is needed, and the framework version expected to remove it.
 
-Không nên thêm hàng loạt package JDK vào lệnh chạy chỉ để làm biến mất lỗi. Trước tiên tìm API public được hỗ trợ thay cho truy cập implementation nội bộ. Với module của chính ứng dụng, ưu tiên khai báo quyền cần thiết trong **module-info.java** để cấu hình được quản lý cùng mã nguồn.
+Avoid adding a slew of JDK packages to the launch command just to make errors disappear. First look for supported public APIs instead of accessing internal implementations. For modules belonging to the application itself, prefer declaring required permissions in **module-info.java** so configuration is managed alongside source code.
 
-## 7. Ví dụ hoàn chỉnh: mở một package nội bộ cho đúng module reflection
+## 7. Complete Example: Opening an Internal Package Only to the Reflecting Module
 
-Ví dụ gồm hai named module:
+This example involves two named modules:
 
-- **com.example.model** chứa API tạo đối tượng và một class nội bộ có field private.
-- **com.example.inspector** dùng reflection để đọc field private. Module model chỉ mở package nội bộ cho module inspector.
+- **com.example.model** contains an object-creation API and an internal class with a private field.
+- **com.example.inspector** uses reflection to read the private field. The `model` module opens its internal package only to the `inspector` module.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -187,7 +187,7 @@ src/
     com/example/inspector/Main.java
 ~~~
 
-**Tệp src/com.example.model/module-info.java:**
+**File src/com.example.model/module-info.java:**
 
 ~~~java
 module com.example.model {
@@ -196,9 +196,9 @@ module com.example.model {
 }
 ~~~
 
-**exports** cho phép module inspector gọi factory public. **opens** cấp quyền deep reflection vào package nội bộ cho đúng module inspector.
+**exports** allows module `inspector` to call the public factory. **opens** grants deep reflection permission into the internal package specifically to module `inspector`.
 
-**Tệp src/com.example.model/com/example/model/api/CustomerFactory.java:**
+**File src/com.example.model/com/example/model/api/CustomerFactory.java:**
 
 ~~~java
 package com.example.model.api;
@@ -215,9 +215,9 @@ public final class CustomerFactory {
 }
 ~~~
 
-Factory trả về **Object** để module inspector không cần import kiểu nội bộ. API public vẫn có thể tạo đối tượng nội bộ và chuyển nó qua ranh giới module.
+The factory returns **Object** so module `inspector` does not need to import the internal type. A public API can still instantiate internal objects and pass them across the module boundary.
 
-**Tệp src/com.example.model/com/example/model/internal/CustomerRecord.java:**
+**File src/com.example.model/com/example/model/internal/CustomerRecord.java:**
 
 ~~~java
 package com.example.model.internal;
@@ -231,9 +231,9 @@ public final class CustomerRecord {
 }
 ~~~
 
-Field **email** là private. Package **com.example.model.internal** không được export; module inspector chỉ có quyền deep reflection vì có qualified opens.
+The **email** field is private. The package **com.example.model.internal** is not exported; module `inspector` has deep reflection access solely because of the qualified `opens`.
 
-**Tệp src/com.example.inspector/module-info.java:**
+**File src/com.example.inspector/module-info.java:**
 
 ~~~java
 module com.example.inspector {
@@ -241,7 +241,7 @@ module com.example.inspector {
 }
 ~~~
 
-**Tệp src/com.example.inspector/com/example/inspector/Main.java:**
+**File src/com.example.inspector/com/example/inspector/Main.java:**
 
 ~~~java
 package com.example.inspector;
@@ -263,7 +263,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch hai module bằng JDK 17 trở lên, từ thư mục gốc chứa thư mục **src**:
+Compile both modules using JDK 17 or later, from the root directory containing **src**:
 
 ~~~bash
 mkdir out
@@ -271,73 +271,73 @@ javac --release 17 --module-source-path src -d out -m com.example.model,com.exam
 java --module-path out -m com.example.inspector/com.example.inspector.Main
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Private email: customer@example.test
 ~~~
 
-Kết quả cho thấy module inspector đọc được field private vì package nội bộ đã được mở cho đúng module. Nếu bỏ directive **opens com.example.model.internal to com.example.inspector;**, **trySetAccessible()** không thể bật quyền deep reflection và ví dụ sẽ dừng ở thông báo package chưa được mở.
+The output shows that module `inspector` can read the private field because the internal package was opened to the right module. If you remove the directive **opens com.example.model.internal to com.example.inspector;**, **trySetAccessible()** cannot enable deep reflection and the example stops with the message indicating the package is not open.
 
-Trong ứng dụng thực tế, không nên trả về **Object** chỉ để dùng reflection nếu API có thể cung cấp phương thức nghiệp vụ phù hợp. Ví dụ này cố ý dùng Object để minh họa một tình huống framework nhận instance qua API public nhưng cần đọc metadata hoặc field của implementation nội bộ.
+In real applications, avoid returning **Object** just to use reflection if the API can provide suitable business methods. This example intentionally uses `Object` to illustrate a scenario where a framework receives an instance via a public API but needs to read metadata or fields of an internal implementation.
 
-## 8. Strong encapsulation trong JDK hiện đại
+## 8. Strong Encapsulation in Modern JDKs
 
-JPMS được giới thiệu ở Java 9. Qua các phiên bản sau, JDK tăng cường việc đóng gói các package nội bộ. Từ Java 17, strong encapsulation của các internal API trong JDK được áp dụng mặc định theo JEP 403.
+JPMS was introduced in Java 9. Over subsequent releases, the JDK strengthened the encapsulation of internal packages. Starting in Java 17, strong encapsulation of JDK internal APIs is enforced by default under JEP 403.
 
-Điều đó có nghĩa là ứng dụng không nên phụ thuộc vào truy cập reflection sâu vào implementation của JDK như một giao kèo ổn định. Một thư viện cũ có thể từng truy cập field private trong **java.base** và chỉ phát cảnh báo ở runtime Java cũ; khi chạy trên JDK hiện đại, thao tác đó có thể bị chặn.
+This means applications should not rely on deep reflective access into JDK implementations as a stable contract. An older library might once have accessed private fields in **java.base** and only emitted a warning on older Java runtimes; when running on a modern JDK, that operation can be blocked.
 
-Khi gặp lỗi **InaccessibleObjectException**, xử lý theo thứ tự:
+When encountering **InaccessibleObjectException**, proceed in this order:
 
-1. Xác định class, package và module nguồn được nêu trong stack trace.
-2. Xác định module thực hiện reflection, hoặc xem thư viện đang chạy trong unnamed module.
-3. Kiểm tra framework đã có phiên bản hỗ trợ JDK mục tiêu hay chưa.
-4. Tìm API public được hỗ trợ để thay thế việc truy cập internal implementation.
-5. Nếu chưa thể bỏ truy cập sâu, thêm một **opens** có phạm vi nhỏ hoặc một **--add-opens** tạm thời cho đúng module và package.
-6. Ghi lại lý do và điều kiện loại bỏ cấu hình tương thích; kiểm thử lại khi nâng cấp JDK hoặc framework.
+1. Identify the class, package, and source module named in the stack trace.
+2. Identify the module performing reflection, or determine whether the library is running in the unnamed module.
+3. Check whether a version of the framework supporting the target JDK is already available.
+4. Look for a supported public API to replace accessing internal implementations.
+5. If deep access cannot be removed yet, add a narrowly scoped **opens** or a temporary **--add-opens** for the exact module and package.
+6. Document the reason and conditions for removing the compatibility setting; retest when upgrading the JDK or framework.
 
-Tùy chọn **--illegal-access** từng được dùng trong giai đoạn chuyển tiếp đầu của JPMS đã bị loại bỏ từ Java 17. Không dùng nó làm giải pháp cho ứng dụng mới. Nếu cần một quyền mở rõ ràng ở runtime, **--add-opens** là tùy chọn tương ứng; nếu có thể sửa module descriptor, khai báo **opens** trong **module-info.java**.
+The **--illegal-access** option used during the early transition period of JPMS was removed in Java 17. Do not use it as a solution for new applications. If explicit runtime opening is needed, **--add-opens** is the corresponding option; if the module descriptor can be edited, declare **opens** in **module-info.java**.
 
-## 9. Lưu ý thiết kế và vận hành
+## 9. Design and Operational Notes
 
-- **Mở đúng package:** **opens** áp dụng theo package. Package con không tự được mở theo package cha.
-- **Giới hạn module nhận quyền:** qualified opens giảm phạm vi truy cập so với mở package cho mọi module.
-- **Không nhầm với exports:** mở reflection không công bố API public để module khác import khi biên dịch.
-- **Không nhầm với open module:** open module mở mọi package cho reflection; chỉ dùng khi tất cả package đều cần quyền này.
-- **Ưu tiên API public:** nếu một framework có thể hoạt động qua constructor, getter, setter hoặc API mở rộng chính thức, hãy cân nhắc cách đó trước khi cấp quyền deep reflection.
-- **Theo dõi dependency:** framework ORM, serializer, dependency injection hoặc công cụ kiểm thử có thể cần mở package để ánh xạ hoặc tạo instance. Xác định module thực sự thực hiện reflection trước khi thêm directive.
-- **Kiểm tra tên module runtime:** tên module thực tế có thể khác tên artifact Maven/Gradle. Dùng module descriptor hoặc công cụ **jar --describe-module** để xác nhận khi cần.
-- **Đánh giá cấu hình theo môi trường:** tham số JVM trong IDE, test runner, container và production có thể khác nhau. Đảm bảo cấu hình **--add-opens** được truyền tới đúng JVM process.
-- **Không mở package JDK tùy tiện:** truy cập internal API có thể hỏng khi JDK cập nhật. Chuyển sang API được hỗ trợ khi có thể.
-- **Kiểm thử quyền truy cập:** có test xác nhận framework đọc được thành viên cần thiết và test xác nhận package khác vẫn đóng nếu kiến trúc yêu cầu giới hạn quyền.
+- **Open the right package:** **opens** applies per package. Subpackages are not automatically opened with their parent package.
+- **Restrict receiving modules:** qualified `opens` reduces access scope compared to opening a package to all modules.
+- **Do not confuse with `exports`:** opening for reflection does not publish a public API for other modules to import at compile time.
+- **Do not confuse with `open module`:** `open module` opens all packages for reflection; only use it when every package needs that permission.
+- **Prefer public APIs:** if a framework can operate via constructors, getters, setters, or official extension APIs, consider that approach before granting deep reflection.
+- **Track dependencies:** ORM frameworks, serializers, dependency injection containers, or testing tools may need packages opened to map or instantiate objects. Identify the module actually performing reflection before adding directives.
+- **Verify runtime module names:** actual module names may differ from Maven/Gradle artifact names. Use the module descriptor or **jar --describe-module** to confirm when needed.
+- **Review configuration per environment:** JVM arguments in IDEs, test runners, containers, and production may differ. Ensure **--add-opens** settings are passed to the right JVM process.
+- **Do not open JDK packages indiscriminately:** accessing internal APIs can break across JDK updates. Migrate to supported APIs whenever possible.
+- **Test access permissions:** write tests verifying the framework can read necessary members and tests confirming other packages remain closed if the architecture requires restricted access.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| **trySetAccessible()** trả về false | Package không mở cho module thực hiện reflection | Thêm qualified opens đúng package và module nhận quyền, hoặc dùng API public |
-| **setAccessible(true)** ném **InaccessibleObjectException** | JPMS chặn việc bỏ qua access check | Kiểm tra module nguồn, package, module đích; chỉ thêm **--add-opens** khi thật sự cần |
-| Đã thêm **opens** nhưng vẫn lỗi | Mở nhầm package hoặc nhầm module nhận quyền | Kiểm tra package của class đích và module chứa code reflection |
-| Mã Java không import được class trong package đã mở | Nhầm **opens** với **exports** | Thêm **exports** nếu cần truy cập API public khi biên dịch |
-| Framework chạy trong classpath vẫn bị chặn | Framework thuộc unnamed module nhưng directive qualified opens chỉ nêu một named module | Cân nhắc **--add-opens=module/package=ALL-UNNAMED** trong cấu hình JVM |
-| Package con vẫn không truy cập sâu được | **opens** không áp dụng đệ quy cho package con | Mở riêng từng package cần thiết |
-| Ứng dụng phụ thuộc vào **--illegal-access** | Dùng cấu hình chuyển tiếp đã bị loại bỏ từ Java 17 | Nâng cấp framework và thay bằng API được hỗ trợ hoặc **--add-opens** có phạm vi nhỏ |
-| Tất cả package bị mở dù chỉ cần một package | Dùng **open module** quá rộng | Chuyển sang qualified opens cho package cần thiết |
+| **trySetAccessible()** returns `false` | Package is not open to the reflecting module | Add qualified `opens` for the exact package and receiving module, or use a public API |
+| **setAccessible(true)** throws **InaccessibleObjectException** | JPMS blocked bypassing access checks | Check source module, package, and target module; add **--add-opens** only when truly needed |
+| Added **opens** but still fails | Opened the wrong package or wrong receiving module | Verify the target class's package and the module containing the reflection code |
+| Java code cannot import a class in an opened package | Confused **opens** with **exports** | Add **exports** if compile-time public API access is required |
+| Framework running on classpath is still blocked | Framework is in the unnamed module, but qualified `opens` lists only a named module | Consider **--add-opens=module/package=ALL-UNNAMED** in JVM arguments |
+| Subpackage still cannot be deep-accessed | **opens** does not apply recursively to subpackages | Open each required package individually |
+| Application relies on **--illegal-access** | Using a transitional option removed in Java 17 | Upgrade the framework and replace with a supported API or narrowly scoped **--add-opens** |
+| All packages are open when only one package needs it | Overly broad use of **open module** | Switch to qualified `opens` for the needed package |
 
-## 11. Checklist trước khi khai báo opens
+## 11. Checklist Before Declaring `opens`
 
-- [ ] Đã xác định class và package thực sự cần deep reflection.
-- [ ] Đã xác định module nguồn sở hữu package.
-- [ ] Đã xác định module thực hiện reflection tại runtime.
-- [ ] Đã cân nhắc API public hoặc cách tích hợp không cần truy cập private.
-- [ ] Đã chọn **opens** không qualified, qualified opens hoặc **open module** theo phạm vi tối thiểu cần thiết.
-- [ ] Không dùng **opens** để thay thế **exports** khi cần import API public.
-- [ ] Nếu dùng **--add-opens**, đã đặt tham số trên đúng JVM process và ghi lại lý do.
-- [ ] Không dựa vào **--illegal-access** hoặc truy cập internal API cũ.
-- [ ] Ví dụ và integration test chạy trên JDK mục tiêu.
-- [ ] Đã xác nhận các package khác vẫn đóng nếu yêu cầu kiến trúc cần giới hạn quyền.
+- [ ] Identified the exact classes and packages that truly require deep reflection.
+- [ ] Identified the source module owning the package.
+- [ ] Identified the module performing reflection at runtime.
+- [ ] Considered public APIs or integration approaches that do not require private access.
+- [ ] Selected unqualified **opens**, qualified `opens`, or **open module** with the minimum required scope.
+- [ ] Not using **opens** as a substitute for **exports** when importing public APIs is needed.
+- [ ] If using **--add-opens**, placed the flag on the right JVM process and documented the reason.
+- [ ] Not relying on **--illegal-access** or accessing legacy internal APIs.
+- [ ] Examples and integration tests run on the target JDK.
+- [ ] Verified other packages remain closed if architectural requirements demand access restrictions.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java Language Specification — Module Declarations, §7.7](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7)
 - [Java Language Specification — Module Imports and Exports, §7.7.2](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7.2)

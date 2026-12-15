@@ -1,61 +1,61 @@
-# Hoàn thiện ví dụ ứng dụng với cleanup xác định, tài liệu được kiểm thử và tiêu chí nghiệm thu có thể tái lập
+# Finalizing an Application Example with Deterministic Cleanup, Tested Documentation, and Reproducible Acceptance Criteria
 
-## 1. Thế nào là một ví dụ Java có thể nghiệm thu?
+## 1. What Makes a Java Example Acceptance-Ready?
 
-Một ứng dụng nhỏ không được coi là hoàn chỉnh chỉ vì đã chạy thành công một lần trên máy tác giả. Người đọc tài liệu cần biết **cách chạy**, **điều gì được kiểm tra**, **tài nguyên nào cần giải phóng**, và **làm sao chạy lại mà không phụ thuộc cổng TCP hay thư mục tạm**.
+A small application is not complete merely because it ran once on the author's machine. Readers of the documentation need to know **how to run it**, **what is verified**, **which resources must be released**, and **how to re-run it without depending on fixed TCP ports or temporary directories**.
 
-Bài **Thực hành tổng hợp** thuộc mô-đun **JAVA_VERSION_JAVA18** kết hợp những kiến thức từ Java 18 vẫn hữu ích trên JDK hiện đại:
+This **Integrated Practice** lesson in module **JAVA_VERSION_JAVA18** combines Java 18 capabilities that remain valuable on modern JDKs:
 
-- **JEP 400 / UTF-8:** dùng `StandardCharsets.UTF_8` tường minh khi đọc properties và ghi HTML; nhớ rằng `Properties.load(InputStream)` vẫn áp dụng ISO-8859-1, còn `load(Reader)` dùng ký tự do Reader cung cấp.
-- **JEP 408 / Simple Web Server:** dùng `SimpleFileServer` từ module `jdk.httpserver` để xem trước nội dung tĩnh ở loopback. API này chỉ dành cho kiểm thử, phát triển và gỡ lỗi, **không dùng cho production Internet server**.
-- **JEP 413 / Javadoc snippet:** trích đoạn mã từ một file Java thật; biên dịch và chạy chính file ví dụ đó, sau đó sinh Javadoc có DocLint.
-- **Hợp đồng API:** thiết kế rõ quyền sở hữu tài nguyên, ngoại lệ, cleanup, test và tiêu chí nghiệm thu. Khi mở rộng với Reflection hoặc MethodHandle cũng không được bỏ qua nghĩa vụ cleanup.
+- **JEP 400 / UTF-8:** pass `StandardCharsets.UTF_8` explicitly when reading properties and writing HTML; remember that `Properties.load(InputStream)` still uses ISO-8859-1, whereas `load(Reader)` uses characters decoded by the `Reader`.
+- **JEP 408 / Simple Web Server:** use `SimpleFileServer` from module `jdk.httpserver` to preview static content on loopback. This API is strictly for testing, development, and debugging—**never for a production Internet server**.
+- **JEP 413 / Javadoc snippets:** extract code from a real Java file; compile and run that exact example file, then generate Javadoc with DocLint enabled.
+- **API contracts:** define clear resource ownership, exceptions, cleanup, tests, and acceptance criteria. Extending with Reflection or MethodHandle never removes cleanup obligations.
 
-Sản phẩm bài này là một **phiên xem trước HTML tạm thời**. Ứng dụng đọc tiêu đề tiếng Việt từ file UTF-8, tạo một thư mục tạm và `index.html`, chạy HTTP server trên `127.0.0.1` với cổng động, kiểm tra nội dung rồi dừng server và xóa dữ liệu.
+The deliverable for this exercise is a **temporary HTML preview session**. The application reads a Vietnamese title from a UTF-8 file, creates a temporary directory and `index.html`, starts an HTTP server on `127.0.0.1` with a dynamic port, verifies the content, and then stops the server and deletes the data.
 
-### Mục tiêu cụ thể
+### Specific Objectives
 
-1. Source, external snippet và test đều biên dịch với release mục tiêu.
-2. Smoke test gửi HTTP GET thật, nhận HTTP 200 và xác nhận văn bản tiếng Việt.
-3. Server bị dừng và file tạm bị xóa sau khi dùng xong.
-4. Cleanup vẫn chạy khi có exception giữa chừng.
-5. Cấu hình không hợp lệ phải thất bại với thông báo rõ ràng.
-6. Javadoc tạo thành công từ snippet được kiểm thử, không còn warning vi phạm chính sách build.
-7. Chạy lại nhiều lần vẫn PASS dù số cổng và tên thư mục tạm thay đổi.
+1. Main source, external snippet, and tests all compile targeting the intended release.
+2. Smoke test sends a real HTTP GET, receives HTTP 200, and verifies Vietnamese text.
+3. Server stops and temporary files are deleted upon completion.
+4. Cleanup still runs if an exception occurs mid-execution.
+5. Invalid configuration fails with a clear error message.
+6. Javadoc builds cleanly from the tested snippet with no policy-violating warnings.
+7. Multiple re-runs continue to PASS even though port numbers and temp directory names change.
 
-## 2. Tái lập theo hợp đồng, không theo giá trị ngẫu nhiên
+## 2. Reproducing by Contract, Not Random Values
 
-| Yếu tố | Cách xử lý | Assertion đúng |
+| Factor | Handling | Proper Assertion |
 | --- | --- | --- |
-| Cổng HTTP | Bind cổng `0` để OS chọn cổng trống | Cổng thực tế `> 0`, HTTP 200 |
-| Thư mục tạm | `Files.createTempDirectory` | Tồn tại khi dùng; không còn sau cleanup |
-| Kết quả HTML | Ghi UTF-8 và nội dung từ cấu hình | So sánh text/tag mong đợi |
-| Kết nối mạng | Loopback, connect/read timeout | Không chờ vô hạn; lỗi có exit code |
-| Build/Javadoc | Toolchain xác định, DocLint | Exit code 0, trang HTML có nội dung |
-| Chạy nhiều lần | Test lại nhiều vòng | Cùng điều kiện PASS, không đòi trùng port |
+| HTTP port | Bind port `0` so the OS picks an available port | Actual port `> 0`, HTTP 200 |
+| Temp directory | `Files.createTempDirectory` | Exists during use; gone after cleanup |
+| HTML output | Write UTF-8 with content from config | Match expected text/tags |
+| Network calls | Loopback, connect/read timeouts | Never hangs indefinitely; errors return non-zero exit code |
+| Build/Javadoc | Fixed toolchain, DocLint | Exit code 0, non-empty HTML page |
+| Repeated runs | Re-run across multiple rounds | Same PASS criteria without requiring identical ports |
 
-“Tái lập” trong bài có nghĩa các **khẳng định ngữ nghĩa** được thỏa mãn mỗi lần chạy. Không nên so byte-for-byte mọi HTML do các phiên bản Javadoc khác nhau sinh ra hoặc đòi thư mục tạm có cùng tên.
+"Reproducible" here means **semantic invariants** hold on every run. Never compare all HTML emitted by different Javadoc versions byte-for-byte or require temp directories to share the same name.
 
 ```mermaid
 flowchart TD
-    A["Đọc properties UTF-8"] --> B{"title hợp lệ?"}
-    B -- "Không" --> X["FAIL, chưa tạo server"]
-    B -- "Có" --> C["Tạo thư mục + ghi HTML"]
+    A["Read UTF-8 properties"] --> B{"Valid title?"}
+    B -- "No" --> X["FAIL, no server created"]
+    B -- "Yes" --> C["Create temp dir + write HTML"]
     C --> D["Bind loopback:0, start server"]
     D --> E["HTTP GET /index.html"]
-    E --> F["Assert HTTP, charset, nội dung"]
-    F --> G["Thoát try-with-resources"]
-    G --> H["stop server → xóa thư mục"]
+    E --> F["Assert HTTP, charset, content"]
+    F --> G["Exit try-with-resources"]
+    G --> H["stop server -> delete directory"]
     H --> I{"Cleanup PASS?"}
-    I -- "Có" --> J["ACCEPTANCE PASS"]
-    I -- "Không" --> X
-    C --> K["Nếu khởi tạo lỗi: rollback"]
+    I -- "Yes" --> J["ACCEPTANCE PASS"]
+    I -- "No" --> X
+    C --> K["If init fails: rollback"]
     K --> X
 ```
 
-## 3. Cấu trúc dự án
+## 3. Project Layout
 
-Tạo ví dụ độc lập, không cần Maven hoặc Gradle:
+Create a standalone example requiring no Maven or Gradle:
 
 ```text
 preview-demo/
@@ -69,19 +69,19 @@ preview-demo/
         └── PreviewAcceptance.java
 ```
 
-Ba file Java cùng khai báo `package com.example.preview;`; file external snippet được đặt trong `snippet-files` để Javadoc nhận diện. Khi compile, ta liệt kê tường minh cả đường dẫn file snippet, vì công cụ không tự đảm bảo nó được kiểm tra kiểu chỉ bằng cách sinh Javadoc.
+All three Java files declare `package com.example.preview;`; the external snippet file is placed inside `snippet-files` so Javadoc discovers it. During compilation, we list the snippet file path explicitly, because Javadoc generation alone does not guarantee type-checking.
 
-Điều kiện chạy: JDK hiện đại có module `jdk.httpserver` và các công cụ `javac`, `java`, `javadoc`; quyền tạo/xóa file tạm và kết nối loopback. Bài dùng `--release 18` để minh họa hợp đồng bytecode/API tối thiểu Java 18; JDK 18 không còn là LTS. Trong sản phẩm thật, chọn JDK LTS được hỗ trợ và đặt release theo support matrix của dự án.
+Prerequisites: a modern JDK with module `jdk.httpserver` and tools `javac`, `java`, `javadoc`; permissions to create/delete temp files and connect on loopback. The lesson uses `--release 18` to illustrate the minimum Java 18 bytecode/API contract; JDK 18 itself is no longer an LTS release. In real products, choose a supported LTS JDK and set `--release` according to your project's support matrix.
 
-File `site.properties`, lưu UTF-8:
+File `site.properties`, saved as UTF-8:
 
 ```properties
 title=Xin chào Java 18!
 ```
 
-Không cần đổi tiếng Việt sang Unicode escapes ở đây: code dùng `Properties.load(Reader)` với Reader giải mã UTF-8. Điều đó không làm thay đổi hợp đồng ISO-8859-1 của overload `load(InputStream)`.
+There is no need to convert Vietnamese characters into Unicode escapes here: the code calls `Properties.load(Reader)` using a UTF-8 `Reader`. That does not alter the ISO-8859-1 contract of the `load(InputStream)` overload.
 
-## 4. Code ứng dụng hoàn chỉnh: `PreviewApp.java`
+## 4. Complete Application Code: `PreviewApp.java`
 
 File `src/main/java/com/example/preview/PreviewApp.java`:
 
@@ -105,12 +105,12 @@ import java.util.Properties;
 import java.util.stream.Stream;
 
 /**
- * Phiên xem trước trang HTML trên loopback.
+ * Temporary HTML preview session over loopback.
  *
- * <p>Phiên sở hữu cả HTTP server và thư mục tạm; caller phải đóng phiên
- * sau khi sử dụng để giải phóng tài nguyên.</p>
+ * <p>The session owns both the HTTP server and the temporary directory;
+ * callers must close the session after use to release resources.</p>
  *
- * <p>Ví dụ sử dụng:</p>
+ * <p>Usage example:</p>
  * {@snippet class=PreviewExample region=usage}
  *
  * @since 1.0
@@ -125,13 +125,13 @@ public final class PreviewApp implements AutoCloseable {
     }
 
     /**
-     * Đọc cấu hình UTF-8 và khởi động phiên xem trước HTML.
+     * Reads UTF-8 configuration and starts an HTML preview session.
      *
-     * @param config file properties chứa title
-     * @return phiên xem trước đang hoạt động, phải được đóng
-     * @throws IOException nếu đọc, ghi hoặc tạo tài nguyên thất bại
-     * @throws NullPointerException nếu config là null
-     * @throws IllegalArgumentException nếu thiếu title hoặc title rỗng
+     * @param config properties file containing title
+     * @return active preview session that must be closed
+     * @throws IOException if reading, writing, or resource creation fails
+     * @throws NullPointerException if config is null
+     * @throws IllegalArgumentException if title is missing or blank
      */
     public static PreviewApp start(Path config) throws IOException {
         Objects.requireNonNull(config, "config");
@@ -164,7 +164,7 @@ public final class PreviewApp implements AutoCloseable {
             app.server.start();
             return app;
         } catch (IOException | RuntimeException | Error failure) {
-            // Factory chưa trả session: nó phải rollback phần đã tạo.
+            // Factory has not returned a session yet: roll back created state.
             try {
                 app.close();
             } catch (IOException cleanupFailure) {
@@ -175,10 +175,10 @@ public final class PreviewApp implements AutoCloseable {
     }
 
     /**
-     * Lấy URI đến trang được phục vụ khi session còn mở.
+     * Returns the URI to the served page while the session is open.
      *
-     * @return URI trên loopback với cổng do hệ điều hành cấp
-     * @throws IllegalStateException nếu session đã đóng
+     * @return loopback URI with OS-assigned port
+     * @throws IllegalStateException if the session is already closed
      */
     public URI uri() {
         if (closed || server == null) {
@@ -189,7 +189,7 @@ public final class PreviewApp implements AutoCloseable {
                         + "/index.html");
     }
 
-    // Package-private: test cùng package dùng để xác nhận cleanup.
+    // Package-private: used by tests in the same package to verify cleanup.
     Path temporaryDirectory() {
         return directory;
     }
@@ -211,9 +211,9 @@ public final class PreviewApp implements AutoCloseable {
     }
 
     /**
-     * Dừng server và xóa toàn bộ dữ liệu tạm thuộc session.
+     * Stops the server and deletes all temporary files owned by the session.
      *
-     * @throws IOException nếu không thể liệt kê hoặc xóa file tạm
+     * @throws IOException if temporary files cannot be listed or deleted
      */
     @Override
     public void close() throws IOException {
@@ -226,8 +226,8 @@ public final class PreviewApp implements AutoCloseable {
             server.stop(0);
         }
 
-        // Đóng stream liệt kê TRƯỚC khi xóa file, tránh giữ
-        // directory handle mở trên một số hệ điều hành.
+        // Close walking stream BEFORE deleting files to avoid holding
+        // an open directory handle on some operating systems.
         List<Path> paths;
         try (Stream<Path> stream = Files.walk(directory)) {
             paths = stream.sorted(Comparator.reverseOrder()).toList();
@@ -239,32 +239,32 @@ public final class PreviewApp implements AutoCloseable {
 }
 ```
 
-### 4.1. Những quyết định quan trọng
+### 4.1. Key Design Decisions
 
-| Quyết định | Lý do |
+| Decision | Rationale |
 | --- | --- |
-| `load(Reader)` với UTF-8 | Giữ tiếng Việt và tránh nhầm với `load(InputStream)` |
-| `Files.newBufferedWriter(..., UTF_8)` | Charset rõ ràng; đóng writer ngay sau khi ghi |
-| `createTempDirectory` | Tránh trùng tên giữa các lần chạy hoặc các job CI |
-| Root absolute path | `SimpleFileServer.createFileServer` yêu cầu directory tuyệt đối |
-| `127.0.0.1` và port `0` | Không lộ server ra mạng ngoài, tránh xung đột port |
-| `OutputLevel.NONE` | Không lẫn log request vào output cần kiểm tra |
-| `AutoCloseable` | Caller quản lý vòng đời bằng `try-with-resources` |
-| `stop(0)` trước khi xóa | Dừng server rồi mới xóa file mà nó đang phục vụ |
-| `Files.walk` được đóng trước khi delete | Tránh giữ handle tới thư mục khi xóa |
-| `addSuppressed` | Giữ lỗi khởi tạo ban đầu nếu cleanup cũng lỗi |
+| `load(Reader)` with UTF-8 | Preserves Vietnamese text and avoids `load(InputStream)` pitfalls |
+| `Files.newBufferedWriter(..., UTF_8)` | Explicit charset; closes writer immediately after writing |
+| `createTempDirectory` | Prevents name collisions across runs or CI jobs |
+| Absolute root path | `SimpleFileServer.createFileServer` requires an absolute directory |
+| `127.0.0.1` and port `0` | Avoids exposing the server externally and prevents port conflicts |
+| `OutputLevel.NONE` | Keeps request logs from polluting inspected output |
+| `AutoCloseable` | Caller manages lifecycle via `try-with-resources` |
+| `stop(0)` before deletion | Stops serving before removing the served files |
+| Closing `Files.walk` before deleting | Avoids holding directory handles open during deletion |
+| `addSuppressed` | Preserves original initialization error if cleanup also fails |
 
-`SimpleFileServer.createFileServer` trả một `HttpServer` đã bind nhưng chưa chạy; `start()` phải được gọi tường minh. Root directory phải tồn tại, đọc được và là đường dẫn tuyệt đối. `HttpServer.stop(0)` đóng listener, ngừng nhận exchange mới và kết thúc server; một instance đã stop không thể start lại.
+`SimpleFileServer.createFileServer` returns an `HttpServer` that is bound but not yet started; `start()` must be called explicitly. The root directory must exist, be readable, and be an absolute path. `HttpServer.stop(0)` closes the listener, stops accepting new exchanges, and terminates the server; a stopped instance cannot be restarted.
 
-### 4.2. Giới hạn của cleanup
+### 4.2. Cleanup Boundaries
 
-`close()` báo `IOException` khi xóa file thất bại; chương trình **không tự nhận đã dọn sạch** chỉ vì khối `finally` đã chạy. Trong đường đi lỗi, `try-with-resources` giữ nguyên exception chính và có thể gắn exception từ `close()` dưới dạng *suppressed*. Factory `start` cũng chủ động dọn tài nguyên đã khởi tạo dở, vì caller chưa sở hữu được một session để đóng.
+`close()` throws `IOException` if file deletion fails; the program **does not pretend cleanup succeeded** merely because a `finally` block ran. On failure paths, `try-with-resources` preserves the primary exception and attaches exceptions from `close()` as *suppressed*. The `start` factory also rolls back partially created resources because the caller has not yet received a session to close.
 
-`Files.walk` trả một `Stream` nắm giữ tài nguyên hệ thống file. Trong ví dụ, danh sách đường dẫn được thu thập trước, stream được đóng, rồi mới xóa file theo thứ tự ngược (con trước cha). Không bật `FOLLOW_LINKS` khi dọn thư mục không đáng tin cậy. Đoạn này dùng một thư mục tạm do chính ứng dụng tạo và chỉ chứa `index.html`.
+`Files.walk` returns a `Stream` holding filesystem resources. In the example, paths are collected first, the stream is closed, and then files are deleted in reverse order (children before parent). Never enable `FOLLOW_LINKS` when cleaning untrusted directories. Here, the directory is freshly created by the application and contains only `index.html`.
 
-`escapeHtml` bảo vệ **text content** được đưa vào thẻ `<h1>` bằng cách encode `&`, `<`, `>`. Đây không phải bộ encoder tổng quát cho HTML attributes, JavaScript hoặc URL; các ngữ cảnh đó cần quy tắc riêng. Không truyền secret hoặc dữ liệu nhạy cảm vào ứng dụng preview này.
+`escapeHtml` protects **text content** placed inside `<h1>` by encoding `&`, `<`, and `>`. It is not a general-purpose encoder for HTML attributes, JavaScript, or URLs; those contexts have distinct escaping rules. Never pass secrets or sensitive data into this preview application.
 
-## 5. File snippet có thể chạy: `PreviewExample.java`
+## 5. Runnable Snippet File: `PreviewExample.java`
 
 File `src/main/java/com/example/preview/snippet-files/PreviewExample.java`:
 
@@ -308,19 +308,19 @@ public final class PreviewExample {
 }
 ```
 
-Output thành công:
+Success output:
 
 ```text
 EXAMPLE PASS
 ```
 
-Trình tự có chủ đích: HTTP GET xảy ra **trong** phạm vi `try (PreviewApp ...)`, khi server còn chạy. Không in một URL rồi đóng server ngay và bảo người học mở URL đó sau khi chương trình kết thúc. Sau khi `EXAMPLE PASS`, URL cũ không còn là endpoint đang phục vụ.
+The ordering is intentional: the HTTP GET happens **inside** the `try (PreviewApp ...)` block while the server is running. Do not print a URL, immediately close the server, and tell learners to open that URL after the program exits. After `EXAMPLE PASS`, the old URL is no longer a live endpoint.
 
-Các marker `@start region=usage` và `@end region=usage` xác định đoạn được trích bởi `{@snippet class=PreviewExample region=usage}`. File này là Java thật có method `main`, nên có thể được compile/run độc lập. Javadoc chỉ trích và định dạng snippet; nó **không tự biên dịch, thực thi** nội dung để kiểm chứng hành vi.
+The `@start region=usage` and `@end region=usage` markers mark the region extracted by `{@snippet class=PreviewExample region=usage}`. This file is real Java with a `main` method, so it can be compiled and executed independently. Javadoc only extracts and formats the snippet; it **does not compile or execute** its contents to verify behavior.
 
-## 6. Bộ test nghiệm thu độc lập: `PreviewAcceptance.java`
+## 6. Standalone Acceptance Test Suite: `PreviewAcceptance.java`
 
-Bộ test này chỉ dùng JDK, không cần tải JUnit. Trong dự án thực tế có thể chuyển cùng các assertion sang JUnit Jupiter. Điều quan trọng là test **thực sự gửi HTTP request**, **xác nhận cleanup** và trả exit code khác 0 khi thất bại.
+This test suite uses only the JDK, requiring no JUnit download. In a real project, the same assertions can be expressed in JUnit Jupiter. What matters is that the tests **send real HTTP requests**, **verify cleanup**, and exit with a non-zero status on failure.
 
 File `src/test/java/com/example/preview/PreviewAcceptance.java`:
 
@@ -390,7 +390,7 @@ public final class PreviewAcceptance {
             }
             check(!Files.exists(root), "Temp directory remains after close");
 
-            // Thân try bị lỗi thì AutoCloseable vẫn phải chạy.
+            // If try body throws, AutoCloseable must still run.
             Path interruptedRoot = null;
             try {
                 try (PreviewApp preview = PreviewApp.start(config)) {
@@ -404,7 +404,7 @@ public final class PreviewAcceptance {
             check(interruptedRoot != null && !Files.exists(interruptedRoot),
                     "Temp directory remains after exception");
 
-            // Cấu hình sai phải bị từ chối.
+            // Invalid configuration must be rejected.
             Files.writeString(invalid,
                     "other=value\n", StandardCharsets.UTF_8);
             try {
@@ -412,10 +412,10 @@ public final class PreviewAcceptance {
                     throw new AssertionError("Missing title accepted");
                 }
             } catch (IllegalArgumentException expected) {
-                // PASS: start() không tạo session từ cấu hình thiếu title.
+                // PASS: start() does not create a session from config lacking title.
             }
 
-            // HTML phải escape đầu vào từ cấu hình.
+            // HTML must escape input from configuration.
             Files.writeString(unsafe,
                     "title=<script>alert(1)</script>\n",
                     StandardCharsets.UTF_8);
@@ -438,33 +438,33 @@ public final class PreviewAcceptance {
 }
 ```
 
-Output thành công:
+Success output:
 
 ```text
 ACCEPTANCE PASS
 ```
 
-Test dùng `AssertionError` thay cho keyword `assert` vì `assert` bị tắt theo mặc định nếu không bật `-ea`. Thất bại sẽ làm process thoát với mã lỗi; vì thế CI có thể phát hiện một cách đáng tin cậy.
+The test throws `AssertionError` instead of using the `assert` keyword because `assert` is disabled by default unless `-ea` is passed. Failures exit the process with a non-zero code so CI reliably detects them.
 
-### Phạm vi chứng minh
+### Scope of Proof
 
-| Assertion | Điều được chứng minh |
+| Assertion | What Is Proven |
 | --- | --- |
-| URI host là `127.0.0.1` và port `> 0` | Server bind loopback và OS cấp port |
-| HTTP 200 và có text tiếng Việt | Server xử lý GET, file được phục vụ đúng encoding |
-| `index.html` tồn tại trong phạm vi `try` | Output được tạo trước request |
-| `!Files.exists(root)` sau `try` | Session dọn file khi hoàn tất thành công |
-| Đường đi ném `injected failure` | `try-with-resources` gọi `close` ngay cả khi thân `try` lỗi |
-| Cấu hình thiếu `title` | API từ chối trạng thái không hợp lệ |
-| Input `<script>` được escape | Nội dung cấu hình không bị chèn thành HTML element |
+| URI host is `127.0.0.1` and port `> 0` | Server binds loopback and OS assigns port |
+| HTTP 200 and Vietnamese text present | Server handles GET and serves file with correct encoding |
+| `index.html` exists inside `try` | Output was generated before the request |
+| `!Files.exists(root)` after `try` | Session cleans up files on normal completion |
+| Path throwing `injected failure` | `try-with-resources` calls `close` even when `try` body throws |
+| Configuration missing `title` | API rejects invalid state |
+| `<script>` input is escaped | Config content cannot inject raw HTML elements |
 
-Test này **không** chứng minh rằng SimpleFileServer an toàn cho production, không thay thế load test hoặc security review. Nó kiểm chứng chính hợp đồng nhỏ của ứng dụng trong môi trường CI cho phép loopback networking.
+This test does **not** prove that `SimpleFileServer` is production-safe, nor does it replace load testing or security review. It verifies the application's own small contract in a CI environment permitting loopback networking.
 
-## 7. Biên dịch, chạy và kiểm tra Javadoc
+## 7. Compiling, Running, and Checking Javadoc
 
-Tất cả lệnh sau chạy từ thư mục `preview-demo/`. Module `jdk.httpserver` chứa SimpleFileServer; cấu hình `--add-modules jdk.httpserver` rõ ràng để tránh lệ thuộc root module resolution ngầm của từng cách khởi chạy.
+Run all following commands from `preview-demo/`. Module `jdk.httpserver` provides `SimpleFileServer`; pass `--add-modules jdk.httpserver` explicitly to avoid relying on implicit root-module resolution across launch modes.
 
-### 7.1. Biên dịch source và file snippet
+### 7.1. Compiling Source and Snippet File
 
 ```bash
 set -eu
@@ -476,18 +476,18 @@ javac --release 18 --add-modules jdk.httpserver \
   src/main/java/com/example/preview/snippet-files/PreviewExample.java
 ```
 
-Nếu đổi tên `PreviewApp.start` trong ứng dụng nhưng quên sửa code snippet, bước compile phải báo lỗi. **Không** coi việc Javadoc hiển thị một đoạn code là bằng chứng đoạn code đó biên dịch được.
+If you rename `PreviewApp.start` in the application and forget to update the snippet, the compile step fails. Never treat Javadoc rendering a code block as proof that the code compiles.
 
-### 7.2. Chạy đúng ví dụ mà tài liệu hiển thị
+### 7.2. Running the Exact Example Shown in Documentation
 
 ```bash
 java --add-modules jdk.httpserver \
   -cp build/classes com.example.preview.PreviewExample
 ```
 
-Kết quả mong đợi: `EXAMPLE PASS` và exit code 0. Test nhận HTTP khi server còn chạy; không dựa vào sleep hay cổng cố định.
+Expected output: `EXAMPLE PASS` with exit code 0. The test sends HTTP while the server is running; it never relies on `sleep` or fixed ports.
 
-### 7.3. Biên dịch và chạy test nghiệm thu
+### 7.3. Compiling and Running Acceptance Tests
 
 ```bash
 javac --release 18 --add-modules jdk.httpserver \
@@ -499,7 +499,7 @@ java --add-modules jdk.httpserver \
   com.example.preview.PreviewAcceptance
 ```
 
-Trên Windows PowerShell, dấu phân cách classpath thường là `;`:
+On Windows PowerShell, the classpath separator is `;`:
 
 ```powershell
 java --add-modules jdk.httpserver -cp "build/classes;build/test-classes" com.example.preview.PreviewAcceptance
@@ -508,7 +508,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-### 7.4. Sinh Javadoc có DocLint
+### 7.4. Generating Javadoc with DocLint
 
 ```bash
 javadoc --release 18 --add-modules jdk.httpserver \
@@ -521,72 +521,72 @@ javadoc --release 18 --add-modules jdk.httpserver \
 test -s build/docs/com/example/preview/PreviewApp.html
 ```
 
-Javadoc class `PreviewApp` phải trích được region `usage` từ file `snippet-files/PreviewExample.java`. Nếu marker `@end` bị sai hoặc file snippet bị thiếu, Javadoc cần báo chẩn đoán. `-Werror` biến warning theo chính sách công cụ thành lỗi build.
+`PreviewApp` Javadoc must extract region `usage` from `snippet-files/PreviewExample.java`. If the `@end` marker is malformed or the snippet file is missing, Javadoc must emit a diagnostic. `-Werror` promotes tool-policy warnings to build failures.
 
-**Hai assertion khác nhau:** lệnh `javadoc` trả exit code thành công và file `PreviewApp.html` tồn tại, không rỗng. HTML có thể được ghi ra một phần trước khi Javadoc phát hiện lỗi; chỉ nhìn thấy thư mục docs chưa đủ để PASS.
+**Two separate assertions:** `javadoc` returns exit code 0, and `PreviewApp.html` exists and is non-empty. HTML may be partially written before Javadoc detects an error; seeing a docs directory alone is insufficient for PASS.
 
-## 8. Cleanup xác định qua từng đường đi
+## 8. Deterministic Cleanup Across Every Execution Path
 
-### 8.1. Đường đi thành công
+### 8.1. Success Path
 
 ```java
 try (PreviewApp preview = PreviewApp.start(config)) {
-    // Gửi request và dùng tài nguyên trong phạm vi này.
+    // Send requests and use resources inside this scope.
 }
-// Java gọi preview.close() khi ra khỏi phạm vi try.
+// Java calls preview.close() upon exiting the try block.
 ```
 
-### 8.2. Exception trong thân `try`
+### 8.2. Exception Inside the `try` Body
 
 ```java
 try (PreviewApp preview = PreviewApp.start(config)) {
     throw new IllegalStateException("injected failure");
 }
-// Đặt đoạn này trong method có catch/throws phù hợp.
+// Place this inside a method with appropriate catch/throws.
 ```
 
-Thực tế, `PreviewAcceptance` dùng `catch` bên ngoài để xác nhận lỗi gốc và kiểm tra thư mục tạm không còn. Nếu `close` cũng ném lỗi, try-with-resources gắn lỗi `close` vào `getSuppressed()` của lỗi chính.
+In practice, `PreviewAcceptance` uses an outer `catch` to verify the primary error and confirm the temp directory is gone. If `close` also throws, `try-with-resources` attaches `close`'s exception to the primary exception's `getSuppressed()`.
 
-### 8.3. Khởi tạo lỗi trước khi trả session
+### 8.3. Initialization Failure Before Returning Session
 
-Nếu đã tạo thư mục nhưng việc ghi file hoặc mở server thất bại, caller chưa nhận `PreviewApp` để đóng. Vì thế, factory `start` tự rollback trong `catch`, giữ nguyên lỗi gốc và gắn lỗi cleanup làm suppressed.
+If the directory was already created, yet writing the file or starting the server fails, the caller has not received a `PreviewApp` to close. Therefore, the `start` factory rolls back in `catch`, preserving the primary error and adding any cleanup failure as suppressed.
 
-Không giả định `try (PreviewApp x = PreviewApp.start(...))` tự động dọn những tài nguyên mà factory mới tạo một phần trước khi ném exception. **Factory sở hữu trách nhiệm rollback tới khi trả object thành công.**
+Never assume `try (PreviewApp x = PreviewApp.start(...))` automatically cleans up resources partially created by the factory before it threw. **The factory owns rollback responsibility until it returns a valid object.**
 
-### 8.4. Exception trong HTTP client
+### 8.4. Exceptions in the HTTP Client
 
-`HttpURLConnection` không triển khai `AutoCloseable`. Đặt `InputStream` vào try-with-resources và gọi `connection.disconnect()` trong `finally` bảo đảm không bỏ quên kết nối khi đọc thất bại, status không phải 200 hoặc assertion về nội dung lỗi.
+`HttpURLConnection` does not implement `AutoCloseable`. Wrapping `InputStream` in try-with-resources and calling `connection.disconnect()` inside `finally` ensures connections are not leaked when reading fails, status is not 200, or content assertions fail.
 
-`connectTimeout` và `readTimeout` giúp công cụ không chờ vô hạn. Không dùng `Thread.sleep` theo thời lượng đoán trước để che giấu race condition.
+`connectTimeout` and `readTimeout` prevent hanging indefinitely. Never use `Thread.sleep` with guessed durations to paper over race conditions.
 
-### 8.5. Thứ tự cleanup
+### 8.5. Cleanup Order
 
-1. Đọc xong response, đóng `InputStream` và disconnect HTTP client.
-2. Thoát khỏi `try-with-resources` của session.
-3. `HttpServer.stop(0)` ngừng nhận connection mới, đóng socket và đợi background thread kết thúc theo hợp đồng API.
-4. `Files.walk` liệt kê cây file; stream được đóng.
-5. `Files.deleteIfExists` xóa file con trước, sau đó xóa thư mục cha.
+1. Finish reading response, close `InputStream`, and disconnect the HTTP client.
+2. Exit the session's `try-with-resources` block.
+3. `HttpServer.stop(0)` stops accepting new connections, closes sockets, and waits for background threads per API contract.
+4. `Files.walk` lists the file tree; its stream is closed.
+5. `Files.deleteIfExists` deletes child files first, then parent directories.
 
-`stop(0)` hợp lý cho bài kiểm thử nhỏ mà request đã kết thúc. Với service cần graceful drain, cần thiết kế thời hạn chờ và chính sách request riêng; không coi SimpleFileServer là một HTTP server production.
+`stop(0)` is appropriate for small tests once requests have completed. Services needing graceful drain require dedicated timeouts and request policies; never treat `SimpleFileServer` as a production HTTP server.
 
-## 9. Ma trận nghiệm thu có thể tái lập
+## 9. Reproducible Acceptance Matrix
 
-| ID | Điều kiện | Lệnh/bằng chứng | PASS khi |
+| ID | Condition | Command / Evidence | PASS When |
 | --- | --- | --- | --- |
-| AC-01 | Source tương thích release mục tiêu | `javac --release 18` | Exit code 0 |
-| AC-02 | Snippet đồng bộ API | Biên dịch `PreviewExample.java` | Exit code 0 |
-| AC-03 | Snippet chạy thật | Chạy `PreviewExample` | `EXAMPLE PASS` |
-| AC-04 | Không đụng cổng cố định | URI từ server | Loopback, port `> 0` |
-| AC-05 | HTTP và Unicode đúng | `PreviewAcceptance` gửi GET | Status 200, tiêu đề tiếng Việt đúng |
-| AC-06 | Cleanup sau thành công | Root sau khi `close` | Không còn thư mục |
-| AC-07 | Cleanup sau exception | Intentional failure | Không còn thư mục |
-| AC-08 | Kiểm tra cấu hình | Properties thiếu `title` | Bị từ chối |
-| AC-09 | Escape HTML | Chuỗi `<script>` | Không xuất hiện raw tag |
-| AC-10 | Javadoc hợp lệ | `javadoc -Xdoclint:all -Werror` | Exit code 0 |
-| AC-11 | Có trang tài liệu | `PreviewApp.html` | Tồn tại, không rỗng |
-| AC-12 | Chạy lại được | Lặp cả smoke/acceptance 3 lần | Mọi vòng PASS |
+| AC-01 | Source compatible with target release | `javac --release 18` | Exit code 0 |
+| AC-02 | Snippet matches API | Compile `PreviewExample.java` | Exit code 0 |
+| AC-03 | Snippet actually runs | Run `PreviewExample` | `EXAMPLE PASS` |
+| AC-04 | No fixed port collisions | URI from server | Loopback, port `> 0` |
+| AC-05 | HTTP and Unicode correct | `PreviewAcceptance` sends GET | Status 200, Vietnamese title matches |
+| AC-06 | Cleanup after success | Root after `close` | Directory no longer exists |
+| AC-07 | Cleanup after exception | Intentional failure | Directory no longer exists |
+| AC-08 | Config validation | Properties missing `title` | Rejected |
+| AC-09 | HTML escaping | `<script>` input | No raw tag appears |
+| AC-10 | Valid Javadoc | `javadoc -Xdoclint:all -Werror` | Exit code 0 |
+| AC-11 | Documentation page exists | `PreviewApp.html` | Exists and non-empty |
+| AC-12 | Repeatable execution | Loop smoke + acceptance 3 times | Every round PASSes |
 
-Một báo cáo nghiệm thu hữu ích:
+A helpful acceptance report:
 
 ```text
 JDK: <version actually used>
@@ -599,11 +599,11 @@ cleanup on success/failure: PASS
 overall: PASS
 ```
 
-Đây là **mẫu**, không phải kết quả đã thực thi. Chỉ ghi PASS từ log và exit code thực tế; kèm bản JDK, OS, commit và câu lệnh để người khác có thể đối chiếu.
+This is a **template**, not executed results. Only write PASS from real logs and exit codes; attach JDK version, OS, commit, and commands so others can verify.
 
-## 10. Đưa quy trình vào CI
+## 10. Integrating the Workflow into CI
 
-Ví dụ GitHub Actions sau chạy trên Linux với JDK 25, biên dịch source theo `--release 18` và kiểm tra đủ compile, ví dụ, acceptance, Javadoc. Workflow giả định ba source Java và `site.properties` đã được tạo tại root như phần 3.
+The GitHub Actions example below runs on Linux with JDK 25, compiles with `--release 18`, and verifies compilation, example execution, acceptance tests, and Javadoc. The workflow assumes the three Java sources and `site.properties` exist at root as laid out in Section 3.
 
 ```yaml
 name: Java integrated practice
@@ -676,17 +676,17 @@ jobs:
           if-no-files-found: warn
 ```
 
-Tránh `continue-on-error: true` cho các bước compile, smoke test, acceptance hoặc Javadoc. Bước upload artifact có thể chạy dù job thất bại để người review xem một phần output; artifact **không thay thế exit code** và không được biến build lỗi thành PASS.
+Avoid `continue-on-error: true` on compile, smoke test, acceptance, or Javadoc steps. Artifact upload can run even when the job fails so reviewers can inspect partial output; artifacts **never replace exit codes** and must not turn a failed build into PASS.
 
-Khai báo workflow chưa đủ để ngăn merge: repository cần bật branch protection/ruleset yêu cầu check này thành công. Nếu dự án nằm trong subdirectory, hãy đặt `working-directory` hoặc điều chỉnh đường dẫn; không copy workflow vào repository khác rồi giả định mọi path vẫn đúng.
+Declaring a workflow alone does not block merges: repository settings must enable branch protection/rulesets requiring this check to succeed. If the project lives in a subdirectory, set `working-directory` or adjust paths; never copy a workflow into another repository assuming all paths still match.
 
-Maven/Gradle cũng có thể chạy các lệnh tương đương, nhưng hãy bảo đảm external snippet thực sự nằm trong compile/test source hoặc được biên dịch riêng, đồng thời task/goal Javadoc **thực sự được gọi**. Không giả định `mvn verify` hoặc `gradle check` mặc nhiên tạo Javadoc.
+Maven or Gradle can run equivalent steps, provided external snippets are actually included in compile/test sources or compiled separately, and the Javadoc task/goal **is actually invoked**. Never assume `mvn verify` or `gradle check` builds Javadoc by default.
 
-## 11. Kiểm chứng tái lập và lỗi có chủ đích
+## 11. Verifying Reproducibility and Intentional Faults
 
-### 11.1. Chạy lặp lại nhiều lần
+### 11.1. Running Multiple Rounds
 
-Sau bước compile, dùng Bash:
+After compilation, in Bash:
 
 ```bash
 set -eu
@@ -699,38 +699,38 @@ for round in 1 2 3; do
 done
 ```
 
-Mỗi vòng phải có `EXAMPLE PASS` và `ACCEPTANCE PASS`. Cổng TCP và thư mục tạm của từng vòng có thể khác nhau; test phải dựa vào response và trạng thái tài nguyên, không hard-code đường dẫn/cổng.
+Each round must print `EXAMPLE PASS` and `ACCEPTANCE PASS`. TCP ports and temporary directories may differ per round; tests must inspect responses and resource state rather than hard-coding paths or ports.
 
-### 11.2. Đừng để output từ build trước đánh lừa
+### 11.2. Do Not Be Fooled by Stale Build Outputs
 
-Trong kiểm thử chính thức, bảo đảm thư mục `build` chỉ chứa class và Javadoc của commit hiện tại. Có thể xóa riêng `build` của **dự án ví dụ** sau khi kiểm tra working directory, hoặc dùng task `clean` của build tool. Không dùng một `PreviewApp.class` cũ để kết luận source mới đã biên dịch.
+In formal verification, ensure `build` contains only classes and Javadoc from the current commit. Clean the **example project's** `build` directory after verifying the working directory, or use your build tool's `clean` task. Never rely on a stale `PreviewApp.class` to claim new source compiled.
 
-Nếu nâng JDK, chạy lại cả bộ acceptance. `--release 18` kiểm tra mức API và bytecode lúc compile, **không thay thế runtime test** trên các JDK/OS trong support matrix.
+When upgrading JDKs, re-run the full acceptance suite. `--release 18` validates compile-time APIs and bytecode level, **and does not replace runtime testing** on the JDKs/OSes in your support matrix.
 
-### 11.3. Fault injection để chứng minh test có giá trị
+### 11.3. Fault Injection to Prove Tests Have Value
 
-Mỗi lần chỉ gây ra **một** lỗi rồi hoàn tác:
+Introduce **one** fault at a time and then revert it:
 
-| Thay đổi cố ý | Bước phải thất bại | Điều được chứng minh |
+| Intentional Change | Step That Must Fail | What Is Proven |
 | --- | --- | --- |
-| Đổi tên `PreviewApp.start` nhưng không sửa snippet | `javac` của `PreviewExample` | Code tài liệu được biên dịch |
-| Đổi `@end region=usage` thành region khác | `javadoc` | Marker Javadoc được kiểm tra |
-| Thay hằng `127.0.0.1` bằng host khác | Acceptance host assertion | Yêu cầu bind loopback có test |
-| Đổi nội dung `<h1>` | HTTP content assertion | Không chỉ kiểm tra status |
-| Bỏ `escapeHtml` | Assertion `<script>` | Input không thể chèn markup tùy ý |
-| Bỏ vòng xóa file ở `close` | Cleanup assertion | Phát hiện thư mục tạm rò rỉ |
-| Cố định cổng đã bị chiếm | Bind/start thất bại | Không phụ thuộc cổng tĩnh |
-| Bỏ đoạn `try-with-resources` khi giữ session | Test đường đi lỗi cần được sửa để phát hiện leak | Cleanup không phải do garbage collector đảm bảo |
+| Rename `PreviewApp.start` without updating snippet | `javac` on `PreviewExample` | Documentation code is compiled |
+| Change `@end region=usage` to another region name | `javadoc` | Javadoc markers are verified |
+| Replace `127.0.0.1` constant with another host | Acceptance host assertion | Loopback binding requirement is tested |
+| Alter `<h1>` content | HTTP content assertion | More than just HTTP status is checked |
+| Remove `escapeHtml` | `<script>` assertion | Config input cannot inject arbitrary markup |
+| Remove delete loop in `close` | Cleanup assertion | Temporary directory leaks are caught |
+| Hard-code an already-occupied port | Bind/start failure | No dependence on static ports |
+| Remove `try-with-resources` holding session | Error-path test (if adapted to catch leaks) | Cleanup is not left to garbage collection |
 
-Ví dụ lỗi `BindException` không phải lý do để nuốt exception và báo PASS. Một build có cleanup không thành công hoặc server còn nghe sau khi hết test phải bị đánh dấu FAIL. Nếu CI runner cấm socket loopback, hãy ghi rõ **điều kiện môi trường chưa đáp ứng** và dùng runner thích hợp; không tắt assertion để hợp thức hóa kết quả.
+A `BindException`, for instance, is no excuse to swallow exceptions and report PASS. A build whose cleanup fails or leaves a server listening afterward must be marked FAIL. If a CI runner forbids loopback sockets, document the **unmet environment requirement** and switch to a suitable runner; never disable assertions to greenwash results.
 
-### 11.4. Lỗi từ hệ thống file cần được báo rõ
+### 11.4. Filesystem Errors Must Be Reported Clearly
 
-Khi file bị process khác giữ, `Files.deleteIfExists` có thể ném `IOException`. Trong ví dụ, exception từ cleanup không bị nuốt. Với sản phẩm thật, có thể cần chính sách retry hữu hạn hoặc công cụ dọn rác riêng; nhưng trạng thái nghiệm thu vẫn phải phân biệt “đã dọn xong” và “đã thử dọn nhưng thất bại”.
+When another process locks a file, `Files.deleteIfExists` can throw `IOException`. In the example, cleanup exceptions are never swallowed. Real products may need bounded retry policies or dedicated cleanup jobs, yet acceptance status must still distinguish "cleaned up" from "attempted cleanup and failed".
 
-## 12. Liên hệ với Reflection và MethodHandle
+## 12. Connection to Reflection and `MethodHandle`
 
-Nội dung mô-đun còn nhấn mạnh Reflection và MethodHandle. Một bài mở rộng cho thấy **cơ chế gọi động không thay đổi nghĩa vụ đóng tài nguyên**. Từ `MethodHandles.publicLookup()`, ta có thể tìm method factory `PreviewApp.start(Path)` đã công bố:
+This module also highlights Reflection and `MethodHandle`. An extension shows that **dynamic invocation mechanics do not change resource-closing duties**. From `MethodHandles.publicLookup()`, we can look up the public factory `PreviewApp.start(Path)`:
 
 ```java
 import com.example.preview.PreviewApp;
@@ -755,55 +755,55 @@ public final class DynamicPreviewExample {
 }
 ```
 
-Đây là **bài mở rộng tùy chọn**, không thuộc ba source file bắt buộc đã liệt kê. Nếu muốn chạy, lưu thành file Java tương ứng, biên dịch với classpath chứa `PreviewApp` và thêm module `jdk.httpserver` theo cấu hình dự án.
+This is an **optional extension**, not one of the three required source files listed earlier. To run it, save it as a corresponding Java file and compile/run with `PreviewApp` on the classpath and module `jdk.httpserver` added per project config.
 
-`invokeExact` cần call-site signature gồm tham số `Path` và kiểu trả về `PreviewApp`. Phép cast ở biểu thức gọi giúp chọn đúng kiểu kết quả; nếu sai, `WrongMethodTypeException` có thể xảy ra trước khi target chạy. Khi target đã chạy, MethodHandle có thể truyền exception ra theo hợp đồng `throws Throwable`. Dù gọi trực tiếp hay qua handle, **caller vẫn phải đặt session trong `try-with-resources`**.
+`invokeExact` requires a call-site signature taking `Path` and returning `PreviewApp`. The cast at the invocation expression selects the right return type; if wrong, `WrongMethodTypeException` is thrown before the target runs. Once the target runs, `MethodHandle` can propagate exceptions per its `throws Throwable` contract. Whether invoked directly or via a handle, **the caller must still wrap the session in `try-with-resources`**.
 
-Không thêm Reflection/MethodHandle chỉ để làm một đoạn code trực tiếp trở nên phức tạp. Hãy dùng cơ chế gọi động khi có yêu cầu tích hợp thực sự và test riêng hợp đồng kiểu, quyền truy cập, exception của nó.
+Never introduce Reflection or `MethodHandle` just to complicate straightforward code. Use dynamic invocation when genuinely needed for integration, and test its type, access, and exception contracts separately.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách sửa |
+| Misconception | Reality | Fix |
 | --- | --- | --- |
-| “Javadoc tạo được nghĩa là snippet chạy được” | Standard Doclet trích code, không thực thi ví dụ | Biên dịch và smoke test file snippet |
-| “JEP 400 làm mọi `.properties` thành UTF-8” | `load(InputStream)` vẫn ISO-8859-1 | Dùng `load(Reader)` với charset rõ ràng |
-| “Cứ chọn port 8080 là đủ” | Job khác có thể chiếm port | Bind `127.0.0.1:0` và dùng cổng thực tế |
-| “In URL là người đọc mở được mãi” | Server đóng khi kết thúc `try` | Gửi GET trong vòng đời session |
-| “Không lỗi nghĩa là đã cleanup” | Xóa file có thể thất bại | Assert root không còn; đừng nuốt IOException |
-| “`finally` ở caller dọn cả factory thất bại” | Caller chưa nhận object khi factory ném lỗi | Factory rollback tài nguyên tạo dở |
-| “Dùng `Files.walk` không cần đóng” | Stream có thể giữ directory handle | Try-with-resources; đóng trước khi delete |
-| “Đã bind loopback thì test không cần timeout” | HTTP vẫn có thể treo do lỗi môi trường | Đặt connect/read timeout |
-| “Báo PASS nếu thấy HTML tồn tại” | Tool có thể xuất một phần file rồi báo lỗi | Kiểm tra exit code và artifact |
-| “Có workflow là merge đã bị chặn” | Phụ thuộc branch protection/ruleset | Yêu cầu check thành công trong repository settings |
+| "If Javadoc builds, the snippet runs" | Standard Doclet extracts code; it never runs examples | Compile and smoke-test the snippet file |
+| "JEP 400 makes all `.properties` UTF-8" | `load(InputStream)` still uses ISO-8859-1 | Use `load(Reader)` with explicit charset |
+| "Picking port 8080 is good enough" | Another job may occupy the port | Bind `127.0.0.1:0` and read the actual port |
+| "Printing the URL lets readers open it anytime" | Server stops at the end of `try` | Send GET within the session lifetime |
+| "No error means cleanup succeeded" | File deletion can fail | Assert root is gone; never swallow `IOException` |
+| "Caller `finally` cleans up failed factory calls" | Caller has no object when factory throws | Factory rolls back partially created resources |
+| "`Files.walk` doesn't need closing" | Stream can hold open directory handles | Use try-with-resources; close before deleting |
+| "Loopback means tests need no timeouts" | HTTP can still hang due to environment issues | Set connect/read timeouts |
+| "Report PASS if HTML files exist" | Tool may emit partial files before failing | Check exit code and artifact |
+| "Having a workflow blocks merges" | Depends on branch protection/rulesets | Require the check to pass in repository settings |
 
-## 14. Checklist nộp bài
+## 14. Submission Checklist
 
-- [ ] File properties được lưu UTF-8 và đọc bằng `load(Reader)`.
-- [ ] Writer, HTTP response stream và `Files.walk` stream đều được đóng.
-- [ ] Server bind `127.0.0.1`, cổng `0`, không phục vụ Internet production.
-- [ ] Factory rollback khi khởi tạo thất bại.
-- [ ] `close()` dừng server trước khi dọn file và không che lỗi cleanup.
-- [ ] External snippet là Java thật và được biên dịch cùng source chính.
-- [ ] Smoke test chạy code snippet và xác nhận HTTP 200 cùng nội dung.
-- [ ] Acceptance kiểm tra cleanup ở cả đường thành công và đường lỗi.
-- [ ] Không chấp nhận raw HTML tag từ cấu hình.
-- [ ] Javadoc chạy với DocLint/`-Werror` và trang API tồn tại.
-- [ ] Kiểm thử lặp lại ít nhất ba vòng mà không phụ thuộc port/thư mục cố định.
-- [ ] Log nghiệm thu có JDK, OS, source version, lệnh, exit code và kết quả.
+- [ ] Properties file is saved in UTF-8 and loaded via `load(Reader)`.
+- [ ] Writer, HTTP response stream, and `Files.walk` stream are all closed.
+- [ ] Server binds `127.0.0.1`, port `0`, and never serves production Internet traffic.
+- [ ] Factory rolls back on initialization failure.
+- [ ] `close()` stops the server before deleting files and does not hide cleanup errors.
+- [ ] External snippet is real Java and compiled alongside main source.
+- [ ] Smoke test executes snippet code and verifies HTTP 200 with expected content.
+- [ ] Acceptance tests verify cleanup on both success and failure paths.
+- [ ] Raw HTML tags from configuration are never accepted unescaped.
+- [ ] Javadoc runs with DocLint/`-Werror` and the API page exists.
+- [ ] Tests repeat for at least three rounds without depending on fixed ports or directories.
+- [ ] Acceptance log records JDK, OS, source version, commands, exit codes, and results.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi mặc định từ Java 18, không sửa hợp đồng overload `Properties.load(InputStream)`.
-- [Properties — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): quy tắc `load(Reader)` và `load(InputStream)`.
-- [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): động cơ và giới hạn mục đích của file server.
-- [SimpleFileServer — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileServer`, thư mục absolute, `OutputLevel.NONE`.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change from Java 18; does not alter `Properties.load(InputStream)`'s contract.
+- [Properties — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): `load(Reader)` and `load(InputStream)` rules.
+- [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): motivation and intended scope of the file server.
+- [SimpleFileServer — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileServer`, absolute directory, `OutputLevel.NONE`.
 - [HttpServer — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `start()`, `getAddress()`, `stop(delay)`.
 - [Files — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, `createTempDirectory`, `walk`.
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nền tảng snippet từ Java 18.
-- [Javadoc Snippets Guide — JDK 25](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippet và named region.
-- [The javadoc Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `--release`, encoding, DocLint và `-Werror`.
-- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): kiểm chứng `invokeExact` ở bài mở rộng.
-- [GitHub actions/checkout](https://github.com/actions/checkout): checkout source trong workflow, phiên bản v7.
-- [GitHub actions/setup-java](https://github.com/actions/setup-java): cài JDK có kiểm soát, lựa chọn distribution Temurin.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet foundation since Java 18.
+- [Javadoc Snippets Guide — JDK 25](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippets and named regions.
+- [The javadoc Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `--release`, encoding, DocLint, and `-Werror`.
+- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact` verification in the extension.
+- [GitHub actions/checkout](https://github.com/actions/checkout): checking out source in workflows, v7.
+- [GitHub actions/setup-java](https://github.com/actions/setup-java): controlled JDK setup, Temurin distribution.
 
-**Ghi nhớ:** Một ví dụ được nghiệm thu phải có **mã biên dịch được, snippet đã chạy thật, assertion HTTP/Unicode cụ thể, cleanup sau cả thành công lẫn exception và Javadoc được kiểm tra bằng tool**. Dùng cổng/thư mục tạm động, charset rõ ràng, timeout hữu hạn và try-with-resources. Chỉ ghi PASS khi từng quality gate thực sự đạt.
+**Takeaway:** An acceptance-ready example requires **compilable code, an actually executed snippet, explicit HTTP/Unicode assertions, cleanup on both success and exception paths, and tool-verified Javadoc**. Use dynamic ports and temporary directories, explicit charsets, bounded timeouts, and try-with-resources. Mark PASS only when every quality gate truly succeeds.

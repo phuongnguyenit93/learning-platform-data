@@ -1,66 +1,66 @@
-# Kiểm thử tiếng Việt, ký tự bổ sung và các locale khác nhau trong Java
+# Testing Vietnamese, Supplementary Characters, and Different Locales in Java
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Ứng dụng đa ngôn ngữ phải giữ đúng dữ liệu từ khi nhập, lưu trữ, truyền tải, tìm kiếm, sắp xếp đến khi hiển thị. Tiếng Việt có nhiều ký tự có dấu và nhiều cách biểu diễn Unicode tương đương. Emoji, chữ Hán mở rộng và các ký tự ngoài Basic Multilingual Plane (BMP) có thể chiếm hai đơn vị UTF-16. Khi đổi locale, quy tắc chữ hoa/chữ thường, chữ số, dấu phân cách, ngày tháng và thứ tự sắp xếp cũng có thể đổi.
+A multilingual application must preserve data accurately across input, storage, transmission, search, sorting, and display. Vietnamese has many accented characters and multiple equivalent Unicode representations. Emoji, extended Han characters, and characters outside the Basic Multilingual Plane (BMP) can occupy two UTF-16 code units. When changing locales, casing rules, digits, grouping/decimal separators, dates, and sorting order can also change.
 
-Bài này hướng dẫn kiểm thử những tình huống đó trong Java, tập trung vào kiến thức và API **vẫn đang áp dụng trong ứng dụng hiện đại**. Ví dụ dùng **Java 17+**, có thể chạy bằng JDK mới hơn; không dựa vào API định dạng ngày tháng hoặc charset mặc định theo cách cũ.
+This lesson guides testing those scenarios in Java, focusing on knowledge and APIs **still applicable in modern applications**. Examples use **Java 17+** and can run on newer JDKs; they do not rely on legacy date/time formatting APIs or default charsets.
 
-Sau khi học, bạn có thể:
-- Phân biệt **byte UTF-8**, **UTF-16 code unit**, **Unicode code point** và **grapheme cluster**.
-- Kiểm thử dữ liệu tiếng Việt ở dạng NFC/NFD, chữ `đ`/ `Đ`, dấu kết hợp và các lỗi làm mất dấu.
-- Bao phủ emoji ghép bằng ZWJ, ký tự ngoài BMP, surrogate pair và chuỗi surrogate lỗi.
-- Kiểm thử `Locale` cho chữ hoa/thường, số, ngày và sắp xếp ngôn ngữ.
-- Viết assertion bền vững khi nâng cấp JDK, dữ liệu Unicode hoặc CLDR.
+After this lesson, you will be able to:
+- Distinguish **UTF-8 byte**, **UTF-16 code unit**, **Unicode code point**, and **grapheme cluster**.
+- Test Vietnamese data in NFC/NFD forms, letters `đ`/ `Đ`, combining marks, and diacritic-stripping bugs.
+- Cover ZWJ-joined emoji, non-BMP characters, surrogate pairs, and malformed surrogate strings.
+- Test `Locale` for casing, numbers, dates, and language collation.
+- Write durable assertions when upgrading JDK, Unicode, or CLDR data.
 
-## 2. Những đơn vị dễ nhầm lẫn
+## 2. Easily Confused Units
 
-| Khái niệm | Đơn vị | Ví dụ/hệ quả kiểm thử |
+| Concept | Unit | Example / testing implication |
 | --- | --- | --- |
-| UTF-8 byte | Byte khi lưu/truyền | Một code point cần 1–4 byte; phải chỉ định charset ở biên dữ liệu. |
-| UTF-16 code unit | Một `char` 16 bit | `String.length()` đếm code unit; không phải số chữ người dùng nhìn thấy. |
-| Unicode code point | Mã Unicode U+XXXX hoặc U+XXXXX | Một ký tự ngoài BMP chiếm hai code unit, gọi là surrogate pair. |
-| Grapheme cluster | Cụm hiển thị theo quy tắc Unicode | Có thể gồm nhiều code point: chữ + dấu kết hợp, emoji ZWJ, cờ. |
-| Locale | Ngôn ngữ/vùng theo BCP 47 | Điều chỉnh hành vi ngôn ngữ, không tự chọn UTF-8 hoặc timezone. |
+| UTF-8 byte | Byte in storage/transmission | One code point requires 1–4 bytes; charset must be specified at data boundaries. |
+| UTF-16 code unit | One 16-bit `char` | `String.length()` counts code units; not the number of characters the user sees. |
+| Unicode code point | Unicode code U+XXXX or U+XXXXX | A non-BMP character occupies two code units, called a surrogate pair. |
+| Grapheme cluster | Display cluster per Unicode rules | Can comprise multiple code points: base letter + combining marks, ZWJ emoji, flags. |
+| Locale | Language/region per BCP 47 | Adjusts linguistic behavior; does not automatically select UTF-8 or a time zone. |
 
-Các trường hợp phải phân biệt:
+Cases to distinguish:
 
-- `"😀"`: `length() == 2`, số code point bằng 1, thường một grapheme cluster.
-- `"a\u0301"`: chữ `a` cộng dấu sắc U+0301 có 2 code point, thường hiển thị thành một cụm; NFC có thể tạo `"á"`.
-- `"ắ"`: có biểu diễn tiền tổ hợp; NFD tương ứng `a + U+0306 + U+0301`.
-- `"👩‍💻"`: emoji phụ nữ + ký tự nối U+200D (ZWJ) + máy tính; nhiều code point nhưng thường một cụm hiển thị.
-- `"🇻🇳"`: hai regional indicator code point, thường là một hình cờ.
-- `"𠀀"` (U+20000): một code point ngoài BMP, hai UTF-16 code unit.
+- `"😀"`: `length() == 2`, code point count is 1, typically one grapheme cluster.
+- `"a\u0301"`: letter `a` plus acute accent U+0301 has 2 code points, typically rendered as one cluster; NFC can produce `"á"`.
+- `"ắ"`: has a precomposed representation; corresponding NFD is `a + U+0306 + U+0301`.
+- `"👩‍💻"`: woman emoji + U+200D joiner (ZWJ) + laptop; multiple code points but typically one visual cluster.
+- `"🇻🇳"`: two regional indicator code points, typically rendered as one flag icon.
+- `"𠀀"` (U+20000): one non-BMP code point, two UTF-16 code units.
 
-Dùng `String.codePoints()`, `codePointAt()`, `codePointCount()` và `offsetByCodePoints()` để làm việc ở mức code point. Java `Pattern` hỗ trợ biểu thức `\\X` cho extended grapheme cluster. Khi UI yêu cầu xóa một chữ theo cảm nhận người dùng, kiểm tra ranh giới grapheme; khi giao thức yêu cầu giới hạn byte, tính byte của encoding thực tế. Số grapheme không đồng nghĩa với chiều rộng pixel hay số glyph mà font vẽ ra.
+Use `String.codePoints()`, `codePointAt()`, `codePointCount()`, and `offsetByCodePoints()` to work at the code-point level. Java `Pattern` supports `\\X` for extended grapheme clusters. When the UI requires deleting one user-perceived character, check grapheme boundaries; when a protocol enforces a byte limit, measure bytes in the actual encoding. Grapheme count does not equal pixel width or the number of glyphs drawn by a font.
 
-**Surrogate lẻ:** một `String` có thể chứa high/low surrogate không ghép cặp, dù chuỗi đó không biểu diễn Unicode scalar value hợp lệ. `String.codePointCount()` vẫn có thể đếm surrogate lẻ; nếu cần dữ liệu hợp lệ, phải kiểm tra hoặc mã hóa bằng encoder báo lỗi tường minh.
+**Unpaired surrogates:** a `String` can contain an unpaired high or low surrogate, even though such a string does not represent valid Unicode scalar values. `String.codePointCount()` still counts unpaired surrogates; if valid data is required, check explicitly or encode with a strict encoder configured to report errors.
 
-## 3. Ma trận dữ liệu kiểm thử
+## 3. Test Data Matrix
 
-Hãy tạo fixture phản ánh dữ liệu thực tế thay vì chỉ thử ASCII.
+Create fixtures that reflect real data instead of testing only ASCII.
 
-| Nhóm | Dữ liệu mẫu | Kỳ vọng nên kiểm tra |
+| Group | Sample data | Expectations to verify |
 | --- | --- | --- |
-| Dấu tiếng Việt | `Tiếng Việt`, `Trường học`, `Đà Nẵng`, `thủy điện` | Giữ đủ dấu, chữ hoa/thường, thứ tự code point sau round-trip. |
-| Chữ khác nhau | `d`, `đ`, `D`, `Đ` | NFC/NFD không biến `đ` thành `d` hoặc xóa dấu. |
-| Biểu diễn Unicode tương đương | `"ế"` và `"e\u0302\u0301"`; `"ắ"` và `"a\u0306\u0301"` | Chuẩn hóa NFC về cùng chuỗi chuẩn tắc. |
-| Dấu kết hợp | `"a\u0301"`, chữ + nhiều combining mark | Không tách dấu khi thao tác ở mức grapheme. |
-| Ký tự bổ sung | `"😀"`, `"𠀀"` | Code point đúng; không cắt giữa surrogate pair. |
-| Emoji ghép | `"👩‍💻"`, `"🇻🇳"`, emoji có màu da | Không coi mỗi code point là một đơn vị hiển thị. |
-| Encoding lỗi | UTF-8 sai `C3 28`, high surrogate lẻ | Strict decoder/encoder báo lỗi, không làm mất dữ liệu âm thầm. |
-| Casing theo locale | `I/i/İ/ı` ở `tr-TR`, ký tự `ß` ở `de-DE` | Quy tắc chữ hoa/thường phụ thuộc ngôn ngữ; có thể đổi độ dài. |
-| Số, ngày, tiền | `1234.5`, ngày 2026-11-05; các locale hỗ trợ | Format rồi parse lại bằng cùng locale, giữ ngữ nghĩa và độ chính xác. |
-| Sắp xếp chữ | `Đà`, `đỏ`, `Dũng`, `Dung`, `résumé` | Kiểm thử quy tắc collation, tính phản xứng và thứ tự nghiệp vụ. |
-| Nhiều hệ chữ | `東京`, `مرحبا`, văn bản RTL trộn số | Kiểm tra dữ liệu logic; kiểm tra bidi/font riêng ở tầng UI. |
+| Vietnamese diacritics | `Tiếng Việt`, `Trường học`, `Đà Nẵng`, `thủy điện` | Preserve all accents, casing, and code-point order after round-trip. |
+| Distinct letters | `d`, `đ`, `D`, `Đ` | NFC/NFD must not turn `đ` into `d` or strip marks. |
+| Equivalent Unicode forms | `"ế"` and `"e\u0302\u0301"`; `"ắ"` and `"a\u0306\u0301"` | NFC normalization yields the same canonical string. |
+| Combining marks | `"a\u0301"`, letter + multiple combining marks | Do not split diacritics during grapheme-level operations. |
+| Supplementary characters | `"😀"`, `"𠀀"` | Correct code points; do not slice mid-surrogate pair. |
+| Joined emoji | `"👩‍💻"`, `"🇻🇳"`, skin-tone modified emoji | Do not treat each code point as a single display unit. |
+| Malformed encodings | Invalid UTF-8 `C3 28`, unpaired high surrogate | Strict decoder/encoder reports errors instead of silently corrupting data. |
+| Locale-sensitive casing | `I/i/İ/ı` in `tr-TR`, `ß` in `de-DE` | Casing rules depend on language; string length can change. |
+| Numbers, dates, currency | `1234.5`, date 2026-11-05; supported locales | Format then parse back with the same locale, preserving semantics and precision. |
+| String sorting | `Đà`, `đỏ`, `Dũng`, `Dung`, `résumé` | Test collation rules, antisymmetry, and business ordering. |
+| Multiple scripts | `東京`, `مرحبا`, RTL text mixed with digits | Verify logical data; verify bidi/font separately at the UI layer. |
 
-Với tiếng Việt, cần bao phủ tối thiểu các chữ **ă, â, ê, ô, ơ, ư, đ**, dạng chữ hoa, các thanh **sắc, huyền, hỏi, ngã, nặng** và tổ hợp nhiều dấu. Đặc biệt, `đ` không phải dạng chuẩn hóa của `d`: chuẩn hóa Unicode không đồng nghĩa với bỏ dấu.
+For Vietnamese, cover at least **ă, â, ê, ô, ơ, ư, đ**, uppercase forms, all tones (**sắc, huyền, hỏi, ngã, nặng**), and stacked diacritic combinations. In particular, `đ` is not a normalization form of `d`: Unicode normalization does not mean accent stripping.
 
-Với locale, tối thiểu thử `vi-VN`, `en-US`, `tr-TR`, `de-DE`, `fr-FR`, `ja-JP`, `ar-EG` nếu phần mềm hỗ trợ chúng. Không suy diễn một kiểu dấu phân cách hay cấu trúc ngày tháng áp dụng cho mọi vùng.
+For locales, test at least `vi-VN`, `en-US`, `tr-TR`, `de-DE`, `fr-FR`, `ja-JP`, `ar-EG` if the software supports them. Do not assume one separator style or date layout applies to every region.
 
-## 4. Chương trình kiểm thử chạy độc lập
+## 4. Standalone Test Program
 
-Lưu toàn bộ đoạn dưới đây vào tệp **`UnicodeLocaleChecks.java`**. Đây là chương trình Java 17+ đầy đủ, chỉ dùng thư viện chuẩn. Mỗi kiểm tra thất bại sẽ ném `AssertionError`; khi tất cả thành công, kết quả được in ra ở cuối.
+Save the entire snippet below to file **`UnicodeLocaleChecks.java`**. This is a complete Java 17+ program using only the standard library. Any failed check throws `AssertionError`; when all pass, the summary is printed at the end.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -225,14 +225,14 @@ public class UnicodeLocaleChecks {
 }
 ~~~
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeLocaleChecks.java
 java UnicodeLocaleChecks
 ~~~
 
-Stdout kỳ vọng (các nhãn PASS không phụ thuộc ngôn ngữ mặc định của máy):
+Expected stdout (PASS labels do not depend on the machine's default language):
 
 ~~~text
 PASS Vietnamese-NFC-NFD
@@ -246,64 +246,64 @@ PASS Locale-collation
 ALL PASS (8/8)
 ~~~
 
-**Vì sao những assertion này đáng tin?**
+**Why are these assertions reliable?**
 
-1. **NFC/NFD:** `String.equals()` so sánh code unit, nên hai chuỗi hiện ra giống nhau vẫn có thể khác byte/code point. `Normalizer.normalize(text, Normalizer.Form.NFC)` giúp kiểm thử canonical equivalence khi đó là chính sách của hệ thống.
-2. **Code point:** emoji ngoài BMP có `length() == 2` là hành vi UTF-16 đúng. Duyệt/xử lý code point cần API tương ứng.
-3. **Grapheme:** `Pattern.compile("\\X")` nhận biết ranh giới cụm mở rộng, trong đó có chữ + dấu và nhiều chuỗi emoji ZWJ; quy tắc Unicode có thể được bổ sung trong các bản JDK mới.
-4. **UTF-8:** kiểm tra round-trip nội dung còn nguyên. Test byte sai và surrogate lẻ phải dùng `CodingErrorAction.REPORT` khi yêu cầu không được phép thay thế dữ liệu âm thầm.
-5. **Locale:** quy tắc `I/i` của tiếng Thổ Nhĩ Kỳ cho thấy không có một cách viết hoa/thường đúng cho mọi ngôn ngữ. Mã xử lý khóa máy thường cần `Locale.ROOT`; chữ hiển thị có thể cần locale người dùng.
-6. **Number/date:** cùng formatter, locale và độ chính xác thì parse lại phải ra cùng giá trị. Không nên đóng đinh cách hiển thị của từng JDK trong kiểm thử logic nền tảng.
-7. **Collator:** so sánh có nhận thức ngôn ngữ, dùng canonical decomposition khi yêu cầu. Kết quả `compare(a,b)==0` không tương đương `a.equals(b)` trong mọi trường hợp.
+1. **NFC/NFD:** `String.equals()` compares code units, so two visually identical strings can still differ in bytes/code points. `Normalizer.normalize(text, Normalizer.Form.NFC)` verifies canonical equivalence when that is the system policy.
+2. **Code point:** a non-BMP emoji having `length() == 2` is proper UTF-16 behavior. Iterating and processing code points requires the corresponding APIs.
+3. **Grapheme:** `Pattern.compile("\\X")` recognizes extended grapheme cluster boundaries, including base letters + marks and many ZWJ emoji sequences; Unicode rules may be updated in newer JDK releases.
+4. **UTF-8:** verifies round-trip content preservation. Testing invalid bytes and unpaired surrogates requires `CodingErrorAction.REPORT` when silent data replacement is disallowed.
+5. **Locale:** Turkish `I/i` rules demonstrate there is no single case mapping valid for all languages. Machine keys often require `Locale.ROOT`; user-facing text may require the user's locale.
+6. **Number/date:** with the same formatter, locale, and precision, parsing back must yield the same value. Avoid pinning a specific JDK's display text in foundational logic tests.
+7. **Collator:** language-aware comparison using canonical decomposition when requested. `compare(a,b)==0` does not imply `a.equals(b)` in every case.
 
-## 5. Cách viết assertion bền vững với Unicode và locale
+## 5. Writing Durable Assertions for Unicode and Locales
 
-### 5.1. Kiểm thử theo tính chất, không chỉ snapshot ký tự
+### 5.1. Test Properties, Not Just Character Snapshots
 
-**Tại biên lưu trữ/truyền tải:** kiểm tra `decode(encode(text)) == text` với chuỗi hợp lệ. Bao gồm dữ liệu có dấu, dạng tổ hợp, emoji, CJK ngoài BMP, ký tự xuống dòng và text thực tế của người dùng. Nếu hệ thống chủ ý chuẩn hóa khi nhập, khẳng định với dạng đã quy định, không so sánh mù với dữ liệu thô.
+**At storage/transport boundaries:** verify `decode(encode(text)) == text` on valid strings. Include accented data, combining sequences, emoji, non-BMP CJK, newlines, and real user text. If the system intentionally normalizes on input, assert against the specified normalized form rather than blindly comparing with raw input.
 
-**Tại tầng chuẩn hóa:** kiểm thử tính lũy đẳng `NFC(NFC(s)) == NFC(s)`; kiểm tra NFC của chuỗi NFD và NFC tương ứng bằng nhau. Dùng NFC để ổn định biểu diễn, không tự chuyển thành xóa dấu, không thay chính sách xác thực định danh. NFKC/NFKD là chuẩn hóa tương thích có thể biến đổi thêm ký tự; chỉ dùng khi nghiệp vụ có chủ đích rõ ràng.
+**At the normalization layer:** test idempotency `NFC(NFC(s)) == NFC(s)`; verify that NFC of an NFD string equals the NFC string. Use NFC to stabilize representation, not as accent removal or a substitute for identifier validation. NFKC/NFKD are compatibility normalizations that can transform additional characters; use them only when business rules explicitly call for them.
 
-**Tại tầng cắt/đếm:** xác định yêu cầu là byte, code point, grapheme hay số ký tự hiển thị có giới hạn pixel. Ví dụ, thao tác xóa một ký tự ở UI phải tránh để lại ZWJ/dấu kết hợp mồ côi; cắt theo số code point chỉ giải quyết được surrogate pair, chưa đủ cho mọi grapheme.
+**At the slicing/counting layer:** clarify whether the requirement is in bytes, code points, graphemes, or pixel-constrained display characters. For instance, deleting a character in the UI must avoid leaving orphaned ZWJ/combining marks; slicing by code point only handles surrogate pairs and is insufficient for all graphemes.
 
-**Tại tầng ngôn ngữ:** dùng `Locale.forLanguageTag("vi-VN")`, `Locale.forLanguageTag("tr-TR")`, ... thay vì ngầm dùng `Locale.getDefault()`. Dùng `String.toLowerCase(locale)`/`toUpperCase(locale)` phù hợp mục tiêu. Không coi quy tắc lower/upper là ánh xạ từng `char` một vì một số phép đổi dạng có thể thay số code point.
+**At the language layer:** pass `Locale.forLanguageTag("vi-VN")`, `Locale.forLanguageTag("tr-TR")`, etc. instead of implicitly using `Locale.getDefault()`. Use `String.toLowerCase(locale)`/`toUpperCase(locale)` according to intent. Do not assume casing is a 1-to-1 `char` mapping because some case conversions change the code-point count.
 
-**Tại tầng sắp xếp:** `String.compareTo()` sắp theo thứ tự UTF-16, không tự hiểu thứ tự chữ trong các ngôn ngữ. Dùng `Collator.getInstance(locale)`; xem xét `setStrength()` và `setDecomposition()` theo đặc tả nghiệp vụ. Kiểm tính phản xứng, bắc cầu, nhất quán; với kết quả sắp xếp cụ thể phải có bộ dữ liệu chuẩn từ sản phẩm. Đừng dùng collation equality làm khóa cho hash map hoặc làm so sánh danh tính.
+**At the sorting layer:** `String.compareTo()` sorts in UTF-16 order and does not understand language alphabets. Use `Collator.getInstance(locale)`; configure `setStrength()` and `setDecomposition()` per business specs. Verify antisymmetry, transitivity, and consistency; for specific sort order expectations, validate against a product-approved dataset. Do not use collation equality as a hash map key or identity equality.
 
-**Tại tầng format:** `NumberFormat`, `Currency`, `DateTimeFormatter` cần locale rõ ràng. Với số thập phân/tiền có yêu cầu chính xác, dùng chính sách làm tròn và biểu diễn số phù hợp như `BigDecimal`, rồi test cùng chính sách; không giả định toàn cầu chỉ có dấu phẩy hoặc dấu chấm. Đừng bắt test phải ra cùng dấu cách U+0020/U+00A0/U+202F trên mọi phiên bản CLDR nếu hợp đồng không yêu cầu.
+**At the formatting layer:** `NumberFormat`, `Currency`, and `DateTimeFormatter` need an explicit locale. For decimals/money requiring precision, use an appropriate numeric representation and rounding policy such as `BigDecimal`, and test with that same policy; do not assume the whole world uses only dots or commas. Do not force tests to match exact U+0020/U+00A0/U+202F space characters across CLDR versions unless required by contract.
 
-### 5.2. Locale không phải encoding hoặc timezone
+### 5.2. Locale Is Not Encoding or Time Zone
 
-Ba khái niệm tách biệt:
-- `Locale.forLanguageTag("vi-VN")`: chọn quy tắc bản địa hóa.
-- `StandardCharsets.UTF_8`: chọn mã hóa byte khi đọc/ghi dữ liệu.
-- `ZoneId.of("Asia/Ho_Chi_Minh")`: chọn timezone khi chuyển đổi thời điểm.
+Three separate concepts:
+- `Locale.forLanguageTag("vi-VN")`: selects localization rules.
+- `StandardCharsets.UTF_8`: selects byte encoding when reading/writing data.
+- `ZoneId.of("Asia/Ho_Chi_Minh")`: selects the time zone when converting instants.
 
-Đối với `LocalDate`, ngày lịch không tự chứa giờ hoặc múi giờ. Đối với `Instant` hay lịch hẹn, kiểm thử timezone/DST và định dạng locale độc lập. Để kết quả test lặp lại được, truyền locale/timezone vào đối tượng xử lý; tránh sửa `Locale.setDefault()` giữa các kiểm thử chạy song song.
+For `LocalDate`, calendar dates carry no time or time zone. For `Instant` or scheduled appointments, test time zone/DST and locale formatting independently. For repeatable test results, pass locale/time zone into the processing objects; avoid mutating `Locale.setDefault()` across parallel tests.
 
-### 5.3. Dữ liệu locale có thể thay đổi theo JDK/CLDR
+### 5.3. Locale Data Can Change Across JDK/CLDR Versions
 
-Bản JDK hoặc runtime image mới có thể đi kèm dữ liệu Unicode/CLDR khác. Cùng `Locale` vẫn có thể xuất hiện thay đổi hợp lệ về dấu phân cách, ký hiệu, cách viết ngày hoặc quy tắc hiển thị. Do đó chia test thành:
+A newer JDK or runtime image may ship updated Unicode/CLDR data. Even with the same `Locale`, legitimate updates can occur in separators, symbols, date phrasing, or display rules. Therefore divide tests into:
 
-1. **Bất biến nền tảng:** UTF-8 round-trip, canonical equivalence, đếm code point, format/parse cùng locale và độ chính xác.
-2. **Hợp đồng ngôn ngữ:** ví dụ quy tắc `tr-TR`, phân biệt `đ`/`d`, thứ tự tên tiếng Việt theo yêu cầu sản phẩm.
-3. **Snapshot UI/định dạng bắt buộc:** chỉ chốt chuỗi hiển thị chính xác khi thực sự là hợp đồng; ghi lại phiên bản JDK/CLDR, timezone, numbering system, locale provider và đánh giá thay đổi khi nâng cấp.
+1. **Core invariants:** UTF-8 round-trip, canonical equivalence, code-point counting, format/parse round-trip with the same locale and precision.
+2. **Linguistic contracts:** e.g., `tr-TR` casing rules, `đ`/`d` distinction, Vietnamese name ordering per product requirements.
+3. **Mandatory UI/format snapshots:** pin exact display strings only when actually required by contract; record JDK/CLDR versions, time zone, numbering system, and locale provider, and review diffs upon upgrades.
 
-Đặc biệt, dữ liệu collation mà JDK dùng có thể không giống hoàn toàn engine collation của database hoặc hệ thống tìm kiếm. Nếu yêu cầu thứ tự tiếng Việt phải giống nhau giữa Java, DB và search index, hãy viết test hợp đồng xuyên hệ thống và thống nhất thuật toán/dữ liệu collation thay vì giả định chúng mặc nhiên tương đương.
+In particular, the collation data used by the JDK may not match the collation engine of a database or search index identically. If Vietnamese sort order must agree across Java, DB, and search index, write cross-system contract tests and align collation algorithms/data instead of assuming they match by default.
 
-### 5.4. ResourceBundle, thông điệp và giao diện
+### 5.4. ResourceBundle, Messages, and UI
 
-Với `ResourceBundle`, kiểm tra:
-- Locale lựa chọn đúng file/tài nguyên; fallback sang ngôn ngữ mặc định khi thiếu bản dịch là hành vi có chủ đích.
-- Các key bắt buộc đều tồn tại, dấu tiếng Việt không bị biến dạng, placeholder/tham số đúng kiểu và số lượng.
-- File tài nguyên được đóng gói UTF-8 phù hợp quy trình build hiện đại, không dựa vào chuyển đổi dấu thủ công.
-- Văn bản dài, chữ viết phải-sang-trái, font fallback, ngắt dòng, IME, copy/paste, accessibility và emoji được xác minh ở UI thực.
+With `ResourceBundle`, verify:
+- The locale selects the right file/resource; fallback to the default language when translations are missing is intentional.
+- Required keys exist, Vietnamese diacritics are intact, and placeholders/parameters match in type and count.
+- Resource files are packaged as UTF-8 in line with modern build pipelines rather than relying on manual escape conversions.
+- Long text, right-to-left scripts, font fallback, line breaking, IME, copy/paste, accessibility, and emoji are verified in the actual UI.
 
-Java unit test có thể xác minh nội dung logic, nhưng **không chứng minh** văn bản sẽ hiện thành một glyph, đúng chiều bidi hay có kích thước pixel mong muốn trên mọi font/trình duyệt.
+Java unit tests can verify logical content, yet **cannot prove** that text will render as a single glyph, have proper bidi direction, or fit desired pixel dimensions across every font and browser.
 
-## 6. Thêm kiểm thử tham số hóa vào dự án
+## 6. Adding Parameterized Tests to a Project
 
-Nếu dự án đã dùng **JUnit Jupiter**, có thể chạy cùng bộ hợp đồng trên từng locale. Đây là **trích đoạn phương thức test**, cần đặt trong test class có thư viện JUnit Jupiter và import phù hợp; không phải chương trình độc lập:
+If the project uses **JUnit Jupiter**, you can run the same contract across multiple locales. Below is a **test method snippet** that must be placed inside a test class with JUnit Jupiter and appropriate imports; it is not a standalone program:
 
 ~~~java
 @ParameterizedTest
@@ -324,50 +324,50 @@ void numberRoundTripForSupportedLocales(String languageTag)
 }
 ~~~
 
-Các import được dùng gồm `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.ValueSource`, `java.util.Locale`, `java.text.NumberFormat`. Nếu từng locale có quy tắc riêng phải được kiểm thử, thêm case riêng theo đặc tả. Tạo đối tượng formatter/collator riêng mỗi lần chạy hoặc quản lý truy cập đồng thời đúng cách; không chia sẻ một instance có trạng thái tùy biến giữa các test chạy song song.
+Imports used include `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.ValueSource`, `java.util.Locale`, and `java.text.NumberFormat`. If a specific locale has distinct rules that must be tested, add targeted cases per spec. Create separate formatter/collator instances per run or synchronize access properly; do not share mutable instances across parallel tests.
 
-Trong CI, nên chạy trên các JDK còn được hỗ trợ của sản phẩm, với các locale mặc định khác nhau và runtime image tương ứng production. Một lệnh kiểm tra độc lập với locale hệ thống:
+In CI, run against the product's supported JDKs, under different default locales, and with the production runtime image. A check command independent of the system locale:
 
 ~~~bash
 java -Duser.language=tr -Duser.country=TR UnicodeLocaleChecks
 ~~~
 
-Kết quả của chương trình mẫu vẫn phải là `ALL PASS (8/8)` vì mỗi thao tác phụ thuộc ngôn ngữ đều truyền locale một cách tường minh.
+The sample program must still output `ALL PASS (8/8)` because every language-dependent operation passes the locale explicitly.
 
-Khi có lỗi, log **locale tag**, JDK version, chuỗi ở dạng escaped hoặc mã U+..., số code unit/code point/grapheme, normalization form và (nếu liên quan) byte UTF-8 dạng hex. Hai chuỗi có thể nhìn như nhau nhưng khác code point; việc log riêng những đơn vị này giúp xác định lỗi mà mắt thường không thấy.
+When failures occur, log the **locale tag**, JDK version, escaped string or U+... codes, code unit/code point/grapheme counts, normalization form, and (when relevant) UTF-8 hex bytes. Two strings can look identical while differing in code points; logging these units separately exposes bugs invisible to the naked eye.
 
-## 7. Lỗi thường gặp
+## 7. Common Errors
 
-| Lỗi | Nguyên nhân | Kiểm thử và hướng xử lý |
+| Error | Cause | Testing and resolution |
 | --- | --- | --- |
-| `substring(0, 1)` trên emoji | Có thể trả một high surrogate lẻ | Cắt theo ranh giới code point hoặc grapheme phù hợp nghiệp vụ. |
-| Coi `String.length()` là số chữ hiển thị | Dấu kết hợp, emoji ZWJ có nhiều code unit | So sánh code point count và grapheme count trong fixture. |
-| So sánh NFC/NFD trực tiếp | Code unit khác nhưng tương đương chuẩn tắc | Chuẩn hóa có chủ đích trước so sánh, test round-trip. |
-| Bỏ dấu tất cả tên tiếng Việt để so sánh định danh | Có thể gộp các tên khác nhau | Tách tìm kiếm gần đúng khỏi dữ liệu gốc và khóa định danh. |
-| Gọi `toLowerCase()` không truyền locale | Kết quả phụ thuộc cấu hình máy/CI | Truyền locale người dùng hoặc `Locale.ROOT` đúng mục đích. |
-| Dùng `String.compareTo()` sắp tên người | Thứ tự UTF-16 không đại diện thứ tự ngôn ngữ | Dùng `Collator`, đối chiếu quy tắc sản phẩm. |
-| Hard-code dấu chấm/phẩy trong số | Locale và CLDR khác nhau | Format/parse với đúng locale và cấu hình độ chính xác. |
-| Dùng charset ngầm định khi đọc/ghi file hoặc API | Có thể mất ký tự khi chuyển môi trường | Chỉ định UTF-8 tại biên dữ liệu; test strict codec. |
-| Test bằng ảnh chụp rồi kết luận dữ liệu giống nhau | NFC/NFD nhìn giống nhau | Kiểm code point, byte, normalization. |
-| Cho rằng locale tự quyết timezone hoặc hướng chữ | Các khía cạnh độc lập | Test timezone, bidi, font fallback riêng. |
+| `substring(0, 1)` on an emoji | Can return an unpaired high surrogate | Slice at code-point or grapheme boundaries per business rules. |
+| Treating `String.length()` as visible character count | Combining marks, ZWJ emoji have multiple code units | Compare code point count and grapheme count in fixtures. |
+| Comparing NFC and NFD directly | Code units differ despite canonical equivalence | Normalize intentionally before comparing; test round-trip. |
+| Stripping all Vietnamese accents for identity comparison | Merges distinct names/words | Keep fuzzy search separate from raw data and identity keys. |
+| Calling `toLowerCase()` without a locale | Result depends on machine/CI configuration | Pass user locale or `Locale.ROOT` as appropriate. |
+| Using `String.compareTo()` to sort people's names | UTF-16 order does not represent linguistic order | Use `Collator`, verifying against product rules. |
+| Hardcoding dots/commas in numbers | Differ by locale and CLDR | Format/parse with the proper locale and precision config. |
+| Using default charset when reading/writing files or APIs | Can lose characters across environments | Specify UTF-8 at data boundaries; test strict codecs. |
+| Testing via screenshots and concluding data matches | NFC/NFD look visually identical | Check code points, bytes, and normalization. |
+| Assuming locale determines time zone or text direction | Independent dimensions | Test time zone, bidi, and font fallback separately. |
 
-## 8. Checklist nghiệm thu
+## 8. Acceptance Checklist
 
-- [ ] Có fixture tiếng Việt đủ nguyên âm, thanh, chữ hoa, `đ/Đ`, NFC và NFD.
-- [ ] Có fixture emoji, ZWJ, cờ, chữ ngoài BMP và surrogate không hợp lệ.
-- [ ] API/file/DB giữ nguyên văn bản hợp lệ qua UTF-8 round-trip hoặc chuẩn hóa đã công bố.
-- [ ] Thao tác cắt/xóa/giới hạn độ dài sử dụng đúng đơn vị (byte/code point/grapheme/pixel).
-- [ ] Casing, collation, number/date formatting luôn nhận locale đúng yêu cầu.
-- [ ] Có kiểm thử trên mọi locale hỗ trợ, cấu hình JDK/Unicode/CLDR và runtime image của production.
-- [ ] Có kiểm thử UI cho chữ có dấu, IME, emoji ghép, font fallback, văn bản RTL và accessibility.
-- [ ] Khi nâng cấp JDK, phân biệt thay đổi hợp lệ của dữ liệu bản địa hóa với lỗi logic thực sự.
+- [ ] Vietnamese fixtures cover all vowels, tones, uppercase, `đ/Đ`, NFC, and NFD.
+- [ ] Fixtures cover emoji, ZWJ, flags, non-BMP characters, and invalid surrogates.
+- [ ] APIs/files/DB preserve valid text through UTF-8 round-trips or documented normalization.
+- [ ] Truncation/deletion/length-limit operations use the right unit (byte/code point/grapheme/pixel).
+- [ ] Casing, collation, and number/date formatting always receive the required locale.
+- [ ] Tests cover all supported locales, JDK/Unicode/CLDR configurations, and the production runtime image.
+- [ ] UI tests cover accented text, IME, joined emoji, font fallback, RTL text, and accessibility.
+- [ ] On JDK upgrades, legitimate localization data updates are distinguished from real logic bugs.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java String: code points, offset và UTF-16 (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
+- [Java String: code points, offsets, and UTF-16 (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
 - [Java Pattern: `\\X` Unicode extended grapheme cluster (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html)
 - [Java Normalizer: NFC, NFD, NFKC, NFKD (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
-- [Java Collator: so sánh theo locale (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Collator.html)
+- [Java Collator: locale-sensitive comparison (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Collator.html)
 - [Oracle Java Internationalization Overview (JDK 24)](https://docs.oracle.com/en/java/javase/24/intl/internationalization-overview.html)
 
-**Nguyên tắc:** kiểm tra **byte** ở biên lưu/truyền, **code point** khi xử lý Unicode, **grapheme** cho thao tác theo ký tự người dùng nhìn thấy, và **locale** khi hành vi phụ thuộc ngôn ngữ/vùng.
+**Principle:** check **bytes** at storage/transport boundaries, **code points** when processing Unicode, **graphemes** for operations on user-perceived characters, and **locale** when behavior depends on language/region.

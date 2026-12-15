@@ -1,10 +1,10 @@
-# Synchronized, monitor và bảo vệ bất biến dùng chung
+# Synchronized, Monitors, and Protecting Shared Invariants
 
-> **Phạm vi:** Java 27 — chương **Nền tảng lập trình đồng thời**. Bài học giải thích intrinsic monitor, từ khóa `synchronized`, Java Memory Model, quan hệ *happens-before* và cách giữ **bất biến (invariant) của trạng thái chia sẻ** khi nhiều thread truy cập. Các ví dụ dùng cú pháp và API Java hiện hành, không cần preview feature. Đặc biệt, những khuyến cáo cũ về virtual-thread pinning được phân biệt rõ với Java 27.
+> **Scope:** Java 27 — **Concurrency Fundamentals** chapter. This lesson explains intrinsic monitors, the `synchronized` keyword, the Java Memory Model, the *happens-before* relationship, and how to preserve **shared-state invariants** when accessed by multiple threads. Examples use current Java syntax and APIs, requiring no preview features. In particular, outdated recommendations about virtual-thread pinning are clearly distinguished for Java 27.
 
-## 1. Vấn đề: nhiều luồng cùng thay đổi một trạng thái
+## 1. The problem: multiple threads mutating shared state
 
-Giả sử một bộ đếm được nhiều luồng cập nhật:
+Suppose a counter is updated by multiple threads:
 
 ~~~java
 public final class UnsafeCounter {
@@ -20,41 +20,41 @@ public final class UnsafeCounter {
 }
 ~~~
 
-`value++` **không phải một thao tác nguyên tử**. Về logic, nó gồm đọc giá trị hiện tại, cộng 1 rồi ghi lại. Hai luồng có thể cùng đọc 10, cùng tính 11 và cùng ghi 11. Một lần tăng bị mất dù cả hai đã gọi `increment()`.
+`value++` is **not an atomic operation**. Logically, it consists of reading the current value, adding 1, and writing it back. Two threads can both read 10, both compute 11, and both write 11. One increment is lost even though both called `increment()`.
 
 ~~~text
-Ban đầu value = 10
+Initially value = 10
 
 Thread A                 Thread B
    |                        |
-đọc 10                  đọc 10
-tính 11                 tính 11
-ghi 11                  ghi 11
+read 10                  read 10
+compute 11               compute 11
+write 11                 write 11
    |                        |
            value = 11
-  (đáng lẽ là 12 sau hai lần tăng)
+  (should be 12 after two increments)
 ~~~
 
-Đây là **lost update**, một dạng race condition. Không chỉ bộ đếm mới có nguy cơ: một tài khoản phải luôn có số dư không âm; một kho hàng phải bảo đảm `0 <= reserved <= total`; một collection phải giữ cấu trúc nội bộ nhất quán.
+This is a **lost update**, a form of race condition. Counters are not the only thing at risk: an account must always maintain a non-negative balance; an inventory must uphold `0 <= reserved <= total`; a collection must keep its internal structure consistent.
 
-Hai vấn đề cần giải quyết riêng nhưng có liên quan:
+Two separate yet related problems need solving:
 
-1. **Mutual exclusion:** ngăn các luồng thực hiện đồng thời một nhóm hành động cần nguyên tử.
-2. **Memory visibility / ordering:** bảo đảm một luồng có thể quan sát đúng các giá trị mà luồng khác đã công bố theo quan hệ đồng bộ hóa hợp lệ.
+1. **Mutual exclusion:** preventing threads from concurrently executing a sequence of actions that must be atomic.
+2. **Memory visibility / ordering:** ensuring one thread can properly observe values published by another thread under valid synchronization relationships.
 
-`synchronized` cung cấp cả hai khi mọi truy cập liên quan tuân theo cùng chiến lược khóa.
+`synchronized` provides both when all relevant accesses follow the same locking strategy.
 
-## 2. Monitor và intrinsic lock là gì?
+## 2. What are monitors and intrinsic locks?
 
-Theo Java Language Specification, **mỗi object trong Java có một monitor đi kèm**. Một thread có thể cố lấy khóa (*lock*) của monitor đó để vào vùng `synchronized`.
+According to the Java Language Specification, **every object in Java has an associated monitor**. A thread can attempt to acquire the *lock* of that monitor to enter a `synchronized` region.
 
-- Một thời điểm chỉ **một thread** có quyền sở hữu monitor của object cụ thể.
-- Nếu thread khác muốn vào vùng dùng **cùng monitor** khi khóa đang bị giữ, nó phải chờ.
-- Nếu hai vùng `synchronized` dùng **hai object khóa khác nhau**, chúng không chặn lẫn nhau chỉ vì cùng xuất hiện trong chương trình.
-- Khi rời vùng `synchronized`, dù bình thường hay ném exception, khóa được tự động nhả.
-- Intrinsic monitor là **reentrant**: thread đang sở hữu monitor có thể lấy lại chính monitor đó khi gọi lồng nhau.
+- At any given time, only **one thread** can own a specific object's monitor.
+- If another thread tries to enter a region using **the same monitor** while the lock is held, it must wait.
+- If two `synchronized` regions use **two different lock objects**, they do not block each other simply by appearing in the same program.
+- Upon leaving a `synchronized` region, whether normally or by throwing an exception, the lock is released automatically.
+- Intrinsic monitors are **reentrant**: a thread currently owning a monitor can re-acquire that same monitor in nested calls.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class SafeCounter {
@@ -75,49 +75,49 @@ public final class SafeCounter {
 }
 ~~~
 
-`lock` là một object độc lập chỉ làm nhiệm vụ đồng bộ. Cả hai method phải dùng **cùng lock** để việc đọc và ghi `value` có quan hệ đồng bộ hóa. Nếu chỉ khóa lúc ghi mà đọc trực tiếp không khóa/không có cơ chế memory ordering thích hợp, hợp đồng an toàn luồng chưa được bảo đảm.
+`lock` is a dedicated object serving solely for synchronization. Both methods must use **the same lock** so that reads and writes of `value` form a synchronization relationship. Locking only on writes while reading directly without locking or an appropriate memory-ordering mechanism fails to uphold the thread-safety contract.
 
-### 2.1. Minh họa quyền sở hữu monitor
+### 2.1. Illustrating monitor ownership
 
 ~~~text
-             Monitor của object "lock"
+             Monitor of object "lock"
             ┌────────────────────────┐
-Thread A ──▶│ vào synchronized(lock) │──▶ giữ lock
+Thread A ──▶│ enter synchronized(lock)│──▶ holds lock
             │    critical section    │
             └────────────────────────┘
                         ▲
-                        │ phải chờ
+                        │ must wait
 Thread B ───────────────┘
 
-Khi A rời synchronized(lock):
-  unlock → thread khác có thể lấy lock
-  (không cam kết B luôn được chọn đầu tiên)
+When A exits synchronized(lock):
+  unlock → another thread can acquire the lock
+  (no guarantee that B is always chosen first)
 ~~~
 
-Không có quy tắc mặc định bảo đảm thứ tự FIFO hoặc công bằng (*fairness*) khi nhiều thread cùng chờ monitor. Không nên dựa vào thứ tự cụ thể từ một lần chạy thử.
+There is no default rule guaranteeing FIFO order or *fairness* when multiple threads wait on a monitor. You should not rely on a specific ordering observed from a single test run.
 
-### 2.2. Null không thể là monitor
+### 2.2. Null cannot be a monitor
 
-Biểu thức khóa trong `synchronized(expression)` phải tính ra một **object reference khác null**. Nếu giá trị null, chương trình ném `NullPointerException` trước khi vào vùng tới hạn:
+The lock expression in `synchronized(expression)` must evaluate to a **non-null object reference**. If it is null, the program throws `NullPointerException` before entering the critical section:
 
 ~~~java
 Object lock = null;
-// synchronized (lock) { } // NullPointerException tại runtime
+// synchronized (lock) { } // NullPointerException at runtime
 ~~~
 
-Vì vậy, khi cần private lock, dùng:
+Therefore, when you need a private lock, use:
 
 ~~~java
 private final Object lock = new Object();
 ~~~
 
-Không thay thế field này bằng một reference có thể bị gán lại trong quá trình sống của đối tượng.
+Do not replace this field with a reference that can be reassigned during the object's lifetime.
 
-## 3. Hai dạng synchronized phổ biến
+## 3. Two common forms of synchronized
 
 ### 3.1. Synchronized statement
 
-Dạng block dùng monitor từ một object cụ thể:
+The block form uses the monitor of a specific object:
 
 ~~~java
 private final Object lock = new Object();
@@ -130,7 +130,7 @@ public void add(int amount) {
 }
 ~~~
 
-Block chỉ bảo vệ các lệnh nằm bên trong nó. Với trạng thái có nhiều field, phải giữ khóa xuyên suốt **toàn bộ bước kiểm tra và cập nhật liên quan**; không thể chỉ khóa dòng ghi cuối.
+The block only protects statements inside it. For state spanning multiple fields, the lock must be held across **the entire check and all related updates**; you cannot lock only the final write line.
 
 ### 3.2. Instance synchronized method
 
@@ -148,7 +148,7 @@ public final class MethodCounter {
 }
 ~~~
 
-`synchronized` trên **instance method** dùng monitor của `this`. Về ý nghĩa khóa, tương đương với:
+`synchronized` on an **instance method** uses the monitor of `this`. In terms of locking semantics, it is equivalent to:
 
 ~~~java
 public void increment() {
@@ -158,7 +158,7 @@ public void increment() {
 }
 ~~~
 
-Tuy nhiên, dùng `this` làm monitor đồng nghĩa bất kỳ code nào cầm reference đến instance đều có thể khóa `synchronized(instance)`. Điều này có thể tạo coupling hoặc deadlock ngoài dự kiến. Với thư viện hoặc đối tượng có trạng thái phức tạp, một `private final Object lock` thường giúp giữ quyền sở hữu khóa rõ ràng hơn.
+However, using `this` as a monitor means any code holding a reference to the instance can also lock on `synchronized(instance)`. This can create unexpected coupling or deadlocks. For libraries or objects with complex state, a `private final Object lock` often keeps lock ownership clearer.
 
 ### 3.3. Static synchronized method
 
@@ -176,30 +176,30 @@ public final class GlobalCounter {
 }
 ~~~
 
-`static synchronized` dùng monitor của **Class object** tương ứng, tức về khóa tương đương:
+`static synchronized` uses the monitor of the corresponding **Class object**, meaning in locking terms it is equivalent to:
 
 ~~~java
 synchronized (GlobalCounter.class) {
-    // thao tác trên static state của GlobalCounter
+    // operations on static state of GlobalCounter
 }
 ~~~
 
-**Không nhầm hai monitor:**
+**Do not confuse the two monitors:**
 
-- `instance.synchronizedMethod()` dùng `instance`.
-- `GlobalCounter.staticSynchronizedMethod()` dùng `GlobalCounter.class`.
-- Hai instance khác nhau có **hai monitor khác nhau**.
-- Instance monitor và Class monitor cũng **khác nhau**.
+- `instance.synchronizedMethod()` uses `instance`.
+- `GlobalCounter.staticSynchronizedMethod()` uses `GlobalCounter.class`.
+- Two distinct instances have **two distinct monitors**.
+- An instance monitor and a Class monitor are also **distinct**.
 
-Đừng dùng một instance lock để bảo vệ static field chia sẻ giữa tất cả instance, trừ khi một thiết kế bổ sung thật sự bảo đảm mọi truy cập dùng cùng một khóa.
+Do not use an instance lock to protect a static field shared across all instances, unless an additional design genuinely ensures all accesses use the same lock.
 
-## 4. Tính nguyên tử, visibility và happens-before
+## 4. Atomicity, visibility, and happens-before
 
-### 4.1. Mutual exclusion giải quyết gì?
+### 4.1. What does mutual exclusion solve?
 
-Một thread giữ monitor `lock` thì thread khác không thể đồng thời đi vào bất kỳ block/method nào muốn lấy **cùng monitor đó**. Điều này làm cho chuỗi lệnh bên trong block xuất hiện như một thao tác **không bị thread khác cùng tuân thủ lock chen vào**.
+While one thread holds the monitor `lock`, no other thread can concurrently enter any block/method attempting to acquire **that same monitor**. This makes the sequence of statements inside the block behave as a single operation **uninterrupted by other threads following the same lock**.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void increment() {
@@ -209,34 +209,34 @@ public void increment() {
 }
 ~~~
 
-`Math.addExact` còn phát hiện tràn số nguyên thay vì âm thầm wraparound. Khóa và kiểm tra tràn giải quyết **hai lỗi khác nhau**: synchronization bảo vệ việc truy cập đồng thời, còn `addExact` bảo vệ miền biểu diễn số.
+`Math.addExact` also detects integer overflow instead of silently wrapping around. Locking and overflow checking solve **two different bugs**: synchronization protects concurrent access, while `addExact` protects the numeric representation range.
 
-### 4.2. Visibility giải quyết gì?
+### 4.2. What does visibility solve?
 
-Một luồng có thể chạy trên CPU/core khác, và compiler/JIT/hardware có thể tối ưu các thao tác bộ nhớ trong giới hạn Java Memory Model. Vì vậy, không được cho rằng đọc một field thường từ thread khác sẽ luôn thấy ngay lần ghi mới nhất nếu không có quan hệ đồng bộ phù hợp.
+A thread can run on a different CPU/core, and the compiler/JIT/hardware may optimize memory operations within the bounds of the Java Memory Model. Therefore, you must not assume that reading an ordinary field from another thread will immediately see the latest write without a proper synchronization relationship.
 
-Quy tắc trung tâm:
+Core rule:
 
-> Một hành động **unlock monitor M** *happens-before* mọi hành động **lock monitor M** xảy ra sau đó theo synchronization order.
+> An **unlock action on monitor M** *happens-before* every subsequent **lock action on monitor M** in synchronization order.
 
-Hệ quả: các thao tác đã xảy ra trong thread A trước khi nhả khóa có thể được quan sát theo đúng quan hệ happens-before bởi thread B sau khi B lấy cùng monitor đó.
+Consequence: operations that occurred in thread A before releasing the lock are guaranteed by the happens-before relationship to be observable by thread B after B acquires that same monitor.
 
 ~~~text
 Thread A                         Thread B
     synchronized(lock) {            synchronized(lock) {
         x = 42;                         int seen = x;
-    }                                  // thấy ghi tương ứng nếu A
-     unlock(lock)                         // đã unlock trước B lock
+    }                                  // sees matching write if A
+     unlock(lock)                         // unlocked before B locked
           |                         }
           | happens-before
           └──────────────────────────▶ lock(lock)
 ~~~
 
-Điều kiện “**cùng monitor**” rất quan trọng. Khóa một object A để ghi rồi khóa object B để đọc không thiết lập edge này chỉ vì tên biến cùng là `x`.
+The "**same monitor**" condition is essential. Locking object A to write and locking object B to read does not establish this edge merely because the variable name is `x` in both places.
 
-### 4.3. Không phải mọi phép đọc đều tự được bảo vệ
+### 4.3. Not every read is automatically protected
 
-Ví dụ lỗi:
+Buggy example:
 
 ~~~java
 final class IncompleteCounter {
@@ -247,12 +247,12 @@ final class IncompleteCounter {
     }
 
     int get() {
-        return value; // không synchronized, có data race
+        return value; // not synchronized, has a data race
     }
 }
 ~~~
 
-Bản sửa đơn giản:
+Simple fix:
 
 ~~~java
 synchronized int get() {
@@ -260,27 +260,27 @@ synchronized int get() {
 }
 ~~~
 
-Một số API có thể dùng `volatile` hoặc atomics thay cho lock khi mô hình phù hợp, nhưng **đừng phối hợp vô kỷ luật** nhiều cơ chế cho cùng invariant. Hãy viết rõ field nào được khóa nào bảo vệ.
+Some APIs can use `volatile` or atomics instead of locks where the model fits, but **do not mix mechanisms undisciplinedly** for the same invariant. Document clearly which lock protects which fields.
 
-### 4.4. Thread.start và join cũng có memory guarantees
+### 4.4. Thread.start and join also carry memory guarantees
 
-JLS còn quy định:
+The JLS further specifies:
 
-- Các hành động trước `thread.start()` *happen-before* những hành động trong thread đã khởi động.
-- Các hành động trong một thread *happen-before* việc thread khác nhận biết nó kết thúc qua `join()` thành công.
+- Actions before `thread.start()` *happen-before* actions inside the started thread.
+- Actions inside a thread *happen-before* another thread detecting its termination via a successful `join()`.
 
-Vì vậy, một demo đơn luồng khởi tạo state rồi start worker và join có thể quan sát đúng kết quả nhờ `start/join`; điều này **không chứng minh** rằng biến shared được cập nhật đồng thời đã an toàn khi các worker còn đang chạy.
+Therefore, a single-threaded demo that initializes state, starts a worker, and joins may observe the right result thanks to `start/join`; this **does not prove** that shared variables updated concurrently are safe while multiple workers are actively running.
 
-## 5. Bảo vệ invariant: khóa phải bao trọn điều kiện và cập nhật
+## 5. Protecting invariants: locks must cover both checks and updates
 
-Một **invariant** là điều kiện phải đúng ở các điểm trạng thái được công bố. Với kho hàng:
+An **invariant** is a condition that must hold whenever state is observed at published boundaries. For an inventory:
 
-\`total >= 0\`, \`reserved >= 0\`, \`reserved <= total\`.
+`total >= 0`, `reserved >= 0`, `reserved <= total`.
 
-Sai lầm là kiểm tra điều kiện bên ngoài khóa rồi chỉ khóa phần ghi:
+A mistake is checking the condition outside the lock and locking only the write:
 
 ~~~java
-// MÃ SAI: minh họa race condition, không dùng trong chương trình thật.
+// WRONG CODE: illustrates a race condition, do not use in real programs.
 // if (requested <= total - reserved) {
 //     synchronized (lock) {
 //         reserved += requested;
@@ -288,9 +288,9 @@ Sai lầm là kiểm tra điều kiện bên ngoài khóa rồi chỉ khóa ph�
 // }
 ~~~
 
-Hai thread có thể cùng đọc số lượng còn lại, cùng vượt qua kiểm tra rồi cùng tăng `reserved`, làm nó lớn hơn `total`.
+Two threads could both read the remaining quantity, both pass the check, and both add to `reserved`, making it exceed `total`.
 
-### 5.1. Một implementation bảo vệ toàn bộ invariant
+### 5.1. An implementation protecting the full invariant
 
 ~~~java
 public final class Inventory {
@@ -358,7 +358,7 @@ public final class Inventory {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 Inventory inventory = new Inventory(10);
@@ -370,19 +370,19 @@ inventory.release(2);
 System.out.println(inventory.snapshot().available()); // 5
 ~~~
 
-**Vì sao đúng ở mức đồng thời?**
+**Why is this concurrently correct?**
 
-1. Cả `total` và `reserved` là `private`, không lộ reference có thể sửa trực tiếp.
-2. Mọi phép đọc/ghi **sau khởi tạo** của hai field đều diễn ra khi giữ **cùng lock**.
-3. `reserve()` kiểm tra tồn kho và cập nhật `reserved` trong **một critical section**.
-4. `restock()` kiểm tra tràn bằng `Math.addExact` trước khi field được gán; nếu ném exception, giá trị cũ được giữ nguyên.
-5. `snapshot()` lấy `total` và `reserved` dưới cùng một lock, rồi trả record chỉ chứa primitive, nên caller có một ảnh chụp nhất quán.
+1. Both `total` and `reserved` are `private`, exposing no mutable reference directly.
+2. Every read/write **after initialization** on both fields occurs while holding **the same lock**.
+3. `reserve()` checks available stock and updates `reserved` in **a single critical section**.
+4. `restock()` checks overflow with `Math.addExact` before assigning the field; if an exception is thrown, the old value is preserved.
+5. `snapshot()` reads `total` and `reserved` under the same lock and returns a record containing only primitives, giving the caller a consistent snapshot.
 
-Ví dụ này chỉ quản lý trạng thái **trong một JVM**. Nó không tự tạo transaction xuyên database, nhiều process hoặc nhiều máy. Với nhiều instance ứng dụng, cần transaction/constraint/locking tại nguồn dữ liệu chia sẻ bên ngoài.
+This example only manages state **within a single JVM**. It does not automatically provide transactions across databases, multiple processes, or multiple machines. Across multiple application instances, transactions/constraints/locking at the shared external data store are required.
 
-### 5.2. Hai getter riêng lẻ không tạo một snapshot nguyên tử
+### 5.2. Two separate getters do not form an atomic snapshot
 
-Giả sử API có hai method:
+Suppose an API exposes two methods:
 
 ~~~java
 public int total() {
@@ -398,17 +398,17 @@ public int reserved() {
 }
 ~~~
 
-Mỗi method **riêng** là thread-safe, nhưng caller có thể đọc `total()` tại thời điểm T1 và `reserved()` tại T2 khi thread khác đã cập nhật ở giữa. Hai giá trị có thể đến từ **hai trạng thái khác nhau**.
+Each method **individually** is thread-safe, yet a caller may read `total()` at time T1 and `reserved()` at T2 while another thread updated state in between. The two values may come from **two different states**.
 
-Nếu nghiệp vụ cần `total - reserved` nhất quán, dùng `snapshot().available()` hoặc một method tính toán dưới cùng một lần giữ lock. **Thread-safe từng method không đồng nghĩa mọi tổ hợp method đều nguyên tử.**
+If business logic requires a consistent `total - reserved`, use `snapshot().available()` or a method computing the result under a single lock acquisition. **Per-method thread safety does not imply every combination of methods is atomic.**
 
-### 5.3. Bất biến dùng chung gồm nhiều object
+### 5.3. Shared invariants spanning multiple objects
 
-Nếu invariant bao trùm hai object, chỉ khóa riêng từng object vào thời điểm khác nhau có thể không đủ. Ví dụ chuyển tiền từ tài khoản A sang B đòi một thao tác **trừ A và cộng B** cùng hoàn tất hoặc cùng thất bại. Cần một chiến lược khóa toàn bộ trạng thái liên quan, hoặc một giao dịch ở tầng lưu trữ nếu dữ liệu được quản lý ngoài JVM.
+If an invariant spans two objects, locking each object separately at different times may be insufficient. For example, transferring money from account A to B requires an operation that **debits A and credits B** together or fails together. You need a locking strategy covering all involved state, or a storage-layer transaction if the data is managed outside the JVM.
 
-## 6. Chọn đúng lock object và phạm vi khóa
+## 6. Choosing the right lock object and locking scope
 
-Khuyến nghị phổ biến cho lớp tự quản lý state:
+Common recommendation for classes managing their own state:
 
 ~~~java
 public final class Settings {
@@ -430,34 +430,34 @@ public final class Settings {
 }
 ~~~
 
-**Ưu điểm của private final lock:**
+**Advantages of a private final lock:**
 
-- Không cho caller dễ dàng khóa cùng monitor từ bên ngoài.
-- Không phụ thuộc vào identity của một `String`, wrapper số, record hay object value-based.
-- Không có chuyện lock reference bị gán lại giữa những lần dùng.
-- Khai báo rõ “monitor này bảo vệ state nào” trong class.
+- Prevents callers from easily locking on the same monitor from outside.
+- Does not depend on the identity of a `String`, boxed number wrapper, record, or value-based object.
+- Eliminates any risk of the lock reference being reassigned between uses.
+- Clearly documents "which monitor protects which state" inside the class.
 
-### 6.1. Tránh khóa trên object do caller sở hữu
+### 6.1. Avoid locking on caller-owned objects
 
-Không nên:
+Avoid:
 
 ~~~java
-// Không dùng làm lock riêng cho instance:
+// Do not use as a private instance lock:
 synchronized (incomingRequest) { ... }
 synchronized ("shared-key") { ... }
 synchronized (Integer.valueOf(42)) { ... }
 ~~~
 
-Lý do:
+Reasons:
 
-- Caller có thể dùng `incomingRequest` làm lock ở chỗ khác.
-- String literal thường được intern, nên code không liên quan có thể dùng **cùng object**.
-- Một số wrapper/value-based objects không thích hợp làm monitor; compiler/JVM có thể cảnh báo các kiểu value-based khi bị sử dụng để synchronization.
-- Khi lock có thể bị dùng bởi code ngoài ý muốn, nguy cơ deadlock và tranh chấp bất thường tăng.
+- Callers may use `incomingRequest` as a lock elsewhere.
+- String literals are typically interned, so unrelated code may end up sharing **the exact same object**.
+- Certain wrappers/value-based objects are unsuitable as monitors; compilers/JVMs may warn when value-based types are used for synchronization.
+- When locks can be used by unintended code, risks of deadlock and unexpected contention increase.
 
-Không khóa trên `this` cho library class mà bên ngoài có quyền truy cập object nếu bạn muốn **ẩn hoàn toàn cơ chế đồng bộ**. `synchronized method` vẫn là lựa chọn hợp lệ cho các lớp nhỏ có contract rõ ràng; đây là một trade-off về encapsulation chứ không phải API lỗi thời.
+Do not lock on `this` in library classes where external code has access to the object if you want to **completely encapsulate the synchronization mechanism**. A `synchronized method` remains a valid choice for small classes with clear contracts; this is an encapsulation trade-off, not a deprecated API.
 
-### 6.2. Chỉ giữ khóa quanh trạng thái thật sự chia sẻ
+### 6.2. Only hold locks around genuinely shared state
 
 ~~~java
 public String report() {
@@ -466,26 +466,26 @@ public String report() {
         data = new Snapshot(total, reserved);
     }
 
-    // Format bên ngoài lock: không cần giữ monitor khi tạo chuỗi.
+    // Format outside the lock: no need to hold the monitor while building strings.
     return "total=" + data.total()
             + ", available=" + data.available();
 }
 ~~~
 
-`Snapshot` là record bất biến đã nêu trong ví dụ `Inventory`. Mục đích là copy trạng thái nhanh, sau đó xử lý tốn thời gian ở ngoài critical section.
+`Snapshot` is the immutable record shown in the `Inventory` example. The goal is to copy state quickly and then perform time-consuming work outside the critical section.
 
-Tránh giữ monitor trong khi:
+Avoid holding a monitor while:
 
-- Gọi mạng, database, ghi file hoặc API có thể chờ lâu.
-- Gọi callback do caller cung cấp mà bạn không kiểm soát.
-- Chờ một task/thread khác hoàn tất trong khi task đó có thể cần chính lock hiện tại.
-- Tính toán lớn không phụ thuộc shared mutable state.
+- Making network, database, file I/O, or potentially long-blocking API calls.
+- Invoking caller-supplied callbacks that you do not control.
+- Waiting for another task/thread to finish when that task may need the very lock currently held.
+- Performing heavy computations that do not depend on shared mutable state.
 
-Việc khóa rộng có thể đơn giản hơn và đúng hơn lúc đầu. Tối ưu hẹp hóa sau khi đã chứng minh invariant vẫn được bảo vệ, thay vì hẹp hóa trước rồi tạo race condition.
+Coarse locking can be simpler and more accurate initially. Narrow lock scope only after proving invariants remain protected, rather than optimizing prematurely and introducing race conditions.
 
-## 7. Reentrancy: một thread được vào lại cùng monitor
+## 7. Reentrancy: a thread can re-enter the same monitor
 
-Intrinsic monitor **reentrant**. Khi một thread đã giữ monitor, nó có thể gọi thêm một method hoặc block dùng cùng monitor; JVM quản lý số lần lock/unlock tương ứng.
+Intrinsic monitors are **reentrant**. When a thread already holds a monitor, it can invoke another method or block using the same monitor; the JVM tracks the matching lock/unlock count.
 
 ~~~java
 public final class ReentrantCounter {
@@ -506,11 +506,11 @@ public final class ReentrantCounter {
 }
 ~~~
 
-`addTwo()` giữ monitor của `this` rồi gọi `increment()` cũng yêu cầu cùng monitor. Thread **không tự deadlock với chính mình** vì intrinsic lock cho phép reentrancy.
+`addTwo()` holds the monitor on `this` and calls `increment()`, which also requires the same monitor. The thread **does not deadlock with itself** because intrinsic locks allow reentrancy.
 
-Reentrancy **không** có nghĩa mọi callback hoặc kế thừa lẫn nhau đều an toàn: gọi method có thể tạo đệ quy vô hạn, gọi code bên ngoài làm thay đổi invariant hoặc tạo vòng chờ qua **monitor khác** vẫn có thể gây lỗi.
+Reentrancy does **not** mean all callbacks or mutual inheritance calls are safe: invoking methods can still cause infinite recursion, call external code that alters invariants, or create circular waits across **other monitors**.
 
-### 7.1. Thả khóa khi thoát block
+### 7.1. Releasing the lock upon exiting a block
 
 ~~~java
 synchronized (lock) {
@@ -519,23 +519,23 @@ synchronized (lock) {
     }
     updateState();
 }
-// Java nhả lock ngay cả khi block kết thúc bằng exception.
+// Java releases the lock even if the block exits via an exception.
 ~~~
 
-Khác với `Lock.lock()` trong `java.util.concurrent.locks`, intrinsic `synchronized` **không cần viết `unlock()` thủ công**. Dùng `try/finally` riêng chỉ để nhả monitor là không cần thiết.
+Unlike `Lock.lock()` in `java.util.concurrent.locks`, intrinsic `synchronized` **does not require manual `unlock()` calls**. Writing a separate `try/finally` just to release a monitor is unnecessary.
 
-## 8. So sánh synchronized, volatile và AtomicInteger
+## 8. Comparing synchronized, volatile, and AtomicInteger
 
-Ba công cụ cùng liên quan concurrency nhưng không thay thế hoàn toàn cho nhau:
+These three tools all relate to concurrency but are not interchangeable:
 
-| Cơ chế | Visibility/order | Đảm bảo atomic read-modify-write | Bảo vệ invariant nhiều field |
+| Mechanism | Visibility/Order | Guarantees Atomic Read-Modify-Write | Protects Multi-Field Invariants |
 | --- | --- | --- | --- |
-| `synchronized` dùng cùng monitor | Có | Có, với thao tác bên trong critical section | Có, nếu tất cả truy cập liên quan cùng theo lock |
-| `volatile` field | Có các quan hệ memory-ordering của volatile | Không cho `count++` | Không tự bảo vệ nhiều field |
-| `AtomicInteger`, `AtomicLong` | Có memory semantics theo API | Có với `incrementAndGet`, `compareAndSet`... | Không tự biến tổ hợp nhiều field thành transaction |
-| `ReentrantLock` | Có, theo hợp đồng Lock | Có với critical section | Có, nếu dùng cùng lock đúng cách |
+| `synchronized` using same monitor | Yes | Yes, for operations inside the critical section | Yes, if all relevant accesses follow the lock |
+| `volatile` field | Carries volatile memory-ordering relationships | No for `count++` | Does not automatically protect multiple fields |
+| `AtomicInteger`, `AtomicLong` | Carries memory semantics per API | Yes for `incrementAndGet`, `compareAndSet`, etc. | Does not automatically turn multi-field combinations into transactions |
+| `ReentrantLock` | Yes, per Lock contract | Yes within the critical section | Yes, when used consistently with the same lock |
 
-### 8.1. Volatile phù hợp cho một cờ trạng thái độc lập
+### 8.1. Volatile fits an independent status flag
 
 ~~~java
 public final class StopSignal {
@@ -551,18 +551,18 @@ public final class StopSignal {
 }
 ~~~
 
-`volatile` phù hợp khi đơn vị trạng thái là **một cờ** và hành động đọc/ghi cần visibility rõ ràng. Nhưng:
+`volatile` fits when the unit of state is **a single flag** and reads/writes require clear visibility. However:
 
 ~~~java
 private volatile int count;
 
-// count++ vẫn không nguyên tử:
+// count++ is still not atomic:
 // count++;
 ~~~
 
-`volatile` không hợp nhất ba bước đọc–cộng–ghi thành một thao tác atomic.
+`volatile` does not merge the three steps of read–add–write into one atomic operation.
 
-### 8.2. AtomicInteger cho bộ đếm độc lập
+### 8.2. AtomicInteger for an independent counter
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -580,41 +580,41 @@ public final class AtomicCounter {
 }
 ~~~
 
-Đây là một lựa chọn đơn giản khi state chỉ là bộ đếm độc lập và không cần invariant giữa nhiều field. Các phương thức atomic khác có hợp đồng riêng: ví dụ `LongAdder` hữu ích với bộ đếm contention cao nhưng `sum()` **không phải snapshot nguyên tử** nếu cập nhật vẫn đang diễn ra.
+This is a simple choice when state is just an independent counter without multi-field invariants. Other atomic utilities have their own contracts: for example, `LongAdder` helps with high-contention counters, though `sum()` is **not an atomic snapshot** while updates are still occurring.
 
-### 8.3. Vì sao không dùng hai atomic cho invariant chung?
+### 8.3. Why not use two atomics for a shared invariant?
 
 ~~~java
-// Hai field atomic không tự bảo vệ invariant reserved <= total.
+// Two atomic fields do not automatically protect the invariant reserved <= total.
 AtomicInteger total = new AtomicInteger(10);
 AtomicInteger reserved = new AtomicInteger(0);
 ~~~
 
-Nếu logic đọc `total.get()`, so sánh rồi gọi `reserved.addAndGet(...)`, các luồng vẫn có thể thấy snapshot lệch nhau và chấp thuận quá nhiều yêu cầu.
+If logic reads `total.get()`, compares, and then calls `reserved.addAndGet(...)`, threads can still see mismatched snapshots and approve too many requests.
 
-Có thể xây state immutable và dùng một `AtomicReference<State>` cùng CAS loop, nhưng thiết kế sẽ phức tạp hơn. Với trạng thái kết hợp nhiều field, **một private monitor và critical section đúng** thường dễ chứng minh tính đúng đắn hơn.
+You could build immutable state and use an `AtomicReference<State>` with a CAS loop, though the design becomes more complex. For state spanning multiple fields, **a private monitor and a proper critical section** are often easier to prove correct.
 
-## 9. wait, notify và notifyAll: phối hợp bằng điều kiện
+## 9. wait, notify, and notifyAll: condition coordination
 
-Intrinsic monitor không chỉ cung cấp mutual exclusion. Mỗi object còn có một **wait set** phục vụ `Object.wait()`, `notify()` và `notifyAll()`.
+Intrinsic monitors provide more than mutual exclusion. Every object also has a **wait set** supporting `Object.wait()`, `notify()`, and `notifyAll()`.
 
-Ba phương thức này vẫn có trong Java 27 và cần hiểu để đọc code hoặc viết cơ chế phối hợp mức thấp. Tuy nhiên, với hàng đợi, tín hiệu và đồng bộ phức tạp trong ứng dụng mới, thường nên ưu tiên các abstraction rõ hợp đồng trong `java.util.concurrent` như `BlockingQueue`, `CountDownLatch` hoặc `Condition`.
+These three methods still exist in Java 27 and should be understood to read existing code or write low-level coordination. However, for queues, signals, and complex synchronization in new applications, generally prefer well-specified abstractions in `java.util.concurrent` such as `BlockingQueue`, `CountDownLatch`, or `Condition`.
 
-| Thao tác | Hành vi quan trọng |
+| Operation | Important Behavior |
 | --- | --- |
-| `lock.wait()` | Thread phải đang sở hữu monitor của `lock`; tạm nhả monitor để chờ, rồi phải lấy lại monitor trước khi trở về |
-| `lock.notify()` | Đánh thức một thread đang ở wait set; không cam kết chọn thread nào |
-| `lock.notifyAll()` | Đánh thức các thread đang đợi trên monitor đó; chúng phải cạnh tranh lấy lại khóa |
-| `Thread.sleep(...)` | Tạm dừng thread nhưng **không tự nhả monitor** mà thread đang giữ |
+| `lock.wait()` | Thread must currently own `lock`'s monitor; temporarily releases monitor to wait, and must re-acquire it before returning |
+| `lock.notify()` | Wakes one thread in the wait set; makes no guarantee which thread is chosen |
+| `lock.notifyAll()` | Wakes all threads waiting on that monitor; they must contend to re-acquire the lock |
+| `Thread.sleep(...)` | Pauses the thread but **does not release monitors** the thread holds |
 
-\`wait\`, \`notify\`, \`notifyAll\` phải được gọi khi thread **đang sở hữu đúng monitor của object nhận lời gọi**. Nếu không, `IllegalMonitorStateException` được ném.
+`wait`, `notify`, and `notifyAll` must be called while the thread **owns the monitor of the receiver object**. Otherwise, `IllegalMonitorStateException` is thrown.
 
-### 9.1. Dùng vòng while để kiểm tra điều kiện
+### 9.1. Use a while loop to check the condition
 
-Không viết:
+Do not write:
 
 ~~~java
-// Không dùng if để kiểm tra một lần:
+// Do not use a single-check if statement:
 // synchronized (lock) {
 //     if (!ready) {
 //         lock.wait();
@@ -623,7 +623,7 @@ Không viết:
 // }
 ~~~
 
-Java cho phép **spurious wakeup** và điều kiện có thể đã bị thread khác thay đổi trước khi thread đang chờ lấy lại lock. Dùng `while`:
+Java permits **spurious wakeups**, and the condition may have been altered by another thread before the waiting thread re-acquires the lock. Use `while`:
 
 ~~~java
 synchronized (lock) {
@@ -635,9 +635,9 @@ synchronized (lock) {
 }
 ~~~
 
-Mọi thao tác đọc/ghi `ready` và các trạng thái mà `consume()` phụ thuộc phải tuân theo cùng monitor, hoặc theo hợp đồng đồng bộ tương đương được chứng minh rõ.
+All reads and writes of `ready` and the state `consume()` depends on must follow the same monitor, or an equivalent clearly proven synchronization contract.
 
-### 9.2. Ví dụ đầy đủ: hộp một phần tử
+### 9.2. Complete example: single-slot box
 
 ~~~java
 import java.util.Objects;
@@ -677,18 +677,18 @@ public final class OneSlot<E> {
 }
 ~~~
 
-Bất biến của lớp: `occupied == true` nghĩa là có một item, và không có thread được đưa vào item thứ hai khi chưa lấy item cũ. Hai method thay đổi `item` và `occupied` dưới cùng monitor.
+Class invariant: `occupied == true` means an item is present, and no thread may insert a second item before the previous one is taken. Both methods mutate `item` and `occupied` under the same monitor.
 
-Diễn biến:
+Sequence:
 
-1. `take()` gặp hộp rỗng → `wait()`, **nhả monitor** cho producer.
-2. Producer gọi `put()`, cập nhật cả hai field, gọi `notifyAll()` rồi rời synchronized block.
-3. Consumer được đánh thức nhưng **phải lấy lại monitor** trước khi tiếp tục.
-4. Consumer kiểm tra lại điều kiện trong `while` và chỉ lấy item khi điều kiện đúng.
+1. `take()` finds an empty box → calls `wait()`, **releasing the monitor** for the producer.
+2. Producer calls `put()`, updates both fields, calls `notifyAll()`, and exits the synchronized block.
+3. Consumer is woken up, but **must re-acquire the monitor** before continuing.
+4. Consumer re-checks the condition in the `while` loop and takes the item only when the condition holds.
 
-`notifyAll()` **không nhả monitor ngay lập tức**. Nó đánh thức các thread đang đợi; thread có thể tiếp tục chỉ khi sở hữu được monitor. `InterruptedException` trong ví dụ được truyền lên caller, không bị nuốt.
+`notifyAll()` **does not release the monitor immediately**. It wakes waiting threads; a thread can proceed only once it acquires the monitor. `InterruptedException` in the example is propagated to the caller, not swallowed.
 
-Trong code sản xuất, nếu nhu cầu chỉ là một queue có sức chứa hữu hạn, nên cân nhắc:
+In production code, if the requirement is simply a bounded queue, consider:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -699,9 +699,9 @@ queue.put("task");
 String task = queue.take();
 ~~~
 
-`BlockingQueue` có sẵn hợp đồng về capacity, block, interruption và thread safety; tránh tự duy trì `wait/notifyAll` trừ khi thực sự cần một abstraction khác.
+`BlockingQueue` has built-in contracts for capacity, blocking, interruption, and thread safety; avoid maintaining manual `wait/notifyAll` unless a genuinely different abstraction is needed.
 
-### 9.3. Tránh nhầm sleep với wait
+### 9.3. Avoid confusing sleep with wait
 
 ~~~java
 synchronized (lock) {
@@ -709,17 +709,17 @@ synchronized (lock) {
 }
 ~~~
 
-Trong thời gian `sleep`, thread **vẫn giữ** monitor `lock`. Code trên có thể làm các thread khác chờ không cần thiết. Nếu cần chờ điều kiện, dùng primitive phối hợp phù hợp thay vì giữ monitor rồi ngủ.
+During `sleep`, the thread **continues holding** monitor `lock`. The code above can force other threads to wait unnecessarily. If you need to wait on a condition, use an appropriate coordination primitive instead of sleeping while holding a monitor.
 
-## 10. Deadlock: đúng khóa nhưng sai thứ tự
+## 10. Deadlock: right locks, wrong order
 
-**Deadlock** xảy ra khi các thread chờ nhau theo một vòng mà không thread nào giải phóng được tài nguyên cần thiết.
+**Deadlock** occurs when threads wait on one another in a cycle such that no thread can release the required resource.
 
-Ví dụ tình huống không an toàn:
+Unsafe scenario example:
 
 ~~~text
-Thread A: lock(accountA) → chờ accountB
-Thread B: lock(accountB) → chờ accountA
+Thread A: lock(accountA) → waits for accountB
+Thread B: lock(accountB) → waits for accountA
 
                  accountA    accountB
                     ▲           ▲
@@ -727,20 +727,20 @@ Thread B: lock(accountB) → chờ accountA
                 Thread A ─▶ Thread B
                     ▲           │
                     └───────────┘
-                  vòng chờ deadlock
+                   deadlock cycle
 ~~~
 
-Đoạn mã gây rủi ro (chỉ minh họa, **không chạy** để kiểm thử):
+Risky code snippet (illustrative only; **do not run** as a test):
 
 ~~~java
-// Thread A có thể giữ a rồi đợi b.
+// Thread A may hold a and then wait for b.
 // synchronized (a) {
 //     synchronized (b) {
 //         doWork();
 //     }
 // }
 
-// Thread B có thể giữ b rồi đợi a.
+// Thread B may hold b and then wait for a.
 // synchronized (b) {
 //     synchronized (a) {
 //         doWork();
@@ -748,11 +748,11 @@ Thread B: lock(accountB) → chờ accountA
 // }
 ~~~
 
-Không có bảo đảm rằng Java runtime sẽ tự phát hiện và hủy một deadlock. Cách phòng ngừa quan trọng là **đặt một thứ tự khóa thống nhất**, tránh giữ lock khi chờ công việc có thể cần chính lock đó, và giảm số lượng monitor phải giữ đồng thời.
+There is no guarantee that the Java runtime will automatically detect and abort a deadlock. Important preventive measures include **establishing a consistent lock ordering**, avoiding holding locks while waiting for work that might need those same locks, and minimizing the number of monitors held simultaneously.
 
-### 10.1. Ví dụ chuyển tiền với thứ tự khóa ổn định
+### 10.1. Money transfer example with stable lock ordering
 
-Giả sử ID tài khoản **duy nhất và không thay đổi** trong hệ thống, có thể dùng ID để quyết định thứ tự khóa:
+Assuming account IDs are **unique and immutable** in the system, the ID can determine lock order:
 
 ~~~java
 import java.util.Objects;
@@ -803,7 +803,7 @@ public final class Account {
                             "Insufficient balance");
                 }
 
-                // Tính trước; không cập nhật nửa chừng nếu overflow.
+                // Compute first; avoid partial update on overflow.
                 long credited = Math.addExact(to.balance, amount);
                 from.balance -= amount;
                 to.balance = credited;
@@ -813,7 +813,7 @@ public final class Account {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Account a = new Account(1L, 1_000L);
@@ -825,44 +825,44 @@ System.out.println(a.balance()); // 800
 System.out.println(b.balance()); // 700
 ~~~
 
-**Các điều kiện để lập luận an toàn:**
+**Conditions for safe reasoning:**
 
-- ID là duy nhất giữa các instance có thể tham gia cùng một giao dịch; đây là một **tiền điều kiện của mô hình**, không được constructor tự bảo đảm ở cấp toàn JVM.
-- Mọi đường sửa `balance` phải tuân theo cùng private lock, không được có mutator âm thầm ghi ngoài lock.
-- Mọi tác vụ cần khóa cả hai tài khoản phải dùng **cùng quy tắc thứ tự theo ID**; một phương thức khác khóa theo chiều ngược có thể đưa deadlock trở lại.
-- Phép cộng vào đích được kiểm tra **trước** khi thay đổi cả hai field. Nếu tràn, giao dịch trong bộ nhớ không bị cập nhật một nửa.
-- Đây là **atomicity trong bộ nhớ của một JVM**, không thay thế transaction database, durability, kiểm toán hoặc phối hợp giữa nhiều process.
+- IDs are unique across instances that may participate in the same transaction; this is a **precondition of the model**, not automatically enforced JVM-wide by the constructor.
+- Every path modifying `balance` must follow the same private lock, with no hidden mutators writing outside the lock.
+- Every operation needing to lock two accounts must use **the same ID-ordering rule**; another method locking in the opposite order can reintroduce deadlock.
+- Addition to the destination is checked **before** modifying both fields. On overflow, the in-memory transaction is not half-updated.
+- This is **in-memory atomicity within one JVM**; it does not replace database transactions, durability, auditing, or cross-process coordination.
 
-Nếu ứng dụng không có ID duy nhất và ổn định, phải chọn một chiến lược khóa khác (ví dụ thứ tự được quản lý bởi tầng sở hữu object hoặc một transaction lock dùng chung). Không dùng `System.identityHashCode` như khóa sắp xếp duy nhất rồi giả định nó không thể trùng.
+If the application lacks unique, stable IDs, choose another locking strategy (such as ordering managed by an object-ownership layer or a shared transaction lock). Do not use `System.identityHashCode` as a unique sort key assuming collisions are impossible.
 
-### 10.2. Không gọi bên thứ ba khi giữ nhiều khóa
+### 10.2. Do not invoke third parties while holding multiple locks
 
 ~~~java
-// Rủi ro:
+// Risky:
 // synchronized (accountLock) {
-//     paymentGateway.charge(...); // network có thể chậm, timeout hoặc gọi ngược
+//     paymentGateway.charge(...); // network may be slow, time out, or call back
 // }
 ~~~
 
-Gọi dịch vụ ngoài trong khi giữ monitor khiến thời gian khóa không dự đoán được và làm tăng rủi ro deadlock nếu có callback. Nhưng cũng không được tùy tiện **đưa kiểm tra/cập nhật invariant ra ngoài lock** chỉ để giảm thời gian chờ. Cần thiết kế lại giao dịch, snapshot, idempotency hoặc cơ chế đặt giữ chỗ phù hợp.
+Calling external services while holding a monitor makes lock duration unpredictable and raises deadlock risk if callbacks occur. Yet you must also not arbitrarily **move invariant checks/updates outside the lock** merely to reduce wait times. Redesign the workflow with proper transactions, snapshots, idempotency, or reservation mechanisms.
 
-## 11. Exception không rollback trạng thái đã cập nhật
+## 11. Exceptions do not roll back updated state
 
-Khóa được tự động nhả khi synchronized block ném exception; tuy nhiên Java **không tự khôi phục các field đã bị thay đổi**.
+The lock is automatically released when a synchronized block throws an exception; however, Java **does not automatically restore modified fields**.
 
-Sai về tính nhất quán:
+Consistency bug:
 
 ~~~java
-// Mã không an toàn nếu bước tiếp theo có thể thất bại:
+// Unsafe code if the subsequent step can fail:
 // synchronized (lock) {
 //     sourceBalance -= amount;
 //     targetBalance = Math.addExact(targetBalance, amount);
 // }
 ~~~
 
-Nếu `Math.addExact` ném exception sau khi đã trừ nguồn, invariant của thao tác chuyển tiền bị phá.
+If `Math.addExact` throws after deducting from the source, the transfer invariant is broken.
 
-Cách tốt hơn là tính các giá trị mới trước khi commit:
+A better approach is computing new values before committing:
 
 ~~~java
 synchronized (lock) {
@@ -878,27 +878,27 @@ synchronized (lock) {
 }
 ~~~
 
-Ví dụ này giả định `lock`, `sourceBalance`, `targetBalance` và `amount` là các biến được định nghĩa trong một lớp điều khiển **cả hai** số dư.
+This snippet assumes `lock`, `sourceBalance`, `targetBalance`, and `amount` are variables defined inside a class controlling **both** balances.
 
-Nếu có nhiều thao tác có thể ném exception sau khi thay đổi state, cần thiết kế cơ chế rollback hoặc bảo đảm mọi bước có khả năng thất bại được thực hiện trước commit. **Mutual exclusion không có nghĩa transaction có rollback.**
+If multiple operations can throw exceptions after mutating state, design a rollback mechanism or ensure all potentially failing steps run before committing. **Mutual exclusion does not imply a transaction with rollback.**
 
-## 12. Interruption, BLOCKED và các lựa chọn lock nâng cao
+## 12. Interruption, BLOCKED, and advanced locking alternatives
 
-Một thread có thể bị chặn trong lúc chờ lấy monitor của `synchronized`. Việc chờ **lấy intrinsic monitor** không có API timeout và không thể bị hủy ngay chỉ bằng interruption theo cách `Lock.lockInterruptibly()` làm được.
+A thread can be blocked while waiting to acquire a `synchronized` monitor. Waiting to **acquire an intrinsic monitor** has no timeout API and cannot be immediately canceled via interruption the way `Lock.lockInterruptibly()` can.
 
-| Nhu cầu | Công cụ thường phù hợp |
+| Need | Typically Suitable Tool |
 | --- | --- |
-| Bảo vệ state đơn giản với critical section ngắn | `synchronized` |
-| Cần thử lấy lock mà không chờ mãi | `ReentrantLock.tryLock()` |
-| Cần chờ lock với timeout | `ReentrantLock.tryLock(timeout, unit)` |
-| Cần chờ lock và phản hồi interruption | `ReentrantLock.lockInterruptibly()` |
-| Nhiều điều kiện chờ riêng trên một lock | `Condition` của `ReentrantLock` |
-| Đọc nhiều, ghi ít và workload phù hợp | `ReadWriteLock` hoặc các cấu trúc concurrent phù hợp |
-| Các task chờ một tín hiệu hoàn thành | `CountDownLatch` |
-| Hàng đợi producer/consumer | `BlockingQueue` |
-| Chia sẻ map concurrent | `ConcurrentHashMap` |
+| Protecting simple state with short critical sections | `synchronized` |
+| Attempting to acquire a lock without waiting forever | `ReentrantLock.tryLock()` |
+| Waiting for a lock with a timeout | `ReentrantLock.tryLock(timeout, unit)` |
+| Waiting for a lock while responding to interruption | `ReentrantLock.lockInterruptibly()` |
+| Multiple separate wait conditions on one lock | `Condition` on `ReentrantLock` |
+| Read-heavy, write-light workloads where appropriate | `ReadWriteLock` or suitable concurrent structures |
+| Tasks awaiting a completion signal | `CountDownLatch` |
+| Producer/consumer queues | `BlockingQueue` |
+| Concurrent shared maps | `ConcurrentHashMap` |
 
-Ví dụ khi chọn `ReentrantLock`:
+Example choosing `ReentrantLock`:
 
 ~~~java
 import java.util.concurrent.locks.ReentrantLock;
@@ -921,15 +921,15 @@ public final class TimedResource {
 }
 ~~~
 
-Khác với intrinsic monitor, khi dùng `Lock` phải **đảm bảo gọi unlock trong finally** sau khi đã lấy khóa thành công. Không gọi `unlock()` khi thực tế chưa sở hữu lock.
+Unlike intrinsic monitors, when using `Lock` you must **ensure `unlock` is called in `finally`** after successfully acquiring the lock. Do not call `unlock()` if you do not actually own the lock.
 
-`ReentrantLock` không phải “bản thay thế luôn tốt hơn” của `synchronized`. Hãy dùng nó khi cần timeout, interruptible acquisition, nhiều condition hoặc điều khiển lock cụ thể; với critical section nhỏ, `synchronized` thường rõ ràng và đủ an toàn.
+`ReentrantLock` is not an "always better replacement" for `synchronized`. Use it when you need timeouts, interruptible acquisition, multiple conditions, or explicit lock control; for small critical sections, `synchronized` is often clearer and just as safe.
 
-### 12.1. Chờ bằng wait có thể bị interrupt
+### 12.1. Waiting with wait can be interrupted
 
-Khi thread đang thực hiện `Object.wait()`, interruption có thể khiến nó ném `InterruptedException`. Thread phải lấy lại monitor theo ngữ nghĩa wait trước khi exception được trả về.
+When a thread is executing `Object.wait()`, an interruption can cause it to throw `InterruptedException`. The thread must re-acquire the monitor per `wait` semantics before the exception is returned.
 
-Nếu method khai báo `throws InterruptedException`, thường nên **truyền exception lên**. Nếu không thể truyền và đang dừng tác vụ:
+If the method declares `throws InterruptedException`, it is usually best to **propagate the exception**. If it cannot be propagated and the task is stopping:
 
 ~~~java
 try {
@@ -940,29 +940,29 @@ try {
 }
 ~~~
 
-`doInterruptibleWork()` là một method đại diện cho tác vụ có thể bị interrupt. Khôi phục interrupt flag giúp caller/tầng điều phối nhận biết yêu cầu hủy. Không catch rồi bỏ qua `InterruptedException` và tiếp tục chờ vô hạn nếu đó không phải contract đã định nghĩa.
+`doInterruptibleWork()` represents an interruptible task. Restoring the interrupt flag lets callers/orchestrators observe the cancellation request. Do not catch and ignore `InterruptedException` and keep waiting indefinitely unless that is an explicitly defined contract.
 
-### 12.2. notify không đảm bảo thread được chọn hay được chạy ngay
+### 12.2. notify does not guarantee which thread is chosen or immediate execution
 
-`notify()` có thể chọn một thread trong wait set nhưng không cam kết thread nào. `notifyAll()` khiến nhiều thread đủ điều kiện tỉnh dậy, nhưng họ vẫn phải cạnh tranh monitor và kiểm tra lại điều kiện.
+`notify()` may choose one thread from the wait set without guaranteeing which one. `notifyAll()` wakes all eligible threads, but they must still compete for the monitor and re-check the condition.
 
-Nếu ứng dụng cần fairness, timeout, scheduling hoặc nhiều hàng chờ độc lập, hãy dùng concurrency utilities có hợp đồng phù hợp thay vì tự phụ thuộc vào thứ tự notify của JVM.
+If an application needs fairness, timeouts, scheduling, or multiple independent wait queues, use concurrency utilities with appropriate contracts instead of relying on JVM notify ordering.
 
-## 13. Virtual threads và synchronized trong Java 27
+## 13. Virtual threads and synchronized in Java 27
 
-**Điểm cập nhật quan trọng:** tài liệu JDK 21–23 từng cảnh báo virtual thread có thể bị **pin vào carrier thread** khi thực hiện blocking operation bên trong `synchronized`. Từ **JDK 24**, JEP 491 (*Synchronize Virtual Threads without Pinning*) đã thay đổi triển khai monitor để virtual thread có thể block/unmount thích hợp ngay cả khi đang giữ synchronized monitor. Java 27 kế thừa thay đổi này.
+**Important update:** JDK 21–23 documentation once warned that virtual threads could become **pinned to their carrier thread** when performing blocking operations inside `synchronized`. Starting in **JDK 24**, JEP 491 (*Synchronize Virtual Threads without Pinning*) changed the monitor implementation so virtual threads can block and unmount properly even while holding a synchronized monitor. Java 27 inherits this change.
 
-Vì thế, với Java 27 **không nên mặc định khuyên chuyển mọi synchronized block sang ReentrantLock chỉ vì pinning virtual threads**. Khuyến nghị cũ đó không còn áp dụng nguyên trạng.
+Therefore, in Java 27 you should **not routinely advise migrating every synchronized block to ReentrantLock solely because of virtual-thread pinning**. That old recommendation no longer applies as-is.
 
-Tuy nhiên:
+However:
 
-- `synchronized` vẫn là cơ chế **mutual exclusion**, có contention và khả năng deadlock.
-- Một lock giữ quá lâu vẫn làm các **thread khác phải chờ**; JEP 491 không thay đổi sự thật này.
-- Virtual thread vẫn có các trường hợp pinning khác, ví dụ blocking ở native/foreign-function frames.
-- Việc thực hiện I/O lớn trong critical section vẫn có thể làm giảm concurrency do lock giữ lâu, dù không còn pinning vì chính `synchronized`.
-- Virtual threads không biến mutable state thành thread-safe và không làm `value++` thành atomic.
+- `synchronized` remains a **mutual exclusion** mechanism with contention and deadlock potential.
+- A lock held too long still forces **other threads to wait**; JEP 491 does not change this fact.
+- Virtual threads still have other pinning cases, such as blocking within native/foreign-function frames.
+- Performing heavy I/O inside a critical section can still reduce concurrency due to long lock hold times, even without pinning from `synchronized` itself.
+- Virtual threads do not make mutable state thread-safe and do not make `value++` atomic.
 
-Ví dụ cập nhật bộ đếm từ nhiều virtual threads vẫn cần synchronization:
+An example updating a counter from multiple virtual threads still needs synchronization:
 
 ~~~java
 SafeCounter counter = new SafeCounter();
@@ -973,19 +973,19 @@ try (var executor =
         executor.submit(counter::increment);
     }
 }
-// ExecutorService.close() chờ các task đã gửi hoàn tất.
-System.out.println(counter.get()); // 1000 nếu mọi task chạy thành công
+// ExecutorService.close() waits for submitted tasks to finish.
+System.out.println(counter.get()); // 1000 if every task completes normally
 ~~~
 
-Ví dụ trên minh họa ý tưởng, nhưng khi cần xác nhận task không lỗi, hãy giữ `Future` và gọi `get()` (ví dụ hoàn chỉnh ở phần kiểm thử). `ExecutorService.close()` đợi task kết thúc; nó không có nghĩa kết quả của mọi task tự được báo về main thread.
+The snippet illustrates the idea, though when you need to verify tasks did not fail, keep the `Future` objects and call `get()` (full example in the testing section). `ExecutorService.close()` waits for tasks to finish; it does not mean exceptions from every task are automatically reported on the main thread.
 
-## 14. Kiểm thử concurrency: không chỉ chạy một lần thấy đúng
+## 14. Testing concurrency: passing once is not proof
 
-Race condition phụ thuộc lịch thực thi nên có thể không xuất hiện trong một lần chạy. Test nên tạo nhiều tác vụ và **chờ tất cả hoàn tất** trước khi kiểm tra kết quả.
+Race conditions depend on execution scheduling and may not appear in a single run. Tests should spawn many tasks and **wait for all to finish** before asserting results.
 
-### 14.1. Ví dụ test chạy nhiều task trên virtual threads
+### 14.1. Example test running many tasks on virtual threads
 
-Đoạn dưới dùng `SafeCounter` ở phần 2:
+The code below uses `SafeCounter` from section 2:
 
 ~~~java
 import java.util.ArrayList;
@@ -1003,7 +1003,7 @@ public final class CounterCheck {
                 futures.add(executor.submit(counter::increment));
             }
             for (Future<?> task : futures) {
-                task.get(); // xác nhận task kết thúc, truyền lỗi qua Future
+                task.get(); // verify task finished, propagate errors via Future
             }
         }
 
@@ -1016,54 +1016,54 @@ public final class CounterCheck {
 }
 ~~~
 
-Mẫu này bảo đảm chỉ kiểm tra sau khi các task hoàn tất. Nó không phải bằng chứng toán học rằng code luôn đúng; việc chạy test nhiều lần, test stress và review lock discipline vẫn cần thiết.
+This pattern ensures assertions run only after tasks complete. It is not a mathematical proof that the code is always correct; running tests repeatedly, stress testing, and reviewing lock discipline remain essential.
 
-### 14.2. Kiểm thử invariant nhiều field
+### 14.2. Testing multi-field invariants
 
-Với `Inventory`:
+For `Inventory`:
 
-- Chạy nhiều task `reserve()` cùng lúc với tồn kho hữu hạn.
-- Đếm số lần trả `true` và xác nhận tổng số phần tử đã reserve không vượt `total`.
-- Gọi `snapshot()` đồng thời và kiểm tra `0 <= reserved <= total` ở mỗi snapshot.
-- Thử các đầu vào âm, 0, số lượng vượt tồn kho và tình huống `restock()` tràn `int`.
-- Thử nhiều luồng gọi `reserve()`/`release()` theo nghiệp vụ được xác định rõ; không đưa `release()` không hợp lệ rồi đánh giá exception là data race.
+- Run multiple concurrent `reserve()` tasks against finite stock.
+- Count how many return `true` and verify the total reserved does not exceed `total`.
+- Concurrently call `snapshot()` and assert `0 <= reserved <= total` on every snapshot.
+- Test negative inputs, 0, quantities exceeding stock, and `restock()` overflowing `int`.
+- Test multiple threads calling `reserve()`/`release()` under well-defined business flows; do not issue invalid `release()` calls and misclassify the resulting exception as a data race.
 
-Một test có thể dùng `CountDownLatch` để khởi động đồng loạt hoặc `ExecutorService` để chạy nhiều task. Khi task ném exception, phải lấy kết quả qua `Future.get()` hoặc cấu trúc kiểm tra tương đương, không bỏ qua lỗi trong background task.
+A test can use `CountDownLatch` to start concurrently or `ExecutorService` to run many tasks. When a task throws an exception, capture it via `Future.get()` or an equivalent assertion mechanism rather than ignoring failures in background tasks.
 
-### 14.3. Debug bằng thread dump và JFR
+### 14.3. Debugging with thread dumps and JFR
 
-Khi nghi deadlock hoặc contention:
+When suspecting deadlock or contention:
 
-- Chụp **thread dump** bằng công cụ JDK phù hợp (ví dụ `jcmd <pid> Thread.print`) để xem thread đang `BLOCKED` và monitor đang bị giữ.
-- Dùng **Java Flight Recorder (JFR)** khi cần phân tích contention, thời gian block hoặc workload production.
-- Kiểm tra lock-order cycle và thời gian trong critical section; không chỉ đo số thread.
-- Tránh log quá nhiều trong critical section vì logging cũng có thể làm thay đổi timing hoặc gây blocking.
+- Capture a **thread dump** with the appropriate JDK tool (e.g., `jcmd <pid> Thread.print`) to inspect `BLOCKED` threads and held monitors.
+- Use **Java Flight Recorder (JFR)** when analyzing contention, block times, or production workloads.
+- Inspect lock-order cycles and time spent in critical sections rather than only counting threads.
+- Avoid excessive logging inside critical sections since logging itself can alter timing or introduce blocking.
 
-Khi đánh giá lỗi intermittent, ưu tiên thu thập stack trace, thread state và tình trạng lock cụ thể. **Không** coi việc “thêm sleep cho test dễ fail hơn” là cách sửa lỗi đồng thời.
+When evaluating intermittent bugs, prioritize capturing stack traces, thread states, and specific lock statuses. **Never** treat "adding sleep so the test fails more reliably" as a concurrency fix.
 
-## 15. Những điều synchronized không tự giải quyết
+## 15. What synchronized does not solve on its own
 
-`synchronized` có hợp đồng mạnh nhưng vẫn có giới hạn:
+`synchronized` carries a strong contract, yet still has limits:
 
-| Vấn đề | Synchronized có tự giải quyết không? | Cách xử lý phù hợp |
+| Issue | Does Synchronized Solve It Automatically? | Appropriate Handling |
 | --- | --- | --- |
-| Lost update trên field chia sẻ | Có, nếu mọi cập nhật cùng dùng monitor | Giữ check+update trong một critical section |
-| Visibility giữa các thread | Có qua happens-before của cùng monitor | Đọc/ghi theo cùng lock discipline |
-| Invariant giữa nhiều field | Có thể, nếu khóa bao trọn giao dịch trên state | Snapshot, state ownership và API nguyên tử |
-| Overflow/underflow số học | Không | Kiểm tra miền, `Math.*Exact` khi thích hợp |
-| Rollback khi exception giữa nhiều bước | Không | Tính trước khi commit hoặc thiết kế transaction |
-| Race xuyên process/JVM | Không | DB transaction, distributed coordination |
-| Deadlock giữa nhiều monitor | Không | Lock ordering, giới hạn lock nesting |
-| Fairness của thread chờ | Không cam kết | Dùng công cụ có hợp đồng fairness nếu thực sự cần |
-| Timeout khi đợi lấy monitor | Không | `ReentrantLock.tryLock(timeout,...)` |
-| Thread cancellation khi đợi monitor | Không như `lockInterruptibly()` | Chọn interruptible locking hoặc thiết kế task cancellation |
-| I/O trong critical section | Không làm I/O nhanh hơn | Tách chỗ xử lý chậm, tránh giữ lock lâu |
-| Immutability của object được tham chiếu | Không | Defensive copy hoặc immutable data |
-| An toàn khi callback bên ngoài dùng lại state | Không tự bảo đảm | Không gọi untrusted callbacks dưới lock |
+| Lost updates on shared fields | Yes, if all updates use the same monitor | Keep check+update in one critical section |
+| Cross-thread visibility | Yes, via happens-before on the same monitor | Read/write under the same lock discipline |
+| Invariants spanning multiple fields | Yes, if the lock covers the entire state transition | Snapshots, state ownership, and atomic APIs |
+| Arithmetic overflow/underflow | No | Range checks, `Math.*Exact` where appropriate |
+| Rollback on exception midway through steps | No | Compute before committing or design transactions |
+| Races across processes/JVMs | No | DB transactions, distributed coordination |
+| Deadlocks across multiple monitors | No | Lock ordering, limiting lock nesting |
+| Fairness among waiting threads | No guarantee | Use tools with fairness contracts if truly needed |
+| Timeout while waiting to acquire monitor | No | `ReentrantLock.tryLock(timeout,...)` |
+| Thread cancellation while waiting on monitor | Not like `lockInterruptibly()` | Choose interruptible locking or design task cancellation |
+| I/O inside critical sections | Does not make I/O faster | Move slow work out; avoid holding locks long |
+| Immutability of referenced objects | No | Defensive copies or immutable data |
+| Safety when external callbacks mutate state | Not automatically guaranteed | Do not call untrusted callbacks under locks |
 
-## 16. Publication, encapsulation và bảo vệ object graph
+## 16. Publication, encapsulation, and protecting object graphs
 
-Ngay cả khi field là `private`, object còn có thể lộ trạng thái qua getter:
+Even when fields are `private`, an object can still leak state through a getter:
 
 ~~~java
 public final class UnsafeRegistry {
@@ -1073,15 +1073,15 @@ public final class UnsafeRegistry {
 
     public java.util.List<String> names() {
         synchronized (lock) {
-            return names; // NGUY HIỂM: lộ list mutable nội bộ
+            return names; // DANGEROUS: leaks internal mutable list
         }
     }
 }
 ~~~
 
-Caller có thể gọi `registry.names().add("X")` **bên ngoài lock**. Khi đó bất kỳ invariant hoặc cấu trúc collection nào được monitor bảo vệ đều có thể bị thay đổi mà không đồng bộ.
+Callers can call `registry.names().add("X")` **outside the lock**. When that happens, any invariant or collection structure protected by the monitor can be mutated without synchronization.
 
-Cách sửa:
+Fix:
 
 ~~~java
 public java.util.List<String> snapshotNames() {
@@ -1091,88 +1091,88 @@ public java.util.List<String> snapshotNames() {
 }
 ~~~
 
-`List.copyOf` tạo danh sách không cho sửa, tách cấu trúc khỏi list nguồn. Vì `String` immutable, đây là một snapshot phù hợp. Với phần tử mutable, snapshot collection chỉ **shallow copy**, cần cân nhắc sao chép sâu hoặc dùng immutable value object.
+`List.copyOf` creates an unmodifiable list, decoupling its structure from the source list. Because `String` is immutable, this is a suitable snapshot. With mutable elements, a collection snapshot is only a **shallow copy**; consider deep copying or using immutable value objects.
 
-### 16.1. Không để this thoát khỏi constructor
+### 16.1. Do not let this escape from constructors
 
-Không đăng ký `this` vào nơi thread khác có thể gọi trước khi constructor hoàn thành. Ví dụ không nên:
+Do not register `this` anywhere another thread could invoke it before the constructor finishes. Examples to avoid:
 
 ~~~java
-// Anti-pattern trong constructor:
+// Anti-pattern inside constructor:
 // SomeGlobalRegistry.register(this);
 // workerThread.start();
 ~~~
 
-Khi `this` thoát ra quá sớm, thread khác có thể quan sát object chưa được khởi tạo đầy đủ. Đặt trạng thái cuối cùng một cách rõ ràng trong constructor, sau đó công bố object theo cơ chế an toàn. `final` fields có ngữ nghĩa bộ nhớ đặc biệt khi object được khởi tạo đúng cách; nhưng **final reference không làm object con mutable thành immutable**.
+When `this` escapes prematurely, another thread may observe a partially initialized object. Establish final state clearly inside the constructor and publish the object safely afterward. `final` fields carry special memory semantics when an object is properly constructed; however, **a final reference does not make a mutable child object immutable**.
 
-### 16.2. Thread confinement và immutable state là cách giảm nhu cầu khóa
+### 16.2. Thread confinement and immutable state reduce locking needs
 
-Một phương án tốt hơn việc thêm lock khắp nơi là **tránh chia sẻ mutable state** khi không cần:
+A better alternative to putting locks everywhere is **avoiding shared mutable state** when unnecessary:
 
-- Dữ liệu request chỉ thuộc một task/thread có thể được xử lý không cần khóa.
-- Truyền các immutable records hoặc snapshots giữa tasks.
-- Dùng message passing/queue để một owner độc quyền cập nhật state.
-- Dùng `ConcurrentHashMap`, `BlockingQueue` hoặc nguyên thủy concurrent khác khi hợp đồng phù hợp.
+- Request data belonging to a single task/thread can be processed without locks.
+- Pass immutable records or snapshots between tasks.
+- Use message passing/queues so a single exclusive owner updates state.
+- Use `ConcurrentHashMap`, `BlockingQueue`, or other concurrent primitives when their contracts match.
 
-Đây là hướng thiết kế bổ sung, không phủ nhận giá trị của `synchronized`. Nếu object thật sự có shared invariant, một monitor private được dùng nhất quán vẫn là lựa chọn rõ ràng.
+This is a complementary design approach and does not negate the value of `synchronized`. When an object genuinely has a shared invariant, a consistently used private monitor remains a clear choice.
 
-## 17. Sai lầm phổ biến khi dùng synchronized
+## 17. Common mistakes when using synchronized
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ synchronize getter hoặc chỉ setter | Có thể còn data race/inconsistent view | Tất cả đường đọc/ghi của shared state dùng lock discipline thống nhất |
-| Dùng hai lock khác nhau cho cùng invariant | Check và update bị chen ngang | Khóa toàn bộ invariant bằng cùng monitor |
-| Nghĩ `volatile count++` atomic | Lost update | `synchronized` hoặc `AtomicInteger.incrementAndGet` |
-| Dùng `static synchronized` để bảo vệ instance state tùy ý | Lock không trùng instance lock, sai mô hình | Chọn đúng monitor theo phạm vi state |
-| Khóa trên String literal/boxed Integer | Có thể chia sẻ monitor ngoài ý muốn | Private final lock object |
-| Trả thẳng mutable field từ getter | Caller sửa state ngoài monitor | Copy/snapshot/immutable representation |
-| Chỉ khóa một method, nhưng ghép nhiều method rồi coi là transaction | Snapshot có thể lệch nhau | Một method thao tác toàn bộ dưới cùng lock |
-| Giữ lock khi gọi network/DB hoặc chờ task | Contention, deadlock, latency | Thu gọn critical section và thiết kế transaction |
-| Đổi thứ tự khóa giữa hai code paths | Deadlock | Quy tắc lock ordering ổn định |
-| Nghĩ exception tự rollback giá trị đã ghi | Invariant bị phá nửa chừng | Tính trước rồi commit, hoặc rollback rõ ràng |
-| Dùng `wait()` không trong synchronized | `IllegalMonitorStateException` | Sở hữu đúng monitor trước khi wait |
-| Dùng `if` thay vì `while` khi wait condition | Spurious wakeup/điều kiện thay đổi | Kiểm tra trong while |
-| Nghĩ `notify()` tự nhả lock | Thread được báo vẫn không chạy được ngay | Nhả lock khi rời synchronized |
-| Dùng `sleep` để “chờ nhả lock” | Sleep không nhả monitor | Điều kiện chờ/BlockingQueue thích hợp |
-| Cho rằng Java 27 synchronized luôn pin virtual threads | Khuyến nghị lỗi thời | Tham chiếu JEP 491; vẫn đánh giá contention |
-| Thử nghiệm chạy đúng một lần rồi kết luận thread-safe | Race có thể không xuất hiện trong test | Stress test + review happens-before/invariant |
+| Synchronizing only the getter or only the setter | Data races/inconsistent views remain | All read/write paths of shared state use unified lock discipline |
+| Using two different locks for the same invariant | Checks and updates get interleaved | Protect the full invariant with the same monitor |
+| Assuming `volatile count++` is atomic | Lost updates | `synchronized` or `AtomicInteger.incrementAndGet` |
+| Using `static synchronized` to protect arbitrary instance state | Lock does not match instance lock; wrong model | Choose the right monitor for the state's scope |
+| Locking on String literals/boxed Integers | Unintended monitor sharing | Private final lock object |
+| Returning a mutable field directly from a getter | Caller mutates state outside the monitor | Copy/snapshot/immutable representation |
+| Locking single methods, then composing calls as a transaction | Snapshots can skew between calls | Single method executing the whole operation under one lock |
+| Holding locks during network/DB calls or task waits | Contention, deadlock, latency | Shrink critical sections and design transactions |
+| Reversing lock acquisition order across two code paths | Deadlock | Stable lock-ordering rules |
+| Assuming exceptions roll back written values | Invariant left half-broken | Compute first then commit, or roll back explicitly |
+| Calling `wait()` outside synchronized | `IllegalMonitorStateException` | Own the proper monitor before waiting |
+| Using `if` instead of `while` when waiting on a condition | Spurious wakeups/condition changed | Check inside `while` |
+| Thinking `notify()` releases the lock itself | Notified thread still cannot run immediately | Release lock by exiting synchronized |
+| Using `sleep` to "wait for lock release" | Sleep does not release monitors | Appropriate wait conditions/BlockingQueue |
+| Claiming Java 27 synchronized always pins virtual threads | Outdated recommendation | Reference JEP 491; still evaluate contention |
+| Running once and concluding thread safety | Races may not appear in one test | Stress tests + review happens-before/invariants |
 
-## 18. Checklist khi thiết kế và review shared state
+## 18. Checklist for designing and reviewing shared state
 
-- [ ] Đã xác định chính xác những field nào tạo thành shared invariant.
-- [ ] Đã biết những thread nào có thể đọc và sửa shared state.
-- [ ] Mỗi invariant có một chiến lược khóa hoặc concurrency primitive rõ ràng.
-- [ ] Cả đọc và ghi thuộc contract đều dùng monitor phù hợp.
-- [ ] Check và update không bị tách thành hai lần giữ khóa nếu chúng cần atomicity.
-- [ ] Snapshot gồm nhiều field được tạo dưới cùng một lần giữ lock.
-- [ ] Lock object là `private final` khi cần che giấu cơ chế đồng bộ.
-- [ ] Không khóa trên String literal, boxed value, object do caller sở hữu mà không có lý do.
-- [ ] Không để lộ mutable collection/array nội bộ qua getter.
-- [ ] Tránh gọi callback, I/O và chờ task bên ngoài trong critical section nếu có thể.
-- [ ] Khi giữ nhiều lock, mọi code path dùng cùng quy tắc thứ tự.
-- [ ] Đã kiểm tra trường hợp exception có thể xảy ra giữa nhiều bước update.
-- [ ] Đã phân biệt synchronized với volatile, atomic và ReentrantLock.
-- [ ] Dùng while với `wait()` và xử lý interruption đúng contract.
-- [ ] Không suy diễn fairness hoặc interruptible acquisition từ intrinsic monitor.
-- [ ] Đã cập nhật kiến thức virtual threads theo JDK 24+/JEP 491.
-- [ ] Đã xét dữ liệu được quản lý ngoài JVM (database, distributed state), không chỉ local lock.
-- [ ] Test đủ contention, nhánh lỗi, overflow và các snapshot đồng thời.
-- [ ] Có thể lý giải tính đúng bằng lock identity, mutual exclusion và happens-before.
+- [ ] Clearly identified which fields constitute shared invariants.
+- [ ] Identified which threads can read and mutate shared state.
+- [ ] Every invariant has a clear locking strategy or concurrency primitive.
+- [ ] Both reads and writes within the contract use the appropriate monitor.
+- [ ] Checks and updates are not split across two separate lock acquisitions when atomicity is required.
+- [ ] Multi-field snapshots are captured under a single lock acquisition.
+- [ ] Lock objects are `private final` when hiding the synchronization mechanism.
+- [ ] No locking on String literals, boxed values, or caller-owned objects without reason.
+- [ ] No internal mutable collections/arrays leaked through getters.
+- [ ] Avoided callbacks, I/O, and external task waits inside critical sections where possible.
+- [ ] When holding multiple locks, all code paths follow the same ordering rule.
+- [ ] Checked for exceptions that could occur between multi-step updates.
+- [ ] Distinguished `synchronized` from `volatile`, atomics, and `ReentrantLock`.
+- [ ] Used `while` with `wait()` and handled interruption per contract.
+- [ ] Not assuming fairness or interruptible acquisition from intrinsic monitors.
+- [ ] Updated virtual-thread understanding per JDK 24+/JEP 491.
+- [ ] Considered data managed outside the JVM (databases, distributed state), not just local locks.
+- [ ] Tested sufficiently for contention, error paths, overflow, and concurrent snapshots.
+- [ ] Able to explain correctness in terms of lock identity, mutual exclusion, and happens-before.
 
-## 19. Tài liệu chính thức
+## 19. Official references
 
-- [JLS Java SE 27 — §17.1 Synchronization](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.1) — monitor, lock/unlock, reentrancy, synchronized method/block.
-- [JLS Java SE 27 — §17.2 Wait Sets and Notification](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.2) — wait, notify, notifyAll, spurious wakeups và interruption.
-- [JLS Java SE 27 — §17.4 Memory Model](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.4) — data races, synchronization order và happens-before.
-- [JLS Java SE 27 — §14.19 synchronized statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.19) — ngữ nghĩa vào/ra synchronized block.
-- [JLS Java SE 27 — §8.4.3.6 synchronized methods](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.4.3.6) — instance monitor và Class monitor.
+- [JLS Java SE 27 — §17.1 Synchronization](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.1) — monitors, lock/unlock, reentrancy, synchronized methods/blocks.
+- [JLS Java SE 27 — §17.2 Wait Sets and Notification](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.2) — wait, notify, notifyAll, spurious wakeups, and interruption.
+- [JLS Java SE 27 — §17.4 Memory Model](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.4) — data races, synchronization order, and happens-before.
+- [JLS Java SE 27 — §14.19 synchronized statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.19) — entry/exit semantics of synchronized blocks.
+- [JLS Java SE 27 — §8.4.3.6 synchronized methods](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.4.3.6) — instance monitors and Class monitors.
 - [Java SE 27 API — Object](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html) — wait/notify, monitor ownership.
 - [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html) — thread lifecycle, interruption, virtual threads.
-- [Java SE 27 API — java.util.concurrent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html) — memory-consistency properties và concurrency utilities.
-- [Java SE 27 API — ReentrantLock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html) — lockInterruptibly, tryLock và các chính sách khóa.
+- [Java SE 27 API — java.util.concurrent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html) — memory-consistency properties and concurrency utilities.
+- [Java SE 27 API — ReentrantLock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html) — lockInterruptibly, tryLock, and lock policies.
 - [Java SE 27 API — BlockingQueue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/BlockingQueue.html) — producer/consumer coordination.
-- [Java SE 27 API — AtomicInteger](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — atomic update của một biến.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi cơ chế monitor từ JDK 24.
-- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — mô hình virtual threads, carrier scheduling và pinning còn lại.
+- [Java SE 27 API — AtomicInteger](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — atomic updates of a single variable.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — monitor changes introduced in JDK 24.
+- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — virtual-thread model, carrier scheduling, and remaining pinning cases.
 
-**Kết luận:** `synchronized` bảo vệ shared invariant khi các luồng dùng **đúng cùng một monitor** cho toàn bộ bước kiểm tra, đọc và cập nhật. Bên cạnh mutual exclusion, Java Memory Model bảo đảm memory visibility qua *happens-before* của unlock/lock. Chọn lock identity rõ ràng, giữ critical section đúng phạm vi, không để lộ mutable state và kiểm soát thứ tự đa khóa là nền tảng để thiết kế ứng dụng đồng thời chính xác trên Java 27.
+**Conclusion:** `synchronized` protects shared invariants when threads use **the exact same monitor** across all check, read, and update steps. Alongside mutual exclusion, the Java Memory Model guarantees memory visibility via the *happens-before* relationship of unlock/lock. Choosing a clear lock identity, keeping critical sections properly scoped, never leaking mutable state, and controlling multi-lock ordering form the foundation for designing correct concurrent applications in Java 27.

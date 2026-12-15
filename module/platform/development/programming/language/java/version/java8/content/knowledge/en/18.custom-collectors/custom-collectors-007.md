@@ -1,50 +1,50 @@
-# Giới hạn khi khai báo collector đồng thời trong Java Stream
+# Limits when declaring a concurrent collector in Java Stream
 
-Một custom `Collector` có thể làm việc với `parallelStream()` mà **không cần** khai báo `Collector.Characteristics.CONCURRENT`. Điểm khác biệt của `CONCURRENT` là: Stream framework **được phép gọi hàm `accumulator` đồng thời trên cùng một đối tượng tích lũy** nếu các điều kiện về parallel và ordering phù hợp. Vì thế, việc thêm cờ `CONCURRENT` là **một lời cam kết về tính an toàn luồng và ngữ nghĩa kết quả**, không phải mẹo để biến collector bình thường thành nhanh hơn.
+A custom `Collector` can work with `parallelStream()` **without** declaring `Collector.Characteristics.CONCURRENT`. The difference with `CONCURRENT` is that the Stream framework **is permitted to invoke the `accumulator` function concurrently on the same accumulation object** if parallelism and ordering conditions are met. Therefore, adding the `CONCURRENT` flag is **a promise about thread safety and result semantics**, not a trick to make an ordinary collector faster.
 
-Bài học này tập trung vào các giới hạn khi tự khai báo collector đồng thời thuộc chủ đề **Collector tùy biến**. Các API `java.util.stream.Collector`, `Collector.of`, `Collector.Characteristics`, `LongAdder` và `ConcurrentHashMap` ở đây vẫn phù hợp với Java hiện đại, ví dụ sử dụng API từ Java 8 và chạy được trên JDK 17+.
+This lesson focuses on the limits when declaring a concurrent collector under the **Custom Collectors** topic. The APIs `java.util.stream.Collector`, `Collector.of`, `Collector.Characteristics`, `LongAdder`, and `ConcurrentHashMap` covered here remain relevant in modern Java; examples use Java 8 APIs and run on JDK 17+.
 
-## 1. Phân biệt *parallel collection* và *concurrent reduction*
+## 1. Distinguishing *parallel collection* and *concurrent reduction*
 
-**Parallel collection**: Stream có thể chia dữ liệu thành nhiều nhánh. Với collector không có `CONCURRENT`, mỗi nhánh có thể tích lũy vào một container riêng, rồi `combiner` ghép các kết quả. Ví dụ `Collectors.toList()` thường được dùng an toàn với `parallelStream()` dù `ArrayList` bên trong không tự thread-safe: framework thực thi theo hợp đồng collector và quản lý các container độc lập.
+**Parallel collection**: A Stream can split data into multiple branches. With a non-`CONCURRENT` collector, each branch can accumulate into a separate container, and then `combiner` merges the results. For example, `Collectors.toList()` is commonly used safely with `parallelStream()` even though `ArrayList` internally is not thread-safe: the framework executes according to the collector contract and manages independent containers.
 
-**Concurrent reduction**: Nhiều task có thể tích lũy **cùng một container** nếu collector khai báo `CONCURRENT` và điều kiện ordering cho phép. Lúc đó mã `accumulator` phải xử lý được các lời gọi đồng thời.
+**Concurrent reduction**: Multiple tasks can accumulate into **the same container** if the collector declares `CONCURRENT` and ordering conditions allow. In that case, the `accumulator` code must handle concurrent calls safely.
 
 ~~~text
-Không CONCURRENT, parallel:
+Non-CONCURRENT, parallel:
     task 1 → container A ─┐
                           ├── combiner → result
     task 2 → container B ─┘
 
-CONCURRENT, parallel và không ràng buộc encounter order:
+CONCURRENT, parallel, and no encounter-order constraint:
     task 1 ───┐
               ├── accumulator → shared container → finisher → result
     task 2 ───┘
 ~~~
 
-Hai hình trên là mô hình tư duy, **không ràng buộc chi tiết phân nhánh hoặc số thread** của JVM. `CONCURRENT` không khiến `stream()` tự chạy song song; phải có stream parallel. Với lượng dữ liệu nhỏ, triển khai có thể có ít hoặc không có hoạt động song song thực tế.
+These two diagrams are mental models, **not constraints on partitioning details or JVM thread counts**. `CONCURRENT` does not make `stream()` run in parallel automatically; a parallel stream is required. With small amounts of data, the implementation may perform little or no actual parallel execution.
 
-Điều kiện để Stream API thực hiện concurrent reduction là **đủ cả ba**:
+The conditions for the Stream API to perform concurrent reduction require **all three**:
 
-1. Stream đang ở chế độ parallel.
-2. Collector có `Collector.Characteristics.CONCURRENT`.
-3. **Stream là unordered hoặc collector có `Collector.Characteristics.UNORDERED`.**
+1. The Stream is in parallel mode.
+2. The Collector has `Collector.Characteristics.CONCURRENT`.
+3. **The Stream is unordered or the Collector has `Collector.Characteristics.UNORDERED`.**
 
-Với nguồn `List` có encounter order, collector chỉ gắn `CONCURRENT` mà không gắn `UNORDERED` **không được framework dùng theo lối concurrent reduction trên một nguồn ordered**. Có thể gọi `stream.unordered()` khi yêu cầu thực sự không cần thứ tự; không làm thế chỉ để ép tốc độ.
+With a `List` source that has an encounter order, a collector declaring only `CONCURRENT` without `UNORDERED` **will not be used by the framework for concurrent reduction on an ordered source**. You may call `stream.unordered()` when requirements genuinely do not need ordering; do not do so merely to force speed.
 
-## 2. Ba Characteristics: lời cam kết và giới hạn
+## 2. The three Characteristics: promises and limits
 
-| Cờ | Điều bạn cam kết | Điều không được suy diễn |
+| Flag | What you promise | What must not be inferred |
 | --- | --- | --- |
-| `CONCURRENT` | Hàm `accumulator` có thể được gọi từ nhiều thread **trên cùng container A** mà vẫn cho kết quả đúng. | Không có nghĩa mọi collector parallel đều cần cờ này; cũng không có nghĩa luồng xử lý tự song song. |
-| `UNORDERED` | Kết quả không phải giữ nguyên **encounter order** của phần tử đầu vào. | Không có nghĩa container không thể duyệt theo một thứ tự riêng; cũng không có nghĩa kết quả có thể bỏ hoặc đếm trùng phần tử. |
-| `IDENTITY_FINISH` | Hàm `finisher` thực sự là identity; kiểu tích lũy `A` có thể được ép kiểu an toàn thành kiểu kết quả `R`. | Không được khai báo nếu `finisher` chuyển `LongAdder → Long`, `StringBuilder → String` hoặc biến đổi kiểu/giá trị kết quả. |
+| `CONCURRENT` | The `accumulator` function may be called from multiple threads **on the same container A** and still produce the right result. | Does not mean every parallel collector needs this flag; nor does it make execution parallel by itself. |
+| `UNORDERED` | The result does not have to preserve the **encounter order** of input elements. | Does not mean the container cannot be iterated in a particular order; nor does it mean elements may be dropped or double-counted. |
+| `IDENTITY_FINISH` | The `finisher` function is genuinely identity; accumulation type `A` can be safely cast to result type `R`. | Must not be declared if `finisher` converts `LongAdder → Long`, `StringBuilder → String`, or transforms result type/value. |
 
-Ví dụ: collector tính **tổng** có thể là `CONCURRENT + UNORDERED` vì tổng không phụ thuộc thứ tự phần tử theo đại số số nguyên. Collector tạo **danh sách giữ encounter order** không thể khai báo `UNORDERED` đúng nghĩa. Collector tính tổng bằng `LongAdder` rồi trả `Long` có **finisher không phải identity**, nên không thể gắn `IDENTITY_FINISH`.
+Example: a collector computing a **sum** can be `CONCURRENT + UNORDERED` because addition does not depend on element order under integer algebra. A collector building a **list preserving encounter order** cannot validly declare `UNORDERED`. A collector summing with `LongAdder` and returning `Long` has a **non-identity finisher**, so it cannot attach `IDENTITY_FINISH`.
 
-Một collector có `CONCURRENT` **không bắt buộc đồng thời có `UNORDERED`**. Trường hợp có `CONCURRENT` mà thiếu `UNORDERED` chỉ được phép concurrent reduction khi **nguồn unordered**. Ngược lại, nếu collector tự khai báo `UNORDERED`, người sử dụng phải chấp nhận kết quả không theo encounter order, kể cả nguồn ban đầu là `List`.
+A collector with `CONCURRENT` **does not necessarily also have `UNORDERED`**. Having `CONCURRENT` without `UNORDERED` only allows concurrent reduction when **the source is unordered**. Conversely, if the collector itself declares `UNORDERED`, callers must accept results that do not follow encounter order, even when the initial source is a `List`.
 
-## 3. Bốn thành phần của custom `Collector<T, A, R>`
+## 3. Four components of a custom `Collector<T, A, R>`
 
 ~~~java
 Collector<T, A, R> collector = Collector.of(
@@ -57,41 +57,41 @@ Collector<T, A, R> collector = Collector.of(
 );
 ~~~
 
-- **`T`**: kiểu phần tử của stream.
-- **`A`**: kiểu container tích lũy trung gian, có thể thay đổi.
-- **`R`**: kiểu kết quả cuối.
-- **`supplier()`**: tạo container mới và rỗng cho mỗi lần framework yêu cầu. **Không trả về một singleton/static mutable object dùng chung giữa các lần collect**.
-- **`accumulator(A,T)`**: thêm/ghi nhận một phần tử. Khi có `CONCURRENT`, phải an toàn khi nhiều thread gọi trên cùng `A`.
-- **`combiner(A,A)`**: kết hợp hai kết quả tích lũy; phải đúng ngay cả khi triển khai có lúc không dùng shared accumulation hoặc khi tái cấu trúc pipeline. **Không trả về một kết quả bỏ mất một nhánh**.
-- **`finisher(A) -> R`**: chuyển kết quả cuối. Với kiểu `A` khác `R`, không khai báo `IDENTITY_FINISH`.
+- **`T`**: element type of the stream.
+- **`A`**: intermediate accumulation container type, mutable.
+- **`R`**: final result type.
+- **`supplier()`**: creates a new, empty container whenever the framework requests one. **Do not return a singleton/static mutable object shared across collect calls**.
+- **`accumulator(A,T)`**: adds/records one element. When `CONCURRENT` is present, it must be safe when multiple threads call it on the same `A`.
+- **`combiner(A,A)`**: combines two accumulated results; must be correct even when an implementation sometimes skips shared accumulation or restructures the pipeline. **Never return a result that discards one branch**.
+- **`finisher(A) -> R`**: converts to the final result. When type `A` differs from `R`, do not declare `IDENTITY_FINISH`.
 
-Điểm quan trọng: **`CONCURRENT` chỉ nói về khả năng tích lũy trên cùng `A`**, chứ không thay thế hợp đồng identity/associativity/compatibility của `combiner`. Một collector phải có kết quả tương đương khi Stream chia dữ liệu, kết hợp theo các cách hợp lệ và khi chạy tuần tự.
+Important point: **`CONCURRENT` only concerns the ability to accumulate on the same `A`**, and does not replace the identity/associativity/compatibility contract of `combiner`. A collector must yield equivalent results when the Stream splits data, merges in any valid manner, and runs sequentially.
 
-### Identity của combiner
+### Combiner identity
 
-Giả sử `a` là kết quả tích lũy từ một số phần tử, `empty = supplier.get()`. Kết hợp thêm container rỗng phải không thay đổi kết quả ngữ nghĩa:
+Let `a` be an accumulated result from some elements, and `empty = supplier.get()`. Merging an empty container must not change the semantic result:
 
 ~~~text
 combiner(a, empty) ≃ a
 ~~~
 
-Ký hiệu `≃` nghĩa là **tương đương về kết quả được cam kết**, không yêu cầu hai đối tượng mutable có cùng reference. Với bộ đếm, container rỗng mang giá trị 0. Với set, container rỗng là tập rỗng.
+The `≃` sign means **equivalence with respect to the promised result**, not requiring two mutable objects to share the same reference. For a counter, the empty container holds 0. For a set, the empty container is an empty set.
 
-### Associativity và compatibility
+### Associativity and compatibility
 
-Kết hợp các nhóm theo nhiều cách vẫn phải cho kết quả tương đương:
+Merging groups in different ways must still produce equivalent results:
 
 ~~~text
 combine(combine(a, b), c) ≃ combine(a, combine(b, c))
 ~~~
 
-Đồng thời, tách phần tử vào các container rồi gộp phải có cùng ý nghĩa với tích lũy trực tiếp. Nếu container dùng dữ liệu phụ trợ, `combiner` phải gộp **đầy đủ cả trạng thái liên quan**, không chỉ một trường mà quên những trường khác.
+Likewise, separating elements into containers and merging them must mean the same thing as direct accumulation. If a container holds auxiliary fields, `combiner` must merge **all related state completely**, rather than updating one field and forgetting others.
 
-Không nên dùng comparator hoặc phép merge phụ thuộc thời gian/thread để quyết định kết quả trong collector unordered. Với tổng số thực, phép cộng `double` có thể thay đổi ở bit cuối vì phép cộng dấu phẩy động không hoàn toàn kết hợp theo tính toán máy; yêu cầu độ chính xác/tính tái lập cao cần cách tổng hợp phù hợp.
+Do not use time- or thread-dependent comparators or merge operations to decide the result of an unordered collector. For floating-point sums, `double` addition can vary in the last bits because floating-point addition is not strictly associative in machine arithmetic; high-precision or reproducibility requirements need an appropriate aggregation method.
 
-## 4. Collector đồng thời đúng: tích lũy bằng `LongAdder`
+## 4. Correct concurrent collector: accumulating with `LongAdder`
 
-`LongAdder` (có từ Java 8) hỗ trợ nhiều thread cộng vào một bộ đếm/tổng. Nó phù hợp để minh họa collector có **shared mutable accumulation**:
+`LongAdder` (since Java 8) supports multiple threads adding to a single counter/sum. It is suitable for illustrating a collector with **shared mutable accumulation**:
 
 ~~~java
 Collector<Integer, LongAdder, Long> sumCollector = Collector.of(
@@ -107,31 +107,31 @@ Collector<Integer, LongAdder, Long> sumCollector = Collector.of(
 );
 ~~~
 
-Vì sao hợp lệ?
+Why is this valid?
 
-1. Mỗi lần `supplier` tạo một `LongAdder` mới, ban đầu bằng `0`.
-2. `LongAdder.add(value)` an toàn cho nhiều thread cập nhật cùng accumulator.
-3. `combiner` cộng giá trị của hai bộ tích lũy; cộng các số nguyên có identity 0 và có tính kết hợp theo số học `long` của Java.
-4. `finisher` chỉ lấy tổng `Long` sau khi `collect` hoàn tất. Khi đang có update đồng thời, `LongAdder.sum()` không phải snapshot nguyên tử; **không đọc giữa lúc đang tích lũy để coi là kết quả cuối**.
-5. Tổng không phụ thuộc encounter order, nên `UNORDERED` là chính xác.
-6. `A = LongAdder` khác `R = Long`, nên **không gắn `IDENTITY_FINISH`**.
+1. Each `supplier` call creates a new `LongAdder`, initially `0`.
+2. `LongAdder.add(value)` is safe for multiple threads updating the same accumulator.
+3. `combiner` adds the values of two accumulators; integer addition has identity 0 and is associative under Java `long` arithmetic.
+4. `finisher` reads the `Long` total only after `collect` finishes. While concurrent updates are happening, `LongAdder.sum()` is not an atomic snapshot; **do not read it mid-accumulation and treat it as a final result**.
+5. A sum does not depend on encounter order, so `UNORDERED` is accurate.
+6. `A = LongAdder` differs from `R = Long`, so **do not attach `IDENTITY_FINISH`**.
 
-Nếu tổng thực tế vượt giới hạn `long`, phép cộng có thể tràn. `LongAdder` giải quyết concurrency của phép cộng, **không bảo đảm số học vô hạn chính xác**. Khi cần tổng số học chính xác vượt miền long, dùng kiểu/thuật toán thích hợp.
+If the actual sum exceeds `long` limits, addition can overflow. `LongAdder` solves concurrency for addition, **not arbitrary-precision arithmetic**. When exact totals beyond the long range are needed, use an appropriate type/algorithm.
 
-**Khi nào không nên tự viết?** Nếu chỉ cần tổng số nguyên, `IntStream.sum()`, `LongStream.sum()` hoặc `reduce(0, Integer::sum)` thường ngắn, rõ và đã hỗ trợ parallel reduction đúng hợp đồng. Custom concurrent collector chỉ đáng dùng khi bạn thật sự có bài toán tích lũy riêng và đã kiểm tra hiệu năng.
+**When should you not write this yourself?** If you only need an integer sum, `IntStream.sum()`, `LongStream.sum()`, or `reduce(0, Integer::sum)` is shorter, clearer, and already supports parallel reduction properly. A custom concurrent collector is worthwhile only when you have genuinely specialized accumulation logic and have verified its performance.
 
-## 5. Collector đồng thời đúng: đếm theo khóa bằng `ConcurrentHashMap`
+## 5. Correct concurrent collector: counting by key with `ConcurrentHashMap`
 
-Với bài toán “đếm số lần xuất hiện từng nhãn”, có thể dùng container:
+For the task "count occurrences of each label", you can use the container:
 
 ~~~text
 ConcurrentHashMap<String, LongAdder>
-     key: nhãn → bộ đếm độc lập và an toàn luồng
+     key: label → independent, thread-safe counter
 ~~~
 
-`ConcurrentHashMap` cho phép cập nhật/tra cứu các khóa với bảo đảm đồng thời, còn `LongAdder` bảo vệ phép tăng đếm cho từng khóa.
+`ConcurrentHashMap` allows concurrent key updates/lookups, while `LongAdder` protects increment operations for each individual key.
 
-Mẫu accumulator:
+Accumulator pattern:
 
 ~~~java
 (map, label) -> map.computeIfAbsent(
@@ -139,9 +139,9 @@ Mẫu accumulator:
 ).increment()
 ~~~
 
-Nếu hai thread nhìn thấy cùng một khóa, `computeIfAbsent` đảm bảo việc thiết lập ánh xạ theo hợp đồng `ConcurrentHashMap`; các thread nhận `LongAdder` của khóa rồi có thể gọi `increment` an toàn. Không dùng cách tách rời `if (!map.containsKey(key)) map.put(...)` trong mã concurrent vì có race giữa kiểm tra và cập nhật.
+If two threads see the same key, `computeIfAbsent` guarantees mapping initialization per the `ConcurrentHashMap` contract; threads obtain the key's `LongAdder` and can call `increment` safely. Do not use a split `if (!map.containsKey(key)) map.put(...)` check in concurrent code because of the race between checking and updating.
 
-Mẫu combiner khi có hai map trung gian:
+Combiner pattern when two intermediate maps exist:
 
 ~~~java
 (left, right) -> {
@@ -152,13 +152,13 @@ Mẫu combiner khi có hai map trung gian:
 }
 ~~~
 
-Kết quả nhận tổng đếm của cả hai nhánh. `finisher` có thể chuyển map mutable thành `TreeMap<String,Long>` để **in khóa theo thứ tự xác định**, nhưng vì biến đổi kiểu/đối tượng nên không khai báo `IDENTITY_FINISH`.
+The result receives the combined counts from both branches. `finisher` can copy the mutable map into a `TreeMap<String,Long>` to **print keys in deterministic order**, though because it transforms type/object, it must not declare `IDENTITY_FINISH`.
 
-**Giới hạn quan trọng:** `ConcurrentHashMap` cấm khóa `null` và giá trị `null`. Dữ liệu đầu vào phải có nhãn hợp lệ; với tên/ngày/ID có thể null, hãy xử lý thiếu dữ liệu trước. Trong ví dụ đếm, chỉ có kết quả cuối cần ổn định; không cần giữ thứ tự gặp nhãn.
+**Important limit:** `ConcurrentHashMap` forbids `null` keys and `null` values. Input data must contain valid labels; for names/dates/IDs that could be null, handle missing data beforehand. In the counting example, only the final result needs deterministic display; preserving label encounter order is unnecessary.
 
-## 6. Ví dụ Java hoàn chỉnh, kết quả ổn định khi parallel
+## 6. Complete Java example with deterministic parallel results
 
-Lưu mã sau trong **`ConcurrentCollectorRulesDemo.java`**. Mã tương thích các API Java 8 và chạy được trên JDK 17+.
+Save the following code in **`ConcurrentCollectorRulesDemo.java`**. The code uses Java 8-compatible APIs and runs on JDK 17+.
 
 ~~~java
 import java.util.ArrayList;
@@ -248,14 +248,14 @@ public class ConcurrentCollectorRulesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ConcurrentCollectorRulesDemo.java
 java ConcurrentCollectorRulesDemo
 ~~~
 
-Đầu ra **không phụ thuộc lịch chạy các thread**:
+Output **independent of thread scheduling**:
 
 ~~~text
 sequential = 41
@@ -268,22 +268,22 @@ counts = {java=3, junit=1, sql=2}
 ordered = [2, 3, 5, 7, 11, 13]
 ~~~
 
-Giải thích đầu ra:
+Output explanation:
 
-- `2+3+5+7+11+13 = 41`, không phụ thuộc thứ tự cộng với kiểu `long` ở miền này.
-- Stream rỗng trả `0` vì `supplier` tạo `LongAdder` ban đầu rỗng.
-- `CONCURRENT` và `UNORDERED` được khai báo chính xác; `IDENTITY_FINISH` không có vì `finisher` chuyển `LongAdder` thành `Long`.
-- Các nhãn có `java` ba lần, `sql` hai lần, `junit` một lần. `TreeMap` trong finisher làm thứ tự **khóa in ra** ổn định.
-- `Collectors.toList()` không cần là concurrent collector để chạy được với parallel stream. Với nguồn `List` ordered, kết quả giữ thứ tự encounter order, cho ra danh sách ban đầu.
+- `2+3+5+7+11+13 = 41`, independent of addition order for `long` in this range.
+- An empty stream returns `0` because `supplier` creates an initially empty `LongAdder`.
+- `CONCURRENT` and `UNORDERED` are declared accurately; `IDENTITY_FINISH` is absent because `finisher` converts `LongAdder` to `Long`.
+- The labels contain `java` three times, `sql` twice, and `junit` once. `TreeMap` in the finisher makes the **printed key order** deterministic.
+- `Collectors.toList()` does not need to be a concurrent collector to run with a parallel stream. With an ordered `List` source, the result preserves encounter order, returning the original list.
 
-**Lưu ý QA:** Đây là ví dụ thu thập dữ liệu song song **và chỉ đọc kết quả sau khi terminal `collect` kết thúc**. Không gọi `LongAdder.sum()` trong task cập nhật đồng thời rồi coi đó là tổng cuối.
+**QA note:** This is an example of parallel data collection **that reads the result only after the terminal `collect` completes**. Never call `LongAdder.sum()` inside a concurrently updating task and treat it as the final total.
 
-## 7. Phản ví dụ: khai báo `CONCURRENT` sai làm hỏng dữ liệu
+## 7. Counterexamples: misdeclaring `CONCURRENT` corrupts data
 
-### 7.1. `ArrayList` dùng chung không an toàn
+### 7.1. Shared `ArrayList` is unsafe
 
 ~~~java
-// PHẢN VÍ DỤ: không chạy trong production.
+// COUNTEREXAMPLE: do not run in production.
 Collector<Integer, List<Integer>, List<Integer>> broken =
     Collector.of(
         ArrayList::new,
@@ -297,21 +297,21 @@ Collector<Integer, List<Integer>, List<Integer>> broken =
     );
 ~~~
 
-Đoạn trên là **mã minh họa không độc lập**; cần import `java.util.ArrayList`, `List` và `Collector`. `ArrayList.add` không an toàn cho nhiều thread gọi đồng thời trên một `ArrayList`, nên không được khai báo `CONCURRENT`. Khi stream parallel đưa nhiều phần tử vào cùng container, có thể mất phần tử, làm hỏng cấu trúc mảng hoặc xuất hiện kết quả không xác định. Việc chạy một vài lần “có vẻ đúng” không chứng minh collector an toàn.
+The snippet above is **non-standalone illustrative code**; it requires importing `java.util.ArrayList`, `List`, and `Collector`. `ArrayList.add` is not safe for multiple threads calling it concurrently on a single `ArrayList`, so `CONCURRENT` must not be declared. When a parallel stream feeds elements into the same container, elements can be dropped, internal array structure corrupted, or non-deterministic results produced. A few runs that "look right" do not prove a collector is safe.
 
-Cách sửa nếu thực sự cần một danh sách **giữ encounter order** là bỏ các cờ concurrent/unordered và dùng:
+The fix if you actually want a list **preserving encounter order** is to remove the concurrent/unordered flags and use:
 
 ~~~java
 List<Integer> safe = numbers.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Hoặc tự viết collector có supplier/accumulator/combiner đúng hợp đồng **không gắn `CONCURRENT`** để framework quản lý container độc lập và hợp nhất an toàn. Một `Collections.synchronizedList(...)` có thể bảo vệ từng lời gọi đơn lẻ vào list, nhưng không biến thứ tự cập nhật đồng thời thành encounter order; không được đánh dấu `UNORDERED` nếu yêu cầu chính là giữ thứ tự.
+Or write a collector with contract-compliant supplier/accumulator/combiner **without attaching `CONCURRENT`** so the framework manages independent containers and merges safely. A `Collections.synchronizedList(...)` can protect individual calls on a list, yet it cannot turn concurrent insertion order into encounter order; do not mark `UNORDERED` if the core requirement is preserving order.
 
-### 7.2. `IDENTITY_FINISH` sai kiểu dữ liệu
+### 7.2. `IDENTITY_FINISH` with mismatched types
 
 ~~~java
-// PHẢN VÍ DỤ: A là StringBuilder, R dự kiến là String.
+// COUNTEREXAMPLE: A is StringBuilder, R is expected to be String.
 Collector<String, StringBuilder, String> invalid =
     Collector.of(
         StringBuilder::new,
@@ -322,24 +322,24 @@ Collector<String, StringBuilder, String> invalid =
     );
 ~~~
 
-Đoạn này có thể biên dịch nhờ generic types, nhưng **khai báo sai hợp đồng**. Framework có quyền bỏ qua finisher và trả container trung gian `StringBuilder` như thể đó là `String`, gây lỗi kiểu hoặc kết quả sai. Phải bỏ `IDENTITY_FINISH`; overload `Collector.of` có finisher `StringBuilder::toString` chính là chỗ cần chuyển `A -> R`.
+This snippet may compile due to generic types, yet it **declares the contract falsely**. The framework is allowed to skip the finisher and return the intermediate `StringBuilder` container as if it were a `String`, causing type errors or wrong results. Remove `IDENTITY_FINISH`; the `Collector.of` overload with the `StringBuilder::toString` finisher is precisely where `A -> R` conversion is needed.
 
-Đừng khai báo `IDENTITY_FINISH` để giảm một bước xử lý nếu `finisher` không thực sự là identity. Cờ này là sự thật về kiểu và ngữ nghĩa, không phải tùy chọn tối ưu tùy ý.
+Do not declare `IDENTITY_FINISH` to save a processing step if `finisher` is not genuinely an identity function. This flag states a fact about types and semantics, not an arbitrary optimization toggle.
 
-### 7.3. Supplier trả về một biến mutable dùng chung
+### 7.3. Supplier returning a shared mutable variable
 
 ~~~java
-// PHẢN VÍ DỤ: singleton được tái sử dụng giữa nhiều lần collect.
+// COUNTEREXAMPLE: singleton reused across multiple collect calls.
 static final LongAdder SHARED = new LongAdder();
-// Supplier sai: () -> SHARED
+// Wrong supplier: () -> SHARED
 ~~~
 
-Đây là đoạn **minh họa riêng lẻ**, không phải một lớp Java đầy đủ. Với supplier như trên, hai lần thu thập có thể cộng dồn kết quả cũ, và các phép thu thập độc lập có thể gây nhiễu lẫn nhau. Dùng `LongAdder::new` để mỗi lần tạo container rỗng mới; chỉ để Stream quản lý vòng đời các container của một lần collect.
+This is an **isolated illustrative snippet**, not a full Java class. With such a supplier, two collections can accumulate onto old results, and independent collection operations can interfere with each other. Use `LongAdder::new` to create a fresh empty container every time; let the Stream manage container lifecycles for a single collect call.
 
-### 7.4. Bộ đếm thường và race condition
+### 7.4. Plain counters and race conditions
 
 ~~~java
-// PHẢN VÍ DỤ: không bảo vệ counter++.
+// COUNTEREXAMPLE: unprotected counter++.
 int[] counter = {0};
 Collector<Integer, int[], Integer> brokenCount = Collector.of(
     () -> new int[1],
@@ -354,84 +354,84 @@ Collector<Integer, int[], Integer> brokenCount = Collector.of(
 );
 ~~~
 
-Đây là **đoạn minh họa**; biến `counter` không được sử dụng trong collector và chỉ gợi nhớ vấn đề đếm bằng `int[]`. `array[0]++` là một chuỗi đọc–tăng–ghi **không nguyên tử**; nếu hai thread cùng gọi, có thể mất lượt cập nhật. Dùng `LongAdder`, `AtomicInteger` hoặc đồng bộ phù hợp, rồi kiểm tra tính tương thích combiner/finisher.
+This is an **illustrative snippet**; the `counter` variable is unused in the collector and merely alludes to the `int[]` counting issue. `array[0]++` is a **non-atomic** read-increment-write sequence; if two threads invoke it concurrently, updates can be lost. Use `LongAdder`, `AtomicInteger`, or proper synchronization, and verify combiner/finisher compatibility.
 
-## 8. Những giới hạn tinh tế: ordering, combiner, downstream
+## 8. Subtle limits: ordering, combiner, downstream
 
-### 8.1. `CONCURRENT` không tự động hợp với yêu cầu giữ thứ tự
+### 8.1. `CONCURRENT` does not automatically fit order-preserving requirements
 
-Nếu bạn cần kết quả `[A, B, C]` theo thứ tự xuất hiện từ `List`, không thể lấy một `ConcurrentLinkedQueue` hay synchronized list rồi tự ý gắn `UNORDERED` mà vẫn hứa giữ encounter order. Concurrent insertion xảy ra theo lịch thread, không nhất thiết trùng với thứ tự nguồn.
+If you need result `[A, B, C]` in order of appearance from a `List`, you cannot take a `ConcurrentLinkedQueue` or synchronized list, slap `UNORDERED` on it, and still promise to preserve encounter order. Concurrent insertions occur according to thread scheduling, which need not match source order.
 
-Muốn **đếm, tập hợp không thứ tự, tổng** thì `UNORDERED` thường hợp lý. Muốn **nối chuỗi có thứ tự, chạy phép toán phụ thuộc vị trí, lấy phần tử đầu tiên**, phải giữ thứ tự trong hợp đồng hoặc thiết kế thêm metadata vị trí rồi sort kết quả. Không nên dựa vào thread hoàn thành trước.
+For **counting, unordered sets, or sums**, `UNORDERED` is usually reasonable. For **ordered string joining, position-dependent operations, or taking the first element**, you must preserve ordering in the contract or track position metadata and sort the result. Never rely on whichever thread finishes first.
 
-### 8.2. Có container thread-safe chưa đủ
+### 8.2. Having a thread-safe outer container is not enough
 
-`ConcurrentHashMap<K, V>` bảo vệ các thao tác map, nhưng nếu `V` là `ArrayList`, gọi `map.computeIfAbsent(key, ...).add(item)` từ nhiều thread vẫn có thể làm hỏng danh sách. Muốn đếm dùng `LongAdder`; muốn tập hợp đồng thời phải dùng vùng chứa con hỗ trợ concurrent hoặc đồng bộ đúng cách, rồi xác nhận rằng tổng thể collector vẫn đúng và không yêu cầu thứ tự.
+`ConcurrentHashMap<K, V>` protects map operations, yet if `V` is an `ArrayList`, calling `map.computeIfAbsent(key, ...).add(item)` from multiple threads can still corrupt the list. For counting, use `LongAdder`; for concurrent grouping, use a concurrency-safe inner container or synchronize properly, and confirm that the overall collector remains correct and does not require order.
 
-Collector built-in như `Collectors.groupingByConcurrent(classifier, downstream)` đã có cơ chế xử lý concurrent phù hợp với downstream mà nó nhận. **Không suy diễn rằng mọi downstream như `toList()` đều tự có `CONCURRENT`.** Khi tự viết custom collector, chính người viết phải đảm bảo hợp đồng đó.
+Built-in collectors like `Collectors.groupingByConcurrent(classifier, downstream)` already handle concurrency appropriately with respect to the downstream collector they receive. **Do not assume every downstream such as `toList()` automatically has `CONCURRENT`.** When writing a custom collector, the author is responsible for guaranteeing that contract.
 
-### 8.3. Combiner vẫn phải hợp lệ
+### 8.3. Combiner must still be valid
 
-Ngay cả khi concurrent reduction thường tích lũy vào một container, `combiner` vẫn là một phần hợp đồng. Hàm chỉ `return left;` và bỏ `right` là sai nếu `right` mang dữ liệu. Cần đảm bảo combiner không làm mất/đếm lặp phần tử và hợp lệ trên các container trung gian khác nhau.
+Even when concurrent reduction often accumulates into a single container, `combiner` remains part of the contract. A function that only does `return left;` and drops `right` is buggy whenever `right` holds data. Ensure the combiner neither loses nor double-counts elements and works validly across distinct intermediate containers.
 
-Với hai container mutable độc lập, combiner có thể chọn ghi các giá trị bên phải vào bên trái rồi trả bên trái, như mẫu `LongAdder` hoặc `ConcurrentHashMap` ở trên. Nếu tự chia sẻ đối tượng giữa nhiều container, việc gộp có thể đếm hai lần hoặc gây race không mong muốn.
+Given two independent mutable containers, the combiner may choose to merge the right-hand values into the left-hand container and return left, as in the `LongAdder` or `ConcurrentHashMap` patterns above. If you manually share objects across multiple containers, merging can double-count or trigger unwanted races.
 
-### 8.4. Không ép thêm `CONCURRENT` vào collector built-in
+### 8.4. Do not force `CONCURRENT` onto built-in collectors
 
-`Collectors.toList()`, `Collectors.toMap(...)`, `Collectors.groupingBy(...)` được thiết kế theo hợp đồng của riêng chúng. Không có API chuẩn cho việc “sửa bộ Characteristics” của một collector theo ý muốn mà không kiểm tra supplier/accumulator/combiner/finisher. Muốn có map concurrent, cân nhắc `Collectors.toConcurrentMap(...)` hoặc `groupingByConcurrent(...)`, nhưng vẫn phải chấp nhận quy tắc unordered và merge.
+`Collectors.toList()`, `Collectors.toMap(...)`, and `Collectors.groupingBy(...)` are designed around their own contracts. There is no standard API to "patch the Characteristics set" of an existing collector arbitrarily without verifying supplier/accumulator/combiner/finisher. For a concurrent map, consider `Collectors.toConcurrentMap(...)` or `groupingByConcurrent(...)`, while accepting their unordered and merge rules.
 
-`Collector.of(supplier, accumulator, combiner)` dùng overload **không có finisher tách biệt** và khai báo `IDENTITY_FINISH` theo thiết kế vì kết quả `R = A`. Nếu cần biến container sang kiểu khác, dùng overload có finisher rồi đặt các flags đúng sự thật. Không đánh đồng `CONCURRENT` với `IDENTITY_FINISH`.
+`Collector.of(supplier, accumulator, combiner)` uses the overload **without a separate finisher** and sets `IDENTITY_FINISH` by design because `R = A`. If you need to convert the container to another type, use the overload with a finisher and set flags truthfully. Do not equate `CONCURRENT` with `IDENTITY_FINISH`.
 
-## 9. Giới hạn về tốc độ và khả năng mở rộng
+## 9. Limits on speed and scalability
 
-**Concurrent không đồng nghĩa nhanh hơn.** Cân nhắc các yếu tố sau:
+**Concurrent does not automatically mean faster.** Consider these factors:
 
-- **Tranh chấp (contention):** nhiều thread cùng cập nhật một khóa/hot counter có thể làm chậm. `LongAdder` thường phù hợp với phép cộng nhiều lượt vì giảm tranh chấp so với khóa toàn cục, nhưng thêm bộ nhớ và chi phí hơn phép cộng tuần tự.
-- **Chi phí khởi tạo và điều phối:** dữ liệu nhỏ có thể chạy parallel chậm hơn sequential do split, task scheduling và tổng hợp kết quả.
-- **Chi phí hash và phân bố khóa:** `ConcurrentHashMap` hoạt động tốt khi có nhiều khóa phân bố tương đối đều; nếu mọi phần tử cùng một khóa, bottleneck tích lũy vẫn tồn tại.
-- **Finisher:** nếu phải sắp xếp tất cả khóa trong `TreeMap` hoặc tạo bản sao kết quả, sẽ có chi phí sau khi collect; cờ concurrent không làm chi phí này biến mất.
-- **Nguồn dữ liệu/I/O:** stream parallel phù hợp tác vụ CPU và dữ liệu có thể chia; dùng mapper/accumulator có I/O hoặc phụ thuộc mutable state bên ngoài có thể tạo bottleneck hoặc hành vi khó kiểm soát.
-- **Độ chính xác và số học:** tích lũy `double` trên các luồng theo thứ tự khác nhau có thể làm thay đổi bit kết quả; tổng `long` có thể tràn khi vượt miền. Các ràng buộc dữ liệu phải được đánh giá trước.
-- **Khả năng quan sát:** không chứng minh tính thread-safe bằng cách nhìn một lần chạy thành công. Đo bằng workload thực tế, so sánh sequential/parallel qua kết quả và benchmark bằng JMH khi hiệu năng quan trọng.
+- **Contention:** multiple threads updating the same key or hot counter can slow execution down. `LongAdder` is typically suited for high-update counters because it reduces contention compared to a global lock, though it adds memory and overhead over sequential addition.
+- **Initialization and coordination overhead:** small datasets can run slower in parallel than sequentially due to splitting, task scheduling, and result aggregation.
+- **Hashing and key distribution cost:** `ConcurrentHashMap` works well when many keys are fairly evenly distributed; if all elements share a single key, an accumulation bottleneck still exists.
+- **Finisher:** if the finisher must sort all keys in a `TreeMap` or copy the result, that post-collection cost remains; the concurrent flag does not make it vanish.
+- **Data source / I/O:** parallel streams fit CPU-bound tasks and splittable data; using mappers/accumulators with I/O or external mutable state dependencies can create bottlenecks or hard-to-control behavior.
+- **Precision and arithmetic:** accumulating `double` across threads in different orders can change result bits; `long` sums can overflow when exceeding range. Data constraints must be evaluated upfront.
+- **Observability:** do not prove thread safety by watching a single run succeed. Measure with realistic workloads, compare sequential/parallel results, and benchmark with JMH when performance matters.
 
-**Dấu hiệu collector đồng thời không có lợi:** pipeline chỉ có vài trăm phần tử, phép accumulator rất rẻ, số khóa rất ít, có nhiều bước stateful/ordered hoặc phải khóa toàn cục để giữ thứ tự. Trong những trường hợp đó, collector không concurrent với combiner đúng có thể dễ hiểu và đủ nhanh hơn.
+**Signs a concurrent collector will not pay off:** the pipeline has only a few hundred elements, the accumulator operation is very cheap, there are very few keys, there are many stateful/ordered steps, or a global lock is needed to preserve order. In such cases, a non-concurrent collector with a proper combiner is easier to understand and fast enough.
 
-## 10. Kiểm thử bắt buộc theo hợp đồng trước khi khai báo `CONCURRENT`
+## 10. Mandatory contract tests before declaring `CONCURRENT`
 
-Thử ít nhất những tình huống có khả năng bộc lộ lỗi:
+Test at least the scenarios most likely to expose bugs:
 
-1. **Stream rỗng:** `supplier` tạo identity đúng, `finisher` không NPE.
-2. **Một phần tử:** accumulator cập nhật đúng.
-3. **Nhiều phần tử:** kết quả của `stream()` và `parallelStream()` tương đương về ngữ nghĩa.
-4. **Chạy lặp nhiều lần:** không rò trạng thái giữa các lần collect, không dùng supplier singleton.
-5. **Khóa lặp dày:** thử 1 khóa nóng và nhiều khóa khác nhau để tìm contention, lost updates và merge sai.
-6. **Nguồn ordered/unordered:** biết collector có cam kết encounter order hay không; có thể dùng `unordered()` chỉ khi nghiệp vụ cho phép.
-7. **Vùng chứa mutable:** thử đồng thời khi có `CONCURRENT`, đảm bảo mọi cập nhật vào shared `A` đều thread-safe, kể cả bên trong map.
-8. **Combiner:** ghép hai container chứa dữ liệu khác nhau, kiểm tra không mất/đếm lặp.
-9. **Finisher/flags:** nếu `A` và `R` khác nhau, `IDENTITY_FINISH` phải vắng mặt; nếu kết quả phụ thuộc thứ tự, không khai báo `UNORDERED`.
-10. **Dữ liệu biên:** `null`, tràn số, duplicate keys, kết quả cuối bị thay đổi từ bên ngoài sau collect.
+1. **Empty stream:** `supplier` creates the proper identity, `finisher` does not throw NPE.
+2. **Single element:** accumulator updates properly.
+3. **Multiple elements:** `stream()` and `parallelStream()` yield semantically equivalent results.
+4. **Repeated runs:** no state leaks across collect invocations; no singleton supplier.
+5. **Heavily repeated keys:** test 1 hot key and many distinct keys to expose contention, lost updates, and bad merges.
+6. **Ordered/unordered sources:** know whether the collector promises encounter order; use `unordered()` only when business logic permits.
+7. **Mutable containers:** test concurrently when `CONCURRENT` is set, ensuring every update to shared `A` is thread-safe, including nested values inside maps.
+8. **Combiner:** merge two containers holding distinct data and check for no lost or double-counted items.
+9. **Finisher/flags:** if `A` and `R` differ, `IDENTITY_FINISH` must be absent; if the result depends on order, do not declare `UNORDERED`.
+10. **Boundary data:** `null`, overflow, duplicate keys, and external mutation of the final result after collect.
 
-Để kiểm tra tự động, so sánh **giá trị logic** như tổng, số lần xuất hiện hoặc nội dung tập hợp. Tránh so sánh iteration order của `ConcurrentHashMap` vì API không bảo đảm thứ tự đó. Nếu cần test ứng suất, kiểm thử nhiều lần với phân bố khóa khác nhau; một lần chạy đúng là chưa đủ bằng chứng.
+For automated checks, compare **logical values** such as sums, occurrence counts, or set contents. Avoid asserting the iteration order of `ConcurrentHashMap` because the API does not guarantee that order. For stress testing, run repeatedly with varied key distributions; one passing run is not sufficient proof.
 
-## 11. Checklist khi quyết định gắn cờ
+## 11. Checklist when deciding to attach flags
 
-Trước khi viết `Collector.Characteristics.CONCURRENT`, tự hỏi:
+Before writing `Collector.Characteristics.CONCURRENT`, ask yourself:
 
-- `accumulator` có thực sự an toàn nếu **nhiều thread cùng nhận một `A`** không?
-- `supplier` có luôn tạo container mới, rỗng và không dùng chung giữa các lần collect không?
-- `combiner` có giữ đủ dữ liệu, có identity và tính kết hợp theo hợp đồng không?
-- Kết quả có thực sự **không cần encounter order** để được gắn `UNORDERED` không?
-- `finisher` có làm biến đổi kiểu/giá trị không? Nếu có thì **không gắn `IDENTITY_FINISH`**.
-- Có giá trị mutable lồng trong concurrent container khiến thao tác chưa an toàn không?
-- Kết quả sequential, parallel và trường hợp stream rỗng có tương đương không?
-- Dữ liệu đủ lớn và mức tranh chấp phù hợp để concurrent reduction có lợi không?
+- Is `accumulator` genuinely safe if **multiple threads receive the exact same `A`** concurrently?
+- Does `supplier` always create a new, empty container not shared across collect calls?
+- Does `combiner` preserve all data and satisfy identity and associativity per contract?
+- Does the result genuinely **not require encounter order** to justify attaching `UNORDERED`?
+- Does `finisher` transform type or value? If so, **do not attach `IDENTITY_FINISH`**.
+- Are there mutable values nested inside a concurrent container making operations unsafe?
+- Are sequential, parallel, and empty-stream results equivalent?
+- Is the data large enough and contention low enough for concurrent reduction to be beneficial?
 
-**Điều cần nhớ:** `CONCURRENT` là cam kết cho phép framework **chia sẻ accumulator A giữa nhiều thread**, còn `UNORDERED` là cam kết **không phụ thuộc encounter order**, và `IDENTITY_FINISH` là cam kết **finisher thật sự identity**. Chỉ khai báo các cờ mà collector của bạn đáp ứng đúng. Khi không chắc về tính an toàn, hãy giữ collector không concurrent và để Stream framework quản lý container trung gian.
+**Key takeaway:** `CONCURRENT` is a promise permitting the framework to **share accumulator A across multiple threads**, `UNORDERED` is a promise **not to depend on encounter order**, and `IDENTITY_FINISH` is a promise that **the finisher is genuinely identity**. Declare only the flags your collector actually satisfies. When unsure about safety, keep the collector non-concurrent and let the Stream framework manage intermediate containers.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Oracle Java SE 26 — `Collector`, các ràng buộc identity/associativity và `Collector.of`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html)
+- [Oracle Java SE 26 — `Collector`, identity/associativity constraints, and `Collector.of`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html)
 - [Oracle Java SE 26 — `Collector.Characteristics`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html)
-- [Oracle Java SE 26 — `java.util.stream`: Concurrent reduction và ordering](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
+- [Oracle Java SE 26 — `java.util.stream`: Concurrent reduction and ordering](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
 - [Oracle Java SE 26 — `LongAdder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
 - [Oracle Java SE 26 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)

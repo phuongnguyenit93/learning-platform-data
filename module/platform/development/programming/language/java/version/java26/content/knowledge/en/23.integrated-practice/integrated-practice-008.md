@@ -1,14 +1,14 @@
-# Phát hiện sửa final và sửa thiết kế hoặc dependency
+# Detecting Final Field Mutation and Fixing Design or Dependencies
 
-Field khai báo final được thiết kế để nhận giá trị khi khởi tạo object và giữ nguyên giá trị đó sau khi constructor hoàn tất. Tuy nhiên, một số thư viện từng dùng deep reflection để ghi vào private final field sau khi object đã được tạo, thường để deserialize dữ liệu, inject dependency, dựng fixture kiểm thử hoặc ánh xạ dữ liệu database. Cách làm này phá vỡ giả định bất biến của Java và có thể khiến JVM tối ưu hóa dựa trên giá trị ban đầu trong khi code phản chiếu lại ghi giá trị khác.
+Fields declared `final` are designed to receive their value during object initialization and retain that value after the constructor completes. However, some libraries have used deep reflection to write into `private final` fields after an object has already been constructed—often to deserialize data, inject dependencies, build test fixtures, or map database records. That practice breaks Java's immutability assumptions and can cause the JVM to optimize based on the initial value while reflective code writes a different value.
 
-JEP 500 — Prepare to Make Final Mean Final — bắt đầu siết hành vi này trong JDK 26. Khi code dùng deep reflection để sửa final instance field, JDK 26 phát warning ở lần đầu tiên của module thực hiện thao tác đó. JDK 27 vẫn giữ chế độ cảnh báo mặc định. Một bản JDK tương lai dự kiến sẽ từ chối thao tác trái phép bằng IllegalAccessException. Vì vậy, khi nâng cấp, cần tìm ra thư viện đang sửa field, chuyển việc tạo object sang constructor/factory hoặc thay dependency có hỗ trợ cách khởi tạo phù hợp.
+JEP 500 — Prepare to Make Final Mean Final — begins tightening this behavior in JDK 26. When code uses deep reflection to mutate a `final` instance field, JDK 26 emits a warning the first time a module performs that operation. JDK 27 retains warning mode by default. A future JDK release is expected to reject unauthorized mutations with `IllegalAccessException`. Therefore, when upgrading, you should identify the library mutating fields, move object creation to constructors/factories, or replace the dependency with one supporting proper initialization.
 
-Đây là thay đổi hành vi runtime chính thức của JDK 26, không phải preview hay incubator API. Các tùy chọn --illegal-final-field-mutation và --enable-final-field-mutation là cơ chế kiểm soát tương thích trong giai đoạn chuyển tiếp; chúng không biến việc sửa final sau khởi tạo thành thiết kế bền vững.
+This is an official JDK 26 runtime behavior change, not a preview or incubator API. The options `--illegal-final-field-mutation` and `--enable-final-field-mutation` are compatibility controls during the transition period; they do not turn post-construction `final` mutation into a sustainable design.
 
-## 1. Vì sao sửa final sau khi tạo object là vấn đề
+## 1. Why Mutating `final` After Object Creation Is a Problem
 
-Ví dụ một object cấu hình:
+Consider a configuration object:
 
 ```java
 public final class EndpointConfig {
@@ -30,49 +30,49 @@ public final class EndpointConfig {
 }
 ```
 
-Constructor thiết lập toàn bộ trạng thái cần thiết trước khi object được công bố cho phần còn lại của ứng dụng. Các field final giúp người đọc và JVM dựa vào giả định rằng giá trị field không đổi sau khi constructor hoàn tất.
+The constructor establishes all required state before the object is published to the rest of the application. `final` fields allow readers and the JVM to rely on the assumption that field values do not change after construction completes.
 
-final trên một reference không làm object được tham chiếu trở thành immutable. Ví dụ, một final List ngăn gán một list khác vào field, nhưng không ngăn gọi add hoặc remove trên list đó. Nếu cần dữ liệu bất biến, còn phải kiểm soát trạng thái của object bên trong, chẳng hạn dùng List.copyOf để tạo bản sao không thể sửa.
+`final` on a reference does not make the referenced object immutable. For instance, a `final List` prevents assigning another list to the field, but does not prevent calling `add` or `remove` on that list. If immutable data is needed, you must also control the inner object's state, such as using `List.copyOf` to create an unmodifiable copy.
 
-Sửa final sau constructor gây ra các vấn đề:
+Mutating `final` fields after construction causes several problems:
 
-- Code khác có thể đã đọc giá trị cũ hoặc đã công bố object cho thread khác.
-- JVM có thể tối ưu hóa việc đọc final field dựa trên ngữ nghĩa final; thay đổi phản chiếu không phải một cơ chế cập nhật trạng thái thông thường mà ứng dụng có thể dựa vào.
-- Object có thể tạm thời tồn tại ở trạng thái không hợp lệ, ví dụ thiếu dependency hoặc cấu hình chỉ được điền sau khi đã chạy một method.
-- Hành vi có thể khác nhau giữa runtime, JDK vendor, cách biên dịch và loại field.
+- Other code may already have read the old value or published the object to another thread.
+- The JVM may optimize reads of `final` fields based on `final` semantics; reflective mutation is not a standard state-update mechanism applications can rely upon.
+- Objects can temporarily exist in an invalid state, such as missing dependencies or configuration populated only after a method runs.
+- Behavior can vary across runtimes, JDK vendors, compilation approaches, and field types.
 
-Nếu một giá trị cần thay đổi trong vòng đời object, hãy biểu diễn nó bằng trạng thái mutable có API và quy tắc đồng bộ rõ ràng. Nếu giá trị phải bất biến, hãy đưa nó vào constructor hoặc factory trước khi công bố object.
+If a value needs to change during an object's lifecycle, model it as mutable state with a clear API and synchronization rules. If a value must be immutable, pass it into a constructor or factory before publishing the object.
 
-## 2. Nhận diện đúng phạm vi của JEP 500
+## 2. Identifying the Exact Scope of JEP 500
 
-JEP 500 tập trung vào việc sửa final instance field bằng deep reflection. Trường hợp thường gặp là thư viện lấy Field, gọi setAccessible(true) hoặc trySetAccessible(), rồi gọi Field.set(...) hay một trong các method Field.setInt(), setLong(), setBoolean()... để ghi giá trị.
+JEP 500 focuses on mutating `final` instance fields via deep reflection. A common case is a library obtaining a `Field`, calling `setAccessible(true)` or `trySetAccessible()`, and then calling `Field.set(...)` or one of `Field.setInt()`, `setLong()`, `setBoolean()`, etc., to write a value.
 
-Các method sau được gọi là mutation methods trong Java SE:
+The following methods are referred to as mutation methods in Java SE:
 
-- Field.set(Object, Object) và các biến thể setBoolean, setByte, setChar, setInt, setLong, setFloat, setDouble.
-- MethodHandles.Lookup.unreflectSetter(Field) khi tạo MethodHandle có quyền ghi vào final field.
+- `Field.set(Object, Object)` and variants `setBoolean`, `setByte`, `setChar`, `setInt`, `setLong`, `setFloat`, `setDouble`.
+- `MethodHandles.Lookup.unreflectSetter(Field)` when creating a `MethodHandle` with write access to a `final` field.
 
-Các tình huống cần phân biệt:
+Situations to distinguish:
 
-| Field/hoạt động | Khả năng ghi qua reflection |
+| Field/activity | Writability via reflection |
 |---|---|
-| Field thường, không phải final | Theo quy tắc truy cập Java/module thông thường |
-| Non-static final field của class thông thường | Được kiểm soát bởi khả năng truy cập, module thực hiện mutation và chế độ illegal-final-field-mutation |
-| static final field | Không thể ghi bằng các mutation methods của Field |
-| Final field trong record | Không thể ghi bằng các mutation methods của Field |
-| Final field trong hidden class | Không thể ghi bằng các mutation methods của Field |
-| Đọc final field | Không phải mutation; việc đọc không bị JEP 500 cấm |
-| Gán final field trong constructor/initializer theo Java language rules | Hợp lệ, không phải deep-reflection mutation |
+| Normal, non-final field | Follows standard Java/module access rules |
+| Non-static `final` field of an ordinary class | Controlled by accessibility, mutating module, and `illegal-final-field-mutation` mode |
+| `static final` field | Cannot be written by `Field` mutation methods |
+| `final` field in a `record` | Cannot be written by `Field` mutation methods |
+| `final` field in a hidden class | Cannot be written by `Field` mutation methods |
+| Reading a `final` field | Not a mutation; reading is not prohibited by JEP 500 |
+| Assigning a `final` field in a constructor/initializer per Java language rules | Valid, not a deep-reflection mutation |
 
-setAccessible(true) chỉ yêu cầu bỏ kiểm tra truy cập Java thông thường khi điều kiện module cho phép. Nó không tự cấp quyền sửa final field. Với final instance field, quyền ghi còn phụ thuộc việc module của code gọi đã được cho phép mutation hay chưa và package khai báo field có mở cho module đó hay không.
+`setAccessible(true)` only requests bypassing standard Java access checks when module rules permit. It does not by itself grant permission to mutate `final` fields. For `final` instance fields, write access also depends on whether the calling code's module is permitted to mutate `final` fields and whether the package declaring the field is open to that module.
 
---add-opens một mình không cho phép sửa final field. Nó chỉ có thể giải quyết điều kiện package openness cho deep reflection. --enable-final-field-mutation kiểm soát module của code thực hiện thao tác mutation; đây là hai điều kiện khác nhau.
+`--add-opens` alone does not permit mutating `final` fields. It only satisfies the package openness requirement for deep reflection. `--enable-final-field-mutation` controls the module of the code performing the mutation; these are two separate conditions.
 
-VarHandle cũng không phải cách thay thế để ghi final field. Nếu VarHandle tham chiếu một final field, các access mode ghi và cập nhật nguyên tử không được hỗ trợ. unreflectSetter(Field) tuân theo cùng quy tắc mutation của Field.set.
+`VarHandle` is not a workaround to write `final` fields either. If a `VarHandle` references a `final` field, write and atomic-update access modes are unsupported. `unreflectSetter(Field)` obeys the same mutation rules as `Field.set`.
 
-## 3. Tái hiện một trường hợp sửa final bằng reflection
+## 3. Reproducing a Reflective `final` Mutation Case
 
-Đây là kiểu code có thể xuất hiện trong một thư viện mapping hoặc injection cũ:
+Here is code of the sort that can appear in a legacy mapping or injection library:
 
 ```java
 import java.lang.reflect.Field;
@@ -89,26 +89,26 @@ if (!endpointField.trySetAccessible()) {
     throw new IllegalStateException("Cannot access endpoint field");
 }
 
-// JDK 26/27: thao tác này có thể phát warning.
+// JDK 26/27: this operation may emit a warning.
 endpointField.set(config, URI.create("https://other.example.test"));
 ```
 
-Với classpath, package của class đích thường nằm trong unnamed module; với named modules, package phải được mở cho module gọi thì trySetAccessible() mới có thể thành công. Sau đó, việc ghi final instance field còn chịu quy tắc final-field mutation riêng.
+On the classpath, the target class's package usually resides in the unnamed module; with named modules, the package must be opened to the calling module for `trySetAccessible()` to succeed. Beyond that, writing a `final` instance field is still governed by the `final`-field mutation rules.
 
-Trong JDK 26 và JDK 27, chế độ mặc định warn vẫn cho phép thao tác trái phép tiếp tục nhưng phát warning ở lần đầu tiên của module thực hiện mutation. Đây là giai đoạn chuyển tiếp để tìm dependency. Không dùng việc chương trình vẫn chạy được làm bằng chứng rằng code đã tương thích với chính sách tương lai.
+In JDK 26 and JDK 27, the default `warn` mode still allows illegal operations to proceed while emitting a warning on a module's first mutation. This is a transition period to discover dependencies. Do not treat the fact that a program still runs as proof that the code is compatible with future policy.
 
-## 4. Phát hiện nơi thực hiện mutation bằng warning và stack trace
+## 4. Finding Mutation Sites via Warnings and Stack Traces
 
-### Warning mặc định trên JDK 26/27
+### Default Warning on JDK 26/27
 
-Warning thường chỉ rõ:
+Warnings typically identify:
 
-- Tên final field.
-- Class khai báo field.
-- Class thực hiện mutation.
-- Module và vị trí JAR của code gọi.
+- The `final` field name.
+- The class declaring the field.
+- The class performing the mutation.
+- The module and JAR location of the calling code.
 
-Ví dụ dạng thông báo:
+Example message format:
 
 ```text
 WARNING: Final field endpoint in class com.example.EndpointConfig
@@ -119,116 +119,116 @@ WARNING: Mutating final fields will be blocked in a future release
 unless final field mutation is enabled
 ```
 
-Mặc định chỉ có warning đầu tiên cho mỗi module thực hiện mutation. Một thư viện có thể sửa nhiều field hoặc sửa cùng field nhiều lần nhưng log không nhất thiết phát warning cho từng lần. Nếu cần tìm toàn bộ call site, chạy ở chế độ debug.
+By default, only the first warning per mutating module is emitted. A library may mutate multiple fields or mutate the same field repeatedly without logs emitting a warning for each occurrence. To find all call sites, run in debug mode.
 
-### Chạy với --illegal-final-field-mutation=debug
+### Running with `--illegal-final-field-mutation=debug`
 
 ```powershell
 java --illegal-final-field-mutation=debug -jar application.jar
 ```
 
-Chế độ debug phát warning và stack trace cho từng final-field mutation trái phép qua deep reflection. Stack trace giúp xác định method cụ thể của thư viện, class ứng dụng đã gọi thư viện và JAR chứa code đó.
+Debug mode emits a warning and stack trace for every illegal `final`-field mutation via deep reflection. The stack trace helps pinpoint the exact library method, the application class that invoked the library, and the JAR containing that code.
 
-Đưa cấu hình này vào môi trường kiểm thử hoặc staging với workload đại diện. Chạy các luồng khởi động, deserialization, request, xử lý nền, plugin, ORM và các chức năng ít được gọi. Nếu chỉ chạy smoke test khởi động, có thể bỏ sót mutation chỉ xảy ra khi đọc một loại dữ liệu hoặc xử lý một endpoint cụ thể.
+Put this option into test or staging environments with representative workloads. Exercise startup flows, deserialization, requests, background jobs, plugins, ORM, and rarely called features. Running only a startup smoke test may miss mutations triggered solely when reading a specific data format or hitting a specific endpoint.
 
-### Dùng JFR event jdk.FinalFieldMutation
+### Using JFR Event `jdk.FinalFieldMutation`
 
-Khi bật Java Flight Recorder, JVM có event jdk.FinalFieldMutation cho các lần sửa final instance field qua deep reflection và trường hợp dùng Lookup.unreflectSetter(Field) để lấy MethodHandle có quyền ghi.
+When Java Flight Recorder is enabled, the JVM provides the `jdk.FinalFieldMutation` event for `final` instance field mutations via deep reflection and cases using `Lookup.unreflectSetter(Field)` to obtain a writable `MethodHandle`.
 
-Ghi recording:
+Record a flight recording:
 
 ```powershell
 java -XX:StartFlightRecording=filename=final-field-mutations.jfr -jar application.jar
 ```
 
-Sau khi ứng dụng chạy qua workload cần khảo sát:
+After the application runs through the target workload:
 
 ```powershell
 jfr print --events jdk.FinalFieldMutation final-field-mutations.jfr
 ```
 
-Event chứa class khai báo field, tên field, thread thực hiện và stack trace. JFR phù hợp khi cần lưu dấu vết theo thời gian, ghép sự kiện mutation với request hoặc luồng xử lý và phân tích recording sau khi workload kết thúc.
+The event includes the declaring class, field name, executing thread, and stack trace. JFR is useful when you need a time-stamped trace, want to correlate mutation events with requests or execution paths, and analyze the recording after the workload completes.
 
-Không chỉ xem tên field. Hãy xác định thư viện và phiên bản JAR trong stack trace, tìm lý do thư viện cần ghi field, rồi kiểm tra phiên bản mới có constructor binding, creator, record support hoặc cơ chế khởi tạo khác hay không.
+Do not stop at the field name. Identify the library and JAR version in the stack trace, determine why the library needs to write the field, and check whether a newer version supports constructor binding, creators, records, or another initialization mechanism.
 
-## 5. Kiểm tra bằng chế độ deny
+## 5. Testing with `deny` Mode
 
-JDK 26/27 hỗ trợ các chế độ:
+JDK 26/27 supports these modes:
 
-| Tùy chọn | Hành vi |
+| Option | Behavior |
 |---|---|
-| --illegal-final-field-mutation=allow | Cho phép mutation trái phép, không phát warning |
-| --illegal-final-field-mutation=warn | Cho phép mutation trái phép, warning ở lần đầu của mỗi module; đây là mặc định hiện tại |
-| --illegal-final-field-mutation=debug | Cho phép mutation trái phép, warning và stack trace cho mỗi lần |
-| --illegal-final-field-mutation=deny | Từ chối mutation trái phép; Field.set ném IllegalAccessException |
+| `--illegal-final-field-mutation=allow` | Allows illegal mutations without warnings |
+| `--illegal-final-field-mutation=warn` | Allows illegal mutations, warning on the first per module; this is the current default |
+| `--illegal-final-field-mutation=debug` | Allows illegal mutations, emitting a warning and stack trace each time |
+| `--illegal-final-field-mutation=deny` | Rejects illegal mutations; `Field.set` throws `IllegalAccessException` |
 
-Để tìm lỗi tương thích trước khi một JDK tương lai chuyển sang deny mặc định, chạy test:
+To uncover compatibility issues before a future JDK switches to `deny` by default, run tests with:
 
 ```powershell
 java --illegal-final-field-mutation=deny -jar application.jar
 ```
 
-Trong đợt migration, nên chạy deny mà không bật --enable-final-field-mutation cho tất cả module. Khi đó, các đường chạy vẫn phụ thuộc vào deep-reflection mutation sẽ bộc lộ lỗi trong kiểm thử.
+During migration, run `deny` without enabling `--enable-final-field-mutation` for all modules. That way, execution paths still relying on deep-reflection mutation will surface failures during testing.
 
-Nếu có một dependency cũ chưa thể thay ngay, có thể tạm cho phép đúng module thực hiện mutation bằng --enable-final-field-mutation. Ví dụ, code trên classpath:
+If an older dependency cannot be replaced immediately, you can temporarily allow the exact mutating module via `--enable-final-field-mutation`. For example, for code on the classpath:
 
 ```powershell
 java --enable-final-field-mutation=ALL-UNNAMED -jar application.jar
 ```
 
-Với code trên module path, truyền danh sách tên module thực hiện mutation:
+For code on the module path, pass the list of mutating module names:
 
 ```powershell
 java --enable-final-field-mutation=com.vendor.legacy.mapper,com.example.compat -m com.example.app/com.example.Main
 ```
 
-Tùy chọn này cho phép code trong các module được chỉ định thực hiện final-field mutation qua reflection khi package khai báo field có thể truy cập theo quy tắc module. Nó không tự mở package của module chứa class đích.
+This option permits code in the specified modules to perform reflective `final`-field mutations when the package declaring the field is accessible under module rules. It does not itself open the package of the module containing the target class.
 
-Nếu cần mở package đích cho thư viện cũ, --add-opens có thể cần thiết để setAccessible thành công, nhưng nó không thay thế --enable-final-field-mutation. Ví dụ dưới đây là cấu hình tương thích tạm thời cho code trên classpath:
+If the target package must be opened for a legacy library, `--add-opens` may be needed for `setAccessible` to succeed, but it does not replace `--enable-final-field-mutation`. The example below is a temporary compatibility setup for code on the classpath:
 
 ```powershell
 java --enable-final-field-mutation=ALL-UNNAMED --add-opens=com.example.domain/com.example.model=ALL-UNNAMED -jar application.jar
 ```
 
-Chỉ dùng cấu hình rộng như ALL-UNNAMED khi đã xác định code thực hiện mutation nằm trên classpath và chưa thể chuyển ngay. Với named modules, ưu tiên chỉ định đúng module. Ghi nhận dependency, lý do cần giữ, chủ sở hữu và điều kiện loại bỏ cờ trong kế hoạch nâng cấp.
+Use broad settings like `ALL-UNNAMED` only when you have confirmed the mutating code lives on the classpath and cannot yet be migrated. With named modules, prefer naming the specific module. Document the dependency, reason for keeping it, owner, and removal criteria in the upgrade plan.
 
---illegal-final-field-mutation là tùy chọn chuyển tiếp và dự kiến bị loại bỏ trong tương lai. allow chỉ nên dùng tạm trong lúc điều tra; không dùng nó để che warning trong production. --enable-final-field-mutation là opt-in tương thích cho module được chỉ định; mục tiêu cuối cùng vẫn là loại bỏ dependency vào mutation.
+`--illegal-final-field-mutation` is a transitional option expected to be removed in the future. `allow` should only be used temporarily while investigating; do not use it to hide warnings in production. `--enable-final-field-mutation` is a compatibility opt-in for specified modules; the ultimate goal remains removing the dependency on mutation.
 
-## 6. Tìm call site trong source và dependency
+## 6. Finding Call Sites in Source Code and Dependencies
 
-Static search hữu ích để tìm code do nhóm ứng dụng sở hữu:
+Static search is helpful for finding code owned by the application team:
 
 ```powershell
 rg -n "setAccessible|trySetAccessible|unreflectSetter|Field\.set|setInt\(|setLong\(|setBoolean\(" src
 ```
 
-Tìm kiếm này tạo danh sách điểm cần xem xét, không phải kết luận rằng mọi chỗ đều sửa final field. setAccessible có thể chỉ dùng để đọc field; Field.set có thể ghi field không final; wrapper/helper có thể che lời gọi thật.
+This search produces a list of sites to review, not proof that every match mutates a `final` field. `setAccessible` may only be reading a field; `Field.set` may write non-final fields; wrappers/helpers may obscure the actual call.
 
-Khi rà soát dependency:
+When reviewing dependencies:
 
-1. Dùng stack trace từ debug hoặc JFR để xác định JAR, class và method.
-2. Đọc release notes của thư viện và kiểm tra phiên bản mới có còn dùng deep reflection để gán final field không.
-3. Kiểm tra cấu hình của thư viện: constructor binding, creator/factory, record support, custom deserializer hoặc immutable mapping.
-4. Kiểm thử đúng phiên bản thư viện trên JDK 26/27 với --illegal-final-field-mutation=deny.
-5. Nếu dependency không còn được duy trì, đánh giá thay thế hoặc viết adapter/factory do ứng dụng quản lý.
+1. Use stack traces from debug mode or JFR to identify the JAR, class, and method.
+2. Read the library's release notes and check whether newer versions still use deep reflection to set `final` fields.
+3. Inspect library configuration options: constructor binding, creators/factories, record support, custom deserializers, or immutable mapping.
+4. Test the exact library version on JDK 26/27 with `--illegal-final-field-mutation=deny`.
+5. If a dependency is unmaintained, evaluate replacing it or writing an application-managed adapter/factory.
 
-jdeps không thể chứng minh ứng dụng không sửa final field vì thao tác có thể được tạo qua reflection, method handle, cấu hình hoặc dependency tải động. jdeprscan cũng không phải công cụ phát hiện final-field mutation. Runtime warning, debug, JFR và kiểm thử deny mới là các tín hiệu trực tiếp cho hành vi này.
+`jdeps` cannot prove an application does not mutate `final` fields because mutations can happen via reflection, method handles, configuration, or dynamically loaded dependencies. `jdeprscan` is likewise not a detector for `final`-field mutation. Runtime warnings, debug mode, JFR, and `deny`-mode testing are the direct signals for this behavior.
 
-## 7. Sửa thiết kế bằng constructor hoặc factory
+## 7. Fixing the Design with Constructors or Factories
 
-### Thay field injection bằng constructor injection
+### Replacing Field Injection with Constructor Injection
 
-Thiết kế cũ thường tạo object thiếu trạng thái rồi nhờ reflection điền field:
+Older designs often instantiate an incomplete object and rely on reflection to populate fields:
 
 ```java
 final class PaymentService {
     private final PaymentGateway gateway;
 
-    // Framework cũ tạo instance trước rồi sửa field bằng reflection.
+    // Legacy framework creates instance first, then mutates field via reflection.
 }
 ```
 
-Chuyển sang constructor injection:
+Switch to constructor injection:
 
 ```java
 final class PaymentService {
@@ -240,11 +240,11 @@ final class PaymentService {
 }
 ```
 
-Container dependency injection nên chọn constructor và truyền dependency khi tạo object. Nếu framework hiện tại chỉ hỗ trợ field injection cho trường hợp này, nâng cấp hoặc thay framework/binding strategy để hỗ trợ constructor injection.
+The dependency injection container should select the constructor and supply dependencies upon instantiation. If the current framework supports only field injection for this case, upgrade or switch the framework/binding strategy to support constructor injection.
 
-### Dùng factory cho cấu hình phức tạp
+### Using a Factory for Complex Configuration
 
-Đưa việc đọc, parse và kiểm tra cấu hình vào một factory. Object miền nghiệp vụ chỉ nhận giá trị đã hợp lệ:
+Move reading, parsing, and configuration validation into a factory. The domain object receives only validated values:
 
 ```java
 record EndpointConfig(URI endpoint, Duration timeout) {
@@ -270,11 +270,11 @@ record EndpointConfig(URI endpoint, Duration timeout) {
 }
 ```
 
-Với record, canonical constructor là nơi khởi tạo component. Record final fields không thể được ghi bằng các mutation methods của Field; thư viện mapping cần gọi constructor hoặc creator phù hợp.
+For records, the canonical constructor is where components are initialized. Record `final` fields cannot be written using `Field` mutation methods; mapping libraries must call the constructor or an appropriate creator.
 
-### Dùng builder để thu thập dữ liệu, constructor để chốt trạng thái
+### Using a Builder to Gather Inputs, Constructor to Freeze State
 
-Builder không cần sửa field của object đích. Builder có thể mutable trong giai đoạn thu thập đầu vào, sau đó tạo một object hoàn chỉnh:
+A builder does not need to mutate fields on the target object. The builder can be mutable while collecting inputs, and then construct a complete object:
 
 ```java
 final class ClientOptions {
@@ -318,27 +318,27 @@ final class ClientOptions {
 }
 ```
 
-Builder có thể thay đổi giá trị của chính nó trước khi gọi build(). Object ClientOptions nhận snapshot của các giá trị trong constructor và không cần được chỉnh sửa sau khi tạo.
+The builder can mutate its own fields before `build()` is called. The `ClientOptions` object receives a snapshot of the values in its constructor and never needs mutation after creation.
 
-## 8. Chọn cách sửa theo loại dependency
+## 8. Choosing Fixes by Dependency Type
 
-| Nơi phát sinh mutation | Cách xử lý ưu tiên |
+| Mutation source | Preferred fix |
 |---|---|
-| Dependency injection | Chuyển sang constructor injection hoặc factory do container gọi |
-| JSON/XML binder | Chọn constructor/creator binding, custom deserializer tạo object hoàn chỉnh hoặc phiên bản thư viện đã hỗ trợ immutable object |
-| ORM/data mapper | Dùng constructor mapping/immutable mapping nếu framework hỗ trợ; nếu không, ánh xạ row sang persistence DTO rồi tạo domain object qua constructor |
-| Mocking/test fixture | Inject interface/collaborator qua constructor; dùng factory hoặc fixture builder thay vì sửa field của object đã tạo |
-| Configuration framework | Parse và validate cấu hình trước, sau đó tạo immutable config object |
-| Plugin/serialization library | Nâng cấp thư viện, chọn serialization creator/proxy hoặc định dạng có constructor binding; kiểm thử dữ liệu cũ và mới |
-| Thư viện không còn duy trì | Thay dependency hoặc bọc bằng adapter/factory được kiểm soát; chỉ giữ opt-in mutation trong giai đoạn chuyển tiếp nếu thật sự bắt buộc |
+| Dependency injection | Switch to constructor injection or container-invoked factories |
+| JSON/XML binder | Choose constructor/creator binding, a custom deserializer constructing a complete object, or a library version supporting immutable objects |
+| ORM/data mapper | Use constructor mapping/immutable mapping if the framework supports it; otherwise map rows to a mutable persistence DTO and construct domain objects via constructor |
+| Mocking/test fixture | Inject interfaces/collaborators via constructor; use factories or fixture builders instead of mutating fields on constructed objects |
+| Configuration framework | Parse and validate configuration first, then construct an immutable config object |
+| Plugin/serialization library | Upgrade the library, use serialization creators/proxies or formats supporting constructor binding; test old and new payloads |
+| Unmaintained library | Replace the dependency or wrap it in a controlled adapter/factory; keep opt-in mutation during transition only if strictly unavoidable |
 
-Đối với ORM, không giả định mọi framework hỗ trợ cùng mô hình immutable entity. Kiểm tra yêu cầu constructor, proxy, lazy loading, dirty checking và mapping của đúng framework/version. Nếu framework cần một persistence model mutable, có thể giữ model đó ở ranh giới persistence rồi chuyển sang domain object immutable sau khi đọc dữ liệu.
+For ORMs, do not assume all frameworks support the same immutable entity model. Check constructor, proxy, lazy loading, dirty checking, and mapping requirements for the exact framework/version. If a framework requires a mutable persistence model, keep that model at the persistence boundary and convert to immutable domain objects after loading data.
 
-Đối với JSON/XML mapping, kiểm tra binder thực sự gọi constructor/creator. Chỉ thêm annotation hoặc bật một cấu hình tên là immutable chưa đủ; xác minh bằng integration test trên JDK đích và quan sát rằng không còn warning/event mutation.
+For JSON/XML mapping, verify that the binder actually calls constructors/creators. Adding an annotation or enabling a setting named `immutable` is not enough; verify via integration tests on the target JDK and confirm no mutation warnings or events remain.
 
-## 9. Nếu trạng thái thật sự cần thay đổi
+## 9. When State Genuinely Needs to Change
 
-Không phải mọi field đều nên là final. Nếu giá trị là trạng thái thay đổi hợp lệ trong vòng đời object, hãy biểu diễn điều đó bằng API tường minh:
+Not every field should be `final`. If a value represents legitimate mutable state over an object's lifetime, express that with an explicit API:
 
 ```java
 final class RefreshableToken {
@@ -358,89 +358,89 @@ final class RefreshableToken {
 }
 ```
 
-Ví dụ này cho phép thay giá trị qua method refresh() với visibility semantics của volatile. Nếu cập nhật cần compare-and-set, nhiều bước nguyên tử hoặc phối hợp giữa nhiều thread, cân nhắc AtomicReference và xác định rõ invariant đồng thời.
+This example allows replacing the value via `refresh()` with `volatile` visibility semantics. If updates require compare-and-set, multi-step atomicity, or coordination across threads, consider `AtomicReference` and define concurrency invariants clearly.
 
-Không xóa final chỉ để làm warning biến mất. Trước khi đổi field thành mutable, trả lời được:
+Do not remove `final` merely to silence warnings. Before turning a field mutable, be able to answer:
 
-- Thành phần nào được phép cập nhật?
-- Thời điểm nào được phép cập nhật?
-- Thread nào có thể đọc/ghi đồng thời?
-- Cần volatile, lock hay atomic operation nào?
-- Giá trị mới được validate và công bố như thế nào?
+- Which component is allowed to update it?
+- When is an update allowed?
+- Which threads may read/write concurrently?
+- Is `volatile`, a lock, or an atomic operation required?
+- How is the new value validated and published?
 
-Nếu không có câu trả lời rõ ràng, nhiều khả năng field nên được khởi tạo đúng một lần qua constructor/factory.
+If there is no clear answer, the field should most likely be initialized once via a constructor or factory.
 
-## 10. Không dùng API khác để né giới hạn
+## 10. Do Not Use Other APIs to Bypass Restrictions
 
-Các cách sau không phải giải pháp migration:
+The following are not migration solutions:
 
-- Dùng VarHandle để ghi final field. Các write/update access mode không được hỗ trợ cho final field.
-- Dùng MethodHandles.Lookup.unreflectSetter(Field) để lách quy tắc. Đây cũng là mutation method và chịu giới hạn tương ứng.
-- Chuyển sang sun.misc.Unsafe, JNI hoặc bytecode manipulation chỉ để giữ hành vi cũ. Chúng không tạo ra hợp đồng Java SE công khai, ổn định cho việc sửa final field.
-- Thêm --add-opens với hy vọng nó tự cấp quyền mutation. Package openness và final-field-mutation permission là hai điều kiện riêng.
-- Chuyển mọi field sang non-final mà không xem xét invariant và thread-safety.
-- Dùng --illegal-final-field-mutation=allow hoặc bật --enable-final-field-mutation trên toàn bộ ứng dụng để che warning lâu dài.
+- Using `VarHandle` to write `final` fields. Write/update access modes are not supported for `final` fields.
+- Using `MethodHandles.Lookup.unreflectSetter(Field)` to skirt the rules. This is also a mutation method and is subject to the same restrictions.
+- Switching to `sun.misc.Unsafe`, JNI, or bytecode manipulation just to preserve legacy behavior. They do not establish a public, stable Java SE contract for mutating `final` fields.
+- Adding `--add-opens` hoping it grants mutation rights. Package openness and `final`-field mutation permission are separate requirements.
+- Converting every field to non-final without evaluating invariants and thread safety.
+- Using `--illegal-final-field-mutation=allow` or enabling `--enable-final-field-mutation` application-wide to hide warnings long-term.
 
-Mục tiêu của JEP 500 là giữ cho ý nghĩa final đáng tin cậy hơn. Một đường vòng khác để tiếp tục ghi vào field sẽ giữ lại chính dependency mà migration cần loại bỏ.
+The goal of JEP 500 is to make the meaning of `final` more trustworthy. Finding another workaround to keep writing fields preserves the very dependency the migration needs to remove.
 
-## 11. Bài thực hành migration theo từng bước
+## 11. Step-by-Step Migration Practice
 
-Giả sử ứng dụng có một dependency mapping cũ dùng reflection để gán field private final trong EndpointConfig. Thực hiện theo quy trình:
+Suppose an application has a legacy mapping dependency using reflection to set `private final` fields in `EndpointConfig`. Follow this workflow:
 
-1. Chạy toàn bộ test hiện có trên JDK 26 hoặc 27 và thu warning final-field mutation.
-2. Chạy lại với --illegal-final-field-mutation=debug để lấy stack trace của mọi mutation trái phép.
-3. Ghi nhận field, class thực hiện mutation, tên module và JAR chứa thư viện.
-4. Tìm phiên bản thư viện mới có constructor/creator binding; nếu không có, đánh giá custom mapper hoặc dependency thay thế.
-5. Chuyển EndpointConfig sang constructor/record/factory và đưa validation vào lúc tạo.
-6. Chạy integration test cho dữ liệu hợp lệ, dữ liệu thiếu field, giá trị null, dữ liệu cũ và trường hợp parse lỗi.
-7. Bỏ --add-opens hoặc --enable-final-field-mutation đã thêm chỉ để hỗ trợ dependency đó.
-8. Chạy toàn bộ workload với --illegal-final-field-mutation=deny; xác nhận không còn IllegalAccessException do mutation, warning hoặc JFR event ngoài danh sách đã được giải quyết.
+1. Run the existing test suite on JDK 26 or 27 and collect `final`-field mutation warnings.
+2. Rerun with `--illegal-final-field-mutation=debug` to capture stack traces for all illegal mutations.
+3. Record the field, mutating class, module name, and JAR containing the library.
+4. Look for a newer library version with constructor/creator binding; if unavailable, evaluate a custom mapper or replacement dependency.
+5. Refactor `EndpointConfig` to use constructor/record/factory initialization and move validation to creation time.
+6. Run integration tests for valid data, missing fields, null values, legacy payloads, and parse-error cases.
+7. Remove any `--add-opens` or `--enable-final-field-mutation` flags added solely for that dependency.
+8. Run the full workload with `--illegal-final-field-mutation=deny`; verify no `IllegalAccessException` from mutation, warnings, or unexpected JFR events remain.
 
-Kết quả migration nên lưu được bằng chứng: dependency/version đã thay, constructor hoặc creator được gọi, test dữ liệu cũ đã pass, và ứng dụng chạy được ở chế độ deny mà không cần quyền mutation ngoài dự kiến.
+Migration output should preserve evidence: which dependency/version changed, that the constructor or creator is invoked, that legacy data tests pass, and that the application runs in `deny` mode without unexpected mutation permissions.
 
-## 12. Ma trận kiểm thử sau refactor
+## 12. Post-Refactor Testing Matrix
 
-| Nhóm | Kiểm tra | Kết quả mong đợi |
+| Area | Check | Expected result |
 |---|---|---|
-| Khởi tạo | Tạo object qua constructor/factory | Mọi final field có giá trị hợp lệ trước khi object được công bố |
-| Validation | Null, giá trị ngoài miền, thiếu cấu hình | Constructor/factory từ chối với lỗi rõ ràng |
-| Reflection | Chạy --illegal-final-field-mutation=debug | Không còn mutation trái phép trong luồng ứng dụng |
-| Deny mode | Chạy --illegal-final-field-mutation=deny | Các chức năng chính không dựa vào final-field mutation trái phép |
-| Dependency | Chạy đúng JAR/framework production | Không có thư viện cũ âm thầm ghi final field |
-| Serialization/mapping | Round-trip hoặc đọc dữ liệu cũ và mới | Giá trị được khôi phục qua constructor/creator được hỗ trợ |
-| Concurrency | Công bố object cho thread khác sau khởi tạo | Không có trạng thái một phần hoặc mutation sau publication |
-| Regression | So sánh hành vi trước/sau thay dependency | API nghiệp vụ và dữ liệu đầu ra giữ đúng hợp đồng |
-| JFR | In jdk.FinalFieldMutation từ recording | Không còn event ngoài trường hợp chuyển tiếp được phê duyệt |
+| Initialization | Create object via constructor/factory | All `final` fields hold valid values before publication |
+| Validation | Null, out-of-range values, missing config | Constructor/factory rejects with clear error |
+| Reflection | Run `--illegal-final-field-mutation=debug` | No illegal mutations left in application flows |
+| Deny mode | Run `--illegal-final-field-mutation=deny` | Core features do not rely on illegal `final`-field mutation |
+| Dependencies | Run actual production JARs/frameworks | No legacy library silently writing `final` fields |
+| Serialization/mapping | Round-trip or read legacy and new data | Values restored through supported constructor/creator |
+| Concurrency | Publish object to other threads after init | No partial state or post-publication mutation |
+| Regression | Compare behavior before/after dependency swap | Business API and output data uphold contract |
+| JFR | Print `jdk.FinalFieldMutation` from recording | No events outside approved transitional exceptions |
 
-Với test serialization, chỉ xác nhận object đọc lại có giá trị mong đợi là chưa đủ nếu thư viện bên thứ ba đang được thay. Hãy kiểm tra cả implementation path hoặc JFR/runtime diagnostics để biết nó có còn deep-reflection mutation không. Java Serialization tích hợp có cơ chế khôi phục object riêng; không suy rộng cơ chế đó cho mọi JSON/XML binder hoặc ORM.
+For serialization tests, merely verifying that a deserialized object has expected values is insufficient if a third-party library is being swapped. Also inspect the implementation path or JFR/runtime diagnostics to ensure it no longer performs deep-reflection mutation. Built-in Java Serialization has its own object-restoration mechanism; do not generalize that mechanism to every JSON/XML binder or ORM.
 
-## 13. Trạng thái và điều kiện áp dụng trên JDK 26/27
+## 13. Status and Applicability on JDK 26/27
 
-| Nội dung | JDK 26 | JDK 27 |
+| Item | JDK 26 | JDK 27 |
 |---|---|---|
-| JEP 500 | Bắt đầu phát warning khi deep reflection sửa final instance field | Tiếp tục phát warning |
-| --illegal-final-field-mutation=warn | Mặc định; cho phép mutation trái phép và warning tối đa một lần mỗi module | Vẫn là mặc định |
-| --illegal-final-field-mutation=debug | Warning và stack trace cho từng mutation trái phép | Có thể dùng để chẩn đoán tương tự |
-| --illegal-final-field-mutation=deny | Field.set từ chối mutation trái phép bằng IllegalAccessException | Dùng để kiểm tra sẵn sàng cho thay đổi tương lai |
-| --enable-final-field-mutation | Cho phép module được chỉ định thực hiện mutation khi các điều kiện truy cập khác cũng thỏa | Vẫn có trong launcher |
-| Mặc định deny | Chưa áp dụng | Chưa áp dụng; được dự kiến cho JDK tương lai |
+| JEP 500 | Begins emitting warnings when deep reflection mutates `final` instance fields | Continues emitting warnings |
+| `--illegal-final-field-mutation=warn` | Default; allows illegal mutations and warns at most once per module | Still the default |
+| `--illegal-final-field-mutation=debug` | Warning and stack trace for each illegal mutation | Available for diagnostics similarly |
+| `--illegal-final-field-mutation=deny` | `Field.set` rejects illegal mutations with `IllegalAccessException` | Used to test readiness for future changes |
+| `--enable-final-field-mutation` | Allows specified modules to mutate when other access checks pass | Still available in launcher |
+| Default `deny` | Not yet active | Not yet active; expected in a future JDK |
 
-JEP 500 không yêu cầu bật --enable-preview và không thêm một API preview để thay thế field mutation. Các tùy chọn kiểm soát mutation là cờ launcher; không dùng chúng như API trong code ứng dụng.
+JEP 500 does not require `--enable-preview` and introduces no preview API to replace field mutation. The mutation-control options are launcher flags; do not treat them as APIs inside application code.
 
-## 14. Những điểm cần nhớ
+## 14. Key Takeaways
 
-- JDK 26 bắt đầu warning khi deep reflection sửa final instance field; JDK 27 vẫn mặc định warn.
-- Warning mặc định chỉ phát lần đầu cho mỗi module; dùng --illegal-final-field-mutation=debug để có stack trace cho mọi mutation trái phép.
-- JFR event jdk.FinalFieldMutation ghi nhận field, class khai báo, thread và stack trace.
-- Chạy --illegal-final-field-mutation=deny trong kiểm thử để phát hiện dependency không còn tương thích với chính sách tương lai.
-- --enable-final-field-mutation cho phép module gọi được chỉ định; package đích vẫn phải có quyền truy cập phù hợp. --add-opens riêng lẻ không cho phép mutation.
-- static final, final field trong record và hidden class không thể ghi bằng mutation methods của Field.
-- VarHandle không cung cấp write access cho final field; Lookup.unreflectSetter(Field) chịu cùng quy tắc mutation.
-- Ưu tiên constructor injection, factory, builder, record canonical constructor và constructor/creator binding của thư viện.
-- Nếu trạng thái thực sự cần thay đổi, dùng field mutable cùng API cập nhật và quy tắc đồng bộ tường minh.
-- Không dùng cờ allow, Unsafe hoặc reflection workaround để che dependency; loại bỏ, thay thế hoặc sửa thư viện gây mutation.
+- JDK 26 begins warning when deep reflection mutates `final` instance fields; JDK 27 still defaults to `warn`.
+- Default warnings emit only once per mutating module; use `--illegal-final-field-mutation=debug` for stack traces of every illegal mutation.
+- JFR event `jdk.FinalFieldMutation` records the field, declaring class, thread, and stack trace.
+- Run `--illegal-final-field-mutation=deny` in testing to catch dependencies incompatible with future policy.
+- `--enable-final-field-mutation` permits specified calling modules; the target package must still be accessible. `--add-opens` alone does not permit mutation.
+- `static final`, `final` fields in `record`s, and hidden classes cannot be written by `Field` mutation methods.
+- `VarHandle` does not provide write access to `final` fields; `Lookup.unreflectSetter(Field)` follows the same mutation rules.
+- Prefer constructor injection, factories, builders, record canonical constructors, and library constructor/creator bindings.
+- If state genuinely needs to change, use a mutable field with explicit update APIs and synchronization rules.
+- Do not use `allow` flags, `Unsafe`, or reflection workarounds to mask dependencies; remove, replace, or fix the mutating library.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 26 Migration Guide: Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html)
 - [Oracle JDK 27 Migration Guide: Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html)

@@ -1,107 +1,107 @@
-# Giới hạn đường dẫn và tài nguyên khi giải nén ZIP trong Java
+# Bounding Paths and Resources When Extracting ZIPs in Java
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Giải nén ZIP có vẻ chỉ gồm đọc một `ZipEntry` rồi ghi dữ liệu ra thư mục. Nhưng archive do bên ngoài cung cấp có thể chứa **tên đường dẫn cố tình vượt thư mục đích** (*Zip Slip*), tệp nén nhỏ nhưng giải nén thành lượng dữ liệu khổng lồ (*ZIP bomb*), hàng chục nghìn entry, đường dẫn lồng quá sâu hoặc dữ liệu hỏng giữa chừng. Nếu chỉ dùng `Files.copy(...)` mà không kiểm tra, ứng dụng có thể ghi đè tệp ngoài phạm vi, làm đầy ổ đĩa, cạn RAM hoặc để lại kết quả chưa hoàn chỉnh.
+Extracting a ZIP seems as simple as reading a `ZipEntry` and writing its bytes to a directory. Yet externally supplied archives can contain **path names crafted to escape the destination directory** (*Zip Slip*), tiny compressed files that expand into massive payloads (*ZIP bombs*), tens of thousands of entries, deeply nested paths, or mid-stream data corruption. Simply calling `Files.copy(...)` without validation can allow an application to overwrite out-of-scope files, fill disks, exhaust RAM, or leave incomplete output behind.
 
-Mục tiêu là xây dựng một quy trình **giải nén trong ranh giới cho phép**: mỗi entry chỉ được ghi bên trong nơi đã chọn; lượng dữ liệu, số tệp và thời gian xử lý phải có hạn mức; khi có lỗi, kết quả dở dang được dọn và không được công bố như thành công.
+The goal is to build an extraction pipeline **within strict boundaries**: every entry may be written only inside the chosen destination; data volume, file count, and processing time must be bounded; on error, partial output is cleaned up and never published as valid.
 
-Bài tập trung vào API **hiện vẫn được hỗ trợ** trong Java 17+ (`java.util.zip.ZipInputStream`, `ZipEntry`, `java.nio.file.Path`, `Files` và try-with-resources). Các kỹ thuật và giới hạn dưới đây vẫn áp dụng khi dùng `ZipFile`, hoặc thư viện bên thứ ba. Đây là bài về **kiểm soát đường dẫn và tài nguyên khi giải nén**, không phải hướng dẫn tạo ZIP hay giới thiệu mọi API ZIP.
+This lesson focuses on APIs **still supported** in Java 17+ (`java.util.zip.ZipInputStream`, `ZipEntry`, `java.nio.file.Path`, `Files`, and try-with-resources). The same techniques and limits apply when using `ZipFile` or third-party libraries. This article covers **path and resource controls during extraction**, not creating ZIPs or surveying every ZIP API.
 
-## 2. Mô hình đe dọa: đầu vào nào không đáng tin?
+## 2. Threat Model: Which Inputs Are Untrusted?
 
-Một entry ZIP có ít nhất tên và dữ liệu. Ví dụ tên hợp lệ là `docs/guide.txt`; tên nguy hiểm có thể là:
+A ZIP entry has at least a name and data. A valid name looks like `docs/guide.txt`; dangerous names include:
 
-- `../secret.txt` hoặc `folder/../../secret.txt`: thành phần `..` khiến đường dẫn thoát khỏi thư mục đích.
-- `/etc/config` hoặc đường dẫn tuyệt đối tương ứng trên hệ điều hành: bỏ qua vị trí đích khi ghép đường dẫn không cẩn thận.
-- `C:\temp\file.txt`, `..\outside.txt`: biến thể có dấu `\`, ký tự ổ đĩa hoặc cú pháp riêng của Windows.
-- `a/b/c/...` với rất nhiều cấp: tạo cây thư mục quá sâu, gây lỗi hệ tệp hoặc tốn tài nguyên.
-- Nhiều entry trùng tên hoặc xung đột giữa tên tệp và tên thư mục: có thể ghi đè hoặc làm quá trình dừng giữa chừng.
-- Một entry có kích thước sau giải nén cực lớn, nhiều entry rất nhỏ, hoặc ZIP lồng ZIP: có thể làm cạn CPU, dung lượng đĩa, bộ nhớ, số inode hoặc thời gian xử lý.
+- `../secret.txt` or `folder/../../secret.txt`: `..` segments break out of the destination directory.
+- `/etc/config` or OS-equivalent absolute paths: bypass the target directory if paths are joined carelessly.
+- `C:\temp\file.txt`, `..\outside.txt`: variants with backslashes `\`, drive letters, or Windows-specific syntax.
+- `a/b/c/...` with excessive depth: creates overly deep directory trees, triggering filesystem errors or exhausting resources.
+- Duplicate entry names or file-vs-directory name collisions: can overwrite files or abort extraction mid-way.
+- An entry with huge decompressed size, many tiny entries, or nested ZIPs: can exhaust CPU, disk space, memory, inodes, or processing time.
 
-**Không bao giờ tin `entry.getName()` là đường dẫn an toàn.** Tên entry đến từ archive, không phải do hệ điều hành tạo ra cho thư mục đích. Các thuộc tính `getSize()`, `getCompressedSize()` cũng không phải hệ thống thực thi hạn mức: chúng có thể là `-1`, thiếu tại thời điểm đọc hoặc không đáng tin để ra quyết định bảo mật.
+**Never trust `entry.getName()` as a safe path.** Entry names come from the archive, not from the OS for the destination directory. Nor do `getSize()` and `getCompressedSize()` enforce quotas: they may be `-1`, missing when read, or untrustworthy for security decisions.
 
-Cùng một tệp có phần mở rộng `.zip` không chứng minh nội dung đúng định dạng, đáng tin hay đã được quét. Cần xử lý `IOException`/`ZipException`, kiểm tra nội dung nghiệp vụ sau khi giải nén và chỉ đưa dữ liệu đã được xử lý thành công vào hệ thống.
+A `.zip` extension also proves nothing about valid formatting, trustworthiness, or prior scanning. Always handle `IOException`/`ZipException`, validate business contents after extraction, and admit only fully processed data into the system.
 
-## 3. Giới hạn đường dẫn: chống Zip Slip
+## 3. Path Boundaries: Preventing Zip Slip
 
-### 3.1. Lỗi cốt lõi
+### 3.1. The Core Bug
 
-Ví dụ cách ghép đường dẫn nguy hiểm (chỉ để nhận diện lỗi; **không dùng để xử lý ZIP không tin cậy**):
+Example of unsafe path joining (shown solely to recognize the bug; **never use on untrusted ZIPs**):
 
 ```java
 Path output = destination.resolve(entry.getName());
 Files.copy(zipInputStream, output);
 ```
 
-Với entry `../../outside.txt`, đường dẫn kết quả có thể nằm ngoài `destination`. Nếu ứng dụng có quyền ghi mạnh, lỗi có thể ảnh hưởng tới tệp cấu hình hoặc dữ liệu khác. Kẻ tấn công không cần điều khiển tên ZIP trên đĩa; họ chỉ cần điều khiển **tên entry bên trong**.
+With an entry named `../../outside.txt`, the resulting path can land outside `destination`. If the application holds broad write permissions, this bug can affect configuration files or other data. Attackers do not need to control the ZIP's filename on disk; they only control the **internal entry name**.
 
-### 3.2. Kiểm tra đúng bằng `Path`
+### 3.2. Proper Checking with `Path`
 
-Với một thư mục đích `root` đã tin cậy, các bước tối thiểu là:
+Given a trusted destination directory `root`, the minimum steps are:
 
-1. Đọc và kiểm tra tên entry; với định dạng đầu vào đa nền tảng, nên từ chối đường dẫn tuyệt đối, ký tự NUL, dấu `\`, dấu `:` và thành phần `.`/`..`. Đây là **chính sách bảo thủ có chủ ý**; không phải mọi tên ZIP bị từ chối đều là tấn công.
-2. Chuyển tên hợp lệ thành một `Path` **tương đối**, đặt giới hạn độ dài tên và độ sâu thư mục.
-3. Tính `target = root.resolve(relative).normalize()`.
-4. Chỉ cho phép tiếp tục nếu `target.startsWith(root)`. Phương thức `Path.startsWith` so sánh **thành phần đường dẫn**, khác với `String.startsWith` dễ nhầm `/data/safe` và `/data/safe-backup`.
-5. **Kiểm tra trước khi tạo** thư mục hoặc file. Dùng `CREATE_NEW` cho tệp để tránh âm thầm ghi đè entry trùng tên.
-6. Tạo tệp trong **thư mục staging mới và riêng biệt**, không cho tiến trình/người dùng không tin cậy chèn symbolic link hoặc thay cấu trúc giữa lúc kiểm tra và lúc mở tệp.
+1. Read and validate the entry name; for cross-platform inputs, reject absolute paths, NUL characters, `\`, `:`, and `.`/`..` segments. This is an **intentionally conservative policy**; not every rejected ZIP name is malicious.
+2. Convert the valid name into a **relative** `Path`, enforcing length and directory-depth limits.
+3. Compute `target = root.resolve(relative).normalize()`.
+4. Proceed only if `target.startsWith(root)`. `Path.startsWith` compares **path segments**, unlike `String.startsWith` which can confuse `/data/safe` with `/data/safe-backup`.
+5. **Validate before creating** directories or files. Use `CREATE_NEW` for files to prevent silently overwriting colliding entries.
+6. Create files inside a **fresh, dedicated staging directory**, preventing untrusted processes or users from injecting symbolic links or altering structure between check and file open.
 
-Không chỉ kiểm tra chuỗi tên rồi coi là đủ: `normalize()` chỉ xử lý đường dẫn **theo cú pháp**; nó không tự bảo vệ khỏi symbolic link đã có trong các thư mục cha hay cuộc đua thay đổi hệ tệp (*TOCTOU*). Nếu giải nén trực tiếp vào thư mục dùng chung, một symlink có thể hướng một đường dẫn bên trong root sang vị trí ngoài root dù `startsWith` trả về true.
+String/path checks alone are not enough: `normalize()` processes paths **syntactically**; it does not protect against pre-existing symbolic links in parent directories or filesystem race conditions (*TOCTOU*). Extracting directly into a shared directory lets a symlink redirect a path inside root to a location outside root even when `startsWith` returns true.
 
-Cách dễ kiểm soát hơn là một **staging directory mới trong parent đáng tin, với quyền truy cập hạn chế**, và không tạo symlink/hardlink từ nội dung ZIP. Khi môi trường có đối thủ có thể thay đổi cùng cây thư mục trong lúc giải nén, cần cách mở tệp an toàn theo thư mục như `SecureDirectoryStream` khi nhà cung cấp filesystem hỗ trợ, hoặc cơ chế cách ly hệ thống tương đương; riêng kiểm tra chuỗi `Path` không đủ chống race.
+A more controllable approach is a **fresh staging directory under a trusted parent with restricted permissions**, creating no symlinks or hardlinks from ZIP contents. When adversaries can modify the same directory tree during extraction, use directory-relative safe opening such as `SecureDirectoryStream` where supported by the filesystem provider, or equivalent OS isolation; `Path` string checks alone cannot defeat races.
 
-### 3.3. Những tên cần chính sách riêng
+### 3.3. Names Requiring Explicit Policy
 
-- **Dấu phân cách:** tên ZIP thông dụng dùng `/`. Để tránh hai cách hiểu giữa Linux/Windows, ví dụ ở phần 6 từ chối dấu `\` và `:`, kể cả khi trên một nền tảng chúng được xem là ký tự thường.
-- **Absolute path và traversal:** kiểm tra cả khi chỉ xử lý trên một hệ điều hành; không chờ lỗi tạo file tự chặn.
-- **Tên trùng, phân biệt hoa/thường, Unicode và ký tự bị giới hạn bởi filesystem:** tùy hệ điều hành, hai tên khác nhau có thể trỏ đến cùng một tệp. Chính sách `CREATE_NEW` hoặc phát hiện trùng trước khi công bố giúp tránh overwrite ngoài ý muốn.
-- **Tệp thực thi, extension và tên đặc biệt:** nếu nghiệp vụ chỉ chấp nhận CSV/JSON, có thể đặt allowlist sau khi qua các kiểm tra đường dẫn; đừng mặc định cho chạy file được trích xuất.
-- **Symlink và metadata ngoài:** `ZipInputStream` đọc phần header cục bộ; nó không cung cấp mọi metadata trong central directory, trong đó có external file attributes. Ví dụ an toàn dưới đây chỉ tạo thư mục và **regular file**, không phục dựng symlink, permission hoặc executable bit từ ZIP. Với thư viện tự khôi phục symlink/hardlink phải có chính sách kiểm tra riêng.
+- **Separators:** standard ZIP names use `/`. To avoid divergent interpretations between Linux and Windows, the example in Section 6 rejects `\` and `:`, even when treated as ordinary characters on one platform.
+- **Absolute paths and traversal:** check them even on single-OS deployments; never wait for file creation errors to block them.
+- **Duplicate names, case sensitivity, Unicode, and filesystem-restricted characters:** depending on the OS, two distinct names may map to the same file. A `CREATE_NEW` policy or pre-publication collision detection prevents unintended overwrites.
+- **Executables, extensions, and special names:** if business rules only accept CSV/JSON, enforce an allowlist after path checks; never execute extracted files by default.
+- **Symlinks and external metadata:** `ZipInputStream` reads local headers and does not expose all central directory metadata, including external file attributes. The safe example below creates only directories and **regular files**, never restoring symlinks, permissions, or executable bits from the ZIP. Any library that restores symlinks/hardlinks must enforce its own validation policy.
 
-## 4. Giới hạn tài nguyên: chống ZIP bomb và lỗi từ chối dịch vụ
+## 4. Resource Limits: Mitigating ZIP Bombs and Denial of Service
 
-Một file ZIP đầu vào có dung lượng nhỏ không có nghĩa tổng dữ liệu sau giải nén nhỏ. Thuật toán nén có thể nén rất tốt dữ liệu lặp, và archive có thể chứa nhiều entry. Đếm lượng byte **thực sự đã giải nén** ngay trong vòng lặp `read(...)` và **kiểm tra hạn mức trước khi `write(...)`**.
+A small input ZIP file does not mean small decompressed data. Compression handles repetitive data very efficiently, and archives can hold many entries. Count the **actual decompressed bytes** inside the `read(...)` loop and **check limits before calling `write(...)`**.
 
-Các giới hạn độc lập đáng cân nhắc:
+Independent limits to consider:
 
-| Ranh giới | Cần hạn chế điều gì? | Điểm đo phù hợp |
+| Boundary | What to Restrict | Appropriate Measurement Point |
 | --- | --- | --- |
-| Dung lượng đầu vào | Tệp ZIP tải lên quá lớn | Ngay khi upload/ghi file tạm; `Files.size` hữu ích khi đã có tệp snapshot ổn định |
-| Số lượng entry | Rất nhiều entry rỗng/nhỏ làm tốn inode, CPU | Tăng bộ đếm sau mỗi `getNextEntry()` |
-| Kích thước một entry | Một tệp giải nén quá lớn | Cộng `n` mỗi lần đọc byte trong entry |
-| Tổng kích thước giải nén | Nhiều entry hợp lệ riêng lẻ nhưng tổng quá lớn | Cộng `n` trên **mọi** entry |
-| Độ dài tên và độ sâu | Đường dẫn gây lỗi hoặc cây thư mục quá sâu | Kiểm tra trước khi tạo file/dir |
-| Thời gian/CPU | Giải nén kéo dài bất thường | Deadline, cancellation, I/O timeout, CPU quota ở tầng thực thi |
-| Số ZIP xử lý đồng thời | Nhiều archive nhỏ làm cạn tài nguyên tổng | Worker pool, queue và quota theo người dùng/tenant |
-| ZIP lồng nhau | Vượt giới hạn qua việc giải nén lặp | Cấm tự động đệ quy hoặc dùng một bộ quota chung cho toàn bộ cây |
+| Input archive size | Oversized uploaded ZIP files | During upload/temp file write; `Files.size` works once a stable snapshot file exists |
+| Entry count | Huge numbers of empty/tiny entries exhausting inodes, CPU | Increment counter after each `getNextEntry()` |
+| Single entry size | One file decompressing too large | Add `n` on every read inside the entry |
+| Total decompressed size | Many individually valid entries summing too large | Add `n` across **all** entries |
+| Name length and depth | Path errors or overly deep directory trees | Check before creating files/directories |
+| Time / CPU | Abnormally slow decompression | Deadlines, cancellation, I/O timeouts, execution-layer CPU quotas |
+| Concurrent ZIPs | Multiple small archives exhausting total capacity | Worker pools, queues, and per-user/tenant quotas |
+| Nested ZIPs | Bypassing limits via repeated extraction | Forbid automatic recursion or share one global quota across the entire tree |
 
-**Quan trọng:** không dựa duy nhất vào `ZipEntry.getSize()` hay tỉ lệ nén. `ZipInputStream` đọc local header và kích thước có thể chưa biết khi `getNextEntry()` trả về; metadata còn có thể không phản ánh lượng byte sẽ đi qua ứng dụng. Tỉ lệ nén lớn có thể hợp lệ với dữ liệu lặp; giới hạn **byte giải nén thực tế**, số entry và thời gian mới là chốt bảo vệ cốt lõi.
+**Important:** never rely solely on `ZipEntry.getSize()` or compression ratio. `ZipInputStream` reads local headers where size may still be unknown when `getNextEntry()` returns; metadata may also misrepresent how many bytes the application will process. High compression ratios can be legitimate for repetitive data; limits on **actual decompressed bytes**, entry count, and time are the core safeguards.
 
-Dùng buffer cố định (ví dụ `byte[8192]`), không gọi `readAllBytes()` cho đầu vào không giới hạn; `transferTo(...)` và `Files.copy(...)` cũng không tự cung cấp quota byte giải nén. Nếu tính tổng bằng số nguyên, dùng `long` và kiểm tra trước phép cộng để tránh overflow. Giới hạn theo luồng không thay thế disk quota/CPU quota/cancellation bên ngoài khi có nhiều phiên đồng thời.
+Use a fixed buffer (e.g., `byte[8192]`), never calling `readAllBytes()` on unbounded input; `transferTo(...)` and `Files.copy(...)` also provide no decompressed-byte quotas. When summing integers, use `long` and check before adding to avoid overflow. Per-stream limits do not replace disk quotas, CPU quotas, or external cancellation when handling concurrent sessions.
 
-**Thời gian:** kiểm tra `System.nanoTime()` ở mỗi vòng đọc là cơ chế *best effort*: nó không dừng được một I/O call đang chặn vô thời hạn. Khi nhận dữ liệu trực tiếp từ mạng, cần request size limit, socket/read timeout và hủy tác vụ ở tầng server. Khi giải nén file đã lưu ổn định, deadline vẫn hữu ích nhưng không phải bảo đảm giới hạn CPU tuyệt đối.
+**Time:** checking `System.nanoTime()` inside each read loop is a *best-effort* control: it cannot unblock a stalled I/O call indefinitely. When reading directly from a network stream, enforce request size limits, socket/read timeouts, and server-layer task cancellation. When extracting a stable stored file, a deadline remains useful though not a hard CPU guarantee.
 
-## 5. Quy trình giải nén có thể công bố an toàn
+## 5. An Extraction Workflow Safe to Publish
 
-Một quy trình thực tế phù hợp với file người dùng upload:
+A practical workflow suited for user-uploaded files:
 
-1. **Nhận đầu vào có hạn mức**: xác thực quyền, giới hạn HTTP request size, lưu vào tệp tạm do ứng dụng kiểm soát. Không để bên ngoài sửa tệp trong lúc kiểm tra và giải nén.
-2. **Tạo staging riêng** bên trong parent được kiểm soát quyền. Chưa ghi thẳng vào thư mục dữ liệu chính hoặc ghi đè file đang dùng.
-3. **Duyệt ZIP có kiểm soát**: kiểm tra đường dẫn của **từng entry**; giới hạn số entry, kích thước từng entry, tổng byte giải nén, độ sâu và deadline. Dùng `CREATE_NEW` cho file mới.
-4. **Xử lý lỗi theo nguyên tắc fail closed**: dừng ngay khi vượt quota, phát hiện tên bất hợp lệ hoặc ZIP hỏng; đóng luồng, xóa staging và ghi log ngắn gọn, không công bố đầu ra dở dang.
-5. **Kiểm tra nội dung nghiệp vụ**: loại file cho phép, schema, checksum/chữ ký từ nguồn đáng tin nếu sản phẩm yêu cầu, quét mã độc khi phù hợp. Một archive giải nén thành công chưa mặc nhiên được tin cậy.
-6. **Công bố sau kiểm định**: chuyển dữ liệu đã xác minh sang đích cuối qua cơ chế phù hợp, tránh overwrite không chủ ý; xử lý rollback và hạn mức dung lượng. Nếu cần tính nguyên tử khi đổi tên, phải đáp ứng điều kiện filesystem/destination cho phép atomic move; không giả định mọi lần `move` đều atomic.
+1. **Accept bounded input:** authenticate/authorize, cap HTTP request size, save to an application-controlled temp file. Prevent external modifications during inspection and extraction.
+2. **Create isolated staging** under a permission-controlled parent. Never write directly into primary data directories or overwrite active files.
+3. **Iterate ZIP with controls:** validate **every entry's** path; enforce limits on entry count, per-entry size, total decompressed bytes, depth, and deadline. Use `CREATE_NEW` for new files.
+4. **Fail closed on errors:** stop immediately on quota exceedance, invalid names, or corrupt ZIPs; close streams, delete staging, log concisely, and never publish partial output.
+5. **Validate business content:** allowed file types, schemas, trusted-source checksums/signatures if required by the product, and malware scanning where appropriate. Successful extraction alone does not establish trust.
+6. **Publish after verification:** move verified data to its final destination cleanly, avoiding unintended overwrites; handle rollbacks and storage quotas. If atomic renaming is needed, ensure filesystem/destination conditions permit atomic move; never assume every `move` is atomic.
 
-ZIP parser **không** là sandbox hệ điều hành. Sử dụng user/process ít đặc quyền, quota đĩa, giới hạn worker, vùng tạm riêng và giám sát mới tạo thành bảo vệ nhiều lớp. Không giải nén đệ quy ZIP bên trong ZIP nếu chưa có yêu cầu và bộ quota toàn cục.
+A ZIP parser is **not** an OS sandbox. Least-privilege user/process isolation, disk quotas, worker limits, private temp areas, and monitoring together provide defense in depth. Do not recursively extract ZIPs inside ZIPs unless required and governed by a global quota.
 
-## 6. Java 17+: chương trình chạy được với các giới hạn cụ thể
+## 6. Java 17+: Runnable Program with Concrete Limits
 
-Ví dụ sau tạo ba archive tự kiểm tra: một ZIP hợp lệ, một entry cố thoát khỏi thư mục đích và một entry vượt ngưỡng byte sau giải nén. Giải nén được thực hiện trong staging mới, chỉ tạo regular file/thư mục, giới hạn từng entry và tổng byte, dọn kết quả khi lỗi.
+The following example generates three self-testing archives: a valid ZIP, an entry attempting to escape the target directory, and an entry exceeding the decompressed byte threshold. Extraction runs inside a fresh staging directory, creates only regular files/directories, caps per-entry and total bytes, and cleans up on error.
 
-**Các hạn mức ví dụ**: ZIP trên đĩa ≤5 MiB; tối đa 256 entry; ≤1 MiB/entry; ≤4 MiB byte đã giải nén/ZIP; tối đa 16 cấp thư mục; tên entry ≤240 ký tự UTF-16; deadline kiểm tra 20 giây. Đây là con số phục vụ học tập, phải điều chỉnh theo nhu cầu và rủi ro của hệ thống thực.
+**Illustrative limits:** ZIP on disk ≤5 MiB; up to 256 entries; ≤1 MiB/entry; ≤4 MiB decompressed bytes/ZIP; max 16 directory levels; entry name ≤240 UTF-16 chars; 20-second inspection deadline. These figures are for learning and must be calibrated to actual system requirements and risks.
 
-Lưu chính xác thành **`SafeZipDemo.java`**:
+Save verbatim as **`SafeZipDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -288,14 +288,14 @@ public final class SafeZipDemo {
 }
 ```
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 SafeZipDemo.java
 java SafeZipDemo
 ```
 
-Stdout dự kiến, không phụ thuộc đường dẫn thư mục tạm:
+Expected stdout, independent of temporary directory path:
 
 ```text
 Valid: Hello ZIP
@@ -303,65 +303,65 @@ Traversal: blocked
 Expansion: blocked
 ```
 
-Chương trình đã được biên dịch và chạy với **JDK 21**, tương thích cú pháp Java 17+. Kịch bản thứ ba ghi 129 khối, mỗi khối 8.192 byte (1.056.768 byte sau giải nén), vượt ngưỡng 1 MiB/entry dù dữ liệu nén bằng số 0 rất nhỏ. Kịch bản traversal bị chặn **trước khi tạo file đầu ra**. Khi có ngoại lệ, chương trình cố xóa staging; nếu dọn không thành công, lỗi dọn được gắn dưới dạng `suppressed exception` để caller vẫn biết lỗi gốc.
+The program has been compiled and run on **JDK 21** and is compatible with Java 17+ syntax. The third scenario writes 129 blocks of 8,192 bytes each (1,056,768 decompressed bytes), exceeding the 1 MiB/entry cap even though zero-filled data compresses down tiny. The traversal scenario is blocked **before any output file is created**. On exception, the program attempts to delete staging; if cleanup fails, the cleanup error is attached as a `suppressed exception` so the caller still sees the root cause.
 
-### 6.1. Giải thích các quyết định trong mã
+### 6.1. Explaining Decisions in the Code
 
-- `Files.size(archive)` kiểm tra kích thước tệp **đầu vào đã lưu trên đĩa**. Điều kiện tiên quyết là archive được lưu trong vùng chỉ ứng dụng kiểm soát và **không thể bị sửa đồng thời**; với HTTP upload, phải giới hạn byte ngay khi nhận dữ liệu thay vì chỉ tin kết quả `Files.size` sau đó.
-- `Files.createTempDirectory(trustedParent, ...)` tạo một thư mục staging mới. `trustedParent` phải là thư mục thật, đủ riêng tư và có quyền truy cập phù hợp. Đoạn mã không phải giải pháp độc lập cho filesystem nơi kẻ tấn công có quyền thay đổi các thư mục cha.
-- `checkedTarget` áp đặt chính sách tên, chặn `.`/`..`, kiểm tra độ sâu, `normalize()` và `startsWith(root)`. Đây là hai lớp bổ trợ: tên bị nghi ngờ bị từ chối sớm, đường dẫn kết quả được kiểm tra lại trước khi tạo.
-- Với entry tệp, `CREATE_NEW` từ chối ghi đè file đã tồn tại, kể cả trường hợp hai entry có cùng tên. Với thư mục, `createDirectories` cho phép thư mục đã tạo trước đó.
-- Một entry được đánh dấu thư mục nhưng bất ngờ chứa byte được **từ chối**; không gọi `closeEntry()` để bỏ qua dữ liệu của thư mục chưa kiểm tra, vì thao tác đó có thể giải nén dữ liệu mà không qua các bộ đếm.
-- Với entry tệp, byte nhận từ `zip.read(buffer)` được đếm và so với cả hạn mức mỗi entry và tổng. Câu điều kiện `entryBytes > MAX_ENTRY - n` tránh overflow khi cộng; số byte bị vượt mức sẽ không được ghi ra.
-- Nếu đọc đến hết entry, `closeEntry()` chuyển sang entry kế tiếp. `try-with-resources` bảo đảm đóng luồng ngay cả khi lỗi. Một archive bị lỗi checksum hoặc cấu trúc có thể ném `ZipException`/`IOException` và bị từ chối.
-- `deleteTree(...)` dùng `Files.walk` mặc định **không đi theo symbolic link**, sắp xếp xóa file trước thư mục. Ví dụ main xóa toàn bộ vùng thử nghiệm, còn `extract` xóa staging khi thất bại.
+- `Files.size(archive)` checks the size of the **input file already saved on disk**. The prerequisite is that the archive is stored in an application-controlled area and **cannot be modified concurrently**; for HTTP uploads, enforce byte limits while receiving data rather than relying only on `Files.size` afterwards.
+- `Files.createTempDirectory(trustedParent, ...)` creates a fresh staging directory. `trustedParent` must be a real directory that is sufficiently private with proper permissions. This code is not a standalone solution for filesystems where attackers have permission to alter parent directories.
+- `checkedTarget` enforces naming rules, blocks `.`/`..`, checks depth, `normalize()`, and `startsWith(root)`. These are complementary layers: suspicious names are rejected early, and the resolved path is verified again before creation.
+- For file entries, `CREATE_NEW` refuses to overwrite existing files, including duplicate entries with the same name. For directories, `createDirectories` allows previously created directories.
+- An entry marked as a directory that unexpectedly contains bytes is **rejected**; do not call `closeEntry()` to skip uninspected directory payload, because skipping could decompress data outside the byte counters.
+- For file entries, bytes returned from `zip.read(buffer)` are counted against both per-entry and total limits. The condition `entryBytes > MAX_ENTRY - n` prevents integer addition overflow; excess bytes are never written.
+- When an entry reaches EOF, `closeEntry()` moves to the next entry. `try-with-resources` guarantees streams close even on error. Archives with invalid checksums or structure may throw `ZipException`/`IOException` and get rejected.
+- `deleteTree(...)` uses `Files.walk`, which **does not follow symbolic links** by default, sorting so files delete before directories. The `main` example cleans up the entire test area, while `extract` deletes staging on failure.
 
-**Giới hạn của ví dụ:** các giá trị là cấu hình cố định để học tập; đây không phải dịch vụ upload hoàn chỉnh. Hệ thống thực cần giới hạn request body, quota lưu trữ, cấp quyền thư mục, giới hạn concurrency, xử lý cancellation, logging và cơ chế công bố dữ liệu đã kiểm định. Deadline kiểm tra trong mã là *best effort*. Ví dụ cũng không xác minh chữ ký số, mã độc hay tính phù hợp nghiệp vụ của từng tệp.
+**Example limitations:** thresholds are hardcoded for learning; this is not a complete upload service. Production systems need request-body caps, storage quotas, directory permissions, concurrency limits, cancellation handling, logging, and verified-data publication workflows. The deadline check in code is *best effort*. The example also does not verify digital signatures, scan for malware, or validate business semantics of each file.
 
-## 7. Khi dùng `ZipFile` thay `ZipInputStream`
+## 7. When Using `ZipFile` Instead of `ZipInputStream`
 
-Nếu đầu vào đã là một ZIP ổn định trên đĩa và cần tra cứu entry theo tên, `ZipFile` có thể thuận tiện hơn. Nó đọc thông tin danh mục ZIP và cung cấp `getEntry(name)`, `entries()`, `getInputStream(entry)`. Tuy nhiên **`ZipFile` không tự chống Zip Slip hoặc ZIP bomb**: mọi entry sắp ghi ra đĩa vẫn cần `checkedTarget`, quota byte thực đọc, quota số entry, staging riêng và xử lý lỗi.
+If the input is already a stable ZIP on disk and entry lookup by name is needed, `ZipFile` can be more convenient. It reads the ZIP central directory and provides `getEntry(name)`, `entries()`, and `getInputStream(entry)`. However, **`ZipFile` does not inherently prevent Zip Slip or ZIP bombs**: every entry written to disk still needs `checkedTarget`, actual-read byte quotas, entry-count quotas, isolated staging, and error handling.
 
-Với `ZipInputStream`, ta thường chỉ biết metadata từ local header tại thời điểm đang đọc entry. Trường `getSize()` có thể bằng `-1`; không được giả định đủ thông tin ở đầu vòng lặp. Với `ZipFile`, metadata danh mục có thể giúp từ chối sớm, nhưng không thay thế việc đếm byte đã giải nén thực tế. Không dùng việc mở ZIP thành công như một phép xác minh chữ ký, nguồn gốc hoặc an toàn nội dung.
+With `ZipInputStream`, metadata typically comes only from local headers as each entry is read. `getSize()` may return `-1`; never assume full information is available at the top of the loop. With `ZipFile`, directory metadata allows earlier rejection, yet does not replace counting actual decompressed bytes. Never treat opening a ZIP cleanly as proof of signature, origin, or content safety.
 
-## 8. Tình huống lỗi và checklist kiểm thử
+## 8. Failure Scenarios and Testing Checklist
 
-| Tình huống kiểm thử | Hành vi cần có |
+| Test Scenario | Expected Behavior |
 | --- | --- |
-| `../outside.txt`, `a/../../b.txt`, đường dẫn tuyệt đối | Từ chối trước khi ghi file |
-| `..\outside.txt`, `C:\temp\x.txt` | Không được ghi theo cách diễn giải đường dẫn của Windows hoặc host |
-| Entry trùng tên tệp, trùng theo quy tắc filesystem | Từ chối overwrite hoặc xử lý trùng theo chính sách rõ ràng |
-| Thư mục con là symlink trỏ ra ngoài | Không theo link; trong ví dụ chỉ thao tác ở staging riêng đáng tin |
-| Một entry nở quá hạn mức | Dừng, xóa tệp/chunk dở và staging |
-| Nhiều entry vượt tổng byte hoặc số lượng | Dừng, không công bố dữ liệu |
-| Entry thư mục có dữ liệu bất thường | Từ chối, không bỏ qua luồng dữ liệu chưa giới hạn |
-| ZIP hỏng, sai CRC, exception khi đang đọc | Dừng, đóng tài nguyên, xóa staging |
-| Ảnh hưởng từ ZIP lồng nhau | Không tự động giải nén đệ quy; nếu cần, chia quota chung |
-| Hết dung lượng, lỗi quyền, deadline, client ngắt | Không coi giải nén là thành công, cleanup và log |
-| Hai request chạy đồng thời | Có staging riêng và quota toàn cục/concurrency |
-| Tệp nén có nội dung JavaScript, executable hoặc file cấu hình | Kiểm tra allowlist, loại nội dung và quyền sử dụng sau giải nén |
+| `../outside.txt`, `a/../../b.txt`, absolute paths | Reject before writing any file |
+| `..\outside.txt`, `C:\temp\x.txt` | Never write via Windows or host path interpretation |
+| Duplicate file entries, or collisions under filesystem rules | Reject overwrites or handle duplicates via an explicit policy |
+| Subdirectory is a symlink pointing outside | Do not follow links; in the example, operate only inside trusted isolated staging |
+| Single entry expands past limit | Stop, delete partial file/chunk and staging |
+| Many entries exceed total bytes or entry count | Stop, do not publish data |
+| Directory entry containing unexpected data | Reject without skipping an unbounded stream |
+| Corrupt ZIP, bad CRC, read exception | Stop, close resources, delete staging |
+| Impact of nested ZIPs | Do not recursively extract automatically; if needed, enforce a shared quota |
+| Out of disk space, permission errors, deadline, client disconnect | Never treat extraction as succeeded; clean up and log |
+| Two concurrent requests | Separate staging and global/concurrency quotas |
+| Archive containing JavaScript, executables, or config files | Enforce allowlists, content-type validation, and post-extraction permissions |
 
-Đặc biệt nên kiểm thử trên **Linux và Windows** nếu sản phẩm chạy đa nền tảng: tên tệp, phân biệt hoa/thường, ký tự bị cấm, symbolic link và đường dẫn tuyệt đối có thể khác. Nếu người dùng được phép tự do đặt tên file, hãy thiết kế chính sách đổi tên/từ chối rõ ràng; không âm thầm biến hai tên khác nhau thành cùng một đường dẫn.
+Always test on both **Linux and Windows** if the product runs cross-platform: filenames, case sensitivity, forbidden characters, symbolic links, and absolute paths differ. If users can freely name files, design an explicit rename/reject policy; never silently collapse two distinct names onto the same path.
 
-## 9. Những lỗi triển khai phổ biến
+## 9. Common Implementation Mistakes
 
-1. **Chỉ gọi `normalize()` rồi ghi:** còn phải chặn traversal, xác nhận nằm trong root, xử lý symlink và race.
-2. **Dùng `String.startsWith` với đường dẫn:** phải dùng `Path.startsWith` để so sánh theo thành phần thư mục.
-3. **Tin metadata kích thước:** hạn mức phải dựa trên byte giải nén thực đọc; `getSize()` có thể `-1` và không đáng tin.
-4. **Chỉ giới hạn từng entry:** nhiều tệp nhỏ có thể vượt tổng byte hoặc hết inode; cần quota toàn cục và số entry.
-5. **Gọi `readAllBytes()`/`transferTo()` cho ZIP lạ:** có thể cấp phát hoặc ghi dữ liệu không giới hạn.
-6. **Dùng `closeEntry()` để bỏ qua payload chưa đo:** có thể tiêu tốn tài nguyên giải nén ngoài bộ đếm; kiểm soát cả đường bỏ qua.
-7. **Giải nén trực tiếp vào thư mục đích cuối:** khi thất bại dễ còn file dở dang, hỏng dữ liệu hoặc ghi đè.
-8. **Cho thư mục staging bị người khác chỉnh sửa:** đường dẫn an toàn về mặt cú pháp vẫn có thể bị chuyển hướng qua symlink/TOCTOU.
-9. **Coi timeout vòng lặp là timeout cứng:** thao tác I/O bị chặn vẫn cần cơ chế tầng ứng dụng, hủy tác vụ và hạn mức hạ tầng.
-10. **Giải nén đệ quy không có ngân sách tổng:** ZIP lồng nhau có thể vượt quota của từng archive đơn lẻ.
+1. **Calling only `normalize()` before writing:** you must also block traversal, verify root containment, and handle symlinks and races.
+2. **Using `String.startsWith` on paths:** use `Path.startsWith` to compare by directory segments.
+3. **Trusting size metadata:** limits must measure actual decompressed bytes read; `getSize()` can be `-1` and untrustworthy.
+4. **Capping only per-entry size:** many tiny files can exceed total bytes or exhaust inodes; enforce global and entry-count quotas.
+5. **Calling `readAllBytes()`/`transferTo()` on unknown ZIPs:** can allocate or write unbounded data.
+6. **Using `closeEntry()` to skip unmeasured payloads:** can consume decompression resources outside counters; govern skip paths too.
+7. **Extracting directly into the final destination directory:** failures easily leave half-written files, corrupt data, or overwrites.
+8. **Allowing others to modify the staging directory:** syntactically safe paths can still be redirected via symlinks/TOCTOU.
+9. **Treating a loop timeout as a hard timeout:** blocked I/O still requires application-layer cancellation and infrastructure limits.
+10. **Recursive extraction without a global budget:** nested ZIPs can bypass single-archive quotas.
 
-## 10. Tài liệu chính thức và đọc thêm
+## 10. Official Documentation and Further Reading
 
-- [Java SE — `ZipInputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipInputStream.html): `getNextEntry`, `read`, `closeEntry` và metadata local header.
-- [Java SE — `ZipFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipFile.html): tra cứu entry theo tên và đọc từ ZIP trên đĩa.
+- [Java SE — `ZipInputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipInputStream.html): `getNextEntry`, `read`, `closeEntry`, and local header metadata.
+- [Java SE — `ZipFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipFile.html): looking up entries by name and reading from a ZIP on disk.
 - [Java SE — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `startsWith`.
-- [Java SE — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): tạo thư mục tạm, mở stream, tạo file mới, thao tác với filesystem.
-- [OWASP Web Security Testing Guide — Upload of Malicious Files](https://owasp.org/www-project-web-security-testing-guide/): tìm hiểu rủi ro upload archive, symlink, ZIP bomb và kiểm thử.
+- [Java SE — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): creating temp directories, opening streams, creating new files, filesystem operations.
+- [OWASP Web Security Testing Guide — Upload of Malicious Files](https://owasp.org/www-project-web-security-testing-guide/): learn about archive upload risks, symlinks, ZIP bombs, and testing.
 
-**Ghi nhớ:** kiểm tra **tên entry trước khi tạo**, giải nén trong **staging riêng đáng tin**, áp đặt **quota thực đọc** cho từng entry và toàn archive, rồi **chỉ công bố kết quả hoàn tất và hợp lệ**. Ba lớp này phải đi cùng nhau.
+**Remember:** validate **entry names before creation**, extract into **isolated trusted staging**, enforce **actual-read quotas** per entry and per archive, and **publish only complete, valid results**. All three layers must work together.

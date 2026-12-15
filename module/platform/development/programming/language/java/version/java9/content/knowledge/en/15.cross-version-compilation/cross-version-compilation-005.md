@@ -1,23 +1,23 @@
-# Giới hạn kiểm tra thư viện bên thứ ba khi đánh giá tương thích Java
+# Limitations of Checking Third-Party Libraries When Assessing Java Compatibility
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Khi nâng cấp ứng dụng lên một phiên bản JDK mới, cần xác định các thư viện bên thứ ba có phụ thuộc vào API, lớp hoặc hành vi của JDK hay không. Việc kiểm tra này giúp phát hiện sớm một số rủi ro về biên dịch, liên kết và hệ thống module.
+When upgrading an application to a new JDK version, you must determine whether third-party libraries depend on specific JDK APIs, classes, or behaviors. This check helps catch compilation, linkage, and module-system risks early.
 
-`jdeps` là công cụ phân tích phụ thuộc tĩnh đi kèm JDK. Công cụ đọc bytecode trong class hoặc JAR để xây dựng quan hệ phụ thuộc giữa lớp, package và module. Tùy chọn của `jdeps` có thể giúp tìm tham chiếu tới API nội bộ của JDK, lớp phụ thuộc không tìm thấy và các module cần thiết.
+`jdeps` is a static dependency analysis tool included with the JDK. It reads bytecode in classes or JARs to construct dependency relationships among classes, packages, and modules. `jdeps` options can help identify references to JDK internal APIs, missing class dependencies, and required modules.
 
-Phạm vi của `jdeps` là những gì có thể suy ra từ bytecode và đầu vào được cung cấp. Kết quả của nó không phải chứng nhận rằng một thư viện tương thích hoàn toàn với JDK đích. Cần kết hợp phân tích tĩnh với kiểm tra dependency và chạy thử ứng dụng.
+The scope of `jdeps` is limited to what can be inferred from bytecode and the provided inputs. Its results are not a certification that a library is fully compatible with the target JDK. Static analysis must be combined with dependency verification and running tests on the application.
 
-## 2. Những gì có thể kiểm tra bằng jdeps
+## 2. What Can Be Checked with jdeps
 
-- `--recursive`: mở rộng phân tích theo các phụ thuộc có thể phân giải được, thay vì chỉ xem trực tiếp một artifact.
-- `--class-path`: cung cấp các JAR hoặc thư mục cần thiết khi ứng dụng sử dụng classpath.
-- `--module-path`: cung cấp các module khi ứng dụng được phân giải theo module path.
-- `--jdk-internals`: tìm tham chiếu tới API nội bộ của JDK. Đây là tín hiệu cần xem xét vì API nội bộ không có cam kết tương thích như API Java được hỗ trợ công khai.
-- `--missing-deps`: báo các phụ thuộc lớp không phân giải được trong tập đầu vào hiện tại.
-- `--multi-release <version>`: chọn phiên bản class phù hợp khi phân tích một multi-release JAR. Giá trị cần khớp với phiên bản Java mục tiêu; chỉ dùng khi artifact có cấu trúc multi-release.
+- `--recursive`: expands analysis across resolvable dependencies rather than inspecting only a single artifact directly.
+- `--class-path`: provides required JARs or directories when the application uses the classpath.
+- `--module-path`: provides modules when the application is resolved via the module path.
+- `--jdk-internals`: finds references to JDK internal APIs. This is an important signal because internal APIs carry no compatibility guarantee like publicly supported Java APIs.
+- `--missing-deps`: reports unresolved class dependencies within the current input set.
+- `--multi-release <version>`: selects the appropriate class version when analyzing a multi-release JAR. The value must match the target Java version; use only when the artifact has a multi-release structure.
 
-Ví dụ phân tích một ứng dụng chạy theo classpath trên Linux hoặc macOS:
+Example analyzing an application running on the classpath on Linux or macOS:
 
 ```bash
 jdeps --recursive --jdk-internals --missing-deps \
@@ -25,90 +25,90 @@ jdeps --recursive --jdk-internals --missing-deps \
   app.jar
 ```
 
-Trên Windows, dấu phân cách các mục trong classpath là dấu chấm phẩy (`;`) thay cho dấu hai chấm (`:`). Hãy đưa vào classpath đầy đủ các thư viện mà ứng dụng thực sự sử dụng. Nếu triển khai theo module path, cung cấp module path tương ứng thay vì mô phỏng sai cách chạy thực tế.
+On Windows, the classpath entry separator is a semicolon (`;`) instead of a colon (`:`). Include on the classpath the full set of libraries the application actually uses. If deploying on the module path, supply the corresponding module path instead of misrepresenting actual execution.
 
-Nên dùng bản `jdeps` thuộc JDK mục tiêu để phân tích và ghi lại phiên bản công cụ. Với multi-release JAR, chỉ định đúng phiên bản đích bằng `--multi-release`; nếu phân tích nhầm biến thể class, báo cáo có thể không phản ánh mã sẽ được nạp ở môi trường triển khai.
+Use `jdeps` from the target JDK for analysis and record the tool version. For multi-release JARs, specify the exact target version with `--multi-release`; analyzing the wrong class variant may yield a report that does not reflect the code loaded in the deployment environment.
 
-## 3. Những giới hạn quan trọng
+## 3. Important Limitations
 
-### 3.1. Không quan sát được đầy đủ hành vi nạp lớp động
+### 3.1. Incomplete Visibility into Dynamic Class Loading
 
-`jdeps` chủ yếu đọc tham chiếu có thể nhận diện trong bytecode. Một số ứng dụng chỉ xác định lớp hoặc implementation khi chạy, ví dụ:
+`jdeps` primarily reads references identifiable in bytecode. Some applications only determine classes or implementations at runtime, for example:
 
-- `Class.forName()` nhận tên lớp từ cấu hình, cơ sở dữ liệu hoặc đầu vào người dùng.
-- Reflection hoặc `MethodHandles` tạo lời gọi dựa trên tên lớp, tên method hay metadata được tính ở runtime.
-- Framework quét package, đăng ký plugin, dependency injection hoặc tải provider dựa trên cấu hình.
-- Mã được sinh trong lúc chạy, classloader tùy chỉnh hoặc plugin được nạp từ thư mục bên ngoài.
+- `Class.forName()` receiving class names from configuration, databases, or user input.
+- Reflection or `MethodHandles` constructing calls based on class names, method names, or runtime-computed metadata.
+- Frameworks scanning packages, registering plugins, performing dependency injection, or loading providers based on configuration.
+- Runtime-generated code, custom classloaders, or plugins loaded from external directories.
 
-Những tham chiếu chỉ xuất hiện dưới dạng chuỗi, cấu hình hoặc quyết định runtime có thể không được thể hiện thành cạnh phụ thuộc tĩnh mà `jdeps` nhận diện được. Một khai báo `uses` hoặc `provides` trong module descriptor có thể cung cấp thông tin tĩnh hữu ích, nhưng không bảo đảm mọi provider và đường nạp được cấu hình lúc chạy đều nằm trong báo cáo.
+References appearing only as strings, configurations, or runtime decisions may not materialize as static dependency edges detectable by `jdeps`. A `uses` or `provides` declaration in a module descriptor can offer useful static information, yet it does not guarantee that all runtime-configured providers and loading paths appear in the report.
 
-Vì vậy, kết quả không có phụ thuộc không chứng minh rằng ứng dụng không nạp thêm lớp ở runtime. Cần chạy các luồng chức năng có sử dụng reflection, plugin, provider và cấu hình động.
+Therefore, reporting zero issues does not prove the application loads no additional classes at runtime. Functional flows involving reflection, plugins, providers, and dynamic configuration must be executed.
 
-### 3.2. Không phân tích đầy đủ mã native và môi trường hệ điều hành
+### 3.2. Incomplete Analysis of Native Code and OS Environment
 
-Thư viện Java có thể gọi mã native qua JNI, JNA hoặc một lớp trung gian khác. `jdeps` không thay thế việc kiểm tra file native, thư viện hệ điều hành, kiến trúc CPU, ABI, biến môi trường hay đường dẫn tìm thư viện native.
+Java libraries can call native code via JNI, JNA, or another bridge layer. `jdeps` does not replace inspecting native files, OS libraries, CPU architectures, ABIs, environment variables, or native library search paths.
 
-Một JAR có thể không có vấn đề về phụ thuộc bytecode nhưng vẫn thất bại khi chạy do thiếu thư viện native, dùng sai kiến trúc, khác phiên bản runtime native hoặc không tương thích với hệ điều hành mục tiêu. Các phần này phải được kiểm tra trên môi trường triển khai thực tế.
+A JAR may show no bytecode dependency issues yet still fail at runtime due to missing native libraries, mismatched architecture, differing native runtime versions, or incompatibility with the target operating system. These aspects must be tested in the actual deployment environment.
 
-### 3.3. Báo cáo phụ thuộc bị ảnh hưởng bởi độ đầy đủ của đầu vào
+### 3.3. Dependency Reports Depend on Input Completeness
 
-`jdeps` chỉ phân tích những artifact và đường dẫn mà lệnh cung cấp hoặc công cụ có thể phân giải. Nếu thiếu JAR phụ thuộc, thư viện runtime, plugin, thư viện do application server cung cấp hoặc dependency tùy chọn, báo cáo có thể xuất hiện phụ thuộc không tìm thấy hoặc bỏ sót quan hệ cần xem xét.
+`jdeps` only analyzes the artifacts and paths supplied in the command or resolvable by the tool. If dependency JARs, runtime libraries, plugins, application-server-provided libraries, or optional dependencies are missing, the report may show missing dependencies or omit relationships needing review.
 
-Phân tích một JAR đơn lẻ không tương đương phân tích toàn bộ ứng dụng. Cần xác định dependency graph đã resolve theo đúng profile, scope và môi trường build/triển khai. Đặc biệt, dependency chỉ được nạp ở runtime có thể không nằm trong tập JAR dùng lúc biên dịch.
+Analyzing a single JAR is not equivalent to analyzing the entire application. Determine the resolved dependency graph for the exact profile, scope, and build/deployment environment. In particular, runtime-only dependencies may not be present in the JAR set used at compile time.
 
-### 3.4. Không chứng minh tương thích nhị phân hoặc tương thích hành vi
+### 3.4. Does Not Prove Binary or Behavioral Compatibility
 
-Nhìn thấy quan hệ phụ thuộc giữa hai lớp hoặc hai package không chứng minh rằng mọi method được gọi đều còn tồn tại, có cùng chữ ký hoặc giữ nguyên hành vi ở phiên bản thư viện mới. `jdeps` cũng không xác nhận hợp đồng API, kết quả nghiệp vụ, hiệu năng, bảo mật hay tính đúng đắn của ứng dụng.
+Observing a dependency edge between two classes or packages does not prove that every called method still exists, retains the same signature, or preserves the same behavior in a newer library version. `jdeps` also does not verify API contracts, business results, performance, security, or application correctness.
 
-Ví dụ, một thư viện có thể vẫn tham chiếu được tới các lớp cần thiết nhưng thay đổi cách xử lý TLS, serialization, charset, timezone, concurrency hoặc cấu hình mặc định. Đây là thay đổi hành vi cần được phát hiện bằng tài liệu phát hành của nhà cung cấp và kiểm thử trên JDK đích.
+For instance, a library may still resolve all required classes yet change how it handles TLS, serialization, charsets, timezones, concurrency, or default configurations. These behavioral changes must be caught through vendor release notes and testing on the target JDK.
 
-### 3.5. Không thay thế kiểm tra phiên bản và hỗ trợ của nhà cung cấp
+### 3.5. Does Not Replace Version Verification and Vendor Support Checks
 
-`jdeps` không phải dependency resolver, công cụ kiểm tra lỗ hổng bảo mật hay cơ sở dữ liệu về ma trận hỗ trợ JDK của từng thư viện. Nó không tự xác nhận phiên bản artifact đang dùng còn được bảo trì, có bản vá bảo mật hay được nhà cung cấp hỗ trợ trên JDK đích.
+`jdeps` is not a dependency resolver, a vulnerability scanner, or a database of JDK support matrices for individual libraries. It does not confirm whether the artifact version in use is still maintained, has security patches, or is vendor-supported on the target JDK.
 
-Cần đối chiếu phiên bản thực tế trong dependency graph với release notes, tài liệu tương thích và thông báo bảo mật của dự án hoặc nhà cung cấp thư viện. Việc không có tham chiếu tới API nội bộ của JDK không đồng nghĩa thư viện đã được chứng nhận hỗ trợ phiên bản Java mới.
+Cross-check the actual versions in the dependency graph against release notes, compatibility documentation, and security advisories from the project or library vendor. Having no references to JDK internal APIs does not mean a library is certified for a new Java version.
 
-### 3.6. Artifact đóng gói hoặc biến đổi có thể làm khó việc truy vết
+### 3.6. Repackaged or Transformed Artifacts Can Obscure Tracing
 
-JAR đã shade, relocate, obfuscate hoặc gộp nhiều dependency có thể làm tên package và ranh giới artifact khác với dependency graph ban đầu. Class được sinh trong build, được tải từ vị trí ngoài gói hoặc được thay thế theo cấu hình cũng có thể không nằm trong tập phân tích.
+JARs that have been shaded, relocated, obfuscated, or merged from multiple dependencies can alter package names and artifact boundaries compared to the original dependency graph. Classes generated during the build, loaded from outside the package, or substituted via configuration may also fall outside the analyzed set.
 
-Với multi-release JAR, các phiên bản class khác nhau có thể được chọn theo JDK chạy ứng dụng. Cần phân tích đúng biến thể mục tiêu bằng `--multi-release <version>`; phân tích một biến thể không đại diện cho mọi JDK mà artifact hỗ trợ.
+With multi-release JARs, different class versions may be chosen depending on the JDK running the application. Analyze the exact target variant with `--multi-release <version>`; analyzing one variant does not represent all JDKs supported by the artifact.
 
-## 4. Quy trình kiểm tra đáng tin cậy
+## 4. Reliable Verification Workflow
 
-1. **Chốt môi trường mục tiêu.** Ghi rõ phiên bản JDK, hệ điều hành, kiến trúc, cách triển khai và ứng dụng chạy theo classpath hay module path.
-2. **Lập danh sách dependency đã resolve.** Lấy dependency tree từ công cụ build, kiểm tra đúng phiên bản, scope, dependency bắc cầu, dependency tùy chọn, plugin và thư viện được cung cấp bởi môi trường triển khai. Giữ lại lockfile hoặc thông tin phiên bản để có thể tái lập kết quả.
-3. **Phân tích bằng jdeps với đầu vào đầy đủ.** Phân tích artifact của ứng dụng và các thư viện liên quan. Cung cấp đúng classpath hoặc module path; dùng `--recursive`, `--jdk-internals` và `--missing-deps` khi phù hợp. Với multi-release JAR, chọn đúng phiên bản đích.
-4. **Phân loại từng phát hiện.** Với phụ thuộc không tìm thấy, xác định đó là thiếu JAR, dependency chỉ có ở runtime, dependency tùy chọn hay tham chiếu động. Với API nội bộ, xác định thư viện nào tạo tham chiếu và tìm phiên bản thay thế có hỗ trợ API công khai.
-5. **Biên dịch và kiểm thử trên JDK đích.** Chạy unit test, integration test, kiểm thử khởi động và các luồng có dùng reflection, plugin, ServiceLoader, JNI hoặc cấu hình động. Kiểm thử với đúng gói đã build và cấu hình gần môi trường triển khai.
-6. **Đối chiếu hỗ trợ và bảo mật.** Kiểm tra release notes, ma trận hỗ trợ JDK, trạng thái bảo trì và bản vá bảo mật của từng thư viện quan trọng. Cập nhật dependency khi cần rồi chạy lại toàn bộ kiểm tra.
-7. **Lưu bằng chứng.** Ghi lại phiên bản JDK và `jdeps`, lệnh đã chạy, dependency graph, phiên bản artifact, báo cáo và kết quả test. Nhờ đó có thể so sánh khi nâng cấp JDK hoặc thư viện lần tiếp theo.
+1. **Lock down the target environment.** Document the JDK version, OS, architecture, deployment model, and whether the application runs on the classpath or module path.
+2. **List resolved dependencies.** Extract the dependency tree from the build tool, verifying exact versions, scopes, transitive dependencies, optional dependencies, plugins, and deployment-provided libraries. Retain lockfiles or version manifests for reproducibility.
+3. **Analyze with jdeps using complete inputs.** Analyze the application artifact and relevant libraries. Provide the proper classpath or module path; use `--recursive`, `--jdk-internals`, and `--missing-deps` as appropriate. For multi-release JARs, select the exact target version.
+4. **Classify each finding.** For missing dependencies, determine whether it is a missing JAR, a runtime-only dependency, an optional dependency, or a dynamic reference. For internal APIs, identify which library originates the reference and find a replacement version using public APIs.
+5. **Compile and test on the target JDK.** Run unit tests, integration tests, startup checks, and flows using reflection, plugins, `ServiceLoader`, JNI, or dynamic configuration. Test using the actual built package and a configuration close to deployment.
+6. **Verify support and security.** Review release notes, JDK support matrices, maintenance status, and security patches for each critical library. Update dependencies when necessary and re-run all checks.
+7. **Preserve evidence.** Record the JDK and `jdeps` versions, commands executed, dependency graph, artifact versions, reports, and test results. This enables comparison during subsequent JDK or library upgrades.
 
-## 5. Cách diễn giải kết quả
+## 5. Interpreting Results
 
-| Kết quả | Cách hiểu đúng | Việc cần làm |
+| Result | Correct Interpretation | Action Required |
 |---|---|---|
-| Có tham chiếu tới API nội bộ JDK | Có rủi ro phụ thuộc vào API không được bảo đảm tương thích | Xác định artifact và thay bằng API công khai hoặc phiên bản thư viện đã xử lý |
-| Có missing dependency | Tập đầu vào hiện tại không phân giải được một lớp được tham chiếu | Kiểm tra classpath/module path, dependency runtime và cách đóng gói |
-| Có cạnh phụ thuộc giữa các module | Công cụ đã nhận diện quan hệ phụ thuộc tĩnh | Đánh giá module descriptor, module path và quyền truy cập cần thiết |
-| Không có cảnh báo | Không phát hiện vấn đề thuộc phạm vi phân tích với đầu vào hiện tại | Vẫn phải kiểm tra hành vi động, native code, hỗ trợ phiên bản và chạy test |
+| Reference to JDK internal API | Risk of depending on an API without compatibility guarantees | Identify the artifact and replace with public APIs or an updated library version |
+| Missing dependency | Current input set cannot resolve a referenced class | Check classpath/module path, runtime dependencies, and packaging |
+| Dependency edge between modules | Tool detected a static dependency relationship | Review module descriptors, module path, and required access permissions |
+| No warnings | No issues detected within analysis scope for current inputs | Still test dynamic behavior, native code, version support, and run test suites |
 
-Một dòng phụ thuộc trong báo cáo không tự động có nghĩa là lỗi tương thích; nó cho biết có quan hệ cần đánh giá. Ngược lại, báo cáo sạch chỉ có ý nghĩa đối với bytecode, artifact và đường dẫn đã được phân tích. Không dùng riêng kết quả `jdeps` để kết luận một thư viện đã sẵn sàng cho JDK mới.
+A dependency line in a report does not automatically mean a compatibility error; it indicates a relationship to evaluate. Conversely, a clean report applies only to the bytecode, artifacts, and paths analyzed. Never use `jdeps` results alone to conclude that a library is ready for a new JDK.
 
-## 6. Checklist trước khi kết luận
+## 6. Pre-Conclusion Checklist
 
-- [ ] Đã dùng `jdeps` từ JDK mục tiêu và ghi lại phiên bản công cụ.
-- [ ] Đã phân tích đúng artifact và phiên bản dependency thực tế.
-- [ ] Classpath hoặc module path phản ánh cách ứng dụng được triển khai.
-- [ ] Đã xem xét `--jdk-internals` và `--missing-deps`.
-- [ ] Multi-release JAR được phân tích theo đúng phiên bản Java đích.
-- [ ] Đã kiểm tra reflection, plugin, provider, classloader và cấu hình động bằng test runtime.
-- [ ] Đã kiểm tra JNI/JNA, thư viện native, hệ điều hành và kiến trúc mục tiêu.
-- [ ] Đã đối chiếu tài liệu hỗ trợ, release notes và bản vá bảo mật của nhà cung cấp.
-- [ ] Ứng dụng đã được biên dịch và chạy integration test trên JDK đích.
+- [ ] Used `jdeps` from the target JDK and recorded the tool version.
+- [ ] Analyzed the exact application artifact and actual dependency versions.
+- [ ] Classpath or module path reflects how the application is deployed.
+- [ ] Reviewed `--jdk-internals` and `--missing-deps`.
+- [ ] Multi-release JARs analyzed with the exact target Java version.
+- [ ] Reflection, plugins, providers, classloaders, and dynamic configuration checked via runtime tests.
+- [ ] JNI/JNA, native libraries, target OS, and CPU architecture verified.
+- [ ] Vendor support documentation, release notes, and security patches cross-checked.
+- [ ] Application compiled and integration-tested on the target JDK.
 
-## 7. Kết luận
+## 7. Conclusion
 
-`jdeps` là công cụ hữu ích để nhìn thấy phụ thuộc tĩnh và phát hiện một số rủi ro liên quan đến API nội bộ hoặc lớp không phân giải được. Giới hạn chính của nó là không thực thi ứng dụng và không quan sát đầy đủ các quyết định nạp lớp, mã native hay thay đổi hành vi ở runtime.
+`jdeps` is a useful tool for surfacing static dependencies and spotting risks involving internal APIs or unresolved classes. Its main limitation is that it does not execute the application and cannot fully observe runtime class-loading decisions, native code, or behavioral changes.
 
-Đánh giá thư viện bên thứ ba cần kết hợp ba nguồn bằng chứng: phân tích bytecode với `jdeps`, kiểm tra dependency và chính sách hỗ trợ của nhà cung cấp, cùng kiểm thử ứng dụng trên JDK và môi trường triển khai mục tiêu. Chỉ khi các bước này đều đạt yêu cầu mới có cơ sở kết luận mức độ tương thích.
+Evaluating third-party libraries requires combining three sources of evidence: bytecode analysis with `jdeps`, dependency and vendor support policy verification, and application testing on the target JDK and deployment environment. Only when all of these steps pass is there a solid basis to determine compatibility.

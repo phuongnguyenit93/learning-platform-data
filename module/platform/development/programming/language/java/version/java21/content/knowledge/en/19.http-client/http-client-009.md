@@ -1,28 +1,28 @@
-# Kiểm thử request chưa hoàn tất, lỗi mạng và rò rỉ tài nguyên
+# Testing Incomplete Requests, Network Errors, and Resource Leaks
 
-## 1. Vì sao cần kiểm thử các tình huống không thành công?
+## 1. Why Test Failure Scenarios?
 
-Khi tích hợp `java.net.http.HttpClient` trong Java 21, một request thành công với server khỏe mạnh chỉ kiểm tra được một phần hành vi. Ứng dụng còn phải xử lý các tình huống như server phản hồi chậm, request body chưa gửi xong, response body bị ngắt giữa chừng, kết nối bị từ chối, timeout, task bị hủy hoặc stream không được đóng.
+When integrating `java.net.http.HttpClient` in Java 21, a successful request against a healthy server tests only part of the behavior. Applications must also handle scenarios such as slow server responses, unfinished request bodies, mid-stream response body cuts, refused connections, timeouts, canceled tasks, or unclosed streams.
 
-Những lỗi này có thể khiến request treo lâu, giữ socket hoặc tài nguyên mạng, làm client không thể shutdown đúng lúc, hoặc khiến số tác vụ đang chờ tăng dần. Vì vậy, test HTTP nên bao gồm cả trường hợp thành công, lỗi giao thức, lỗi transport, timeout, cancellation và cleanup.
+These failures can cause requests to hang for long periods, hold sockets or network resources, prevent the client from shutting down on time, or steadily grow the count of pending tasks. Therefore, HTTP tests should cover success cases, protocol errors, transport failures, timeouts, cancellation, and cleanup.
 
-Trong Java 21, `HttpClient` hỗ trợ cả `send()` đồng bộ và `sendAsync()` bất đồng bộ. Các test cần phân biệt cách lỗi được báo ở hai API này và không giả định mọi lỗi mạng đều tạo ra cùng một exception cụ thể.
+In Java 21, `HttpClient` supports both synchronous `send()` and asynchronous `sendAsync()`. Tests should distinguish how errors are reported by these two APIs and not assume every network failure produces one fixed concrete exception class.
 
-## 2. Phân biệt các loại request chưa hoàn tất
+## 2. Distinguishing Types of Incomplete Requests
 
-Một request có thể chưa hoàn tất ở nhiều giai đoạn khác nhau:
+A request can be incomplete at several different stages:
 
-1. **Request chưa kết nối được**: DNS, TCP connect, proxy hoặc TLS handshake thất bại hoặc kéo dài.
-2. **Request body chưa gửi xong**: `BodyPublisher` chưa phát hết dữ liệu hoặc nguồn dữ liệu đầu vào chưa kết thúc.
-3. **Server chưa gửi response**: request đã được gửi nhưng server đang xử lý hoặc không trả header.
-4. **Response body chưa đọc xong**: response header đã đến nhưng body stream vẫn còn dữ liệu hoặc chưa kết thúc.
-5. **Async operation chưa hoàn tất**: `CompletableFuture` vẫn pending vì một trong các giai đoạn trên chưa kết thúc.
+1. **Request fails to connect**: DNS, TCP connect, proxy, or TLS handshake fails or stalls.
+2. **Request body not yet finished sending**: `BodyPublisher` has not emitted all data or the input source has not ended.
+3. **Server has not sent a response yet**: the request was sent, but the server is still processing or has not returned headers.
+4. **Response body not yet finished reading**: response headers arrived, but the body stream still has data or has not ended.
+5. **Async operation not yet complete**: `CompletableFuture` remains pending because one of the stages above has not finished.
 
-Không nên gom tất cả thành “request bị treo”. Hãy xác định giai đoạn đang chờ để chọn timeout, công cụ quan sát và cách cleanup tương ứng.
+Do not lump all of these together as a "hung request." Identify the waiting stage so you can select the appropriate timeout, observability tool, and cleanup path.
 
-## 3. Phân biệt timeout ở cấp client và request
+## 3. Distinguishing Client-Level and Request-Level Timeouts
 
-`HttpClient.Builder.connectTimeout(Duration)` giới hạn thời gian thiết lập kết nối khi cần tạo connection mới. `HttpRequest.Builder.timeout(Duration)` đặt timeout cho request cụ thể.
+`HttpClient.Builder.connectTimeout(Duration)` bounds the time to establish a connection when a new connection must be created. `HttpRequest.Builder.timeout(Duration)` sets the timeout for a specific request.
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -35,11 +35,11 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Hai timeout bảo vệ các giai đoạn khác nhau. Connect timeout không phải deadline tổng cho toàn bộ xử lý nghiệp vụ; request timeout cũng không thay thế timeout ở database, body processing hoặc các bước tiếp theo sau khi response đã được trả về cho ứng dụng.
+The two timeouts protect different stages. Connect timeout is not an overall deadline for the entire business operation; request timeout also does not replace database timeouts, body processing timeouts, or subsequent steps after the response has been returned to the application.
 
-Nếu không cấu hình request timeout, ứng dụng không có deadline request do `HttpRequest` đặt ra. Hãy chọn thời hạn theo SLA và thời gian xử lý thực tế của dịch vụ, thay vì dựa vào một timeout mặc định giả định.
+If no request timeout is configured, the application has no per-request deadline enforced by `HttpRequest`. Choose deadlines based on SLAs and the service's actual processing time rather than relying on an assumed default timeout.
 
-Khi timeout xảy ra, `HttpTimeoutException` là một dạng `IOException`. Với `send()`, exception được ném trực tiếp. Với `sendAsync()`, future hoàn tất exceptional; khi gọi `get()` hoặc `join()`, lỗi có thể được bọc trong `ExecutionException` hoặc `CompletionException`.
+When a timeout occurs, `HttpTimeoutException` is a kind of `IOException`. With `send()`, the exception is thrown directly. With `sendAsync()`, the future completes exceptionally; when calling `get()` or `join()`, the error may be wrapped in `ExecutionException` or `CompletionException`.
 
 ```java
 try {
@@ -47,30 +47,30 @@ try {
             request,
             HttpResponse.BodyHandlers.ofString());
 } catch (HttpTimeoutException e) {
-    // Request không nhận được response trong thời hạn đã đặt.
+    // Request did not receive a response within the configured deadline.
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Hoặc truyền InterruptedException lên caller.
+    // Or propagate InterruptedException to the caller.
 } catch (IOException e) {
-    // Lỗi kết nối, TLS, đọc/ghi hoặc lỗi I/O khác.
+    // Connection, TLS, read/write, or other I/O error.
 }
 ```
 
-Nếu bắt `InterruptedException` mà không truyền tiếp, hãy khôi phục interrupt status bằng `Thread.currentThread().interrupt()` trước khi trả về hoặc tiếp tục xử lý.
+If catching `InterruptedException` without propagating it, restore the interrupt status with `Thread.currentThread().interrupt()` before returning or continuing.
 
-## 4. Dùng local HTTP server để kiểm thử có kiểm soát
+## 4. Using a Local HTTP Server for Controlled Testing
 
-Không nên phụ thuộc vào một website công cộng để kiểm tra timeout hoặc lỗi mạng. Mạng Internet, DNS, proxy và tải của server thay đổi theo thời điểm, khiến test không ổn định. Có thể dựng HTTP server cục bộ bằng `com.sun.net.httpserver.HttpServer` trong module `jdk.httpserver`.
+Do not depend on a public website to test timeouts or network errors. Internet routing, DNS, proxies, and server load vary over time, making tests flaky. You can spin up a local HTTP server using `com.sun.net.httpserver.HttpServer` in the `jdk.httpserver` module.
 
-Một server local cho phép test chủ động điều khiển:
+A local server lets the test explicitly control:
 
-- Khi nào nhận request.
-- Khi nào gửi response header/body.
-- Có trả response hay đóng kết nối đột ngột.
-- Body có đầy đủ hay bị cắt giữa chừng.
-- Server xử lý đồng thời bao nhiêu request.
+- When requests are received.
+- When response headers/body are sent.
+- Whether to send a response or abruptly close the connection.
+- Whether the body is complete or truncated mid-way.
+- How many concurrent requests the server handles.
 
-Ví dụ tạo server có endpoint chờ một latch trước khi gửi response:
+Example creating a server with an endpoint waiting on a latch before sending a response:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -116,13 +116,13 @@ static HttpServer startDelayedServer(
 }
 ```
 
-Server bind vào port `0` để hệ điều hành cấp một cổng khả dụng. Test lấy cổng thực tế qua `server.getAddress().getPort()`. Dùng `CountDownLatch` giúp điều khiển thời điểm response mà không cần dựa vào `Thread.sleep()`.
+The server binds to port `0` so the operating system assigns an available ephemeral port. The test retrieves the actual port via `server.getAddress().getPort()`. Using `CountDownLatch` controls response timing without relying on `Thread.sleep()`.
 
-Khi dùng `HttpServer`, module cần quyền truy cập module `jdk.httpserver`; trong project modular, khai báo `requires jdk.httpserver;` ở module test hoặc module phù hợp.
+When using `HttpServer`, the module needs access to `jdk.httpserver`; in a modular project, declare `requires jdk.httpserver;` in the test module or appropriate module.
 
-## 5. Kiểm thử request đang pending rồi hoàn tất bình thường
+## 5. Testing a Pending Request That Completes Normally
 
-Test đầu tiên xác minh rằng `sendAsync()` chưa hoàn tất khi server cố ý giữ response, rồi hoàn tất sau khi test cho phép server gửi dữ liệu.
+The first test verifies that `sendAsync()` remains incomplete while the server intentionally holds back the response, then completes once the test allows the server to send data.
 
 ```java
 import java.net.URI;
@@ -171,11 +171,11 @@ static void testPendingRequestCompletes() throws Exception {
 }
 ```
 
-Test kiểm tra cả ba điều: server đã nhận request, future thực sự pending khi server chưa trả lời và future hoàn tất với response đúng sau khi latch được mở. Đây là cách kiểm tra hành vi chưa hoàn tất mà không cần đoán thời gian bằng sleep.
+The test verifies three things: the server received the request, the future is genuinely pending while the server has not replied, and the future completes with the expected response after the latch is released. This tests incomplete behavior without guessing timing via sleep.
 
-## 6. Kiểm thử request timeout
+## 6. Testing Request Timeouts
 
-Có thể dùng endpoint delayed ở trên để xác minh `HttpRequest.timeout`:
+You can use the delayed endpoint above to verify `HttpRequest.timeout`:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -196,7 +196,7 @@ try {
 }
 ```
 
-`hasCause` là helper duyệt chuỗi cause để tránh phụ thuộc vào việc lỗi được bọc bao nhiêu lớp:
+`hasCause` is a helper that walks the cause chain to avoid depending on how many wrapper layers enclose the error:
 
 ```java
 static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
@@ -209,13 +209,13 @@ static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
 }
 ```
 
-Trong test hoàn chỉnh, cần chờ latch `requestArrived` để chắc chắn server đã nhận request trước khi đánh giá timeout. Luôn mở latch trong `finally` và gọi `server.stop(0)` để handler không bị giữ lại nếu assertion thất bại.
+In a complete test, wait on the `requestArrived` latch to ensure the server received the request before evaluating the timeout. Always release the latch in `finally` and call `server.stop(0)` so handlers are not left blocked if an assertion fails.
 
-Timeout của request không thay thế việc cleanup phía server. Sau khi client timeout, server có thể vẫn đang chạy handler hoặc đang ghi response; server test phải có thời hạn chờ riêng và đường cleanup rõ ràng.
+Request timeouts do not replace server-side cleanup. After the client times out, the server may still be running the handler or writing a response; the test server must have its own bounded wait and clear cleanup path.
 
-## 7. Kiểm thử request body chưa gửi xong
+## 7. Testing Incomplete Request Bodies
 
-Request có body streaming có thể bị kẹt nếu nguồn dữ liệu không phát EOF hoặc `BodyPublisher` không hoàn tất. Có thể kiểm thử bằng `BodyPublishers.ofInputStream` với một pipe mà đầu ghi vẫn mở:
+A request with a streaming body can stall if the data source never emits EOF or the `BodyPublisher` never completes. You can test this with `BodyPublishers.ofInputStream` using a pipe whose write end stays open:
 
 ```java
 static void testIncompleteRequestBody(HttpClient client, URI uri) throws Exception {
@@ -224,7 +224,7 @@ static void testIncompleteRequestBody(HttpClient client, URI uri) throws Excepti
 
     bodyWriter.write("partial-body".getBytes(StandardCharsets.UTF_8));
     bodyWriter.flush();
-    // Giữ bodyWriter mở: InputStream chưa phát EOF.
+    // Keep bodyWriter open: InputStream has not emitted EOF yet.
 
     HttpRequest request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(1))
@@ -236,7 +236,7 @@ static void testIncompleteRequestBody(HttpClient client, URI uri) throws Excepti
         client.send(request, HttpResponse.BodyHandlers.ofString());
         throw new AssertionError("Expected request timeout");
     } catch (HttpTimeoutException expected) {
-        // Request body chưa hoàn tất trong thời hạn cho phép.
+        // Request body did not finish within the allowed deadline.
     } finally {
         bodyWriter.close();
         bodySource.close();
@@ -244,44 +244,44 @@ static void testIncompleteRequestBody(HttpClient client, URI uri) throws Excepti
 }
 ```
 
-Phía server cần có handler đọc request body đến EOF để test phản ánh đúng tình huống upload chưa kết thúc. Trong ví dụ này, pipe được giữ mở để publisher chưa thể đọc hết body. Timeout và cleanup phải có giới hạn; không để test giữ pipe hoặc handler vô thời hạn.
+The server side needs a handler that reads the request body to EOF so the test accurately reflects an unfinished upload. In this example, the pipe is kept open so the publisher cannot read the body to completion. Timeouts and cleanup must be bounded; do not let a test keep pipes or handlers alive indefinitely.
 
-`BodyPublishers.ofInputStream` nhận một `Supplier<InputStream>`. Nếu publisher cần subscribe lại, supplier phải cung cấp một stream mới có thể đọc lại cùng nội dung; không trả lại một stream đã tiêu thụ hoặc đã đóng. Với body có thể retry, hãy xác định rõ tính lặp lại của nguồn dữ liệu.
+`BodyPublishers.ofInputStream` takes a `Supplier<InputStream>`. If the publisher needs to subscribe again, the supplier must provide a fresh stream capable of re-reading the same content; do not return an already-consumed or closed stream. For retryable bodies, clearly define data-source repeatability.
 
-## 8. Kiểm thử lỗi mạng và lỗi giao thức
+## 8. Testing Network Errors and Protocol Errors
 
-Các lỗi mạng thường được biểu diễn bằng `IOException` hoặc subclass. Một số trường hợp có thể gặp:
+Network errors are usually represented by `IOException` or its subclasses. Some cases you may encounter:
 
-| Tình huống | Dạng lỗi có thể gặp |
+| Scenario | Possible Error Type |
 |---|---|
-| Không có server lắng nghe tại địa chỉ/cổng | `ConnectException` hoặc `IOException` phù hợp với hệ điều hành |
-| DNS không phân giải được | `UnknownHostException` hoặc lỗi I/O liên quan |
-| Kết nối bị đóng trước khi response hợp lệ đến | `IOException` |
-| TLS handshake hoặc xác thực chứng chỉ thất bại | `SSLHandshakeException` hoặc lỗi SSL/I/O khác |
-| Request hết thời hạn | `HttpTimeoutException` |
-| Thread gọi `send()` bị interrupt | `InterruptedException` |
-| Future bất đồng bộ bị hủy | `CancellationException` khi quan sát future |
+| No server listening at address/port | `ConnectException` or OS-appropriate `IOException` |
+| DNS fails to resolve | `UnknownHostException` or related I/O error |
+| Connection closed before a valid response arrives | `IOException` |
+| TLS handshake or certificate validation fails | `SSLHandshakeException` or other SSL/I/O error |
+| Request exceeds deadline | `HttpTimeoutException` |
+| Thread calling `send()` is interrupted | `InterruptedException` |
+| Asynchronous future is canceled | `CancellationException` when observing the future |
 
-Không nên assert một subclass quá cụ thể cho mọi môi trường nếu test không kiểm soát được lớp lỗi. Ví dụ, lỗi kết nối có thể được bọc khác nhau tùy proxy, TLS, DNS hoặc nền tảng. Hãy kiểm tra cause chain và loại lỗi ở mức hợp đồng mà ứng dụng cần xử lý.
+Do not assert an overly specific subclass across all environments if the test does not control the exact error layer. For instance, connection failures may be wrapped differently depending on proxy, TLS, DNS, or platform. Inspect the cause chain and the error type at the contract level the application handles.
 
-### 8.1. Phân biệt lỗi mạng với HTTP status lỗi
+### 8.1. Distinguishing Network Errors from Error HTTP Statuses
 
-HTTP status `400`, `404`, `429` hoặc `500` không tự động làm `HttpClient.send()` ném exception. Đây vẫn là một HTTP response hợp lệ ở tầng transport; ứng dụng phải kiểm tra status code và áp dụng chính sách nghiệp vụ.
+HTTP statuses `400`, `404`, `429`, or `500` do not automatically cause `HttpClient.send()` to throw an exception. They are still valid HTTP responses at the transport layer; the application must check the status code and apply business policy.
 
 ```java
 HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 
 if (response.statusCode() >= 400) {
-    // Ghi nhận lỗi HTTP và xử lý theo status/header/body.
+    // Record the HTTP error and handle according to status/headers/body.
 }
 ```
 
-Không viết test mong `send()` ném `IOException` chỉ vì server trả `503`. Hãy assert `response.statusCode() == 503` và kiểm tra nội dung body nếu đó là hợp đồng API.
+Do not write a test expecting `send()` to throw `IOException` merely because the server returned `503`. Assert `response.statusCode() == 503` and inspect the body contents if that is part of the API contract.
 
-### 8.2. Mô phỏng kết nối bị đóng đột ngột
+### 8.2. Simulating an Abruptly Closed Connection
 
-Một test có thể mở socket loopback, chấp nhận kết nối rồi đóng ngay mà không gửi HTTP response. Client phải xử lý như lỗi I/O:
+A test can open a loopback socket, accept a connection, and close it immediately without sending an HTTP response. The client must treat this as an I/O failure:
 
 ```java
 static void testAbruptDisconnect() throws Exception {
@@ -292,9 +292,9 @@ static void testAbruptDisconnect() throws Exception {
 
         peer.submit(() -> {
             try (Socket ignored = listener.accept()) {
-                // Đóng socket mà không gửi HTTP response.
+                // Close the socket without sending an HTTP response.
             } catch (IOException ignored) {
-                // Listener có thể bị đóng trong cleanup.
+                // Listener may be closed during cleanup.
             }
         });
 
@@ -309,24 +309,24 @@ static void testAbruptDisconnect() throws Exception {
             client.send(request, HttpResponse.BodyHandlers.ofString());
             throw new AssertionError("Expected an I/O failure");
         } catch (IOException expected) {
-            // Không có response HTTP hợp lệ.
+            // No valid HTTP response received.
         }
     }
 }
 ```
 
-Đây là test transport ở loopback, không phụ thuộc Internet. Nếu cần kiểm tra TLS handshake, hãy dùng test certificate và local HTTPS server riêng; không dùng endpoint công cộng hoặc certificate hết hạn làm test ổn định.
+This is a loopback transport test with no Internet dependency. If you need to test TLS handshakes, use test certificates and a dedicated local HTTPS server; do not use public endpoints or expired certificates for stable tests.
 
-### 8.3. Response body bị cắt giữa chừng
+### 8.3. Truncated Response Body
 
-Có thể mô phỏng server khai báo một `Content-Length` lớn hơn số byte thực sự gửi. Khi client dùng body handler cần đọc toàn bộ body, response không thể hoàn tất bình thường:
+You can simulate a server declaring a `Content-Length` larger than the number of bytes actually sent. When the client uses a body handler that must read the full body, the response cannot complete normally:
 
 ```java
 server.createContext("/truncated", exchange -> {
     byte[] partial = "short".getBytes(StandardCharsets.UTF_8);
-    exchange.sendResponseHeaders(200, 100); // Khai báo 100 byte
+    exchange.sendResponseHeaders(200, 100); // Declare 100 bytes
     try (OutputStream output = exchange.getResponseBody()) {
-        output.write(partial);               // Chỉ gửi 5 byte rồi đóng
+        output.write(partial);               // Send only 5 bytes then close
     }
 });
 
@@ -335,15 +335,15 @@ try {
             HttpResponse.BodyHandlers.ofByteArray());
     throw new AssertionError("Expected an incomplete-body I/O failure");
 } catch (IOException expected) {
-    // Response body kết thúc trước Content-Length đã khai báo.
+    // Response body ended before declared Content-Length.
 }
 ```
 
-Đây là lỗi response body, khác với HTTP status lỗi. Test nên xác minh client không trả về một body được xem là hoàn chỉnh khi số byte thực nhận không đáp ứng framing của response.
+This is a response-body error, distinct from an HTTP error status. The test should verify the client does not return a body treated as complete when the actual bytes received fail to satisfy response framing.
 
-## 9. Kiểm thử `sendAsync`, lỗi bọc và cancellation
+## 9. Testing `sendAsync`, Wrapped Errors, and Cancellation
 
-`sendAsync()` trả về `CompletableFuture<HttpResponse<T>>`. Lỗi phát sinh khi gửi request hoặc nhận response sẽ làm future hoàn tất exceptional. Khi gọi `get()`, caller nhận `ExecutionException`; khi gọi `join()`, caller nhận `CompletionException`.
+`sendAsync()` returns `CompletableFuture<HttpResponse<T>>`. Errors occurring while sending the request or receiving the response cause the future to complete exceptionally. Calling `get()` yields `ExecutionException`; calling `join()` yields `CompletionException`.
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -362,7 +362,7 @@ future.whenComplete((response, error) -> {
 });
 ```
 
-Khi test cancellation:
+When testing cancellation:
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -378,27 +378,27 @@ if (!cancelled || !future.isCancelled()) {
 }
 ```
 
-`CompletableFuture.cancel(true)` hoàn tất future bằng trạng thái cancelled. Với `HttpClient`, cancellation cố gắng hủy HTTP exchange tương ứng, nhưng ứng dụng không nên coi đây là bảo đảm rằng mọi hoạt động I/O hoặc handler phía server đã dừng ngay lập tức. Server có thể vẫn đang xử lý; test phải mở latch và dọn server trong `finally`.
+`CompletableFuture.cancel(true)` completes the future in the cancelled state. With `HttpClient`, cancellation attempts to cancel the corresponding HTTP exchange, but the application must not treat this as a guarantee that all I/O or server-side handlers stopped immediately. The server may still be processing; the test must release latches and clean up the server in `finally`.
 
-Tương tự, `orTimeout(...)` làm future hoàn tất exceptional khi hết thời hạn nhưng không nên dùng nó như bằng chứng rằng tác vụ mạng bên dưới chắc chắn đã được giải phóng. Dùng request timeout để đặt giới hạn cho request và cleanup/cancellation rõ ràng cho phần việc còn lại.
+Similarly, `orTimeout(...)` completes the future exceptionally upon expiration, but should not be treated as proof that underlying network work was definitely released. Use request timeouts to bound the request and explicit cleanup/cancellation for the remaining work.
 
-## 10. Response body streaming và nguy cơ rò rỉ tài nguyên
+## 10. Streaming Response Bodies and Resource Leak Risks
 
-`HttpResponse.BodyHandlers` quyết định cách body được tiếp nhận. Một số handler đọc toàn bộ body trước khi hoàn tất response; một số trả stream để ứng dụng tự quản lý.
+`HttpResponse.BodyHandlers` governs how the body is received. Some handlers read the entire body before completing the response; others return a stream for the application to manage directly.
 
-| Body handler | Kiểu body | Trách nhiệm của caller |
+| Body handler | Body type | Caller responsibility |
 |---|---|---|
-| `ofString()` | `String` | Body được gom vào bộ nhớ; phù hợp với body có kích thước hợp lý |
-| `ofByteArray()` | `byte[]` | Body được gom vào bộ nhớ; cân nhắc giới hạn kích thước |
-| `discarding()` | `Void` | Dùng khi không cần nội dung body |
-| `ofInputStream()` | `InputStream` | Đọc và đóng stream, kể cả khi dừng đọc sớm |
-| `ofLines()` | `Stream<String>` | Đóng stream bằng try-with-resources |
-| `ofFile(path)` | `Path` | Kiểm tra file đích và dọn file một phần nếu test thất bại |
-| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Subscribe, request dữ liệu theo backpressure và cancel khi không cần tiếp tục |
+| `ofString()` | `String` | Body is collected in memory; suited to reasonably sized bodies |
+| `ofByteArray()` | `byte[]` | Body is collected in memory; consider size limits |
+| `discarding()` | `Void` | Use when body content is not needed |
+| `ofInputStream()` | `InputStream` | Read and close the stream, even when stopping early |
+| `ofLines()` | `Stream<String>` | Close the stream using try-with-resources |
+| `ofFile(path)` | `Path` | Verify target file and clean up partial files on test failure |
+| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Subscribe, request data with backpressure, and cancel when no longer continuing |
 
-Với `ofInputStream()`, response có thể được trả về ngay khi stream sẵn sàng, trong khi dữ liệu body vẫn đang được nhận và đọc. `ofPublisher()` cũng cung cấp publisher để caller tự subscribe và tiêu thụ dữ liệu. Vì vậy, việc `send()` trả về hoặc future của `sendAsync()` hoàn tất không nhất thiết có nghĩa body streaming đã được đọc hết. Request timeout không nên được dùng làm read timeout cho mọi lần đọc stream sau khi response đã được giao cho ứng dụng; cần có deadline đọc, chính sách cancel và đóng stream riêng.
+With `ofInputStream()`, the response can be returned as soon as the stream is ready, while body data is still arriving and being read. `ofPublisher()` likewise hands over a publisher for the caller to subscribe to and consume data. Therefore, `send()` returning or the `sendAsync()` future completing does not necessarily mean the streaming body has been completely read. Request timeout must not be used as a read timeout for individual stream reads after the response is handed to the application; separate read deadlines, cancellation policies, and stream closing are needed.
 
-Ví dụ an toàn với `InputStream`:
+Safe example with `InputStream`:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -409,9 +409,9 @@ try (InputStream body = response.body()) {
 }
 ```
 
-Nếu chỉ cần đọc một phần body, vẫn phải đóng stream sau khi dừng. Không để stream sống lâu hơn phạm vi cần thiết hoặc lưu nó trong field mà không có chủ sở hữu rõ ràng.
+If only part of the body needs to be read, still close the stream after stopping. Do not let a stream live longer than the necessary scope or store it in a field without clear ownership.
 
-Với `ofLines()`:
+With `ofLines()`:
 
 ```java
 HttpResponse<Stream<String>> response = client.send(
@@ -422,36 +422,36 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-Đóng stream quan trọng ngay cả khi `limit`, exception hoặc điều kiện nghiệp vụ khiến ứng dụng không đọc hết body.
+Closing the stream is important even when `limit`, an exception, or a business condition prevents reading the whole body.
 
-## 11. BodySubscriber và backpressure
+## 11. `BodySubscriber` and Backpressure
 
-Khi dùng `BodyHandlers.ofPublisher()` hoặc custom `BodySubscriber`, việc tiêu thụ body tuân theo Reactive Streams/`Flow` backpressure. Subscriber phải yêu cầu dữ liệu qua `Subscription.request(n)`; nếu không request thêm dữ liệu, publisher có thể dừng phát và response body không hoàn tất.
+When using `BodyHandlers.ofPublisher()` or a custom `BodySubscriber`, body consumption follows Reactive Streams/`Flow` backpressure. The subscriber must request data via `Subscription.request(n)`; without requesting more data, the publisher may stop emitting and the response body will not complete.
 
-Một subscriber tùy chỉnh phải xử lý đúng các callback:
+A custom subscriber must handle callbacks properly:
 
-- `onSubscribe`: lưu subscription và yêu cầu lượng dữ liệu phù hợp.
-- `onNext`: xử lý buffer, không giữ tham chiếu lâu hơn cần thiết.
-- `onError`: ghi nhận lỗi và hoàn tất xử lý cleanup.
-- `onComplete`: đánh dấu body đã được tiêu thụ xong.
+- `onSubscribe`: store the subscription and request an appropriate amount of data.
+- `onNext`: process buffers and do not retain references longer than necessary.
+- `onError`: record the error and complete cleanup handling.
+- `onComplete`: mark the body as fully consumed.
 
-Nếu ứng dụng không còn cần dữ liệu, gọi `Subscription.cancel()` và giải phóng tài nguyên mà subscriber đang giữ. Không giữ `ByteBuffer` hoặc buffer lớn trong hàng đợi vô hạn; điều đó có thể gây tăng bộ nhớ dù số request đồng thời không cao.
+If the application no longer needs data, call `Subscription.cancel()` and release resources held by the subscriber. Do not retain `ByteBuffer`s or large buffers in an unbounded queue; doing so can grow memory usage even at low request concurrency.
 
-Với custom subscriber, hãy test cả trường hợp body bình thường, `onError`, subscriber cancel sớm, server đóng kết nối và subscriber không request thêm dữ liệu. Mục tiêu là bảo đảm `getBody()` hoàn tất đúng hợp đồng và không giữ request ở trạng thái pending vô thời hạn.
+For custom subscribers, test normal bodies, `onError`, early subscriber cancellation, server disconnects, and subscribers that stop requesting further data. The goal is to ensure `getBody()` completes per contract and does not keep requests pending indefinitely.
 
-## 12. Đóng `HttpClient` và quản lý executor
+## 12. Closing `HttpClient` and Managing Executors
 
-Trong Java 21, `HttpClient` triển khai `AutoCloseable`. Client dùng lâu dài nên được đóng khi thành phần sở hữu kết thúc vòng đời, không đóng sau từng request.
+In Java 21, `HttpClient` implements `AutoCloseable`. Long-lived clients should be closed when their owning component reaches the end of its lifecycle, not after every request.
 
-Các API lifecycle gồm:
+The lifecycle APIs include:
 
-- `shutdown()`: ngừng nhận request mới và cho phép hoạt động đã gửi hoàn tất.
-- `awaitTermination(Duration)`: chờ có giới hạn để xác định client đã kết thúc hay chưa.
-- `isTerminated()`: kiểm tra trạng thái kết thúc.
-- `shutdownNow()`: cố gắng hủy hoạt động đang tồn tại và bắt đầu shutdown ngay.
-- `close()`: thực hiện orderly shutdown và chờ client kết thúc.
+- `shutdown()`: stops accepting new requests and allows submitted operations to finish.
+- `awaitTermination(Duration)`: bounded wait to determine whether the client has terminated.
+- `isTerminated()`: checks termination status.
+- `shutdownNow()`: attempts to cancel existing operations and start immediate shutdown.
+- `close()`: performs an orderly shutdown and waits for the client to terminate.
 
-Ví dụ dùng client trong test ngắn hạn:
+Example using a client in a short-lived test:
 
 ```java
 try (HttpClient client = HttpClient.newHttpClient()) {
@@ -461,59 +461,59 @@ try (HttpClient client = HttpClient.newHttpClient()) {
 }
 ```
 
-Với client dùng chung trong application, đóng nó trong lifecycle hook sau khi ngừng nhận công việc mới và xử lý các request đang chạy. Nếu request hoặc body stream chưa hoàn tất, orderly shutdown có thể phải chờ. Vì vậy, cần timeout cho request và cleanup body đúng cách.
+For an application-wide shared client, close it in a lifecycle hook after stopping new work and handling in-flight requests. If requests or body streams have not completed, orderly shutdown may have to wait. Therefore, configure request timeouts and clean up bodies properly.
 
-Nếu truyền executor do ứng dụng tạo vào `HttpClient.Builder.executor(...)`, chủ sở hữu của executor phải quản lý vòng đời executor đó. Đừng giả định đóng client sẽ đóng mọi executor bên ngoài mà ứng dụng đã cung cấp.
+If passing an application-created executor to `HttpClient.Builder.executor(...)`, the owner of that executor must manage its lifecycle. Do not assume closing the client closes any external executor supplied by the application.
 
-## 13. Phát hiện rò rỉ tài nguyên trong test và production
+## 13. Detecting Resource Leaks in Tests and Production
 
-Một lần test thành công không chứng minh không có leak. Hãy quan sát xu hướng qua nhiều vòng gửi request và cleanup.
+A single passing test does not prove the absence of leaks. Observe trends across multiple rounds of request dispatches and cleanup.
 
-### 13.1. Những tài nguyên cần kiểm tra
+### 13.1. Resources to Inspect
 
-- Response `InputStream` hoặc `Stream<String>` chưa đóng.
-- Custom `BodySubscriber` chưa hoàn tất hoặc không cancel subscription.
-- `HttpClient` tạo liên tục nhưng không đóng theo lifecycle.
-- Executor được tạo nhưng không shutdown/close.
-- Request future vẫn pending sau khi test kết thúc.
-- File tạm hoặc file response còn sót lại sau test lỗi.
-- Server test chưa stop hoặc handler vẫn chờ latch.
+- Unclosed response `InputStream` or `Stream<String>`.
+- Custom `BodySubscriber` that has not completed or canceled its subscription.
+- `HttpClient` instances created repeatedly without closing per lifecycle.
+- Executors created without calling shutdown/close.
+- Request futures still pending after a test finishes.
+- Temporary or response files left behind after failed tests.
+- Test servers not stopped or handlers still waiting on latches.
 
-### 13.2. Metrics và công cụ quan sát
+### 13.2. Metrics and Observability Tools
 
-`HttpClient` không cung cấp API công khai để đọc trực tiếp số connection trong pool. Không dùng reflection hoặc internal JDK API để phụ thuộc vào cấu trúc pool nội bộ.
+`HttpClient` provides no public API to read the number of pooled connections directly. Do not use reflection or internal JDK APIs to depend on internal pool structures.
 
-Có thể kết hợp:
+You can combine:
 
-- Metrics của server: số request đang xử lý, connection mở, response chưa hoàn tất và thời gian phục vụ.
-- Metrics của HTTP client hoặc thư viện wrapper: request đang chạy, timeout, lỗi kết nối và thời gian chờ.
-- Hệ điều hành: số socket/file descriptor đang mở và trạng thái TCP khi cần điều tra sâu.
-- `jcmd <pid> Thread.print`: quan sát thread và stack khi ứng dụng có dấu hiệu giữ tác vụ.
-- JFR: theo dõi socket I/O, thread park, virtual thread pinning và các sự kiện runtime liên quan.
+- Server metrics: in-flight requests, open connections, unfinished responses, and serving latency.
+- HTTP client or wrapper library metrics: active requests, timeouts, connection errors, and wait times.
+- Operating system: open sockets/file descriptors and TCP states when deeper investigation is needed.
+- `jcmd <pid> Thread.print`: inspect threads and stacks when the application shows signs of lingering tasks.
+- JFR: monitor socket I/O, thread parking, virtual thread pinning, and related runtime events.
 
-Không kết luận leak từ một snapshot đơn lẻ. Chụp metrics trước/sau một đợt test lặp, đợi cleanup hoàn tất rồi xem số socket, thread, file descriptor và request pending có trở về mức ổn định không.
+Never conclude a leak from a single snapshot. Capture metrics before and after a repeated test run, wait for cleanup to complete, and check whether sockets, threads, file descriptors, and pending requests return to a steady baseline.
 
-## 14. Quy tắc viết test HTTP ổn định
+## 14. Rules for Writing Reliable HTTP Tests
 
-1. Dùng loopback server hoặc mock server do test kiểm soát; tránh gọi Internet thật trong test unit/integration cơ bản.
-2. Dùng port `0` để lấy cổng động, tránh hard-code port dễ xung đột.
-3. Dùng `CountDownLatch`, `CompletableFuture` và timed wait để đồng bộ test; hạn chế `Thread.sleep()`.
-4. Đặt timeout cho cả request lẫn thao tác chờ của test để test không treo vô hạn.
-5. Luôn giải phóng latch, đóng stream, stop server và đóng executor trong `finally` hoặc try-with-resources.
-6. Assert riêng transport error, timeout, cancellation và HTTP status 4xx/5xx.
-7. Kiểm tra cause chain thay vì phụ thuộc một lớp exception bọc cố định.
-8. Không assert rằng nhiều request bắt buộc dùng cùng một TCP socket; connection reuse là quyết định của implementation và điều kiện giao thức.
-9. Với body lớn, dùng streaming handler và test việc đóng/cancel; tránh đọc toàn bộ vào memory nếu đó không phải mục tiêu.
-10. Với retry, chỉ retry theo chính sách rõ ràng và xem xét idempotency; không tự động lặp lại POST hoặc thao tác có side effect nếu không có bảo đảm nghiệp vụ.
+1. Use a loopback server or test-controlled mock server; avoid calling the live Internet in basic unit/integration tests.
+2. Use port `0` for dynamic port binding, avoiding hardcoded port conflicts.
+3. Use `CountDownLatch`, `CompletableFuture`, and timed waits for test synchronization; minimize `Thread.sleep()`.
+4. Set timeouts on both requests and test wait operations so tests never hang indefinitely.
+5. Always release latches, close streams, stop servers, and close executors in `finally` or try-with-resources.
+6. Assert transport errors, timeouts, cancellation, and HTTP 4xx/5xx statuses separately.
+7. Inspect the cause chain rather than depending on a fixed wrapper exception class.
+8. Do not assert that multiple requests must reuse the exact same TCP socket; connection reuse is decided by the implementation and protocol conditions.
+9. For large bodies, use streaming handlers and test closing/cancellation; avoid reading everything into memory unless that is the goal.
+10. For retries, retry only under an explicit policy considering idempotency; never automatically repeat `POST` or side-effecting operations without business guarantees.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Java SE 21 API — `HttpClient`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, timeout, cancellation và lifecycle.
-- [Java SE 21 API — `HttpRequest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.html): request timeout và body publisher.
-- [Java SE 21 API — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): các cách tiếp nhận response body.
-- [Java SE 21 API — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): subscriber có sẵn cho body processing.
-- [Java SE 21 API — `HttpResponse.BodySubscriber`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html): hợp đồng subscriber và hoàn tất body.
-- [Java SE 21 API — `HttpServer`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): dựng HTTP server cục bộ để kiểm thử.
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý executor và đóng tài nguyên.
+- [Java SE 21 API — `HttpClient`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, timeouts, cancellation, and lifecycle.
+- [Java SE 21 API — `HttpRequest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.html): request timeout and body publishers.
+- [Java SE 21 API — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): ways to receive response bodies.
+- [Java SE 21 API — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): built-in subscribers for body processing.
+- [Java SE 21 API — `HttpResponse.BodySubscriber`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html): subscriber contract and body completion.
+- [Java SE 21 API — `HttpServer`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): spinning up a local HTTP server for testing.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): managing executors and closing resources.
 
-Một test HTTP đáng tin cậy phải kiểm tra cả đường đi chưa hoàn tất và đường cleanup sau lỗi. Hãy mô phỏng server chậm hoặc ngắt kết nối bằng local server, đặt timeout có giới hạn, phân biệt exception mạng với HTTP status, và đóng response body, client, server cùng executor đúng lifecycle. Với Java 21, các API `HttpClient` và `BodyHandlers` đã cung cấp đủ điểm kiểm soát để kiểm thử các tình huống này mà không cần phụ thuộc vào API nội bộ của JDK.
+A reliable HTTP test must exercise both incomplete paths and post-error cleanup paths. Simulate slow servers or disconnects with a local server, set bounded timeouts, distinguish network exceptions from HTTP statuses, and close response bodies, clients, servers, and executors according to their lifecycles. With Java 21, the `HttpClient` and `BodyHandlers` APIs provide sufficient control points to test these scenarios without depending on internal JDK APIs.

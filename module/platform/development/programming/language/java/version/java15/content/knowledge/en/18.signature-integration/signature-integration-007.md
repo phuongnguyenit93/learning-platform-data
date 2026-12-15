@@ -1,10 +1,10 @@
-# Vector kiểm thử chuẩn và kiểm thử dữ liệu bị sửa khi tích hợp chữ ký số (Java 15)
+# Standard Test Vectors and Tamper Testing in Digital Signature Integration (Java 15)
 
-> **Mục tiêu:** Thiết kế bộ kiểm thử chữ ký số có thể lặp lại, dựa trên **vector chuẩn (known-answer tests, KAT)** và các **negative tests**: sửa thông điệp, sửa/cắt chữ ký, sai khóa công khai, khác chuỗi bytes do Unicode/serialization, khác context hoặc sai thuật toán. Bài đặt trong nhóm **Tích hợp chữ ký** của Java 15, sử dụng **Ed25519 và Ed448 chính thức có từ JDK 15 (JEP 339)**, vector công khai của **RFC 8032 `7**, API JCA ổn định và ví dụ Java 17+ chạy được. Chỉ sử dụng kiến thức còn áp dụng trên Java hiện đại; không dùng thuật toán đã lỗi thời hay provider API nội bộ.
+> **Goal:** Design a repeatable digital signature test suite built on **known-answer tests (KAT)** and **negative tests**: modifying messages, modifying/truncating signatures, using the wrong public key, varying byte sequences via Unicode/serialization, mismatching contexts, or using the wrong algorithm. Positioned in Java 15's **Signature Integration** group, this lesson uses **Ed25519 and Ed448 officially introduced in JDK 15 (JEP 339)**, public vectors from **RFC 8032 Section 7**, stable JCA APIs, and runnable Java 17+ examples. Only knowledge still applicable in modern Java is used; obsolete algorithms and internal provider APIs are avoided.
 
-## 1. Vì sao round-trip ký rồi verify vẫn chưa đủ?
+## 1. Why Is Sign-and-Verify Round-Trip Testing Insufficient?
 
-Một kiểm thử thường thấy:
+A common test looks like:
 
 ~~~java
 Signature signer = Signature.getInstance("Ed25519");
@@ -18,117 +18,117 @@ verifier.update(message);
 boolean ok = verifier.verify(signature); // true
 ~~~
 
-Đây là **đoạn mã trong một phương thức**, giả định `privateKey`/`publicKey` là cặp khóa phù hợp và `message` là `byte[]`. Kiểm thử này có ích, nhưng **hai phía cùng triển khai sai một cách giống nhau** vẫn có thể ký và xác minh thành công.
+This is an **in-method snippet**, assuming `privateKey`/`publicKey` form a valid pair and `message` is a `byte[]`. While useful, **both sides sharing the same implementation bug** can still sign and verify successfully.
 
-Ví dụ: nếu cả signer và verifier cùng dùng nhầm một bước xử lý dữ liệu, kiểm thử round-trip có thể xanh dù **không tương thích RFC 8032 hoặc hệ thống khác**. Vì vậy quy trình tích hợp chữ ký nên có ít nhất ba lớp kiểm thử độc lập:
+For instance, if signer and verifier share an incorrect data-preprocessing step, a round-trip test passes even though it is **incompatible with RFC 8032 or external systems**. A signature integration suite should therefore include at least three independent test layers:
 
-1. **Known-answer test (KAT):** Với **khóa, message, curve/mode và expected signature cố định do tiêu chuẩn công bố**, chữ ký tạo ra phải **khớp từng byte** với expected signature.
-2. **Xác minh vector chuẩn:** Dùng **public key của tiêu chuẩn**, raw message bytes và **signature của tiêu chuẩn** để kiểm tra `Signature.verify(...) == true`; phép kiểm tra này độc lập với việc vừa tự ký.
-3. **Negative/tamper tests:** Giữ chữ ký chuẩn nhưng thay đổi **message**, **signature bytes**, **public key**, **context** hoặc format/length; hệ thống phải **không chấp nhận**.
+1. **Known-answer test (KAT):** Given a **standard-published fixed key, message, curve/mode, and expected signature**, the generated signature must **match byte-for-byte** with the expected signature.
+2. **Standard vector verification:** Use the **standard's public key**, raw message bytes, and **standard's signature** to assert `Signature.verify(...) == true`; this check is independent of self-signing.
+3. **Negative/tamper tests:** Keep the standard signature while altering the **message**, **signature bytes**, **public key**, **context**, or format/length; the system must **reject**.
 
-Ngoài ra, cần **integration tests** về bytes được ký, encoding, key provenance, giao thức truyền nhận, cơ chế chống replay và xử lý exception. `verify() == true` chỉ xác nhận chữ ký hợp lệ cho **public key đã chọn và bytes được kiểm tra**; nó **không tự xác thực chủ sở hữu khóa hay sự cho phép của một giao dịch**.
+In addition, **integration tests** must cover signed bytes, encoding, key provenance, wire protocol, replay protection, and exception handling. `verify() == true` only confirms the signature is valid for the **selected public key and inspected bytes**; it **does not automatically authenticate the key owner or authorize a transaction**.
 
-## 2. Phân loại kiểm thử và mục tiêu
+## 2. Test Classification and Goals
 
-| Loại kiểm thử | Dữ liệu đầu vào | Tiêu chí đạt |
+| Test type | Input data | Passing criterion |
 | --- | --- | --- |
-| **Known-answer signing** | Private seed chuẩn + message chuẩn + mode | `Arrays.equals(actualSignature, expectedSignature) == true` |
-| **Known-answer verification** | Public key chuẩn + message chuẩn + signature chuẩn | `Signature.verify(expectedSignature) == true` |
-| **Round-trip với khóa mới** | `KeyPairGenerator` tạo cặp khóa, ký và verify | `verify == true`, nhưng **không thay thế KAT** |
-| **Message tampering** | Giữ key/signature, sửa 1 byte thông điệp | `verify == false` hoặc từ chối theo hợp đồng |
-| **Signature tampering** | Giữ key/message, sửa 1 byte chữ ký | `verify == false` hoặc `SignatureException` do encoding |
-| **Truncated signature** | Xóa 1 byte chữ ký chuẩn | **Không chấp nhận**; provider có thể trả false hoặc ném `SignatureException` |
-| **Wrong public key** | Giữ signature/message, xác minh bằng public key khác | Không chấp nhận |
-| **Wrong curve/mode** | Ed25519 ↔ Ed448; pure ↔ ctx/ph | Không chấp nhận; lỗi khóa/cấu hình có thể ném exception |
-| **Context mismatch** | Giữ key/message/signature, đổi context bytes | Không chấp nhận |
-| **Serialization mismatch** | Cùng “ý nghĩa” nhưng bytes khác nhau | Không chấp nhận nếu chưa canonicalize theo cùng hợp đồng |
-| **Replay / wrong-purpose** | Dùng chữ ký đúng nhưng sai operation/nonce/version | Ứng dụng phải từ chối qua **logic giao thức**, không dựa riêng vào `Signature` |
+| **Known-answer signing** | Standard private seed + standard message + mode | `Arrays.equals(actualSignature, expectedSignature) == true` |
+| **Known-answer verification** | Standard public key + standard message + standard signature | `Signature.verify(expectedSignature) == true` |
+| **Round-trip with fresh keys** | `KeyPairGenerator` generates a pair, signs, and verifies | `verify == true`, yet **does not replace KAT** |
+| **Message tampering** | Keep key/signature, modify 1 message byte | `verify == false` or rejected per contract |
+| **Signature tampering** | Keep key/message, modify 1 signature byte | `verify == false` or `SignatureException` from encoding |
+| **Truncated signature** | Remove 1 byte from standard signature | **Rejected**; provider may return false or throw `SignatureException` |
+| **Wrong public key** | Keep signature/message, verify with another public key | Rejected |
+| **Wrong curve/mode** | Ed25519 ↔ Ed448; pure ↔ ctx/ph | Rejected; key/config errors may throw exceptions |
+| **Context mismatch** | Keep key/message/signature, change context bytes | Rejected |
+| **Serialization mismatch** | Same "meaning" but different bytes | Rejected unless canonicalized under the exact same contract |
+| **Replay / wrong-purpose** | Valid signature used for wrong operation/nonce/version | Application must reject via **protocol logic**, not `Signature` alone |
 
-**Hai nghĩa của “từ chối” cần phân biệt:**
+**Two meanings of "rejection" to distinguish:**
 
-- `Signature.verify(...)` trả **`false`**: đã xử lý yêu cầu xác minh nhưng chữ ký **không hợp lệ** cho dữ liệu/khóa.
-- `SignatureException`, `InvalidKeyException`, `InvalidKeySpecException`, `NoSuchAlgorithmException`…: lỗi **format, khóa, cấu hình hoặc provider**. Giao dịch vẫn phải **fail closed**, nhưng hệ thống nên ghi/đo lường loại lỗi phù hợp thay vì đánh đồng tất cả là “tamper”.
+- `Signature.verify(...)` returning **`false`**: verification ran, and the signature is **invalid** for the data/key.
+- `SignatureException`, `InvalidKeyException`, `InvalidKeySpecException`, `NoSuchAlgorithmException`, etc.: **format, key, configuration, or provider errors**. Transactions must still **fail closed**, while telemetry records and classifies the failure appropriately rather than labeling everything "tamper".
 
-Không viết kiểm thử mong mọi chữ ký bị sửa đều **nhất định** cho `false`: một số bytes bị sửa khiến encoding không còn hợp lệ, có thể phát sinh `SignatureException` đúng theo Javadoc.
+Never write tests asserting that every modified signature **must** return `false`: some mutated bytes yield invalid encodings that legitimately trigger `SignatureException` per the Javadoc.
 
-## 3. Nguồn vector chuẩn: RFC 8032, không lấy từ chính code cần kiểm thử
+## 3. Standard Vector Source: RFC 8032, Not Your Own Code Under Test
 
-**RFC 8032 `7** công bố các vector cho **Ed25519**, **Ed25519ctx**, **Ed25519ph**, **Ed448**, **Ed448ph**. Mỗi vector cung cấp:
+**RFC 8032 Section 7** publishes test vectors for **Ed25519**, **Ed25519ctx**, **Ed25519ph**, **Ed448**, and **Ed448ph**. Each vector supplies:
 
-- **Algorithm/mode**, ví dụ Ed25519 hoặc Ed448.
-- **Secret key seed** dạng bytes hex: Ed25519 có 32 bytes; Ed448 có 57 bytes.
-- **Public key raw bytes**: Ed25519 32 bytes; Ed448 57 bytes.
-- **Message raw bytes**, có thể **rỗng** hoặc có 1 byte/độ dài dài hơn.
-- **Context bytes** khi vector có context.
-- **Expected signature raw bytes**: Ed25519 64 bytes; Ed448 114 bytes.
+- **Algorithm/mode**, such as Ed25519 or Ed448.
+- **Secret key seed** in hex bytes: 32 bytes for Ed25519; 57 bytes for Ed448.
+- **Public key raw bytes**: 32 bytes for Ed25519; 57 bytes for Ed448.
+- **Message raw bytes**, which may be **empty** or 1 byte / longer.
+- **Context bytes** when the vector includes a context.
+- **Expected signature raw bytes**: 64 bytes for Ed25519; 114 bytes for Ed448.
 
-Bốn vector dùng trong chương trình mục 6:
+Four vectors used in the Section 6 program:
 
-| ID vector RFC 8032 | `algorithm` | Message hex | Độ dài seed / public / signature |
+| RFC 8032 vector ID | `algorithm` | Message hex | Seed / public / signature lengths |
 | --- | --- | --- | --- |
-| `7.1 TEST 1` | Ed25519 | Rỗng, 0 bytes | 32 / 32 / 64 bytes |
+| `7.1 TEST 1` | Ed25519 | Empty, 0 bytes | 32 / 32 / 64 bytes |
 | `7.1 TEST 2` | Ed25519 | `72`, 1 byte | 32 / 32 / 64 bytes |
-| `7.4 Blank` | Ed448 | Rỗng, 0 bytes | 57 / 57 / 114 bytes |
+| `7.4 Blank` | Ed448 | Empty, 0 bytes | 57 / 57 / 114 bytes |
 | `7.4 1 octet` | Ed448 | `03`, 1 byte | 57 / 57 / 114 bytes |
 
-**Lưu ý:** “Message length 0” có nghĩa **một `byte[]` dài 0**, không phải chuỗi văn bản `"0"`, chuỗi chỉ chứa một dấu cách hoặc ký tự xuống dòng. Tương tự, `72` và `03` là **mỗi chuỗi hex biểu diễn một byte**, không phải nội dung văn bản ASCII `"72"` hoặc `"03"`.
+**Note:** "Message length 0" means **a zero-length `byte[]`**, not the text string `"0"`, a single space, or a newline. Likewise, `72` and `03` are **hex strings representing a single byte each**, not the ASCII text strings `"72"` or `"03"`.
 
-### Vì sao vector cố định tốt hơn cặp khóa tạo ngẫu nhiên?
+### Why are fixed vectors superior to randomly generated key pairs?
 
-`KeyPairGenerator.generateKeyPair()` cung cấp khóa mới trong mỗi lần chạy; chữ ký ký trên khóa mới không có **expectedSignature** chuẩn để so nguyên văn. Với KAT, các input và expected bytes được **công bố độc lập**, nên phép so khớp không phụ thuộc RNG, không cần lưu lại output ở lần chạy trước.
+`KeyPairGenerator.generateKeyPair()` creates fresh keys on every run; signatures created with fresh keys have no standard **expectedSignature** to compare verbatim. With KATs, inputs and expected bytes are **independently published**, so matching does not depend on an RNG or saved outputs from prior runs.
 
-**Cảnh báo bảo mật:** Các private seeds trong RFC 8032 là **dữ liệu kiểm thử công khai**, không phải khóa bí mật của một ứng dụng. Chỉ dùng trong code test; **không triển khai vào production** để ký giao dịch thật, token hoặc nội dung nhạy cảm.
+**Security warning:** private seeds in RFC 8032 are **public test fixtures**, never application secrets. Use them solely in test code; **never deploy them to production** to sign real transactions, tokens, or sensitive content.
 
-## 4. Raw bytes, DER và byte order: lỗi tích hợp phổ biến nhất
+## 4. Raw Bytes, DER, and Byte Order: The Most Common Integration Bugs
 
-RFC 8032 cho public key dưới dạng **raw encoded Edwards point**, còn nhiều API Java cho phép lấy key bytes theo **X.509 SubjectPublicKeyInfo** hoặc private key theo **PKCS#8**. Các format không giống nhau:
+RFC 8032 expresses public keys as **raw encoded Edwards points**, whereas many Java APIs take public keys as **X.509 SubjectPublicKeyInfo** or private keys as **PKCS#8**. These formats are not identical:
 
-| Dữ liệu | Thứ được mô tả | Có thể dùng trực tiếp với |
+| Data | What it represents | Directly usable with |
 | --- | --- | --- |
-| Raw private **seed** của RFC 8032 | Bytes hạt giống Ed25519/Ed448 | `EdECPrivateKeySpec(params, rawSeed)` |
-| Raw public key của RFC 8032 | Điểm Edwards được encode thành little-endian y + bit dấu x | Sau khi decode thành `EdECPoint`, dùng `EdECPublicKeySpec` |
-| X.509 SubjectPublicKeyInfo DER | ASN.1 wrapper chứa algorithm OID và public key | `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` |
-| PKCS#8 DER | ASN.1 wrapper chứa algorithm OID và private key | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(der))` |
-| Raw signature của RFC 8032 | Bytes `R || S` | `Signature.verify(signatureBytes)` |
+| RFC 8032 raw private **seed** | Ed25519/Ed448 seed bytes | `EdECPrivateKeySpec(params, rawSeed)` |
+| RFC 8032 raw public key | Edwards point encoded as little-endian y + x sign bit | After decoding to `EdECPoint`, use `EdECPublicKeySpec` |
+| X.509 SubjectPublicKeyInfo DER | ASN.1 wrapper containing algorithm OID and public key | `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` |
+| PKCS#8 DER | ASN.1 wrapper containing algorithm OID and private key | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(der))` |
+| RFC 8032 raw signature | `R || S` bytes | `Signature.verify(signatureBytes)` |
 
-**Không truyền raw 32-byte Ed25519 public key trực tiếp vào `X509EncodedKeySpec`.** Spec này đòi **DER SubjectPublicKeyInfo**, không phải raw point. Cũng không truyền raw seed trực tiếp vào `PKCS8EncodedKeySpec` rồi mong parser tự đoán format. Java 15+ có **`EdECPrivateKeySpec` và `EdECPublicKeySpec`** để làm việc trực tiếp với thông số khóa EdEC.
+**Never pass a raw 32-byte Ed25519 public key directly to `X509EncodedKeySpec`.** That spec requires **DER SubjectPublicKeyInfo**, not a raw point. Nor should you pass a raw seed directly to `PKCS8EncodedKeySpec` expecting the parser to guess. Java 15+ provides **`EdECPrivateKeySpec` and `EdECPublicKeySpec`** to work directly with EdEC key parameters.
 
-### Public key raw EdEC được decode ra sao?
+### How is a raw EdEC public key decoded?
 
-Với Ed25519/Ed448 trong RFC 8032:
+For Ed25519/Ed448 in RFC 8032:
 
-1. Byte cuối của public key raw chứa **bit cao** biểu diễn **x là lẻ hay chẵn** (`xOdd`).
-2. Phần còn lại encode **tọa độ y ở dạng little-endian**.
-3. Bỏ bit dấu của x khỏi byte cuối để lấy y, đảo byte order sang big-endian không dấu cho `BigInteger`.
-4. Tạo `new EdECPoint(xOdd, y)`, sau đó `new EdECPublicKeySpec(params, point)` và `KeyFactory.generatePublic(...)`.
+1. The last byte of the raw public key holds the **high bit** indicating whether **x is odd or even** (`xOdd`).
+2. The remaining bits encode the **y-coordinate in little-endian** order.
+3. Clear the x sign bit from the last byte to isolate y, and reverse byte order to unsigned big-endian for `BigInteger`.
+4. Construct `new EdECPoint(xOdd, y)`, then `new EdECPublicKeySpec(params, point)` and `KeyFactory.generatePublic(...)`.
 
-Đây là điểm dễ sai nếu dùng `new BigInteger(raw)` trực tiếp: Java `BigInteger` mặc định nhận signed big-endian bytes, không phải unsigned little-endian y. Phải chuyển đổi đúng; nếu không, KAT sẽ phát hiện việc import public key không tương thích.
+This is easy to get wrong if calling `new BigInteger(raw)` directly: Java's `BigInteger` expects signed big-endian bytes, not unsigned little-endian y. Proper conversion is mandatory; otherwise KATs will catch the incompatible public key import.
 
-Trong ứng dụng thực tế, nên dùng key encoding/decoder đáng tin theo giao thức, xác thực **curve, độ dài và format**; không tự tạo parser ASN.1 hoặc decoder điểm nếu thư viện/provider được chọn đã cung cấp API phù hợp. Chương trình bên dưới chỉ triển khai cách chuyển raw public bytes **trong fixture test** dựa trên API chính thức.
+In production applications, use trusted key encoders/decoders per the protocol and validate **curve, length, and format**; do not roll custom ASN.1 parsers or point decoders when the chosen library/provider already provides proper APIs. The program below converts raw public bytes solely **within the test fixture** using official APIs.
 
-## 5. JCA API ổn định cần dùng
+## 5. Stable JCA APIs to Use
 
-| API | Trách nhiệm |
+| API | Responsibility |
 | --- | --- |
-| `HexFormat.of().parseHex(...)` | Chuyển vector RFC hex thành **bytes**; API Java 17+ |
-| `NamedParameterSpec("Ed25519"/"Ed448")` | Xác định đường cong/tham số của EdEC key |
-| `EdECPrivateKeySpec` | Tạo spec khóa riêng từ **raw seed** |
-| `EdECPublicKeySpec` + `EdECPoint` | Tạo spec public key từ **encoded Edwards point đã decode** |
-| `KeyFactory.getInstance("Ed25519"/"Ed448")` | Tạo key objects từ key specs |
-| `Signature.getInstance("Ed25519"/"Ed448")` | Tạo engine JCA ký/xác minh |
-| `initSign` / `initVerify` | Chọn private/public key |
-| `update(byte[])` | Cấp **đúng bytes message** |
-| `sign()` | Tạo raw bytes chữ ký |
-| `verify(byte[])` | Xác minh và trả boolean |
-| `Arrays.equals(actual, expected)` | So sánh output trong **KAT test** |
+| `HexFormat.of().parseHex(...)` | Converts RFC hex vectors into **bytes**; Java 17+ API |
+| `NamedParameterSpec("Ed25519"/"Ed448")` | Specifies the EdEC key curve/parameters |
+| `EdECPrivateKeySpec` | Constructs a private key spec from a **raw seed** |
+| `EdECPublicKeySpec` + `EdECPoint` | Constructs a public key spec from a **decoded Edwards point** |
+| `KeyFactory.getInstance("Ed25519"/"Ed448")` | Instantiates key objects from key specs |
+| `Signature.getInstance("Ed25519"/"Ed448")` | Instantiates JCA sign/verify engines |
+| `initSign` / `initVerify` | Selects private/public key |
+| `update(byte[])` | Supplies **exact message bytes** |
+| `sign()` | Produces raw signature bytes |
+| `verify(byte[])` | Verifies and returns boolean |
+| `Arrays.equals(actual, expected)` | Compares outputs in **KAT tests** |
 
-`HexFormat` là tiện ích **Java 17+**; bản thân **EdEC/EdDSA** chính thức từ **Java 15**. Dùng `javac --release 17` để minh họa runnable mà không yêu cầu preview.
+`HexFormat` is a **Java 17+** utility; **EdEC/EdDSA** itself has been official since **Java 15**. Using `javac --release 17` provides a runnable example without requiring preview features.
 
-**Không dùng `Arrays.equals` như phép so sánh bí mật thời gian hằng số trong một protocol bảo mật.** Nó phù hợp để **assert test bytes chữ ký công khai đã biết**; đối với xác minh chữ ký thì phải gọi `Signature.verify`, không chỉ so bằng tay.
+**Never use `Arrays.equals` as a constant-time secret comparison in a security protocol.** It is appropriate here for **asserting known public test signature bytes**; for actual signature verification, always call `Signature.verify` rather than comparing bytes manually.
 
-## 6. Chương trình đầy đủ: bốn RFC 8032 known-answer vectors
+## 6. Complete Program: Four RFC 8032 Known-Answer Vectors
 
-Lưu nguyên chương trình sau thành **Rfc8032VectorDemo.java**. Tất cả private seeds là **khóa test công khai từ RFC**.
+Save the following program verbatim as **Rfc8032VectorDemo.java**. All private seeds are **public RFC test keys**.
 
 ~~~java
 import java.math.BigInteger;
@@ -285,14 +285,14 @@ public class Rfc8032VectorDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 Rfc8032VectorDemo.java
 java Rfc8032VectorDemo
 ~~~
 
-**Stdout thực tế đã kiểm chứng (JDK có provider EdDSA/Ed25519/Ed448):**
+**Verified actual stdout (JDK with EdDSA/Ed25519/Ed448 provider):**
 
 ~~~text
 Ed25519-empty: seedBytes=32 publicBytes=32 messageBytes=0 signatureBytes=64
@@ -321,9 +321,9 @@ modifiedSignatureRejected=true
 truncatedSignatureRejected=true
 ~~~
 
-## 7. Giải thích chương trình: vì sao là KAT thực sự?
+## 7. Program Explanation: Why Is This a True KAT?
 
-### 7.1. Import khóa RFC thay vì tạo khóa ngẫu nhiên
+### 7.1. Importing RFC keys instead of generating random keys
 
 ~~~java
 PrivateKey privateKey = factory.generatePrivate(
@@ -333,23 +333,23 @@ PublicKey publicKey = importPublic(
         factory, v.algorithm(), HEX.parseHex(v.publicKey()));
 ~~~
 
-`EdECPrivateKeySpec` nhận **raw seed** của RFC; `EdECPublicKeySpec` nhận **điểm public** đã decode từ raw RFC bytes. Hai khóa đến từ **fixture chuẩn**, không phải một `KeyPairGenerator` vừa tạo cặp ngẫu nhiên.
+`EdECPrivateKeySpec` accepts the RFC **raw seed**; `EdECPublicKeySpec` accepts the **public point** decoded from raw RFC bytes. Both keys come from a **standard fixture**, not a freshly generated `KeyPairGenerator` pair.
 
-Nếu vô tình tạo một private key khác nhưng vẫn dùng public vector, chữ ký do signer tạo sẽ **không** khớp expected. Nếu import sai raw public point, `verify` với expected signature cũng thất bại hoặc key construction báo lỗi.
+If you accidentally create a different private key while keeping the public vector, the signer's signature will **not** match expected. If the raw public point is imported incorrectly, verification against the expected signature will fail or key construction will error.
 
-### 7.2. Hai assertion quan trọng không trùng nhau
+### 7.2. Two distinct assertions that do not overlap
 
 ~~~java
 boolean kat = Arrays.equals(actual, expected);
 boolean verify = verifies(v.algorithm(), publicKey, msg, expected);
 ~~~
 
-- **`kat`:** engine ký Java tạo **chính xác** chữ ký mà RFC công bố cho cùng seed + message + algorithm/mode.
-- **`verify`:** engine xác minh Java chấp nhận **chữ ký độc lập được RFC công bố**, không dùng lại `actual` vừa tự ký.
+- **`kat`:** the Java signing engine produces **the exact** signature published by the RFC for the same seed + message + algorithm/mode.
+- **`verify`:** the Java verification engine accepts the **independent RFC-published signature**, without reusing the `actual` signature it just generated.
 
-**Nếu chỉ dùng `verifies(public, msg, actual)` thì chưa đủ** để phát hiện trường hợp cả hai phía của cùng implementation tuân theo cùng một quy tắc sai. Hai assertion giúp tăng chất lượng kiểm thử liên thông.
+**Calling only `verifies(public, msg, actual)` is insufficient** to detect cases where both sides of the same implementation follow the same faulty rule. Both assertions raise interoperability assurance.
 
-### 7.3. Sửa message và signature có mục đích
+### 7.3. Deliberate message and signature tampering
 
 ~~~java
 byte[] changedMessage = msg.length == 0
@@ -360,25 +360,25 @@ byte[] modifiedSignature = expected.clone();
 modifiedSignature[0] ^= 1;
 ~~~
 
-Thay đổi message rỗng thành **một byte 0x01**, hoặc đổi một bit của byte đầu với message không rỗng, đảm bảo input kiểm thử **thực sự khác**. Nếu test chỉ viết `changedMessage = msg` rồi sửa trực tiếp, có thể **vô tình sửa luôn fixture gốc**, khiến kết quả mất giá trị. `clone()` giữ input gốc nguyên vẹn.
+Changing an empty message to **a single byte 0x01**, or flipping one bit of the first byte for a non-empty message, guarantees the test input is **genuinely different**. Writing `changedMessage = msg` and mutating in place could **accidentally corrupt the original fixture**, invalidating the test. `clone()` preserves the original input intact.
 
-Trong negative signature test, thay đổi một bit của chữ ký có thể khiến chữ ký sai toán học hoặc bytes không còn biểu diễn điểm hợp lệ. `rejected` bắt riêng `SignatureException` để coi đây là **không chấp nhận chữ ký**, nhưng trong hệ thống thật nên **phân biệt kết quả `false` với exception do encoding hoặc provider** trong telemetry. Chỉ bắt `SignatureException`, **không nuốt mọi `Exception`** rồi cho rằng kiểm thử pass.
+In the negative signature test, flipping one bit of the signature may make it mathematically invalid or make the bytes no longer encode a valid point. `rejected` specifically catches `SignatureException` to treat it as **signature rejected**, while real systems should **distinguish `false` from encoding or provider exceptions** in telemetry. Catch only `SignatureException`—**never swallow every `Exception`** and report the test as passing.
 
-### 7.4. Chữ ký bị cắt ngắn và yêu cầu fail-closed
+### 7.4. Truncated signatures and the fail-closed requirement
 
 ~~~java
 Arrays.copyOf(expected, expected.length - 1)
 ~~~
 
-biến chữ ký Ed25519 64 bytes thành 63 bytes, hoặc Ed448 114 thành 113. Một chữ ký như vậy **không thể được chấp nhận là chữ ký chuẩn hoàn chỉnh** cho vector đang thử. Provider có thể từ chối bằng `false` hoặc bằng `SignatureException` cho cấu trúc không hợp lệ.
+turns a 64-byte Ed25519 signature into 63 bytes, or a 114-byte Ed448 signature into 113 bytes. Such a signature **must never be accepted as a complete valid signature** for the tested vector. A provider may reject it by returning `false` or throwing `SignatureException` for invalid structure.
 
-**Không kiểm tra negative test chỉ bằng `throws SignatureException`**, vì nhiều provider có thể xử lý việc bytes không khớp bằng cách trả `false` mà vẫn tuân theo hợp đồng. Điều phải thống nhất là **không chấp nhận một chữ ký sai**, đồng thời giữ thông tin nguyên nhân nếu cần vận hành.
+**Never assert that a negative test must `throws SignatureException`**, since many providers legitimately handle mismatched bytes by returning `false` per contract. What matters is **never accepting an invalid signature**, while preserving cause details for operations.
 
-## 8. Message là bytes: Unicode và serialization có thể thay đổi chữ ký
+## 8. Messages Are Bytes: Unicode and Serialization Can Change Signatures
 
-Một lỗi tích hợp rất phổ biến: phía ký và phía nhận nghĩ họ dùng “cùng thông điệp”, nhưng thực tế **hai dãy bytes khác nhau**.
+A very common integration bug: the signer and receiver believe they use "the same message", yet in reality they have **two different byte sequences**.
 
-Ví dụ hai biểu diễn hiển thị tương tự của chữ **é**:
+Consider two visually similar representations of **é**:
 
 ~~~java
 String composed = "\u00e9";   // U+00E9
@@ -387,12 +387,12 @@ String decomposed = "e\u0301"; // U+0065 + U+0301
 byte[] a = composed.getBytes(StandardCharsets.UTF_8);
 byte[] b = decomposed.getBytes(StandardCharsets.UTF_8);
 
-// a và b là hai dãy bytes khác nhau.
+// a and b are two different byte arrays.
 ~~~
 
-Theo UTF-8, `a` là `C3 A9`, còn `b` là `65 CC 81`. **Ký `a` rồi verify `b` phải thất bại** với cùng key/signature, dù nhiều font hiển thị chúng rất giống nhau.
+In UTF-8, `a` is `C3 A9`, while `b` is `65 CC 81`. **Signing `a` and verifying `b` must fail** under the same key and signature, even though many fonts render them identically.
 
-Nếu giao thức **đã định nghĩa** chuẩn hóa Unicode NFC, cả bên ký và bên xác minh cần thực hiện **cùng** thao tác trước khi chuyển chuỗi sang UTF-8:
+If the protocol **explicitly defines** Unicode NFC normalization, both signer and verifier must apply the **exact same** operation before converting strings to UTF-8:
 
 ~~~java
 String canonical = Normalizer.normalize(
@@ -401,23 +401,23 @@ String canonical = Normalizer.normalize(
 byte[] canonicalBytes = canonical.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-**Không tùy tiện normalize dữ liệu đã ký sau khi nhận** nếu protocol yêu cầu ký **raw payload bytes**. Chỉ canonicalize khi **đó là hợp đồng của giao thức** đã được mọi thành phần chấp thuận. Tự sửa bytes trước khi verify có thể làm thay đổi ý nghĩa việc xác minh: chữ ký có thể xác thực một representation khác với dữ liệu gốc được truyền.
+**Never arbitrarily normalize signed data after receipt** if the protocol specifies signing **raw payload bytes**. Canonicalize only when **that is the agreed protocol contract** across every component. Modifying bytes before verification can alter the meaning of verification: the signature would authenticate a representation different from the original transmitted data.
 
-Các khác biệt khác cần đưa vào integration test:
+Other differences to include in integration tests:
 
-- JSON object có **thứ tự key khác** dù cùng dữ liệu logic.
-- Khoảng trắng, xuống dòng `LF` vs `CRLF`, BOM UTF-8.
-- Encoding `UTF-8` so với UTF-16, hoặc mặc định nền tảng.
-- `BigDecimal`/số có biểu diễn `1.0` khác `1`, timestamp hoặc timezone khác.
-- Header/prefix có/không có `content-type`, phiên bản hoặc đường dẫn API.
-- Binary serialization thay đổi field order/default values hoặc unknown fields.
-- Khác biệt canonicalization giữa các thư viện và phiên bản giao thức.
+- JSON objects with **different key ordering** despite identical logical data.
+- Whitespace, `LF` vs. `CRLF` line endings, UTF-8 BOM.
+- `UTF-8` encoding versus UTF-16 or platform defaults.
+- `BigDecimal`/numbers formatted as `1.0` vs. `1`, or differing timestamps/timezones.
+- Presence/absence of headers/prefixes such as `content-type`, version, or API path.
+- Binary serialization changing field order, defaults, or unknown fields.
+- Canonicalization differences across libraries and protocol versions.
 
-**Quy tắc:** Định nghĩa **message-to-bytes contract**, test trực tiếp bytes hoặc digest của bytes trong môi trường kiểm thử, rồi mới kiểm tra chữ ký. `Signature.update(...)` chỉ làm việc trên **bytes**, không hiểu cấu trúc JSON, Unicode hay nghiệp vụ.
+**Rule:** Define a **message-to-bytes contract**, test the bytes or byte digests directly in tests, and only then test signatures. `Signature.update(...)` operates solely on **bytes**; it knows nothing about JSON structure, Unicode, or business semantics.
 
-## 9. Chương trình tích hợp thứ hai: thử Unicode, sai khóa và context
+## 9. Second Integration Program: Testing Unicode, Wrong Keys, and Context
 
-Tạo **SignatureIntegrationDemo.java**. Chương trình dùng cặp khóa mới cho mỗi lần chạy để chứng minh **negative tests vẫn cần thiết ngoài các KAT cố định**. Chữ ký biến đổi theo key nên chương trình in các **boolean ổn định**, không in signature cụ thể.
+Create **SignatureIntegrationDemo.java**. This program generates fresh key pairs per run to show why **negative tests remain necessary alongside fixed KATs**. Because signatures vary with random keys, the program prints **stable booleans** rather than specific signature bytes.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -525,14 +525,14 @@ public class SignatureIntegrationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SignatureIntegrationDemo.java
 java SignatureIntegrationDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 utf8BytesDifferent=true
@@ -547,27 +547,27 @@ domainSeparated=true
 signatureBytes=64
 ~~~
 
-### Ba điểm diễn giải quan trọng
+### Three key takeaways from the output
 
-**Một — bytes khác nhau thì chữ ký không hợp lệ.** `decomposedFails=true` không chỉ là kiểm tra có dấu tiếng Việt; nó minh họa **chữ ký bảo vệ chính dãy bytes**, không tự nhận “hai chuỗi gần giống nhau” là tương đương.
+**One — different bytes invalidate the signature.** `decomposedFails=true` is not merely a test of Vietnamese/accented characters; it demonstrates **signatures protect exact byte sequences**, never treating "similar-looking strings" as equivalent.
 
-**Hai — verify đúng chữ ký không tự tin cậy key.** `wrongKeyFails=true` chứng minh key A không thay bằng key B. Nhưng trong production, hệ thống phải ràng buộc public key với một danh tính/quyền đã được tin cậy (certificate, key registry, JWKS, KMS metadata hoặc một trust model tương đương). **Dùng public key do chính attacker gửi** để verify chữ ký của attacker không chứng minh attacker có quyền thực hiện giao dịch.
+**Two — verifying a signature does not establish key trust.** `wrongKeyFails=true` shows key A cannot be substituted for key B. In production, however, the system must bind the public key to a trusted identity and authorization (certificate, key registry, JWKS, KMS metadata, or equivalent trust model). **Using an attacker-supplied public key** to verify an attacker's signature does not prove the attacker is authorized to perform the transaction.
 
-**Ba — context là thành phần giao thức.** `EdDSAParameterSpec(false, contextA)` cấu hình mode có context; `contextPasses=true` và `otherContextFails=true` cho thấy bên nhận phải dùng **chính xác context bytes**. `domainSeparated=true` minh họa cách khác: đưa **domain/version/purpose** vào **message bytes đã ký**. Hai cơ chế không đồng nhất, và phải thống nhất loại nào được protocol sử dụng.
+**Three — context is a protocol component.** `EdDSAParameterSpec(false, contextA)` configures context mode; `contextPasses=true` and `otherContextFails=true` show the receiver must supply the **exact context bytes**. `domainSeparated=true` illustrates another pattern: placing **domain/version/purpose** inside the **signed message bytes**. The two mechanisms are not identical, and the protocol must agree on which one is used.
 
-## 10. Context và prehash: không dùng nhầm vector
+## 10. Context and Prehash: Do Not Mix Up Test Vectors
 
-RFC 8032 có nhiều bộ vector:
+RFC 8032 provides multiple vector sets:
 
-| Tên | Chế độ | Điều khác biệt |
+| Name | Mode | Key difference |
 | --- | --- | --- |
-| **Ed25519** | Pure Ed25519 | Không có context và không prehash |
-| **Ed25519ctx** | Context Ed25519 | Context được đưa vào domain separation |
-| **Ed25519ph** | Prehash Ed25519 | Có bước prehash theo RFC và context tùy chọn |
-| **Ed448** | Pure Ed448 | Không prehash; cách domain separation do Ed448 quy định |
-| **Ed448ph** | Prehash Ed448 | Mode prehash riêng |
+| **Ed25519** | Pure Ed25519 | No context and no prehash |
+| **Ed25519ctx** | Context Ed25519 | Context is folded into domain separation |
+| **Ed25519ph** | Prehash Ed25519 | Uses RFC prehash step and optional context |
+| **Ed448** | Pure Ed448 | No prehash; domain separation defined by Ed448 |
+| **Ed448ph** | Prehash Ed448 | Distinct prehash mode |
 
-Trong JCA Java 15+, có `EdDSAParameterSpec`:
+In Java 15+ JCA, `EdDSAParameterSpec` is available:
 
 ~~~java
 byte[] context = "orders-v1".getBytes(StandardCharsets.US_ASCII);
@@ -578,105 +578,105 @@ signer.update(messageBytes);
 byte[] signature = signer.sign();
 ~~~
 
-Đây là **code trong method** có `privateKey`/`messageBytes` phù hợp và import các classes cần thiết. `false` có nghĩa **không prehash**. Context tối đa **255 bytes**, không phải 255 Unicode characters.
+This is **in-method code** assuming valid `privateKey`/`messageBytes` and imports. `false` means **no prehash**. Context length is at most **255 bytes**, not 255 Unicode characters.
 
-**Không dùng vector Ed25519ctx để kiểm tra pure Ed25519**, hoặc vector Ed25519ph khi code chỉ dùng `Signature.getInstance("Ed25519")` mà không cấu hình mode. Nếu vector có context, test phải truyền **đúng context bytes**, ví dụ RFC ghi `666f6f` nghĩa là ASCII `"foo"`. **Context khác một byte** phải làm chữ ký không khớp.
+**Never use Ed25519ctx vectors to test pure Ed25519**, or Ed25519ph vectors when code uses `Signature.getInstance("Ed25519")` without configuring mode. When a vector specifies a context, the test must pass the **exact context bytes**, e.g., RFC's `666f6f` means ASCII `"foo"`. **Changing even one byte of context** must cause signature mismatch.
 
-**Không tự làm `SHA-512(message)` rồi coi đó là Ed25519ph.** Việc prehash theo RFC ảnh hưởng đến domain separation và cách ký, không chỉ là “hash trước rồi chạy pure Ed25519 trên digest”. Dùng mode chính thức từ JCA/provider, và kiểm thử với vector của chính mode đó.
+**Never manually run `SHA-512(message)` and call it Ed25519ph.** RFC prehash affects domain separation and signing construction, not merely "hash first and run pure Ed25519 on the digest". Use the official JCA/provider mode and test against that mode's vectors.
 
-## 11. Các trường hợp sai khóa và sai thuật toán
+## 11. Wrong-Key and Wrong-Algorithm Cases
 
-Những negative cases quan trọng khác:
+Other critical negative cases:
 
-### Sai public key
+### Wrong public key
 
-Giữ message và signature của key A nhưng dùng public key B **cùng curve**. Lúc này key object có thể hợp lệ về mặt cấu trúc, nên `Signature.initVerify(B)` thành công nhưng `verify(signatureA)` trả **`false`**. Đây là kết quả mật mã không khớp, không nhất thiết là exception.
+Keep message and signature from key A, but verify with public key B on the **same curve**. The key object is structurally valid, so `Signature.initVerify(B)` succeeds while `verify(signatureA)` returns **`false`**. This is a cryptographic mismatch, not necessarily an exception.
 
-### Sai curve (Ed25519 so với Ed448)
+### Wrong curve (Ed25519 vs. Ed448)
 
-Nếu `Signature.getInstance("Ed25519")` nhận public key Ed448 ở `initVerify`, provider thường từ chối bằng **`InvalidKeyException`** vì key không đúng thuật toán. KAT Ed448 phải dùng `Signature("Ed448")` hoặc `Signature("EdDSA")` được cấu hình/khớp đúng tham số.
+If `Signature.getInstance("Ed25519")` receives an Ed448 public key in `initVerify`, providers typically reject with **`InvalidKeyException`** because the key algorithm does not match. Ed448 KATs must use `Signature("Ed448")` or `Signature("EdDSA")` configured/matched to the proper parameters.
 
-### Sai algorithm/mode
+### Wrong algorithm/mode
 
-Một chữ ký tạo bằng `Ed25519ctx` không được xem là chữ ký pure Ed25519 chỉ vì cùng 64-byte signature length và cùng public key. Điều kiện xác minh không chỉ gồm kích thước, mà gồm **curve, mode, context, message bytes và key**.
+A signature created with `Ed25519ctx` must not pass as a pure Ed25519 signature merely because it shares a 64-byte length and the same public key. Verification depends not only on length, but on **curve, mode, context, message bytes, and key**.
 
-### Khóa DER bị hỏng
+### Corrupted DER keys
 
-Nếu hệ thống nhập khóa qua `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` hoặc `generatePrivate(new PKCS8EncodedKeySpec(der))`, DER sai cấu trúc hoặc OID không tương thích có thể gây **`InvalidKeySpecException`**. Không đi vào `Signature.verify` rồi giả định đó chỉ là một negative signature case. Kiểm tra key format riêng.
+When importing keys via `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` or `generatePrivate(new PKCS8EncodedKeySpec(der))`, malformed DER or an incompatible OID can throw **`InvalidKeySpecException`**. Do not reach `Signature.verify` and treat that as just a negative signature case. Test key format validation separately.
 
-**Tách hai lớp xác nhận:** Khóa được parser chấp nhận **không** chứng minh khóa đó là *trusted key*. Sau khi import, vẫn phải xác định **ai sở hữu và được phép sử dụng khóa**.
+**Separate two verification layers:** A key accepted by a parser **does not** prove the key is a *trusted key*. After import, you must still verify **who owns and is authorized to use the key**.
 
-## 12. Thiết kế ma trận thử nghiệm dữ liệu bị sửa
+## 12. Designing a Tamper-Test Matrix
 
-Một ma trận thực dụng cho **mỗi curve/mode**:
+A practical matrix for **each curve/mode**:
 
-| Nhóm | Tác động lên input gốc | Tiêu chí dự kiến |
+| Category | Mutation applied to original input | Expected outcome |
 | --- | --- | --- |
-| Baseline | Không sửa bất cứ byte nào | Verify true |
-| Message first byte | XOR bit `0x01` ở byte đầu | Verify false |
-| Message last byte | XOR bit `0x01` ở byte cuối | Verify false |
-| Empty/nonempty | Empty → `{0x01}` hoặc ngược lại | Verify false |
-| Signature first byte | XOR bit `0x01` trong signature | False hoặc SignatureException |
-| Signature last byte | XOR bit trong signature | False hoặc SignatureException |
-| Truncated signature | Bỏ 1 byte | False hoặc SignatureException |
-| Appended signature | Thêm 1 byte | Không chấp nhận |
-| Wrong public key | Dùng key khác cùng curve | Verify false |
-| Wrong curve | Dùng Ed448 key với verifier Ed25519 | InvalidKeyException hoặc từ chối |
-| Wrong context | Thay một byte context | Verify false |
-| Wrong prehash mode | Pure so với ph | Không chấp nhận |
-| Encoding difference | NFC so với decomposed, LF so với CRLF | Verify false nếu bytes khác |
-| Wrong domain | `orders` so với `refunds` | Verify false nếu domain là bytes đã ký |
-| Replay | Dùng lại message+signature hợp lệ ở giao dịch khác | **Protocol layer** phải từ chối, không trông đợi `Signature.verify` false |
+| Baseline | No bytes modified | Verify true |
+| Message first byte | XOR bit `0x01` on first byte | Verify false |
+| Message last byte | XOR bit `0x01` on last byte | Verify false |
+| Empty/nonempty | Empty → `{0x01}` or vice versa | Verify false |
+| Signature first byte | XOR bit `0x01` in signature | False or SignatureException |
+| Signature last byte | XOR bit in signature | False or SignatureException |
+| Truncated signature | Drop 1 byte | False or SignatureException |
+| Appended signature | Append 1 byte | Rejected |
+| Wrong public key | Another key on same curve | Verify false |
+| Wrong curve | Ed448 key with Ed25519 verifier | InvalidKeyException or rejected |
+| Wrong context | Alter one context byte | Verify false |
+| Wrong prehash mode | Pure vs. ph | Rejected |
+| Encoding difference | NFC vs. decomposed, LF vs. CRLF | Verify false if bytes differ |
+| Wrong domain | `orders` vs. `refunds` | Verify false if domain is signed |
+| Replay | Reuse valid message+signature on another transaction | **Protocol layer** must reject; do not expect `Signature.verify` false |
 
-**Không khẳng định toán học rằng thay bit nào cũng luôn chỉ tạo ra signature sai mà không có lỗi encoding.** Đây là lý do tiêu chí “không chấp nhận” được dùng cho signature tampering, còn nhóm message mutation với bytes hợp lệ thường kỳ vọng `verify=false`.
+**Never assume mathematically that flipping any bit always produces a false return without an encoding error.** That is why "rejected" is used for signature tampering, whereas message mutations with valid bytes typically expect `verify=false`.
 
-Trong test code, **copy fixture trước khi sửa**, đối chiếu length và xác nhận mutation thực sự tạo bytes khác. Nếu không, test có thể cho kết quả sai do aliasing hoặc vô tình sửa original.
+In test code, **copy the fixture before mutating**, assert length, and confirm the mutation actually changed bytes. Otherwise aliasing or accidental in-place mutation can invalidate the test.
 
-## 13. Đừng kiểm thử chỉ bằng độ dài chữ ký
+## 13. Do Not Test by Signature Length Alone
 
-Ed25519 signature dài 64 bytes và Ed448 signature dài 114 bytes trong các mode chuẩn. Nhưng **đúng độ dài không có nghĩa hợp lệ**:
+Ed25519 signatures are 64 bytes and Ed448 signatures are 114 bytes in standard modes. Yet **correct length does not imply validity**:
 
-- Attacker có thể đưa 64 bytes ngẫu nhiên; độ dài đủ nhưng không qua `Signature.verify`.
-- Chữ ký đúng curve nhưng sai message vẫn thất bại.
-- Chữ ký đúng key/message nhưng sai context/mode vẫn thất bại.
-- Chữ ký bị sửa 1 byte có thể vẫn đúng độ dài, nhưng không hợp lệ.
-- Một chữ ký cũ có thể hoàn toàn hợp lệ cho message cũ — **replay defense không nằm trong `Signature`**.
+- An attacker can send 64 random bytes; length matches, yet `Signature.verify` fails.
+- A signature for the right curve but wrong message still fails.
+- A signature for the right key/message but wrong context/mode still fails.
+- A signature with 1 corrupted byte can keep the exact same length while being invalid.
+- An old signature can be completely valid for an old message — **replay defense is not inside `Signature`**.
 
-Kiểm tra length từ đầu để tiết kiệm tài nguyên và tạo thông báo format phù hợp **có thể hữu ích**, nhưng không được thay phép xác minh mật mã. Nếu hệ thống hỗ trợ nhiều scheme, không dùng chỉ độ dài để đoán algorithm; **algorithm ID và key ID phải được ràng buộc bởi giao thức tin cậy**.
+Early length checks to save resources and return clean format errors **can be helpful**, but must never replace cryptographic verification. When supporting multiple schemes, never infer the algorithm from length alone; **algorithm ID and key ID must be bound by a trusted protocol**.
 
-## 14. Kiểm thử được lặp lại và môi trường chạy
+## 14. Repeatable Tests and Runtime Environment
 
 ### Java version
 
-Các API `EdECPrivateKeySpec`, `EdECPublicKeySpec`, `EdECPoint`, `NamedParameterSpec.ED25519/ED448` và `EdDSAParameterSpec` đã là phần ổn định trong Java hiện đại. `HexFormat` và `record` dùng trong ví dụ là API/ngôn ngữ ổn định với target **Java 17**, vì vậy chạy:
+`EdECPrivateKeySpec`, `EdECPublicKeySpec`, `EdECPoint`, `NamedParameterSpec.ED25519/ED448`, and `EdDSAParameterSpec` are stable parts of modern Java. `HexFormat` and `record` used in the example are stable API/language features targeting **Java 17**, so run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 Rfc8032VectorDemo.java
 java Rfc8032VectorDemo
 ~~~
 
-**Không cần preview**. Với môi trường Java thấp hơn 17, có thể thay `HexFormat` bằng decoder hex tự viết đã kiểm thử và `record` bằng class thường; đây là **điều chỉnh mã demo**, không phải vì EdDSA trở nên legacy.
+**No preview flags needed**. On Java versions earlier than 17, you can replace `HexFormat` with a tested hex decoder and `record` with a regular class; that is merely a **demo code adjustment**, not because EdDSA became legacy.
 
 ### Provider
 
-JCA là kiến trúc provider-based: `Signature.getInstance("Ed25519")` hoặc `KeyFactory.getInstance("Ed448")` có thể ném `NoSuchAlgorithmException` nếu runtime/provider chưa hỗ trợ. Khi chạy CI, nên kiểm tra rõ **JDK version, provider, policy** và **không âm thầm fallback sang thuật toán không tương đương**.
+JCA uses a provider-based architecture: `Signature.getInstance("Ed25519")` or `KeyFactory.getInstance("Ed448")` can throw `NoSuchAlgorithmException` if the runtime/provider lacks support. In CI, explicitly check **JDK version, provider, and policy**, and **never silently fall back to a non-equivalent algorithm**.
 
-### Thứ tự chạy test
+### Test execution order
 
-Nên có hai nhóm:
+Organize into two groups:
 
-1. **Unit/KAT test** nhanh và xác định: cùng vectors, không phụ thuộc mạng, không dùng khóa production, pass/fail rõ.
-2. **Integration/interoperability test**: chạy với provider thực, định dạng khóa/serialized bytes và bên đối tác (hoặc implementation độc lập), có môi trường fixture quản lý.
+1. Fast, deterministic **unit/KAT tests**: fixed vectors, no network, no production keys, clear pass/fail.
+2. **Integration/interoperability tests**: run against real providers, serialized key/byte formats, and partner systems (or independent implementations) with managed test fixtures.
 
-Nếu thay đổi provider/JDK, chạy lại **cả KAT và negative matrix**. Kiểm thử chỉ `sign+verify` trên một provider chưa đủ để đảm bảo liên thông giữa hai bên.
+When changing provider or JDK, re-run **both KATs and the negative matrix**. Running only `sign+verify` on a single provider is insufficient to guarantee cross-party interoperability.
 
-### Test log
+### Test logging
 
-Có thể log **vector ID, algorithm, JDK/provider, expected/actual equality, outcome, exception type**, nhưng tránh log private key, seed hoặc private DER. Riêng **RFC public test seeds** được công bố rộng rãi vẫn nên giữ trong **test fixtures**, không trộn với cấu hình prod hoặc log keys thật.
+You may log **vector ID, algorithm, JDK/provider, expected/actual equality, outcome, and exception type**, while avoiding logging private keys, seeds, or private DER. Even **widely published RFC public test seeds** belong strictly in **test fixtures**, never mixed into prod configuration or real key logs.
 
-## 15. Xử lý lỗi theo nguyên tắc fail-closed
+## 15. Fail-Closed Error Handling
 
-Một hàm xác minh ở ranh giới API có thể tách kết quả:
+A verification function at an API boundary can classify results:
 
 ~~~java
 public enum VerificationStatus {
@@ -688,97 +688,97 @@ public enum VerificationStatus {
 }
 ~~~
 
-Đây là **mã minh họa một enum**, không phải kết quả đầy đủ của chương trình và không bao hàm mọi loại exception. Tùy thiết kế, có thể ánh xạ:
+This is **illustrative code for an enum**, not a complete program outcome model covering every exception type. Depending on design, you might map:
 
-- `verify(...) == true` → chữ ký hợp lệ về mặt toán học (vẫn cần authorization/trust checks).
+- `verify(...) == true` → mathematically valid signature (still requires authorization/trust checks).
 - `verify(...) == false` → INVALID_SIGNATURE.
-- `SignatureException` do chữ ký sai cấu trúc → MALFORMED_SIGNATURE.
+- `SignatureException` from malformed signature structure → MALFORMED_SIGNATURE.
 - `InvalidKeyException` → INVALID_KEY.
-- `NoSuchAlgorithmException` hoặc provider/configuration failure → CRYPTO_UNAVAILABLE.
-- `InvalidKeySpecException` khi parse khóa → lỗi import/format khóa, không phải một chữ ký đã được verify và sai.
+- `NoSuchAlgorithmException` or provider/configuration failure → CRYPTO_UNAVAILABLE.
+- `InvalidKeySpecException` during key parsing → key import/format error, not a verified-and-failed signature.
 
-**Fail-closed nghĩa là:** chỉ chấp nhận khi mọi bước bắt buộc thành công, gồm parse, algorithm/key trust policy, signature verify, kiểm tra context/version/replay. Nhưng **không bắt mọi `Exception` rồi trả kết quả hợp lệ**, cũng không dùng exception như một cách xác minh thành công.
+**Fail-closed means:** accept only when every mandatory step succeeds, including parsing, algorithm/key trust policy, signature verification, and context/version/replay checks. **Never catch `Exception` and return success**, and never treat an exception as verification success.
 
-Với input do bên ngoài gửi, nên giới hạn kích thước dữ liệu, xác định tối đa signature/key format, xử lý malformed payload và log an toàn; tránh trả cho attacker những chi tiết có thể gây lộ thông tin nội bộ không cần thiết.
+For external inputs, bound data sizes, enforce maximum signature/key format limits, handle malformed payloads, and log safely; avoid returning detailed internal errors that leak sensitive information to attackers.
 
-## 16. Sai lầm dễ mắc khi dùng vector chuẩn
+## 16. Common Mistakes When Using Standard Vectors
 
-1. **Dùng chữ ký vừa tự tạo làm expected signature.** Đây chỉ là round-trip, không phải known-answer test độc lập.
-2. **Dùng `KeyPairGenerator` tạo private key thay vì seed công bố.** Chữ ký khác vector và phép so byte không có ý nghĩa.
-3. **Nhập raw public point vào `X509EncodedKeySpec`.** Sai format; public vector RFC là raw Edwards point, không phải SubjectPublicKeyInfo DER.
-4. **Nhập raw seed vào `PKCS8EncodedKeySpec`.** Sai format; dùng `EdECPrivateKeySpec` hoặc PKCS#8 DER hợp lệ.
-5. **Decode raw public key bằng `BigInteger(raw)`.** Sai signedness/endian/sign bit; phải xử lý theo RFC.
-6. **Nhầm empty message với `new byte[]{0}`.** Một thông điệp dài 0 khác một thông điệp chứa byte 0x00.
-7. **Nhầm hex `"72"` với bytes UTF-8 của hai ký tự `7` và `2`.** RFC `72` là một byte 0x72.
-8. **Nhầm Ed25519 với Ed25519ctx/Ed25519ph.** Context/prehash là thành phần của mode, không tự tương đương.
-9. **Nhầm Ed448 với X448.** Ed448 là chữ ký EdDSA; X448 là thỏa thuận khóa XDH.
-10. **Chỉ assert verify thành công, không làm negative tests.** Có thể bỏ sót tamper, wrong key, wrong context hoặc parser fail-open.
-11. **Với signature tampering, chỉ chấp nhận case ném exception.** Provider cũng có thể trả false hợp lệ; quan trọng là không chấp nhận.
-12. **Bắt `Exception` quá rộng rồi cho rằng test pass.** Có thể che giấu lỗi không có thuật toán/provider hoặc sai thiết lập test.
-13. **Thay đổi fixture gốc vì dùng alias `changed = original`.** Dùng `clone()`/copy trước khi sửa.
-14. **Cho rằng `verify=true` chứng minh thông điệp không bị replay.** Chữ ký cũ cho message cũ vẫn xác minh đúng; phải kiểm tra nonce/sequence/timestamp theo giao thức.
-15. **Bỏ qua Unicode normalization và serialization.** Hai JSON/chuỗi “giống nhau” có thể được encode ra bytes khác.
-16. **Cho rằng public key hợp lệ bằng chứng danh tính.** Phải ràng buộc key với trusted identity/authorization.
-17. **Dùng RFC test private seeds trong production.** Các seeds ấy là dữ liệu công khai; sử dụng làm khóa thật sẽ làm lộ quyền ký.
-18. **So sánh lengths thay vì cryptographic verify.** Độ dài đúng không tạo ra chữ ký hợp lệ.
-19. **Dùng KAT Ed25519 nhưng production dùng Ed448.** Mỗi curve/mode cần vectors và tests riêng.
-20. **Không phân biệt verification false với exception.** Quan trọng cho vận hành và kiểm tra việc fail closed đúng cách.
+1. **Using a newly self-generated signature as the expected signature.** That is only a round-trip test, not an independent known-answer test.
+2. **Using `KeyPairGenerator` to create a private key instead of the published seed.** The signature will differ from the vector and byte comparison becomes meaningless.
+3. **Passing a raw public point into `X509EncodedKeySpec`.** Wrong format; RFC public vectors are raw Edwards points, not SubjectPublicKeyInfo DER.
+4. **Passing a raw seed into `PKCS8EncodedKeySpec`.** Wrong format; use `EdECPrivateKeySpec` or valid PKCS#8 DER.
+5. **Decoding a raw public key with `BigInteger(raw)`.** Wrong signedness/endianness/sign bit; decode per the RFC.
+6. **Confusing an empty message with `new byte[]{0}`.** A 0-length message differs from a message containing byte `0x00`.
+7. **Confusing hex `"72"` with the UTF-8 bytes of characters `'7'` and `'2'`.** RFC `72` is the single byte `0x72`.
+8. **Confusing Ed25519 with Ed25519ctx/Ed25519ph.** Context/prehash belong to distinct modes and are not interchangeable.
+9. **Confusing Ed448 with X448.** Ed448 is an EdDSA signature scheme; X448 is XDH key agreement.
+10. **Asserting only happy-path verification without negative tests.** Misses tampering, wrong key, wrong context, or fail-open parser bugs.
+11. **Requiring signature tampering tests to throw an exception.** Providers may legitimately return `false`; what matters is rejection.
+12. **Catching broad `Exception` and treating tests as passing.** Can hide missing algorithms/providers or broken test setup.
+13. **Mutating the original fixture via aliasing (`changed = original`).** Always `clone()`/copy before mutating.
+14. **Assuming `verify=true` proves the message wasn't replayed.** Old signatures over old messages still verify; enforce nonce/sequence/timestamp per protocol.
+15. **Ignoring Unicode normalization and serialization.** Two "identical-looking" JSON documents or strings can encode to different bytes.
+16. **Treating a syntactically valid public key as proof of identity.** Bind keys to trusted identity/authorization.
+17. **Using RFC test private seeds in production.** Those seeds are public knowledge; using them as real keys compromises signing authority.
+18. **Checking lengths instead of cryptographic verification.** Correct length never proves a valid signature.
+19. **Running Ed25519 KATs when production uses Ed448.** Every curve/mode requires its own vectors and tests.
+20. **Failing to distinguish verification `false` from exceptions.** Important for operations and verifying proper fail-closed behavior.
 
-## 17. Checklist cho pipeline CI/CD về chữ ký
+## 17. CI/CD Checklist for Digital Signatures
 
-| Câu hỏi | Yêu cầu kiểm tra |
+| Question | Required check |
 | --- | --- |
-| Chữ ký chạy đúng RFC đã chọn? | KAT ký **expected signature bytes** và verify **RFC signature** |
-| Có đủ Ed25519 và Ed448 nếu hệ thống hỗ trợ cả hai? | Chạy vectors tương ứng từng thuật toán |
-| Có nhiều độ dài input? | Ít nhất empty và nonempty, thêm dữ liệu lớn theo nhu cầu |
-| Các bytes đến từ đúng encoding? | Hex decode đúng; UTF-8/serialization theo spec |
-| Mọi negative cases bị từ chối? | Tampered message/signature, truncated, wrong key/context/algorithm |
-| Có phụ thuộc provider không? | Ghi JDK/provider được hỗ trợ, test trên môi trường triển khai |
-| Có ràng buộc public key trust không? | Authenticated key registry/certificate/key id hoặc trust model rõ ràng |
-| Signature mode/context khớp không? | Tests cho pure/ctx/ph tùy protocol |
-| Có dữ liệu nhiều ngôn ngữ không? | Test NFC/NFD, newline, BOM, JSON canonicalization nếu cần |
-| Có chống replay ở protocol không? | Nonce/timestamp/sequence/idempotency policy |
-| Có trộn khóa test và khóa production? | Ngăn test seeds đi vào cấu hình production |
-| Có báo lỗi hữu ích mà không rò key? | Log vector ID/outcome/exception type, không log secret |
-| Đổi JDK/provider có bắt buộc test lại? | Chạy KAT + integration/negative regression |
-| Có so sánh với implementation độc lập? | Cross-provider/cross-language interoperability tests |
+| Does signing match the chosen RFC? | KAT signing **expected signature bytes** and verifying **RFC signature** |
+| Are both Ed25519 and Ed448 covered if both are supported? | Run vectors for each supported algorithm |
+| Are multiple input lengths tested? | At least empty and non-empty, plus large inputs as needed |
+| Are bytes produced from the right encoding? | Correct hex decoding; UTF-8/serialization per spec |
+| Are all negative cases rejected? | Tampered message/signature, truncated, wrong key/context/algorithm |
+| Are provider dependencies tracked? | Document supported JDK/provider and test on target environment |
+| Is public key trust enforced? | Authenticated key registry/certificate/key ID or clear trust model |
+| Do signature mode and context match? | Tests for pure/ctx/ph per protocol |
+| Is multilingual data handled? | Test NFC/NFD, newlines, BOM, JSON canonicalization if applicable |
+| Is replay protection enforced at the protocol layer? | Nonce/timestamp/sequence/idempotency policy |
+| Are test keys isolated from production keys? | Prevent test seeds from entering production config |
+| Are failures reported usefully without leaking keys? | Log vector ID/outcome/exception type, never secrets |
+| Does upgrading JDK/provider require re-testing? | Re-run KAT + integration/negative regression |
+| Is there comparison against an independent implementation? | Cross-provider/cross-language interoperability tests |
 
-## 18. Bài luyện tập và tiêu chí đạt
+## 18. Practice Exercises and Passing Criteria
 
-**Bài 1 — Hiểu vector RFC.** Giải thích `Ed25519 TEST 1` với message rỗng và `TEST 2` với message `72`. **Đạt** khi phân biệt 0-byte message với một byte 0x72, biết signature Ed25519 dài 64 bytes.
+**Exercise 1 — Understanding RFC vectors.** Explain `Ed25519 TEST 1` with an empty message and `TEST 2` with message `72`. **Pass** when distinguishing a 0-byte message from single byte `0x72`, knowing Ed25519 signatures are 64 bytes.
 
-**Bài 2 — KAT ký.** Dùng `EdECPrivateKeySpec` từ seed công khai, ký bằng `Signature("Ed25519")`. **Đạt** khi `Arrays.equals(actual, expected) == true` cho TEST 1 và TEST 2.
+**Exercise 2 — KAT signing.** Use `EdECPrivateKeySpec` from the public seed and sign with `Signature("Ed25519")`. **Pass** when `Arrays.equals(actual, expected) == true` for TEST 1 and TEST 2.
 
-**Bài 3 — KAT verify độc lập.** Import raw public key qua `EdECPublicKeySpec`, kiểm tra chữ ký **của RFC**, không dùng chữ ký vừa tạo. **Đạt** khi `verify == true` cho cả hai Ed25519 vectors.
+**Exercise 3 — Independent KAT verification.** Import the raw public key via `EdECPublicKeySpec` and verify the **RFC signature**, not a self-generated one. **Pass** when `verify == true` for both Ed25519 vectors.
 
-**Bài 4 — Ed448.** Chạy vector Ed448 Blank và 1 octet. **Đạt** khi thấy 57-byte private seed/public key, 114-byte signatures, cả KAT và verify đều pass.
+**Exercise 4 — Ed448.** Run Ed448 Blank and 1-octet vectors. **Pass** when observing 57-byte private seeds/public keys, 114-byte signatures, and both KAT signing and verification pass.
 
-**Bài 5 — Mutation.** Giữ expected signature của vector nhưng sửa 1 byte message, sửa 1 bit signature, cắt 1 byte signature. **Đạt** khi mọi trường hợp không được chấp nhận; hiểu `false` và `SignatureException` khác nhau.
+**Exercise 5 — Mutation.** Keep the vector's expected signature while changing 1 message byte, flipping 1 signature bit, and truncating 1 signature byte. **Pass** when all cases are rejected and the difference between `false` and `SignatureException` is understood.
 
-**Bài 6 — Key mismatch.** Với chữ ký của key A, dùng public key B cùng curve. **Đạt** khi verify không chấp nhận, đồng thời giải thích một public key do attacker tự cung cấp không chứng minh danh tính.
+**Exercise 6 — Key mismatch.** Using key A's signature, verify with public key B on the same curve. **Pass** when verification rejects and you explain why an attacker-supplied public key proves no identity.
 
-**Bài 7 — Unicode.** Ký `"\u00e9"` rồi verify `"e\u0301"`. **Đạt** khi không khớp trước khi có canonicalization được protocol xác định, và khớp sau khi chuẩn hóa NFC ở cả hai phía.
+**Exercise 7 — Unicode.** Sign `"\u00e9"` and verify `"e\u0301"`. **Pass** when verification fails prior to protocol-defined canonicalization, and passes after both sides normalize to NFC.
 
-**Bài 8 — Context.** Ký với EdDSA context `orders-v1` và xác minh với `refunds-v1`. **Đạt** khi context đúng cho true, context sai cho false; không nhầm context với việc nối một prefix vào message.
+**Exercise 8 — Context.** Sign with EdDSA context `orders-v1` and verify with `refunds-v1`. **Pass** when matching context returns `true`, mismatched context returns `false`, and context is not confused with prepending a message prefix.
 
-**Bài 9 — Raw vs DER.** Phân biệt `EdECPrivateKeySpec`/`EdECPublicKeySpec` với `PKCS8EncodedKeySpec`/`X509EncodedKeySpec`. **Đạt** khi biết raw 32/57 bytes không phải PKCS#8/X.509 DER.
+**Exercise 9 — Raw vs. DER.** Distinguish `EdECPrivateKeySpec`/`EdECPublicKeySpec` from `PKCS8EncodedKeySpec`/`X509EncodedKeySpec`. **Pass** when recognizing that raw 32/57 bytes are not PKCS#8/X.509 DER.
 
-**Bài 10 — JSON API.** Ký một object có keys `a` và `b`, thay thứ tự keys, whitespace hoặc số format. **Đạt** khi biết cần xác định **serialized bytes contract** hoặc canonicalization trước khi assert verify.
+**Exercise 10 — JSON API.** Sign an object with keys `a` and `b`, then change key order, whitespace, or number formatting. **Pass** when recognizing the need for a **serialized bytes contract** or canonicalization before asserting verification.
 
-**Bài 11 — Fail-closed.** Mô tả cách API trả lỗi riêng cho false, malformed signature và provider unavailable. **Đạt** khi không biến các trường hợp lỗi thành authorization success.
+**Exercise 11 — Fail-closed.** Describe how an API returns distinct errors for `false`, malformed signatures, and unavailable providers. **Pass** when no error condition turns into authorization success.
 
-**Bài 12 — Replay.** Dùng lại một chữ ký hợp lệ cho request cũ. **Đạt** khi giải thích tại sao `Signature.verify` vẫn có thể true nhưng protocol phải kiểm tra nonce/sequence/timestamp để từ chối request trùng.
+**Exercise 12 — Replay.** Reuse a valid signature from an old request. **Pass** when explaining why `Signature.verify` can still return `true` while the protocol must inspect nonce/sequence/timestamp to reject duplicates.
 
-## 19. Tài liệu chính thức và còn hiệu lực
+## 19. Official Documentation and Current Standards
 
-- [RFC 8032 — `7 Test Vectors for Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032.html#section-7): nguồn **public known-answer vectors**, bao gồm `7.1` và `7.4` được dùng nguyên giá trị trong bài.
-- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): phân biệt raw key với định dạng key X.509/PKCS#8, OID và encoding.
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), JDK 15](https://openjdk.org/jeps/339): hỗ trợ Ed25519/Ed448 trong JCA.
-- [Oracle Java SE 25 — Signature](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, `verify`, phân biệt false và exceptions.
-- [Oracle Java SE 25 — EdECPrivateKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html) và [EdECPublicKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html): mô hình key specs cho raw EdEC keys.
-- [Oracle Java SE 25 — EdECPoint](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPoint.html): tọa độ y và thông tin parity của x.
-- [Oracle Java SE 25 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html) và [EdDSAParameterSpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): lựa chọn curve, context và prehash mode.
-- [Oracle Java SE 25 — KeyFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html): import/export theo key spec.
-- [Oracle Java SE 25 — HexFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HexFormat.html): hex decoding trong ví dụ Java 17+.
+- [RFC 8032 — Section 7 Test Vectors for Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032.html#section-7): source of **public known-answer vectors**, including `7.1` and `7.4` used verbatim in this lesson.
+- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): distinguishes raw keys from X.509/PKCS#8 formats, OIDs, and encodings.
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), JDK 15](https://openjdk.org/jeps/339): Ed25519/Ed448 support in JCA.
+- [Oracle Java SE 25 — Signature](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, `verify`, distinguishing `false` from exceptions.
+- [Oracle Java SE 25 — EdECPrivateKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html) and [EdECPublicKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html): key spec models for raw EdEC keys.
+- [Oracle Java SE 25 — EdECPoint](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPoint.html): y-coordinate and x-parity information.
+- [Oracle Java SE 25 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html) and [EdDSAParameterSpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): curve, context, and prehash mode selection.
+- [Oracle Java SE 25 — KeyFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html): importing/exporting keys by spec.
+- [Oracle Java SE 25 — HexFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HexFormat.html): hex decoding used in Java 17+ examples.
 
-**Ghi nhớ:** Một hệ thống ký số đáng tin phải chứng minh **(1) tạo chữ ký đúng vector chuẩn độc lập**, **(2) xác minh đúng chữ ký chuẩn**, và **(3) từ chối các thay đổi message, signature, key, context và protocol bytes**. KAT bảo vệ tính đúng đắn của thuật toán; negative tests bảo vệ hành vi từ chối; trust/authorization/replay checks bảo vệ **ý nghĩa nghiệp vụ**. Không dùng seed công khai của RFC làm khóa thật, và luôn xác định **đúng bytes được ký**.
+**Key takeaway:** A trustworthy digital signature system must prove it **(1) generates signatures matching independent standard vectors**, **(2) verifies standard signatures**, and **(3) rejects alterations to messages, signatures, keys, contexts, and protocol bytes**. KATs protect algorithm correctness; negative tests protect rejection behavior; trust/authorization/replay checks protect **business semantics**. Never use public RFC seeds as real keys, and always define **the exact bytes being signed**.

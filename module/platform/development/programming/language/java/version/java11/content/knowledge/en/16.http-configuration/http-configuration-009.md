@@ -1,54 +1,54 @@
-# Chính sách header, cookie khi đi qua nhiều đích — Java 11+
+# Header and Cookie Policy Across Multiple Destinations — Java 11+
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Một ứng dụng Java HTTP Client có thể gọi nhiều endpoint: API chính, dịch vụ xác thực, CDN tải tệp, đối tác bên ngoài, hoặc URL được trả về trong `Location` của HTTP redirect. Nếu sao chép toàn bộ header từ đích A sang đích B, ứng dụng có thể làm lộ **bearer token, API key, cookie phiên và dữ liệu riêng của tenant**. Ngược lại, nếu không quản lý cookie đúng, một client dùng chung có thể gửi session cookie sang một endpoint mà lập trình viên nghĩ là đã được tách biệt.
+A Java HTTP Client application may call multiple endpoints: a primary API, an authentication service, a file-download CDN, external partners, or URLs returned in the `Location` header of an HTTP redirect. If you copy every header from destination A to destination B, the application can leak **bearer tokens, API keys, session cookies, and tenant-private data**. Conversely, if cookies are not managed properly, a shared client can send a session cookie to an endpoint the developer assumed was isolated.
 
-Từ Java 11, `java.net.http.HttpClient` là API chuẩn, có cấu hình redirect qua `HttpClient.Builder.followRedirects(...)` và cookie qua `HttpClient.Builder.cookieHandler(...)`. Các API này vẫn hiện hành trong Java hiện đại. Bài học làm rõ:
+Since Java 11, `java.net.http.HttpClient` is the standard API, configuring redirects via `HttpClient.Builder.followRedirects(...)` and cookies via `HttpClient.Builder.cookieHandler(...)`. These APIs remain current in modern Java. This lesson clarifies:
 
-1. **Origin**: scheme, host và port; là một ranh giới tin cậy hữu ích khi quyết định có được gửi credential sang một URI mới.
-2. **Cookie scope**: host/domain, path, secure và thuộc tính liên quan; **không tương đương origin**, đặc biệt không phân tách theo TCP port.
-3. **Header policy**: header được xác định **cho từng HttpRequest**, không chuyển nguyên `Authorization`, `Cookie` hoặc API key khi theo redirect.
-4. **Redirect policy**: phân biệt `NEVER`, `NORMAL`, `ALWAYS` và kiểm tra từng hop khi có thông tin nhạy cảm.
-5. **CookieManager/CookieStore**: nhận, lưu và gửi cookies trong phạm vi client và tenant phù hợp.
-6. Thực hành bằng **hai HTTP server loopback** trên hai cổng khác nhau, biên dịch/chạy được với **Java 11**.
+1. **Origin**: scheme, host, and port; a useful trust boundary when deciding whether credentials may be sent to a new URI.
+2. **Cookie scope**: host/domain, path, secure, and related attributes; **not equivalent to origin**, specifically not isolated by TCP port.
+3. **Header policy**: headers are specified **per `HttpRequest`**, without blindly carrying over `Authorization`, `Cookie`, or API keys when following redirects.
+4. **Redirect policy**: distinguishing `NEVER`, `NORMAL`, and `ALWAYS`, and validating each hop when sensitive data is present.
+5. **CookieManager/CookieStore**: accepting, storing, and sending cookies within the appropriate client and tenant scope.
+6. Hands-on practice with **two loopback HTTP servers** on different ports, compilable and runnable on **Java 11**.
 
-Đây là chủ đề **Cấu hình HTTP**. Bài không dùng thư viện HTTP cũ, không giả định Java HTTP Client là trình duyệt và không gán cho API những bảo đảm về việc bảo vệ credential mà tài liệu không cam kết.
+This falls under **HTTP Configuration**. The lesson does not use legacy HTTP libraries, does not assume the Java HTTP Client is a web browser, and does not attribute credential-protection guarantees to the API that its documentation does not promise.
 
-## 1. Origin khác với phạm vi áp dụng cookie
+## 1. Origin differs from cookie applicability scope
 
 ### 1.1. Same-origin: scheme + host + port
 
-Hai URI cùng origin khi cùng protocol scheme, hostname và cổng hiệu lực. Cổng mặc định là 80 cho HTTP, 443 cho HTTPS.
+Two URIs share the same origin when they share the same protocol scheme, hostname, and effective port. Default ports are 80 for HTTP and 443 for HTTPS.
 
-| URI A | URI B | Cùng origin? | Giải thích |
+| URI A | URI B | Same origin? | Explanation |
 | --- | --- | --- | --- |
-| `https://api.example.com/a` | `https://api.example.com/b` | Có | Cùng scheme, host, port 443 |
-| `https://api.example.com/a` | `http://api.example.com/a` | Không | HTTP khác HTTPS |
-| `https://api.example.com/a` | `https://api.example.com:8443/b` | Không | Khác cổng |
-| `https://api.example.com/a` | `https://files.example.com/a` | Không | Khác host |
-| `http://127.0.0.1:8001/a` | `http://127.0.0.1:8002/a` | Không | Hai cổng khác nhau |
+| `https://api.example.com/a` | `https://api.example.com/b` | Yes | Same scheme, host, port 443 |
+| `https://api.example.com/a` | `http://api.example.com/a` | No | HTTP differs from HTTPS |
+| `https://api.example.com/a` | `https://api.example.com:8443/b` | No | Different port |
+| `https://api.example.com/a` | `https://files.example.com/a` | No | Different host |
+| `http://127.0.0.1:8001/a` | `http://127.0.0.1:8002/a` | No | Two different ports |
 
-Nếu request có credential gắn với API A, một chính sách bảo mật chặt chẽ thường **không tự gửi credential khi origin thay đổi**. Nếu thực sự cần gửi sang nhiều origin, phải có **allowlist cụ thể** theo credential/quyền, thay vì quy tắc rộng “cùng công ty” hoặc “host bắt đầu bằng chuỗi X”.
+If a request carries credentials bound to API A, a strict security policy normally **does not automatically send credentials when the origin changes**. If credentials truly must go to multiple origins, enforce an **explicit allowlist** per credential/permission rather than broad rules like "same company" or "host starts with X".
 
-**Không kiểm tra host bằng `startsWith("api.example.com")`** trên URL nguyên văn. Một hostname giả như `api.example.com.evil.test` có thể vượt qua kiểm tra prefix ngây thơ. Hãy parse `URI`, so scheme/host/port và kiểm soát DNS/network egress nếu URL không tin cậy.
+**Never check hosts using `startsWith("api.example.com")`** on a raw URL string. A spoofed hostname such as `api.example.com.evil.test` passes a naive prefix check. Parse the `URI`, compare scheme/host/port, and enforce DNS/network egress controls if the URL is untrusted.
 
-### 1.2. Cookie scope không dựa trên port như same-origin
+### 1.2. Cookie scope is not port-based like same-origin
 
-Cookie HTTP có phạm vi gắn với host/domain và path, cùng những ràng buộc như `Secure`, thời gian hết hạn; **port không phải biên phân tách cookie**. Vì vậy một cookie được đặt tại `http://127.0.0.1:8001` có thể được gửi tới `http://127.0.0.1:8002` nếu có cùng host và phù hợp các thuộc tính.
+HTTP cookies are scoped by host/domain and path, plus constraints such as `Secure` and expiration; **port is not a cookie separation boundary**. Thus a cookie set by `http://127.0.0.1:8001` can be sent to `http://127.0.0.1:8002` if the host matches and attributes allow.
 
-Điều đó tạo ra khác biệt quan trọng:
+This creates an important distinction:
 
-- **Origin khác nhau** chưa đủ để kết luận cookie được tách riêng.
-- Một `CookieManager` dùng chung có thể gửi cùng session cookie tới nhiều dịch vụ **cùng host, khác cổng**.
-- `CookiePolicy.ACCEPT_ORIGINAL_SERVER` kiểm soát **chấp nhận cookie từ response**, **không** làm cookie chỉ tồn tại cho đúng TCP port đã đặt.
-- Để cách ly các tenant/dịch vụ, hãy dùng **CookieStore riêng**, ranh giới host/domain phù hợp hoặc cơ chế xác thực không lưu cookie chung.
+- **Different origins** are not enough to conclude cookies are separated.
+- A shared `CookieManager` can send the same session cookie to multiple services on **the same host, different ports**.
+- `CookiePolicy.ACCEPT_ORIGINAL_SERVER` governs **accepting cookies from responses**, **not** restricting a cookie solely to the exact TCP port that set it.
+- To isolate tenants/services, use **separate `CookieStore` instances**, proper host/domain boundaries, or an authentication mechanism that does not rely on a shared cookie store.
 
-Ví dụ ở phần 5 sẽ cho kết quả `crossOriginBlocked=true` nhưng `other-cookie=true` trên hai cổng khác nhau. Đây **không phải mâu thuẫn**: hai phép kiểm tra sử dụng hai chính sách khác nhau.
+The example in section 5 will output `crossOriginBlocked=true` yet `other-cookie=true` across two different ports. This is **not a contradiction**: the two checks apply two different policies.
 
-## 2. Chính sách redirect của Java HttpClient
+## 2. Redirect policy of the Java HttpClient
 
-Tạo client:
+Creating a client:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -56,45 +56,45 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là đoạn minh họa, cần import `java.net.http.HttpClient`. Các enum được hỗ trợ từ Java 11:
+This is an illustrative snippet requiring `import java.net.http.HttpClient`. Supported enum values since Java 11:
 
-| Chế độ | Ý nghĩa | Rủi ro và lựa chọn |
+| Mode | Meaning | Risks and choice |
 | --- | --- | --- |
-| `Redirect.NEVER` | Không tự động theo redirect; **mặc định** khi không cấu hình | Phù hợp khi cần kiểm tra `Location`, chính sách header/cookie từng đích |
-| `Redirect.NORMAL` | Theo redirect nhưng **không tự theo HTTPS → HTTP** | Ngăn downgrade, **không phải** same-origin policy |
-| `Redirect.ALWAYS` | Cho phép redirect tự động kể cả downgrade | Không nên chọn mặc định cho request chứa token hoặc dữ liệu nhạy cảm |
+| `Redirect.NEVER` | Do not follow redirects automatically; **default** when unconfigured | Suitable when validating `Location` and per-destination header/cookie policies |
+| `Redirect.NORMAL` | Follow redirects, **except HTTPS → HTTP** | Prevents downgrades, **not** a same-origin policy |
+| `Redirect.ALWAYS` | Allows automatic redirects including downgrades | Should not be the default for requests carrying tokens or sensitive data |
 
-**Lưu ý then chốt:** `NORMAL` không có nghĩa “chỉ follow trong cùng host” hoặc “chỉ follow trong cùng origin”. Nếu A và B đều HTTPS nhưng khác host, `NORMAL` **không phải** quy tắc chặn chuyển sang B theo origin. Cả `NORMAL` và `ALWAYS` đều không thay thế allowlist dành cho ứng dụng.
+**Key note:** `NORMAL` does not mean "follow only within the same host" or "follow only within the same origin". If A and B are both HTTPS on different hosts, `NORMAL` **is not** a rule blocking redirection to B by origin. Neither `NORMAL` nor `ALWAYS` replaces an application-level allowlist.
 
-Trong redirect 3xx, method có thể thay đổi theo status. Ghi chú JDK cho biết `301` và `302` có thể khiến `POST` thành `GET`; các status `307` và `308` có ngữ nghĩa giữ method. Khi body là stream hoặc hành động có side effect, phải xác định **method/body có thể phát lại hay không**, không tự mặc định mọi redirect đều lặp nguyên request.
+During 3xx redirects, the HTTP method can change per status. JDK notes state `301` and `302` can turn `POST` into `GET`; `307` and `308` have semantics preserving the method. When the body is a stream or the action has side effects, determine **whether the method/body is replayable**, rather than assuming every redirect repeats the original request unchanged.
 
-### Vì sao API có credential thường chọn `NEVER`?
+### Why do APIs with credentials typically choose `NEVER`?
 
-Nếu URL do đối tác hoặc người dùng tác động có thể trả `Location: https://another.example.net/path`, tự động theo redirect có thể đưa request sang **một ranh giới bảo mật khác**. Với `NEVER`, ứng dụng nhận response `3xx` trước rồi thực hiện:
+If a partner- or user-influenced URL can return `Location: https://another.example.net/path`, following redirects automatically can move the request across **a different security boundary**. With `NEVER`, the application receives the `3xx` response first and then performs:
 
-1. Kiểm tra status đúng loại redirect cần hỗ trợ.
-2. Lấy và parse `Location`; dùng `previousUri.resolve(location)` cho URL tương đối.
-3. Giới hạn scheme HTTP/HTTPS theo policy, ưu tiên HTTPS với dữ liệu nhạy cảm.
-4. Kiểm tra host, port và allowlist (hoặc same-origin).
-5. Tạo **HttpRequest mới**, chọn header/credential riêng cho destination.
-6. Giới hạn số redirect hops, chống vòng lặp và có timeout tổng.
-7. Kiểm tra body, method và tính idempotent trước khi phát lại POST/PUT.
+1. Check that the status is a supported redirect type.
+2. Read and parse `Location`; use `previousUri.resolve(location)` for relative URLs.
+3. Restrict HTTP/HTTPS schemes per policy, preferring HTTPS for sensitive data.
+4. Check host, port, and allowlist (or same-origin).
+5. Build a **new `HttpRequest`**, choosing headers/credentials specific to the destination.
+6. Bound redirect hops, prevent loops, and enforce an overall timeout.
+7. Verify body, method, and idempotency before replaying POST/PUT.
 
-**Không** phụ thuộc một hành vi không được đặc tả như “HttpClient chắc chắn sẽ luôn xóa Authorization khi redirect sang mọi host khác”. Cách an toàn có thể kiểm soát là **không bật auto redirect** cho request nhạy cảm và chỉ cấp credential khi destination đã được chấp thuận.
+**Do not** rely on an unspecified assumption like "HttpClient will definitely strip Authorization whenever redirecting to any different host". A controllable, safe approach is to **disable auto-redirect** for sensitive requests and issue credentials only after approving the destination.
 
-## 3. Header nào được mang theo khi đổi đích?
+## 3. Which headers are carried when changing destinations?
 
-Các nhóm header có ý nghĩa khác nhau:
+Different header categories carry different implications:
 
-| Nhóm | Ví dụ | Chính sách đề xuất |
+| Category | Examples | Recommended policy |
 | --- | --- | --- |
-| Nội dung thường | `Accept`, `Accept-Language` | Có thể dựng lại theo API đích, không cần copy nguyên |
-| Credential | `Authorization`, `Cookie`, `X-API-Key` | Chỉ gửi tới origin/destination được cấp quyền |
-| Thông tin tenant/nội bộ | `X-Tenant-ID`, request context, internal tracing ID | Cân nhắc như thông tin nhạy cảm; không gửi sang bên ngoài tùy tiện |
-| Header body | `Content-Type`, checksum, content encoding | Phải khớp body và method thực tế của request mới |
-| Header transport/framing | `Host`, `Content-Length`, `Transfer-Encoding` | Không sao chép bừa; để HttpClient/BodyPublisher quản lý theo giao thức |
+| General content | `Accept`, `Accept-Language` | Rebuild per target API; no need to copy blindly |
+| Credentials | `Authorization`, `Cookie`, `X-API-Key` | Send only to authorized origins/destinations |
+| Tenant/internal metadata | `X-Tenant-ID`, request context, internal tracing ID | Treat as sensitive; do not send externally arbitrarily |
+| Body headers | `Content-Type`, checksum, content encoding | Must match the actual body and method of the new request |
+| Transport/framing headers | `Host`, `Content-Length`, `Transfer-Encoding` | Do not copy manually; let HttpClient/BodyPublisher manage per protocol |
 
-Ví dụ hai request dùng **cùng HttpClient** nhưng khác credential:
+Example of two requests using the **same `HttpClient`** with different credentials:
 
 ```java
 HttpRequest authorized = HttpRequest.newBuilder(apiUri)
@@ -109,25 +109,25 @@ HttpRequest publicRead = HttpRequest.newBuilder(publicUri)
         .build();
 ```
 
-Đây là đoạn minh họa với `URI apiUri` và `URI publicUri` đã được kiểm tra, import `HttpRequest`. Token `demo-only` là dữ liệu giả; production phải lấy secret từ nơi quản lý an toàn. Không tạo một `HttpRequest.Builder` có thể thay đổi dùng chung giữa các thread.
+This is an illustrative snippet with validated `URI apiUri` and `URI publicUri` and `HttpRequest` imported. Token `demo-only` is synthetic; production must load secrets from secure management. Never share a mutable `HttpRequest.Builder` across threads.
 
-**Bỏ Authorization ở request B vẫn chưa đủ nếu HttpClient được gắn CookieManager chung**: client có thể tự gắn cookie phù hợp cho B dù ứng dụng không đặt header `Cookie`. Cần xem cả **header policy** và **cookie policy**.
+**Omitting `Authorization` on request B is still not enough if the `HttpClient` has a shared `CookieManager`**: the client can automatically attach matching cookies to B even though application code did not set a `Cookie` header. Review both **header policy** and **cookie policy**.
 
-### Cookie và Authorization không giống nhau
+### Cookie and Authorization are not the same
 
-`Authorization` do code đặt trên request thường cần chính sách theo **origin/credential audience**. Cookie do `CookieManager` quản lý được lựa chọn theo phạm vi cookie, **không phải theo port của origin**. Do đó tránh một quy tắc chung “nếu khác origin thì tất cả header tự động an toàn” khi bạn vẫn dùng một CookieStore chung.
+An `Authorization` header set by code on a request typically requires a policy scoped by **origin/credential audience**. Cookies managed by `CookieManager` are selected by cookie scope, **not by origin port**. Therefore, avoid a blanket rule like "if the origin differs, all headers are automatically safe" while sharing one `CookieStore`.
 
-Ngoài ra, header `Cookie` do lập trình viên chủ động đặt là một vấn đề riêng. **Không có CookieManager** không có nghĩa request chắc chắn không chứa cookie do code tự thêm. Hãy kiểm soát cả hai con đường.
+Furthermore, a `Cookie` header explicitly added by the developer is a separate path. **Having no `CookieManager`** does not mean requests are guaranteed free of cookies added manually by code. Control both paths.
 
-## 4. CookieManager, CookiePolicy và CookieStore
+## 4. CookieManager, CookiePolicy, and CookieStore
 
-Java 11 có ba thành phần chính:
+Java 11 provides three main components:
 
-- `java.net.CookieManager`: `CookieHandler` cụ thể, điều phối nhận/gửi cookie giữa HTTP request và response.
-- `java.net.CookiePolicy`: chính sách quyết định **có chấp nhận cookie được server trả về** hay không.
-- `java.net.CookieStore`: nơi lưu cookie được nhận, phục vụ lựa chọn cookie phù hợp cho request tiếp theo.
+- `java.net.CookieManager`: concrete `CookieHandler` coordinating receiving/sending cookies between HTTP requests and responses.
+- `java.net.CookiePolicy`: policy deciding **whether to accept cookies returned by a server**.
+- `java.net.CookieStore`: storage holding accepted cookies and serving matching cookies for subsequent requests.
 
-Cấu hình:
+Configuration:
 
 ```java
 CookieManager manager = new CookieManager(
@@ -139,44 +139,44 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn này minh họa, cần import `CookieManager`, `CookiePolicy` và `HttpClient`. Truyền `null` làm CookieStore sẽ dùng store in-memory mặc định của CookieManager. Nếu **không** cấu hình `cookieHandler(...)`, `client.cookieHandler()` có thể là `Optional.empty()`; không được mặc định Java HTTP Client tự giữ session như browser.
+This snippet is illustrative and requires imports for `CookieManager`, `CookiePolicy`, and `HttpClient`. Passing `null` as the `CookieStore` uses `CookieManager`'s default in-memory store. If `cookieHandler(...)` is **not** configured, `client.cookieHandler()` can be `Optional.empty()`; never assume the Java HTTP Client maintains sessions automatically like a browser.
 
-### Các CookiePolicy chuẩn
+### Standard CookiePolicy options
 
-| Policy | Ý nghĩa | Nhận xét |
+| Policy | Meaning | Notes |
 | --- | --- | --- |
-| `CookiePolicy.ACCEPT_NONE` | Không nhận cookie mới vào store | Thích hợp khi API stateless không cần cookie |
-| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` | Chỉ chấp nhận cookie do server gốc phù hợp gửi | Policy mặc định của CookieManager; không phải chia cookie theo port |
-| `CookiePolicy.ACCEPT_ALL` | Chấp nhận cookie từ mọi server theo quy tắc này | Có thể giữ cookie không mong muốn; cân nhắc kỹ |
+| `CookiePolicy.ACCEPT_NONE` | Do not accept new cookies into the store | Suitable for stateless APIs needing no cookies |
+| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` | Only accept cookies sent by the matching original server | Default policy of CookieManager; does not split cookies by port |
+| `CookiePolicy.ACCEPT_ALL` | Accept cookies from any server under this rule | Can retain unwanted cookies; evaluate carefully |
 
-**Hai bước cần phân biệt:** `CookiePolicy.shouldAccept(URI, HttpCookie)` được dùng khi CookieManager **nhận** cookie, còn `CookieManager.get(URI, headers)` lựa chọn cookie **gửi** theo URI/thuộc tính/store. Chọn `ACCEPT_ORIGINAL_SERVER` không bảo đảm chỉ gửi cookie tới đúng một origin với cùng port.
+**Two steps to distinguish:** `CookiePolicy.shouldAccept(URI, HttpCookie)` runs when CookieManager **receives** a cookie, while `CookieManager.get(URI, headers)` selects cookies **to send** based on URI/attributes/store. Choosing `ACCEPT_ORIGINAL_SERVER` does not guarantee cookies are sent only to a single origin with the exact same port.
 
-### Thuộc tính cookie và cảnh báo thực tế
+### Cookie attributes and practical caveats
 
-- **`Domain`:** giới hạn hoặc mở rộng phạm vi host theo quy tắc cookie. Đừng đặt Domain quá rộng khi các subdomain có mức tin cậy khác nhau.
-- **`Path`:** giới hạn đường dẫn, nhưng **không phải cơ chế phân quyền** giữa hai ứng dụng độc lập trên cùng host.
-- **`Secure`:** yêu cầu chỉ gửi cookie trên kết nối bảo mật thích hợp, thông thường HTTPS. Production cần HTTPS cho toàn bộ phiên nhạy cảm.
-- **`HttpOnly`:** có ý nghĩa ngăn script client-side đọc cookie trong browser; **không** ngăn Cookie header được gửi trong HTTP request.
-- **`Max-Age`/`Expires`:** quản lý vòng đời cookie; cần xử lý xóa phiên/đăng xuất.
-- **`SameSite`:** là một thuộc tính quan trọng trong **trình duyệt hiện đại**. Không mặc định cho rằng `java.net.CookieManager` của Java 11 áp dụng đầy đủ ngữ nghĩa SameSite như Chrome/Firefox. Cần kiểm thử client và server thực tế.
+- **`Domain`:** narrows or broadens host scope per cookie rules. Avoid setting an overly broad Domain when subdomains have different trust levels.
+- **`Path`:** restricts URL paths, yet **is not an authorization mechanism** between two independent apps on the same host.
+- **`Secure`:** requires sending the cookie only over appropriately secure connections, typically HTTPS. Production requires HTTPS for all sensitive sessions.
+- **`HttpOnly`:** intended to block client-side scripts from reading cookies in browsers; **does not** stop the `Cookie` header from being sent in HTTP requests.
+- **`Max-Age`/`Expires`:** governs cookie lifetime; handle session clearing/logout properly.
+- **`SameSite`:** an important attribute in **modern browsers**. Do not assume Java 11's `java.net.CookieManager` enforces full SameSite semantics like Chrome/Firefox. Test against the real client and server.
 
-Đừng dùng tiêu chí `HttpOnly=true` hay `SameSite=Lax` để kết luận “Java server-side client sẽ tuyệt đối không gửi cookie sang một đích khác”. Phải thiết kế đúng ranh giới lưu/gửi cookie ở ứng dụng.
+Never rely on `HttpOnly=true` or `SameSite=Lax` to conclude "a Java server-side client will never send cookies to another destination". Design explicit cookie storage/sending boundaries in the application.
 
-### CookieManager dùng chung giữa nhiều người dùng
+### Sharing a CookieManager across multiple users
 
-Một `HttpClient` có thể dùng nhiều request; đó là lợi thế reuse kết nối. Tuy nhiên, nếu một `CookieManager` lưu session cookie cho user A và B rồi cùng được dùng cho cả hai, có nguy cơ **lẫn session**.
+An `HttpClient` can serve many requests; that enables connection reuse. However, if one `CookieManager` stores session cookies for users A and B and is shared across both, there is a risk of **session cross-contamination**.
 
-Nên phân tách **CookieStore/HttpClient theo tenant, user session hoặc vùng trust** tùy kiến trúc. Nếu tạo hai HttpClient nhưng cả hai cùng dùng **một CookieManager instance**, việc tách client không giúp tách cookie. Nếu không cần cookie, đừng gắn store mặc định “cho tiện”.
+Separate **`CookieStore`/`HttpClient` per tenant, user session, or trust zone** as required by the architecture. If you create two `HttpClient` instances that share **one `CookieManager` instance**, splitting the clients does not isolate cookies. If cookies are unnecessary, do not attach a default store "for convenience".
 
-Việc đặt `CookieHandler.setDefault(...)` toàn JVM không cần thiết để cấu hình một HttpClient cụ thể. Dùng `HttpClient.newBuilder().cookieHandler(manager)` để phạm vi rõ ràng, tránh ảnh hưởng HTTP stack khác.
+Setting JVM-wide `CookieHandler.setDefault(...)` is unnecessary for configuring a specific `HttpClient`. Use `HttpClient.newBuilder().cookieHandler(manager)` to keep scope explicit and avoid affecting other HTTP stacks.
 
-## 5. Ví dụ độc lập: hai server cùng host, khác port
+## 5. Standalone example: two servers on the same host, different ports
 
-**Mục tiêu kiểm thử:** A trả HTTP 302, đồng thời đặt cookie. Redirect từ A sang B có **khác origin** vì khác port; một kiểm tra same-origin chặn việc tự gửi credential sang B. Tuy nhiên, cùng CookieManager vẫn có thể tự gửi cookie của A tới B vì **cookie không phân tách theo port**.
+**Test objective:** A returns HTTP 302 and simultaneously sets a cookie. Redirecting from A to B crosses **different origins** due to different ports; a same-origin check blocks forwarding credentials to B. However, the same `CookieManager` can still automatically send A's cookie to B because **cookies are not isolated by port**.
 
-Hai HTTP server chạy trên `127.0.0.1` với cổng do hệ điều hành cấp, không dùng mạng Internet hoặc token thật. Server B chỉ kiểm tra **có hay không** header, không in giá trị bí mật.
+Two HTTP servers run on `127.0.0.1` on OS-assigned ports, using no Internet access or real tokens. Server B checks only for the **presence** of headers, without printing secret values.
 
-**Tệp `MultiDestinationPolicyDemo.java` — Java 11+**
+**File `MultiDestinationPolicyDemo.java` — Java 11+**
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -284,7 +284,7 @@ public class MultiDestinationPolicyDemo {
             System.out.println("status=" + initial.statusCode());
             System.out.println("crossOriginBlocked=" + !sameOrigin(source, next));
 
-            // Hai request GET riêng, KHÔNG đi theo redirect.
+            // Two separate GET requests; NOT following the redirect.
             HttpResponse<String> fromA = client.send(
                     get(URI.create(aBase + "/inspect")),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -301,21 +301,21 @@ public class MultiDestinationPolicyDemo {
 }
 ```
 
-**Lệnh biên dịch và chạy:**
+**Compile and run commands:**
 
 ```bash
 javac -encoding UTF-8 MultiDestinationPolicyDemo.java
 java MultiDestinationPolicyDemo
 ```
 
-Muốn xác minh không sử dụng API mới hơn Java 11:
+To verify no post-Java 11 APIs are used:
 
 ```bash
 javac --release 11 -encoding UTF-8 MultiDestinationPolicyDemo.java
 java MultiDestinationPolicyDemo
 ```
 
-**Stdout đã được kiểm tra bằng biên dịch và chạy thực tế:**
+**Stdout verified by compilation and actual execution:**
 
 ```text
 status=302
@@ -324,47 +324,47 @@ source-cookie=true
 other-cookie=true, other-authorization=false
 ```
 
-`HttpServer` thuộc module JDK `jdk.httpserver`, có sẵn trong JDK thông thường. Mã chỉ phục vụ demo, **không phải hệ thống production xử lý dữ liệu nhạy cảm**.
+`HttpServer` belongs to the JDK module `jdk.httpserver`, included in standard JDKs. This code is strictly for demonstration, **not a production system handling sensitive data**.
 
-### Phân tích chính xác kết quả
+### Exact analysis of results
 
-1. `initial` nhận status **302**, vì client dùng `Redirect.NEVER`. A trả `Location` tới B và `Set-Cookie`.
-2. `sameOrigin(source, next)` trả `false` do **khác port**. Dòng `crossOriginBlocked=true` thể hiện chính sách ứng dụng **không tự gửi tiếp token theo Location**.
-3. A đặt cookie có tên `session`, host `127.0.0.1` và `Path=/`. Request sau tới `/inspect` của A nhận `source-cookie=true`.
-4. Chương trình **cố ý gửi một request khác** tới B, không có Authorization nhưng dùng cùng CookieManager. B báo `other-cookie=true` vì cookie cùng host và path phù hợp **không tách theo port**.
-5. B báo `other-authorization=false` vì request kiểm tra B được **dựng mới mà không gắn Authorization**, không phải vì Java bảo đảm mọi redirect tự động sẽ xóa header đó. Demo **không** auto-follow redirect sang B.
+1. `initial` receives status **302**, because the client uses `Redirect.NEVER`. A returns `Location` pointing to B along with `Set-Cookie`.
+2. `sameOrigin(source, next)` returns `false` due to **different ports**. The `crossOriginBlocked=true` line reflects the application policy **not automatically forwarding the token to Location**.
+3. A sets a cookie named `session`, host `127.0.0.1`, and `Path=/`. A subsequent request to A's `/inspect` receives `source-cookie=true`.
+4. The program **intentionally sends another request** to B without Authorization, using the same `CookieManager`. B reports `other-cookie=true` because cookies with matching host and path **are not isolated by port**.
+5. B reports `other-authorization=false` because the inspection request to B was **newly constructed without Authorization**, not because Java guarantees every automatic redirect strips that header. The demo **does not** auto-follow the redirect to B.
 
-**Bài học lớn nhất:** chính sách kiểm tra origin có thể chặn redirect của ứng dụng nhưng vẫn không tự chặn việc CookieManager gửi cookie sang một request khác ở cùng host/cổng khác. Trong production, không tạo request thử kiểu này với cookie thật; thay bằng test với cookie giả và cách ly store/host theo nhu cầu.
+**Biggest takeaway:** an origin check can block an application-level redirect while still not stopping `CookieManager` from sending cookies to another request on the same host at a different port. In production, do not run probe requests like this with real cookies; test with synthetic cookies and isolate stores/hosts as needed.
 
-### Giới hạn của helper sameOrigin
+### Limitations of the `sameOrigin` helper
 
-Helper trong ví dụ đủ minh họa scheme/host/port. Với **đích không tin cậy**, cần kiểm tra thêm scheme HTTP/HTTPS hợp lệ, `URI.getUserInfo()`, host/port allowlist, DNS, địa chỉ IP nội bộ, proxy, redirect hop và mạng đầu ra. **Không lấy helper này làm tường lửa SSRF đầy đủ**. Nếu ứng dụng hoạt động qua proxy hoặc DNS thay đổi, policy hạ tầng và kiểm soát egress cũng cần được áp dụng.
+The helper in the example suffices to illustrate scheme/host/port. For **untrusted targets**, also validate legal HTTP/HTTPS schemes, `URI.getUserInfo()`, host/port allowlists, DNS, internal IP ranges, proxies, redirect hops, and egress networking. **Do not treat this helper as a complete SSRF firewall.** If the application runs through proxies or mutable DNS, infrastructure policies and egress controls are also required.
 
-## 6. Thiết kế chính sách redirect thủ công
+## 6. Designing a manual redirect policy
 
-Khi nhận `Location` từ server, không chỉ làm:
+Upon receiving `Location` from the server, do not merely do:
 
 ```java
 URI next = previous.resolve(location);
 HttpRequest request = HttpRequest.newBuilder(next).GET().build();
 ```
 
-Đây là **đoạn minh họa**, giả sử có `URI previous` và `String location`. Nó chưa quyết định **next** có được phép truy cập hoặc nhận credential không.
+This is an **illustrative snippet** assuming `URI previous` and `String location`. It has not decided whether **`next`** is authorized to be contacted or receive credentials.
 
-Quy trình thực tế nên có:
+A practical workflow should include:
 
-1. **Status**: chỉ xử lý những loại redirect được API hỗ trợ; `304 Not Modified` không phải lệnh chuyển URI tới đích mới.
-2. **Location**: parse bằng `URI`, resolve URI tương đối, từ chối URI không hợp lệ.
-3. **Scheme/host/port**: kiểm tra theo allowlist. Với credential, thường yêu cầu HTTPS, tránh chuyển từ HTTPS xuống HTTP.
-4. **Same-origin hoặc allowlist**: một request chuyển sang host mới cần được cấp quyền riêng. “Cùng domain gốc” không đương nhiên là cùng quyền.
-5. **Header**: chọn whitelist header cho destination mới; **không sao chép token/cookie/API key** theo thói quen.
-6. **Cookie**: chọn client và CookieStore thuộc đúng session/tenant, cân nhắc khả năng cookie tự động đính kèm.
-7. **Method/body**: xác định chính sách 301/302/303/307/308; với body không replay được hoặc POST có tác dụng phụ phải tuân thủ hợp đồng nghiệp vụ.
-8. **Giới hạn**: timeout, tối đa số hop, visited URI/loop detection, giới hạn response body, concurrency.
-9. **Kết quả**: chỉ kết luận thành công khi nhận response cuối và xác minh logic nghiệp vụ.
-10. **Theo dõi**: ghi metrics redirect count, rejected target, status; mask URL query/headers có secret.
+1. **Status**: handle only redirect types supported by the API; `304 Not Modified` is not an instruction to move to a new target URI.
+2. **Location**: parse with `URI`, resolve relative URIs, reject invalid URIs.
+3. **Scheme/host/port**: validate against an allowlist. With credentials, typically require HTTPS and forbid downgrading from HTTPS to HTTP.
+4. **Same-origin or allowlist**: redirecting to a new host must be explicitly authorized. "Same root domain" does not automatically mean same trust level.
+5. **Headers**: choose a header allowlist for the new destination; **do not copy tokens/cookies/API keys** out of habit.
+6. **Cookies**: select the client and `CookieStore` belonging to the right session/tenant, accounting for cookies that may attach automatically.
+7. **Method/body**: define policies for 301/302/303/307/308; for non-replayable bodies or side-effecting POSTs, follow the business contract.
+8. **Limits**: timeouts, maximum hops, visited URI/loop detection, response body size caps, and concurrency limits.
+9. **Outcome**: declare success only upon receiving the final response and verifying business logic.
+10. **Observability**: record metrics for redirect count, rejected targets, and statuses; mask URL queries/headers containing secrets.
 
-Ví dụ kiểm tra trước khi tạo request:
+Example check before building the request:
 
 ```java
 URI source = URI.create("https://api.example.com/start");
@@ -379,30 +379,30 @@ HttpRequest nextRequest = HttpRequest.newBuilder(next)
         .build();
 ```
 
-Đây là đoạn minh họa dùng helper `sameOrigin` đã định nghĩa ở ví dụ chính, import `URI` và `HttpRequest`. Nó **không** tự follow redirect; thiếu các kiểm tra SSRF, allowlist và body replay cần có trong sản phẩm.
+This illustrative snippet uses the `sameOrigin` helper defined in the main example and imports `URI` and `HttpRequest`. It **does not** automatically follow redirects; production requires full SSRF checks, allowlists, and body-replay handling.
 
-### Đừng bỏ qua SSRF
+### Do not overlook SSRF
 
-Với backend nhận URL từ input hoặc redirect từ hệ thống bên ngoài, đích có thể là `localhost`, IP private, metadata service hoặc mạng nội bộ. Kẻ tấn công có thể tận dụng redirect hoặc DNS rebinding để khiến server của bạn truy cập nơi vốn không được phép.
+For backends accepting URLs from user input or redirects from external systems, targets can point to `localhost`, private IPs, metadata services, or internal networks. Attackers can exploit redirects or DNS rebinding to make your server contact unauthorized locations.
 
-Do đó cần **allowlist đích**, hạn chế scheme, chặn/kiểm soát địa chỉ IP nội bộ theo chính sách, xử lý DNS/proxy và kiểm soát egress. Không tắt xác minh TLS hostname/certificate chỉ để redirect thành công. Một phép so chuỗi `startsWith("https://api")` không phải biện pháp SSRF.
+Therefore, enforce **destination allowlists**, restrict schemes, block/control private IP addresses per policy, handle DNS/proxies, and enforce egress controls. Never disable TLS hostname/certificate verification just to make redirects succeed. A string prefix check like `startsWith("https://api")` is not SSRF defense.
 
-## 7. Một số chính sách mẫu theo loại dịch vụ
+## 7. Sample policies by service type
 
-| Trường hợp | Redirect | Header nhạy cảm | Cookie |
+| Scenario | Redirect | Sensitive headers | Cookies |
 | --- | --- | --- | --- |
-| Gọi API nội bộ có bearer token | `NEVER` + allowlist hoặc chính sách được kiểm thử | Chỉ gửi token đến audience/origin được cấp quyền | Thường không cần cookie nếu stateless |
-| Tải tệp qua CDN | Kiểm tra Location/allowlist CDN | Không tự mang bearer token API sang CDN | Không mang session cookie sang miền khác nếu không được phép |
-| Một session web cần cookie | Theo hợp đồng ứng dụng, hạn chế downgrade | Không forward Authorization bừa bãi | CookieManager/store riêng cho session |
-| Nhiều tenant cùng gọi một hostname | Redirect có policy theo tenant | Credential riêng tenant | Store riêng tenant/user |
-| URL do người dùng cung cấp | Tránh auto-follow mù quáng | Không gắn secret nội bộ | Không dùng CookieManager có session nội bộ |
-| Upload POST/PUT | Kiểm soát method/Location/redirect hops | Chỉ cấp credential được phép | Lưu ý idempotency và body replay |
+| Calling an internal API with a bearer token | `NEVER` + allowlist or tested policy | Send token only to authorized audience/origin | Usually no cookies needed if stateless |
+| Downloading files via CDN | Validate CDN Location/allowlist | Do not carry API bearer tokens to CDN | Do not carry session cookies across domains unless permitted |
+| A web session needing cookies | Per application contract; prevent downgrades | Do not forward Authorization indiscriminately | Dedicated CookieManager/store per session |
+| Multiple tenants calling one hostname | Tenant-scoped redirect policy | Tenant-specific credentials | Separate store per tenant/user |
+| User-supplied URLs | Avoid blind auto-follow | Attach no internal secrets | Do not use a CookieManager holding internal sessions |
+| POST/PUT uploads | Control method/Location/redirect hops | Issue only authorized credentials | Mind idempotency and body replay |
 
-Với client dùng chung, cần cân nhắc **cookie handler, proxy, authenticator, TLS config và quyền dữ liệu**, không chỉ lợi ích connection pooling. Hai client dùng CookieManager chung vẫn có thể chia sẻ cookie. Một `CookieManager` không có policy phân quyền theo user/tenant tự động.
+When sharing a client, consider **cookie handler, proxy, authenticator, TLS config, and data permissions**, not just connection-pooling benefits. Two clients sharing a `CookieManager` still share cookies. A single `CookieManager` has no built-in per-user/tenant authorization policy.
 
-### Chính sách cookie tối giản
+### Minimal cookie policy
 
-Một ứng dụng stateless không cần cookie có thể không gắn CookieHandler, hoặc dùng:
+A stateless application needing no cookies can omit `CookieHandler`, or use:
 
 ```java
 CookieManager cookies = new CookieManager(
@@ -413,88 +413,88 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là đoạn minh họa không tự gửi request. Vẫn phải tránh **đặt thủ công header Cookie** nếu chính sách là không gửi session. Đừng dựa trên `CookiePolicy.ACCEPT_NONE` để xóa các header Cookie do code đã gắn.
+This illustrative snippet sends no requests itself. You must still avoid **manually adding a `Cookie` header** if the policy is to send no sessions. Do not rely on `CookiePolicy.ACCEPT_NONE` to strip `Cookie` headers added manually by application code.
 
-## 8. Redirect với POST, upload và phương thức HTTP
+## 8. Redirects with POST, uploads, and HTTP methods
 
-Chính sách an toàn không dừng ở header. Nếu request là `POST` tạo đơn, upload file hoặc một lệnh cập nhật:
+Safe policy does not stop at headers. If the request is a `POST` creating an order, uploading a file, or issuing a state update:
 
-- HTTP `301`/`302` có thể làm `POST` thành `GET` tùy semantics/triển khai.
-- `303` thường hướng client dùng `GET` để xem một tài nguyên kết quả theo giao thức.
-- `307`/`308` yêu cầu chú ý việc giữ method và **phát lại body**.
-- `BodyPublishers.ofInputStream(supplier)` có thể cần mở stream mới cho lần phát lại; nguồn chỉ đọc một lần có thể không replay được.
-- Nếu server **đã xử lý** request nhưng redirect hoặc response bị mất, retry vô điều kiện có thể tạo side effect lặp. Thiết kế idempotency key/upload session/status check.
+- HTTP `301`/`302` can turn `POST` into `GET` depending on semantics/implementation.
+- `303` typically directs the client to use `GET` to retrieve a result resource per protocol.
+- `307`/`308` require attention to method preservation and **replaying the body**.
+- `BodyPublishers.ofInputStream(supplier)` may need to open a fresh stream for replay; a one-time-read source cannot be replayed.
+- If the server **already processed** the request before a redirect or response was lost, unconditional retries can cause duplicate side effects. Design idempotency keys, upload sessions, or status checks.
 
-Đừng tự sao chép `Content-Length`, `Content-Type` hoặc Content-Encoding từ request cũ khi method/body đã đổi. Để HttpClient và BodyPublisher quản lý framing đúng với nội dung thực gửi.
+Never copy `Content-Length`, `Content-Type`, or `Content-Encoding` blindly from an earlier request when method or body has changed. Let `HttpClient` and `BodyPublisher` manage framing accurately for the actual payload sent.
 
-## 9. Sai lầm thường gặp
+## 9. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why is it dangerous? | Fix |
 | --- | --- | --- |
-| Dùng `Redirect.ALWAYS` với token và URL không tin cậy | Có thể chuyển sang host/protocol không được phép | `NEVER` và kiểm tra từng hop |
-| Nghĩ `Redirect.NORMAL` chỉ follow same-origin | NORMAL chỉ chặn HTTPS→HTTP, không phải kiểm tra host | Same-origin/allowlist riêng |
-| Copy toàn bộ headers sau 302 | Rò bearer token, Cookie, API key hoặc tenant ID | Dựng request mới theo chính sách destination |
-| Giả định HTTP Client luôn tự bỏ Authorization khi redirect | Phụ thuộc trạng thái/API/triển khai; không phải policy của app | Tắt auto-follow khi cần kiểm soát secret |
-| So URI bằng prefix chuỗi | Dễ nhầm hostname giả/trùng tiền tố | Parse URI và so scheme/host/port |
-| Nghĩ cookie được tách theo port | Dịch vụ khác port trên cùng host có thể nhận cookie | Store/host riêng; test thực tế |
-| Hiểu `ACCEPT_ORIGINAL_SERVER` là chỉ chấp nhận và gửi cookie trên cùng TCP port | Policy nhận cookie, không phải sandbox origin | Phân biệt accept và send scope |
-| Gắn chung CookieManager cho nhiều tenant | Có thể lẫn session cookie | CookieStore riêng |
-| Tưởng HttpOnly cấm Java gửi Cookie | HttpOnly là thuộc tính liên quan browser script | Hiểu cookie vẫn được gửi theo request |
-| Mặc định Java CookieManager áp dụng SameSite như trình duyệt | Hành vi có thể khác browser | Kiểm thử chính sách cần thiết trên runtime |
-| Dùng `ACCEPT_ALL` không có yêu cầu | Nhận nhiều cookie không cần thiết | ACCEPT_NONE/ORIGINAL_SERVER hoặc custom |
-| Theo redirect đến private IP/localhost từ URL công cộng | Rủi ro SSRF | Allowlist + egress/DNS kiểm soát |
-| Redirect POST không xét method/replay | Có thể đổi method hoặc tạo tác dụng phụ lặp | Kiểm tra status, idempotency, body publisher |
-| Không giới hạn số hop | Loop hoặc chuỗi redirect dài | Max hops, timeout, visited set |
-| Log nguyên Cookie/Authorization | Lộ credential | Mask và hạn chế log |
-| Tự đặt `Host`/`Content-Length` không theo đích mới | HTTP framing sai | Cho HttpClient quản lý |
-| Tách HttpClient nhưng dùng cùng CookieManager | Session state vẫn chia sẻ | Tách CookieStore/handler |
+| Using `Redirect.ALWAYS` with tokens and untrusted URLs | Can redirect to unauthorized hosts/protocols | `NEVER` and validate each hop |
+| Thinking `Redirect.NORMAL` follows same-origin only | NORMAL only blocks HTTPS→HTTP, not host changes | Enforce separate same-origin/allowlist checks |
+| Copying all headers after a 302 | Leaks bearer tokens, Cookies, API keys, or tenant IDs | Build a fresh request per destination policy |
+| Assuming HTTP Client always strips Authorization on redirect | Depends on state/API/implementation; not an app policy | Disable auto-follow when controlling secrets |
+| Comparing URIs by string prefix | Vulnerable to spoofed/prefix-matching hostnames | Parse URI and compare scheme/host/port |
+| Thinking cookies are separated by port | Services on different ports of the same host can receive cookies | Separate stores/hosts; test empirically |
+| Interpreting `ACCEPT_ORIGINAL_SERVER` as accepting and sending only on the same TCP port | Acceptance policy, not an origin sandbox | Distinguish accept scope from send scope |
+| Sharing one CookieManager across multiple tenants | Can mix session cookies | Dedicated CookieStore per tenant |
+| Thinking HttpOnly stops Java from sending Cookie | HttpOnly relates to browser scripts | Remember cookies are still sent on matching requests |
+| Assuming Java CookieManager applies SameSite like browsers | Behavior can differ from browsers | Test required policies on your actual runtime |
+| Using `ACCEPT_ALL` without need | Accepts unnecessary cookies | `ACCEPT_NONE`/`ORIGINAL_SERVER` or custom |
+| Following redirects to private IPs/localhost from public URLs | SSRF exposure | Allowlist + egress/DNS controls |
+| Redirecting POST without checking method/replay | Can switch method or duplicate side effects | Check status, idempotency, body publisher |
+| Not bounding hop count | Infinite loops or long redirect chains | Max hops, timeout, visited set |
+| Logging raw Cookie/Authorization | Credential leakage | Mask and restrict logging |
+| Setting `Host`/`Content-Length` manually without matching new target | Broken HTTP framing | Let HttpClient manage them |
+| Separating HttpClients while sharing one CookieManager | Session state remains shared | Separate CookieStore/handler |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-**Bài 1.** `https://api.example.com/a` và `https://api.example.com:8443/b` có cùng origin? **Không**, khác port.
+**Exercise 1.** Are `https://api.example.com/a` and `https://api.example.com:8443/b` same-origin? **No**, different ports.
 
-**Bài 2.** Cookie từ `http://127.0.0.1:9001` có thể gửi sang `http://127.0.0.1:9002` không? **Có thể**, nếu host/path và các thuộc tính phù hợp. Cookie không phân tách theo port.
+**Exercise 2.** Can a cookie from `http://127.0.0.1:9001` be sent to `http://127.0.0.1:9002`? **Yes**, if host/path and attributes match. Cookies are not isolated by port.
 
-**Bài 3.** `Redirect.NORMAL` có tự ngăn redirect từ `https://api.example.com` sang `https://other.example.net` không? **Không**, NORMAL không tương đương same-origin.
+**Exercise 3.** Does `Redirect.NORMAL` automatically block redirecting from `https://api.example.com` to `https://other.example.net`? **No**, `NORMAL` is not equivalent to same-origin.
 
-**Bài 4.** Có thể mang `Authorization: Bearer xyz` sang `https://cdn.example.net` do `Location` trả về không? **Chỉ khi credential đó được cấp phép cho đích CDN**; mặc định không copy.
+**Exercise 4.** Should `Authorization: Bearer xyz` be carried to `https://cdn.example.net` returned in `Location`? **Only if that credential is authorized for the CDN destination**; do not copy by default.
 
-**Bài 5.** Hai tenant sử dụng cùng CookieManager nhưng hai HttpClient khác nhau. Cookie đã tách chưa? **Chưa**, vì store/handler vẫn được dùng chung.
+**Exercise 5.** Two tenants share one `CookieManager` but use two different `HttpClient` instances. Are cookies isolated? **No**, because the store/handler is still shared.
 
-**Bài 6.** `CookiePolicy.ACCEPT_NONE` có tự loại header `Cookie` được bạn thêm thủ công vào HttpRequest? **Không nên giả định vậy**; kiểm soát header thủ công riêng.
+**Exercise 6.** Does `CookiePolicy.ACCEPT_NONE` automatically strip a `Cookie` header you manually added to an `HttpRequest`? **Do not assume so**; govern manual headers separately.
 
-**Bài 7.** Đổi `Path=/` trong ví dụ thành `Path=/restricted`, sau đó gọi `/inspect`. Cookie có thể biến mất vì **path request không phù hợp**. Kiểm tra runtime thực tế.
+**Exercise 7.** Change `Path=/` in the example to `Path=/restricted`, then call `/inspect`. The cookie disappears because the **request path does not match**. Verify on the actual runtime.
 
-**Bài 8.** Thử đổi demo từ `Redirect.NEVER` sang `Redirect.NORMAL`. Lưu ý client có thể tự theo 302 sang B, khiến chính sách `sameOrigin` trong code chạy **sau** khi client đã gửi request. Vì vậy không dùng kiểu này cho credential thật mà không có biện pháp kiểm soát trước chuyển hướng.
+**Exercise 8.** Try changing the demo from `Redirect.NEVER` to `Redirect.NORMAL`. Notice the client can follow the 302 to B automatically, making the `sameOrigin` check in code execute **after** the client already sent the request. Therefore, never use that pattern for real credentials without pre-redirect controls.
 
-**Bài 9.** Header `Location: http://127.0.0.1:8080/admin` từ một trang Internet có nên được backend theo ngay? **Không**, phải xác minh quyền mạng, allowlist và SSRF policy.
+**Exercise 9.** Should a backend immediately follow `Location: http://127.0.0.1:8080/admin` returned by an Internet page? **No**; verify network permissions, allowlists, and SSRF policy first.
 
-**Bài 10.** Nêu ba thứ không log nguyên văn: bearer token, session cookie, API key; URI query chứa secret cũng cần mask.
+**Exercise 10.** Name three items never to log verbatim: bearer tokens, session cookies, API keys; URI queries containing secrets must also be masked.
 
-### Checklist production
+### Production checklist
 
-1. Ranh giới **origin** và **cookie domain/path** đã được phân biệt?
-2. Header Authorization/API key được cấp theo **đúng destination**?
-3. Redirect có allowlist scheme/host/port và giới hạn hop?
-4. Không có tự động HTTPS→HTTP downgrade hoặc gửi credential đến đích sai?
-5. CookieManager/Store được tách theo tenant/session/trust?
-6. Có kiểm tra host cùng port khác nhau có thể chia sẻ cookie không?
-7. Có tránh giả định SameSite/HttpOnly của Java server-side y hệt browser?
-8. Có chống SSRF, DNS rebinding và kiểm soát egress cho URL không tin cậy?
-9. Có kiểm soát method/body/idempotency với POST/PUT redirect?
-10. Test đúng **JDK/HTTP client/proxy** và không ghi secret vào log?
+1. Are **origin** boundaries and **cookie domain/path** scope clearly distinguished?
+2. Are Authorization/API-key headers issued strictly to the **authorized destination**?
+3. Do redirects enforce a scheme/host/port allowlist and hop limits?
+4. Are automatic HTTPS→HTTP downgrades and sending credentials to wrong targets prevented?
+5. Are `CookieManager`/`CookieStore` instances isolated per tenant/session/trust zone?
+6. Have you checked whether services on the same host with different ports could share cookies?
+7. Have you avoided assuming server-side Java's SameSite/HttpOnly matches browsers identically?
+8. Are SSRF, DNS rebinding, and egress controls enforced for untrusted URLs?
+9. Are method/body/idempotency handled for POST/PUT redirects?
+10. Have tests run against the exact **JDK/HTTP client/proxy** with zero secrets written to logs?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): cấu hình client, redirect mặc định và cookie handler.
+- [Oracle Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): client configuration, default redirects, and cookie handler.
 - [Oracle Java SE 11 — HttpClient.Redirect](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Redirect.html): `NEVER`, `NORMAL`, `ALWAYS`.
-- [Oracle Java SE 25 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `followRedirects`, `cookieHandler` và các cấu hình hiện hành.
-- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): URI, header, method, body và timeout.
-- [Oracle Java SE 11 — CookieManager](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/CookieManager.html): `CookieHandler`, `CookieStore` và `CookiePolicy`.
-- [Oracle Java SE 25 — CookieManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/CookieManager.html): quản lý cookie còn áp dụng trong Java hiện đại.
-- [Oracle Java SE 25 — CookiePolicy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/CookiePolicy.html): các chính sách `ACCEPT_ALL`, `ACCEPT_NONE`, `ACCEPT_ORIGINAL_SERVER`.
-- [Oracle Java SE 25 — HttpCookie](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/HttpCookie.html): các thuộc tính cookie.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): redirect và header Location.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie domain/path và phạm vi cookie không theo port.
+- [Oracle Java SE 25 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `followRedirects`, `cookieHandler`, and current settings.
+- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): URI, headers, method, body, and timeout.
+- [Oracle Java SE 11 — CookieManager](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/CookieManager.html): `CookieHandler`, `CookieStore`, and `CookiePolicy`.
+- [Oracle Java SE 25 — CookieManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/CookieManager.html): cookie management still applicable in modern Java.
+- [Oracle Java SE 25 — CookiePolicy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/CookiePolicy.html): `ACCEPT_ALL`, `ACCEPT_NONE`, `ACCEPT_ORIGINAL_SERVER`.
+- [Oracle Java SE 25 — HttpCookie](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/HttpCookie.html): cookie attributes.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): redirects and the Location header.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie domain/path and non-port-based cookie scoping.
 
-**Kết luận:** `Redirect.NORMAL` **không phải** chính sách same-origin. `CookiePolicy.ACCEPT_ORIGINAL_SERVER` **không** tách cookie theo port. Khi một ứng dụng Java 11 đi qua nhiều HTTP destination, hãy **kiểm tra redirect trước khi gửi credential, dựng header theo đích và cách ly cookie store theo session/tenant**, đồng thời dùng HTTPS và bảo vệ chống SSRF cho các URL không tin cậy.
+**Conclusion:** `Redirect.NORMAL` is **not** a same-origin policy. `CookiePolicy.ACCEPT_ORIGINAL_SERVER` does **not** isolate cookies by port. When a Java 11 application traverses multiple HTTP destinations, **validate redirects before sending credentials, build headers per destination, and isolate cookie stores per session/tenant**, while using HTTPS and SSRF defenses for untrusted URLs.

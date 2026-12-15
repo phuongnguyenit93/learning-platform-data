@@ -1,20 +1,20 @@
-# applyToEither, acceptEither và runAfterEither trong CompletableFuture
+# applyToEither, acceptEither, and runAfterEither in CompletableFuture
 
-Trong Java 8, `CompletableFuture` và giao diện `CompletionStage` hỗ trợ ghép nhiều tác vụ bất đồng bộ. Nhóm phương thức **`Either`** cho phép tạo bước xử lý tiếp theo phụ thuộc vào **một trong hai** stage nguồn, khác với nhóm `Both` đợi **cả hai**. Ba phương thức chính của bài này là:
+In Java 8, `CompletableFuture` and the `CompletionStage` interface support composing multiple asynchronous tasks. The **`Either`** family of methods lets you create a follow-up step that depends on **either of two** source stages, unlike the `Both` family which waits for **both**. The three main methods in this lesson are:
 
-- **`applyToEither(other, fn)`**: lấy một giá trị `T` của nguồn hoàn thành bình thường, gọi `Function<T,U>` để **tạo giá trị U**, trả `CompletableFuture<U>`.
-- **`acceptEither(other, action)`**: lấy một giá trị `T` của nguồn hoàn thành bình thường, gọi `Consumer<T>` để **tiêu thụ giá trị**, trả `CompletableFuture<Void>`.
-- **`runAfterEither(other, action)`**: kích hoạt `Runnable` khi một trong hai stage hoàn thành bình thường, **không nhận giá trị nguồn**, trả `CompletableFuture<Void>`.
+- **`applyToEither(other, fn)`**: takes one `T` value from a source that completes normally, invokes `Function<T,U>` to **produce a value U**, and returns `CompletableFuture<U>`.
+- **`acceptEither(other, action)`**: takes one `T` value from a source that completes normally, invokes `Consumer<T>` to **consume the value**, and returns `CompletableFuture<Void>`.
+- **`runAfterEither(other, action)`**: triggers a `Runnable` when one of the two stages completes normally, **without receiving a source value**, and returns `CompletableFuture<Void>`.
 
-Cả ba có các overload `...Async`, gồm biến thể nhận một `Executor`. Nhờ đó chương trình có thể tạo pipeline bất đồng bộ, điều khiển thread thực thi bước sau, và mô tả rõ khi nào một bước đã hoàn tất.
+All three have `...Async` overloads, including a variant taking an `Executor`. This lets programs build asynchronous pipelines, control which thread executes the next step, and express clearly when a step has completed.
 
-**Giới hạn quan trọng:** *Either* không phải phép “luôn lấy kết quả thành công đầu tiên, bỏ qua lỗi của nguồn còn lại”. Tài liệu chính thức của `CompletionStage` nói rằng **nếu stage phụ thuộc vào một trong hai nguồn và một nguồn hoàn thành exceptional, không có bảo đảm dependent stage kết thúc bình thường hay exceptional**. Không xây dựng failover production dựa trên giả định mạnh hơn hợp đồng đó. Ngoài ra, chọn được một kết quả **không tự hủy** tác vụ nguồn còn lại.
+**Important limitation:** *Either* does not mean "always take the first successful result and ignore an error from the other source". The official `CompletionStage` documentation states that **if a stage depends on either of two stages and one of them completes exceptionally, there is no guarantee whether the dependent stage completes normally or exceptionally**. Do not build production failover based on an assumption stronger than that contract. In addition, picking one result **does not automatically cancel** the remaining source task.
 
-Các API này có từ **Java 8** và **vẫn hiện hành trong Java hiện đại**. Bài sử dụng đúng ngữ nghĩa hiện tại của Oracle Java SE, có mã Java chỉ dùng API có từ Java 8, chạy được với JDK 17+, và tách riêng các tiện ích mới hơn khi cần nói đến.
+These APIs have existed since **Java 8** and **remain current in modern Java**. This lesson uses the current Oracle Java SE semantics, includes Java code using only Java 8 APIs that runs on JDK 17+, and separates newer utilities when mentioning them.
 
-## 1. Hình dung một pipeline Either
+## 1. Visualizing an Either Pipeline
 
-Hai nguồn có thể chạy song song để tạo ra thông tin cùng kiểu:
+Two sources can run in parallel to produce information of the same type:
 
 ~~~java
 CompletableFuture<String> cache = new CompletableFuture<>();
@@ -24,7 +24,7 @@ CompletableFuture<Integer> answer =
     cache.applyToEither(service, String::length);
 ~~~
 
-Đây là **mã minh họa**; cần import `java.util.concurrent.CompletableFuture`. `answer` sẽ nhận độ dài chuỗi của một nguồn được chọn theo quy tắc completion, nếu Function chạy bình thường.
+This is **illustrative code**; it requires importing `java.util.concurrent.CompletableFuture`. `answer` will receive the string length from whichever source is selected under the completion rules, provided the Function runs normally.
 
 ~~~text
 cache ----[value T]----\
@@ -32,35 +32,35 @@ cache ----[value T]----\
 service --[value T]----/
 ~~~
 
-Nếu hai nguồn đã hoàn tất rất gần nhau, **không có ưu tiên cố định cho bên trái hoặc bên phải**. Không viết logic phụ thuộc tên biến `cache`/`service` hay thứ tự xuất hiện trong mã để dự đoán winner.
+If both sources complete very close together, **there is no fixed priority for the left or the right**. Do not write logic that relies on variable names like `cache`/`service` or code order to predict the winner.
 
-Ba nguyên tắc cần phân biệt:
+Three principles to keep distinct:
 
-1. Hai nguồn là các stage độc lập về tiến độ; `Either` chỉ tạo **stage phụ thuộc mới**.
-2. Stage phụ thuộc hoàn tất khi **callback** của nó hoàn tất thành công hoặc khi quy tắc exceptional completion có hiệu lực.
-3. Các nguồn không tự bị cancel sau khi stage phụ thuộc đã có kết quả.
+1. The two sources are independent stages in progress; `Either` only creates a **new dependent stage**.
+2. The dependent stage completes when its **callback** completes successfully or when exceptional completion rules take effect.
+3. The sources are not automatically cancelled after the dependent stage has a result.
 
-Vì vậy, ngay cả khi response từ cache được dùng, request service có thể vẫn chạy, giữ network connection hoặc hoàn thành muộn hơn.
+Therefore, even when the response from cache is used, the service request may still be running, holding a network connection, or completing later.
 
-## 2. Bảng đối chiếu ba API
+## 2. Comparison Table of the Three APIs
 
-| API | Callback | Đọc giá trị nguồn? | Trả dữ liệu nghiệp vụ? | Kiểu future đầu ra |
+| API | Callback | Reads source value? | Returns business data? | Output future type |
 | --- | --- | --- | --- | --- |
-| `applyToEither` | `Function<? super T,U>` | Có | Có, kiểu `U` | `CompletableFuture<U>` |
-| `acceptEither` | `Consumer<? super T>` | Có | Không | `CompletableFuture<Void>` |
-| `runAfterEither` | `Runnable` | Không | Không | `CompletableFuture<Void>` |
+| `applyToEither` | `Function<? super T,U>` | Yes | Yes, type `U` | `CompletableFuture<U>` |
+| `acceptEither` | `Consumer<? super T>` | Yes | No | `CompletableFuture<Void>` |
+| `runAfterEither` | `Runnable` | No | No | `CompletableFuture<Void>` |
 
-**Quy tắc chọn:**
+**Selection rules:**
 
-- Cần biến đổi dữ liệu thành giá trị mới, chẳng hạn `String -> Integer` hoặc `Response -> View` → **`applyToEither`**.
-- Cần nhận dữ liệu để ghi metrics, gửi thông báo, xuất log hoặc cập nhật state hợp lệ → **`acceptEither`**.
-- Chỉ cần biết “một stage đã hoàn tất bình thường”, không cần đọc kết quả → **`runAfterEither`**.
+- Need to transform data into a new value, such as `String -> Integer` or `Response -> View` → **`applyToEither`**.
+- Need to receive data to record metrics, send a notification, log, or update valid state → **`acceptEither`**.
+- Only need to know "one stage completed normally", without reading the result → **`runAfterEither`**.
 
-`Void` không có nghĩa là “tác vụ không biết khi nào hoàn thành”. Một `CompletableFuture<Void>` vẫn cho biết completion/error và có thể được nối `thenRun`/`whenComplete`. Nếu hoàn tất bình thường, `join()` trả `null`.
+`Void` does not mean "the task has no completion signal". A `CompletableFuture<Void>` still indicates completion/error and can have `thenRun`/`whenComplete` attached. When it completes normally, `join()` returns `null`.
 
-## 3. Chữ ký và quy tắc generic của Java 8
+## 3. Signatures and Java 8 Generic Rules
 
-Các chữ ký rút gọn tương ứng trên `CompletableFuture<T>`:
+Abbreviated signatures on `CompletableFuture<T>`:
 
 ~~~java
 <U> CompletableFuture<U> applyToEither(
@@ -76,9 +76,9 @@ CompletableFuture<Void> runAfterEither(
     Runnable action);
 ~~~
 
-Đây là **chữ ký để tham khảo**, không phải chương trình độc lập. Các interface nằm ở `java.util.concurrent` và `java.util.function`.
+These are **reference signatures**, not a standalone program. The interfaces live in `java.util.concurrent` and `java.util.function`.
 
-**Lý do có sự khác biệt generic:** `applyToEither` và `acceptEither` phải truyền một giá trị `T` vào Function/Consumer, nên hai nguồn cần kiểu dữ liệu tương thích. `runAfterEither` không truyền giá trị, vì vậy overload nhận `CompletionStage<?>` cho phép hai nguồn **khác kiểu**.
+**Reason for the generic difference:** `applyToEither` and `acceptEither` must pass a `T` value to the Function/Consumer, so the two sources need compatible data types. `runAfterEither` does not pass a value, so its overload takes `CompletionStage<?>`, allowing the two sources to have **different types**.
 
 ~~~java
 CompletableFuture<Integer> count = new CompletableFuture<>();
@@ -89,20 +89,20 @@ CompletableFuture<Void> flag =
         ready, () -> System.out.println("one ready"));
 ~~~
 
-Hợp lệ: Runnable không cần biết count là Integer hay ready là String.
+Valid: Runnable does not need to know whether count is an Integer or ready is a String.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// PHẢN VÍ DỤ: Không tương thích kiểu.
+// COUNTEREXAMPLE: Incompatible types.
 // ready.applyToEither(count, String::length);
 ~~~
 
-Nếu hai API thực tế trả kiểu khác nhau nhưng bạn muốn chọn chung, chuẩn hóa chúng trước thành một domain model hoặc `CompletionStage<CommonType>` qua `thenApply` có type safety. Đừng dùng raw type và ép kiểu mù chỉ để bỏ lỗi của compiler.
+If two real APIs return different types but you want to race them together, normalize them first into a domain model or `CompletionStage<CommonType>` via type-safe `thenApply`. Do not use raw types and blind casts just to silence compiler errors.
 
-## 4. applyToEither — dùng một giá trị T để tạo U
+## 4. applyToEither — Using One T Value to Produce U
 
-Ví dụ thứ tự hoàn tất do main điều khiển, không phụ thuộc scheduler:
+Example where completion order is controlled by main, independent of the scheduler:
 
 ~~~java
 CompletableFuture<String> primary = new CompletableFuture<>();
@@ -119,9 +119,9 @@ System.out.println(transformed.join());
 // chosen:CACHE
 ~~~
 
-`replica.complete("CACHE")` được gọi trước `primary.complete("DB")`; callback là loại non-Async nên có thể được thực thi ngay trên thread complete nguồn. Đây là minh họa ổn định về **nguồn hoàn thành bình thường trước**. Khi hai request thật chạy đồng thời, việc chọn stage nào không được bảo đảm bởi thứ tự khai báo.
+`replica.complete("CACHE")` is called before `primary.complete("DB")`; the callback is non-Async so it may execute directly on the thread completing the source. This is a deterministic demonstration of **the source that completes normally first**. When two real requests run concurrently, which stage gets chosen is not guaranteed by declaration order.
 
-### 4.1. Thay đổi kiểu kết quả
+### 4.1. Changing the Result Type
 
 ~~~java
 CompletableFuture<String> first =
@@ -135,9 +135,9 @@ CompletableFuture<Integer> length =
 // length.join() == 4
 ~~~
 
-Đầu vào là String, đầu ra là Integer. Future mới có kiểu `CompletableFuture<Integer>`, nên bước sau có thể dùng `thenApply(n -> n * 2)` mà không cần cast.
+The input is String and the output is Integer. The new future has type `CompletableFuture<Integer>`, so a subsequent step can use `thenApply(n -> n * 2)` without casting.
 
-### 4.2. Function có thể thất bại
+### 4.2. The Function Can Fail
 
 ~~~java
 CompletableFuture<String> source =
@@ -151,9 +151,9 @@ CompletableFuture<Integer> invalid =
     });
 ~~~
 
-`invalid.join()` sẽ ném `CompletionException` với nguyên nhân `IllegalArgumentException`. Nguồn hoàn thành bình thường **không** đồng nghĩa Function do bạn cung cấp luôn thành công.
+`invalid.join()` will throw `CompletionException` with cause `IllegalArgumentException`. A source completing normally **does not** mean the Function you supply always succeeds.
 
-### 4.3. Nối pipeline mà không block
+### 4.3. Chaining a Pipeline Without Blocking
 
 ~~~java
 CompletableFuture<Integer> finalLength =
@@ -161,13 +161,13 @@ CompletableFuture<Integer> finalLength =
            .thenApply(String::length);
 ~~~
 
-Đây là minh họa dựa trên hai future String ở đầu phần. Không gọi `join()` giữa các bước nếu bạn vẫn muốn pipeline bất đồng bộ; chỉ chờ khi caller thật sự cần kết quả hoặc trả tiếp future ra ngoài.
+This is an illustration based on the two String futures at the top of the section. Do not call `join()` between steps if you still want an asynchronous pipeline; wait only when the caller truly needs the result or return the future outward.
 
-Nếu bước sau cũng sinh `CompletionStage<U>`, sử dụng `thenCompose` để tránh `CompletableFuture<CompletableFuture<U>>`.
+If the next step also produces a `CompletionStage<U>`, use `thenCompose` to avoid `CompletableFuture<CompletableFuture<U>>`.
 
-## 5. acceptEither — nhận T, thực hiện Consumer, trả Void
+## 5. acceptEither — Receiving T, Running a Consumer, Returning Void
 
-`acceptEither` thích hợp khi cần xử lý payload nhưng không trả giá trị nghiệp vụ tiếp:
+`acceptEither` fits when you need to process a payload without returning a downstream business value:
 
 ~~~java
 CompletableFuture<String> a = new CompletableFuture<>();
@@ -184,15 +184,15 @@ accepted.join();
 System.out.println(seen.get()); // accepted:A
 ~~~
 
-Đây là đoạn minh họa, cần import `AtomicReference`. `accepted.join()` chỉ trả `null` khi consumer hoàn tất bình thường; nó **không trả chuỗi "A"**.
+This is an illustrative snippet requiring `AtomicReference` to be imported. `accepted.join()` only returns `null` when the consumer finishes normally; it **does not return the string "A"**.
 
-### 5.1. Side effect quan trọng phải được theo dõi
+### 5.1. Important Side Effects Must Be Tracked
 
-Consumer có thể ghi log, cập nhật màn hình, gửi thông báo, lưu dữ liệu hoặc phát một message. Nếu consumer tự ném lỗi, future `accepted` hoàn thành exceptional. Không bỏ qua `accepted` khi side effect quan trọng.
+The consumer may write logs, update a screen, send a notification, save data, or publish a message. If the consumer itself throws an error, the future `accepted` completes exceptionally. Do not ignore `accepted` when the side effect matters.
 
 ~~~java
 CompletableFuture<String> ready =
-    CompletableFuture.completedFuture("data");
+        CompletableFuture.completedFuture("data");
 
 CompletableFuture<String> pending = new CompletableFuture<>();
 
@@ -202,28 +202,28 @@ CompletableFuture<Void> failedConsumer =
     });
 ~~~
 
-Nguồn thành công, **Consumer thất bại**. Cần xử lý exception ở stage phụ thuộc, thay vì đoán “chọn được nguồn thì chắc chắn đã gửi thành công”.
+The source succeeded, **the Consumer failed**. You must handle exceptions on the dependent stage rather than assuming "a source was chosen so it must have been delivered".
 
-### 5.2. Giá trị nguồn không còn trong Void future
+### 5.2. The Source Value Is Not Retained in a Void Future
 
-Nếu downstream cần dùng kết quả nguồn, `applyToEither` phù hợp hơn. Đừng ghi một giá trị vào shared field chỉ để stage sau đọc nó mà không có đồng bộ:
+If downstream needs the source result, `applyToEither` is a better fit. Do not write a value into a shared field just for a later stage to read it without synchronization:
 
 ~~~java
 CompletableFuture<String> chosen =
     a.applyToEither(b, text -> text);
 
-// chosen chứa payload, có thể dùng thenApply/thenCompose.
+// chosen holds the payload and can be chained with thenApply/thenCompose.
 ~~~
 
-Trong ví dụ này `a` và `b` là hai `CompletableFuture<String>`. Truyền dữ liệu qua future giúp giảm shared mutable state, tăng khả năng compose và test.
+In this example `a` and `b` are two `CompletableFuture<String>` instances. Passing data through the future reduces shared mutable state and improves composability and testability.
 
-### 5.3. Một Consumer không làm hai upstream thành exactly-once
+### 5.3. One Consumer Does Not Make Two Upstreams Exactly-Once
 
-Nếu hai task nguồn **đều gửi email hoặc ghi database** rồi mới trả kết quả, việc `acceptEither` chỉ tiêu thụ một response không làm side effect của nguồn kia biến mất. Với thao tác không idempotent, cần transaction, idempotency key và cơ chế deduplication ở nơi thực hiện side effect.
+If both source tasks **send an email or write to a database** before returning a result, having `acceptEither` consume only one response does not undo the other source's side effect. For non-idempotent operations, you need transactions, idempotency keys, and deduplication where the side effect happens.
 
-## 6. runAfterEither — chỉ chạy Runnable, không nhận kết quả
+## 6. runAfterEither — Running Only a Runnable, Receiving No Result
 
-`runAfterEither` có callback `Runnable` không có tham số, phù hợp khi chỉ cần một tín hiệu completion:
+`runAfterEither` takes a zero-argument `Runnable` callback, suitable when only a completion signal is needed:
 
 ~~~java
 CompletableFuture<Integer> numbers = new CompletableFuture<>();
@@ -241,21 +241,21 @@ notified.join();
 System.out.println(notifications.get()); // 1
 ~~~
 
-Đây là đoạn minh họa. Hai nguồn có thể khác kiểu vì Runnable không đọc dữ liệu của nguồn.
+This is an illustrative snippet. The two sources can have different types because Runnable does not read source data.
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- `runAfterEither` không đợi **cả hai** nguồn hoàn thành.
-- Không nhận `Integer` hay `String`, cũng không cho biết source nào thắng.
-- Không tự cancel nhánh còn lại.
-- Không phải handler luôn chạy bất kể lỗi; nếu muốn một finally-style observation của một stage, dùng `whenComplete`.
-- Khi Runnable ném exception, dependent future hoàn thành exceptional.
+- `runAfterEither` does not wait for **both** sources to complete.
+- It does not receive `Integer` or `String`, nor does it indicate which source won.
+- It does not automatically cancel the other branch.
+- It is not a handler that always runs regardless of error; if you want finally-style observation of a stage, use `whenComplete`.
+- When Runnable throws an exception, the dependent future completes exceptionally.
 
-Nếu cần cả hai nguồn hoàn thành bình thường, dùng `runAfterBoth`. Nếu cần quan sát nguồn A kể cả lỗi, dùng `a.whenComplete((value,error) -> ...)`. Nếu cần thu thập trạng thái của cả hai kể cả lỗi, tạo mô hình kết quả và điều phối rõ ràng.
+If you need both sources to complete normally, use `runAfterBoth`. If you need to observe source A even on error, use `a.whenComplete((value,error) -> ...)`. If you need to collect the status of both even on error, model the result and orchestrate explicitly.
 
-## 7. Async overload: nơi chạy callback không phải nơi chạy nguồn
+## 7. Async Overloads: Where the Callback Runs Is Not Where Sources Run
 
-Cả ba nhóm có ba biến thể:
+All three methods have three variants:
 
 ~~~java
 applyToEither(other, fn)
@@ -271,15 +271,15 @@ runAfterEitherAsync(other, action)
 runAfterEitherAsync(other, action, executor)
 ~~~
 
-Các dòng này là **tên API mang tính minh họa**, không phải Java statements độc lập.
+These lines are **illustrative API names**, not standalone Java statements.
 
-| Cách dùng | Callback chạy ở đâu? |
+| Usage | Where does the callback run? |
 | --- | --- |
-| Không có hậu tố Async | Có thể do thread hoàn thành source hoặc thread thực hiện completion liên quan chạy; không có cam kết một thread riêng |
-| Async không truyền executor | Dùng default asynchronous execution facility của stage; `CompletableFuture` chuẩn thường dùng `ForkJoinPool.commonPool()` |
-| Async có executor | Lên lịch qua `Executor` được chọn; thích hợp để tách workload và quản lý concurrency |
+| No Async suffix | May be run by the thread completing a source or a thread performing a related completion; no promise of a separate thread |
+| Async without executor | Uses the stage's default asynchronous execution facility; standard `CompletableFuture` typically uses `ForkJoinPool.commonPool()` |
+| Async with executor | Scheduled via the chosen `Executor`; suitable for isolating workloads and managing concurrency |
 
-Ví dụ với executor riêng:
+Example with a dedicated executor:
 
 ~~~java
 ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -302,41 +302,41 @@ try {
 }
 ~~~
 
-Trong ví dụ, fast đã completed còn slow pending nên callback được lên lịch với kết quả fast. Nhưng **không** suy rằng lời gọi Async luôn tạo một thread mới, hoặc rằng hai task thật chạy cạnh tranh sẽ theo thứ tự viết trong code.
+In this example, fast is already completed while slow is pending, so the callback is scheduled with fast's result. However, do **not** assume that an Async call always creates a new thread, or that two real competing tasks will finish in the order written in code.
 
-### 7.1. Executor phải được chọn theo workload
+### 7.1. Executor Must Be Chosen Based on Workload
 
-Một Function/Consumer/Runnable có thể chứa việc blocking I/O. Nếu đưa mọi I/O blocking vào commonPool, bạn có nguy cơ làm nghẽn pool dùng chung. Tạo executor có **giới hạn concurrency, queue/rejection policy và lifecycle** phù hợp với DB/network. `Executors.newFixedThreadPool` giới hạn số worker, nhưng hàng chờ trong implementation chuẩn có thể lớn/không giới hạn; một dịch vụ bận cần backpressure rõ ràng.
+A Function/Consumer/Runnable may perform blocking I/O. If you put all blocking I/O onto commonPool, you risk starving the shared pool. Create an executor with **concurrency limits, queue/rejection policy, and lifecycle** appropriate for DB/network work. `Executors.newFixedThreadPool` bounds worker count, but its queue in the standard implementation can grow large/unbounded; a busy service needs explicit backpressure.
 
-Một executor đã shutdown có thể từ chối callback Async và khiến dependent stage exceptional. Đây là **lỗi lên lịch continuation** dù source đã hoàn thành bình thường. Đừng tạo một thread pool mới cho mỗi request rồi quên shutdown; thường quản lý executor ở cấp ứng dụng.
+An already-shut-down executor can reject Async callbacks and cause the dependent stage to complete exceptionally. That is a **continuation scheduling failure** even though the source completed normally. Do not create a new thread pool per request and forget to shut it down; typically manage executors at the application level.
 
-### 7.2. Async không có nghĩa non-blocking I/O
+### 7.2. Async Does Not Mean Non-Blocking I/O
 
-`CompletableFuture.supplyAsync(() -> jdbcCall())` chỉ chuyển lời gọi blocking sang worker; JDBC đồng bộ vẫn **block worker**. `applyToEitherAsync` chỉ điều chỉnh nơi chạy *continuation*, không thay đổi bản chất I/O của nguồn.
+`CompletableFuture.supplyAsync(() -> jdbcCall())` only moves the blocking call onto a worker; synchronous JDBC still **blocks the worker**. `applyToEitherAsync` only controls where the *continuation* runs, not the I/O nature of the sources.
 
-Từ Java 21 trở đi, virtual threads là lựa chọn hiện hành cho nhiều kiểu blocking I/O, nhưng **không làm đổi ngữ nghĩa Either hoặc exceptional completion**; mã mẫu bên dưới chỉ dùng API Java 8.
+From Java 21 onward, virtual threads are a current option for many kinds of blocking I/O, but they **do not change Either or exceptional completion semantics**; the sample code below uses only Java 8 APIs.
 
-## 8. Exceptional completion: bẫy quan trọng nhất
+## 8. Exceptional Completion: The Most Important Trap
 
-Theo hợp đồng `CompletionStage`, các lời gọi *Either* được mô tả ở **nhánh hoàn thành bình thường**; đồng thời tài liệu nêu:
+According to the `CompletionStage` contract, the *Either* calls are specified for the **normal completion path**; at the same time, the documentation states:
 
-> Nếu một dependent stage phụ thuộc vào một trong hai stage, và chỉ một trong hai stage hoàn thành exceptional, không bảo đảm dependent stage sẽ kết thúc bình thường hay exceptional.
+> If a dependent stage depends on either of two stages, and only one of the two stages completes exceptionally, there is no guarantee whether the dependent stage will complete normally or exceptionally.
 
-Đây là quy tắc quan trọng và vẫn có trong tài liệu Java SE hiện hành.
+This is a critical rule and remains in current Java SE documentation.
 
-### 8.1. Các kịch bản cần phân biệt
+### 8.1. Scenarios to Distinguish
 
-| Trạng thái hai nguồn | Có thể kết luận gì? |
+| State of the two sources | What can be concluded? |
 | --- | --- |
-| A hoàn tất bình thường; B chưa hoàn tất | Callback có thể chạy với A; B không phải bị hủy |
-| B hoàn tất bình thường; A chưa hoàn tất | Callback có thể chạy với B; A không phải bị hủy |
-| Hai nguồn hoàn tất bình thường gần nhau | Không bảo đảm cố định nguồn nào được dùng |
-| A exceptional; B sau đó normal | **Không có bảo đảm chung** dependent stage sẽ lấy B hay kết thúc exceptional |
-| A normal; B exceptional | Không dùng quy tắc “bỏ qua lỗi” như cam kết độc lập của framework; quan sát stage thực |
-| Cả hai exceptional | Không có giá trị bình thường để truyền callback; dependent có thể báo lỗi, không dựa vào thứ tự ưu tiên exception |
-| Callback được chọn tự ném exception | Dependent stage exceptional, dù source bình thường |
+| A completes normally; B incomplete | Callback can run with A; B is not cancelled |
+| B completes normally; A incomplete | Callback can run with B; A is not cancelled |
+| Both sources complete normally close together | No fixed guarantee which source is used |
+| A exceptional; B later normal | **No general guarantee** whether the dependent stage takes B or ends exceptionally |
+| A normal; B exceptional | Do not rely on an "ignore error" rule as a framework guarantee; observe the actual stage |
+| Both exceptional | No normal value to pass to callback; dependent can fail, do not rely on exception priority order |
+| Selected callback itself throws | Dependent stage completes exceptionally, even though source was normal |
 
-**Sai lầm cần tránh:**
+**Mistake to avoid:**
 
 ~~~java
 CompletableFuture<String> first =
@@ -350,31 +350,31 @@ CompletableFuture<String> second =
 CompletableFuture<String> result =
     first.applyToEither(second, value -> value);
 
-// KHÔNG được assert result.join() luôn là "B works".
+// DO NOT assert that result.join() is always "B works".
 ~~~
 
-Đây là **mã minh họa có kết quả không xác định**, không phải ví dụ đầu ra đáng tin. Sự cố có thể phụ thuộc timing, scheduling và implementation. Thêm `Thread.sleep` không tạo bảo đảm mới.
+This is **illustrative code with non-deterministic outcome**, not a reliable output example. Failures can depend on timing, scheduling, and implementation. Adding `Thread.sleep` creates no new guarantee.
 
-### 8.2. Khi callback tự ném lỗi
+### 8.2. When the Callback Itself Throws
 
-`applyToEither`, `acceptEither` và `runAfterEither` đều có thể thất bại vì callback, ngay cả khi nguồn thành công. `join()` trên future lỗi thường ném unchecked `CompletionException` với nguyên nhân gốc. `get()` có thể ném checked `ExecutionException`; riêng hủy có thể biểu hiện qua `CancellationException`. Đừng bắt tất cả lỗi rồi tự động trả success mà không ghi nguyên nhân.
+`applyToEither`, `acceptEither`, and `runAfterEither` can all fail because of the callback, even when a source succeeds. Calling `join()` on a failed future typically throws unchecked `CompletionException` wrapping the root cause. `get()` can throw checked `ExecutionException`; direct cancellation can manifest as `CancellationException`. Do not catch all errors and blindly return success without recording the cause.
 
-### 8.3. `exceptionally` không phải phép retry
+### 8.3. `exceptionally` Is Not Retry
 
-`exceptionally(error -> fallback)` có thể chuyển exceptional completion của **dependent stage** thành một giá trị fallback, nhưng nó **không chạy lại nguồn** và không giúp chọn một success thật của nguồn khác nếu future Either đã exceptional. Cân nhắc fallback theo domain.
+`exceptionally(error -> fallback)` can turn an exceptional completion of the **dependent stage** into a fallback value, but it **does not re-run the source** and does not pick a real success from the other source once the Either future has completed exceptionally. Evaluate fallbacks according to your domain.
 
 ~~~java
 CompletableFuture<String> safe =
     chosen.exceptionally(error -> "unavailable");
 ~~~
 
-Trong đoạn minh họa, `chosen` là một `CompletableFuture<String>` được tạo trước. Giá trị `"unavailable"` là fallback nghiệp vụ, **không phải bằng chứng một replica đã trả dữ liệu đúng**.
+In this illustrative snippet, `chosen` is a previously created `CompletableFuture<String>`. The value `"unavailable"` is a business fallback, **not evidence that a replica returned valid data**.
 
-## 9. Khi cần “first successful”: một helper Java 8 có hợp đồng rõ ràng
+## 9. When You Need "First Successful": A Java 8 Helper with a Clear Contract
 
-Nếu yêu cầu là **“chỉ thất bại khi cả hai nguồn thất bại; một nguồn lỗi không được đánh bại nguồn còn lại sẽ thành công”**, bạn cần điều phối thành công/lỗi rõ hơn nhóm Either.
+If the requirement is **"fail only when both sources fail; one failing source must not defeat the remaining source that will succeed"**, you need more explicit success/failure coordination than the Either family provides.
 
-Mẫu đơn giản:
+Simple pattern:
 
 ~~~java
 static <T> CompletableFuture<T> firstSuccessful(
@@ -398,15 +398,15 @@ static <T> CompletableFuture<T> firstSuccessful(
 }
 ~~~
 
-Đây là **phương thức độc lập để đặt trong class**, không phải API `firstSuccessful` sẵn có trên `CompletableFuture`. Cần import `AtomicInteger`, `BiConsumer` và `CompletableFuture`.
+This is a **standalone method to place inside a class**, not a built-in `firstSuccessful` API on `CompletableFuture`. Requires importing `AtomicInteger`, `BiConsumer`, and `CompletableFuture`.
 
-- Khi một nguồn **normal**, dùng `result.complete(value)`. Giá trị `null` vẫn là kết quả bình thường.
-- Khi nguồn lỗi, tăng số lỗi nguyên tử nhưng **chưa** đánh dấu result thất bại nếu mới một lỗi.
-- Khi **cả hai lỗi**, lần ghi nhận thứ hai gọi `result.completeExceptionally(error)`.
-- Hai callback chạy cạnh tranh thì chỉ một lời gọi `complete/completeExceptionally` thắng trạng thái kết quả.
-- Nếu source đã completed trước khi đăng ký callback, thứ tự **quan sát** khác thứ tự vật lý trước đó; helper đảm bảo **first observed success/only both errors fail**, không khẳng định truy vết thời gian thực đến từng nanosecond.
+- When one source completes **normally**, `result.complete(value)` is called. A `null` value is still a normal result.
+- When a source fails, atomically increment the failure count, **without** marking result as failed if only one has failed.
+- When **both fail**, the second observation calls `result.completeExceptionally(error)`.
+- If two callbacks race, only one `complete`/`completeExceptionally` call wins the result state.
+- If sources are already completed before registering callbacks, **observation order** differs from prior physical order; the helper guarantees **first observed success / fail only when both fail**, not real-time tracking down to the nanosecond.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> a = new CompletableFuture<>();
@@ -423,18 +423,18 @@ b.complete("B ok");
 System.out.println(result.join()); // B ok
 ~~~
 
-Bài toán này **không được bảo đảm chỉ bằng một `applyToEither`**. Khi dùng trong production, hãy thêm timeout, error aggregation, logging, và chính sách kiểm soát các nguồn.
+This requirement **is not guaranteed by a single `applyToEither`**. In production, add timeouts, error aggregation, logging, and source control policies.
 
-### 9.1. Giới hạn của helper
+### 9.1. Limitations of the Helper
 
-- Nếu A lỗi và B **treo mãi**, result cũng có thể treo. Phải đặt timeout ở tầng I/O và timeout cho toàn bộ cuộc đua.
-- Nếu các nguồn có dữ liệu khác version, “success trước” chưa chắc là kết quả đúng; cần kiểm tra freshness.
-- Nếu hai nguồn cùng tạo side effect, helper không hủy/rollback việc đã làm.
-- Nếu muốn lưu đủ hai lỗi, mở rộng cách lưu lỗi; ở mẫu cơ bản, cause khi cả hai lỗi là lỗi quan sát thứ hai.
-- Callback `whenComplete` non-Async nên giữ ngắn và không blocking; nếu cần xử lý nặng, cân nhắc stage Async/executor phù hợp.
-- Mở rộng lên N nguồn cần bộ đếm tổng nguồn và quy tắc success/error rõ, không dùng boolean đơn giản rồi quên race.
+- If A fails and B **hangs forever**, result can also hang. Set timeouts at the I/O layer and for the overall race.
+- If the sources hold data of different versions, "first success" is not necessarily the right result; verify freshness.
+- If both sources produce side effects, the helper does not cancel or roll back work already done.
+- If you want to preserve both errors, extend error storage; in the basic pattern, the cause when both fail is the second observed error.
+- Keep the non-Async `whenComplete` callback short and non-blocking; if heavy work is needed, consider an Async stage / appropriate executor.
+- Scaling to N sources requires a total-source count and clear success/error rules, not a naive boolean that ignores races.
 
-### 9.2. Fallback từ `exceptionally` trước Either có phải giải pháp?
+### 9.2. Is Putting `exceptionally` Fallback Before Either a Solution?
 
 ~~~java
 CompletableFuture<String> safeA =
@@ -447,22 +447,22 @@ CompletableFuture<String> selected =
     safeA.applyToEither(safeB, value -> value);
 ~~~
 
-Cách này biến **lỗi** thành **giá trị bình thường**. Nhưng nếu A lỗi rất nhanh, `"fallback-A"` có thể thắng B vốn sắp trả thành công thật. Chỉ dùng khi fallback **được xem là kết quả hợp lệ để chọn sớm**; đừng gọi đó là bảo đảm “success thật đầu tiên”.
+This converts an **error** into a **normal value**. However, if A fails very quickly, `"fallback-A"` can beat B, which was about to return a genuine success. Use this only when the fallback **is considered a valid result for early selection**; do not call it a "first real success" guarantee.
 
-## 10. So với anyOf, allOf và nhóm Both
+## 10. Comparing with anyOf, allOf, and the Both Family
 
-| API | Kích hoạt/bộ dữ liệu | Kết quả |
+| API | Trigger / data | Result |
 | --- | --- | --- |
-| `applyToEither` | Một trong hai nguồn bình thường, Function nhận một T | Future U |
-| `acceptEither` | Một trong hai nguồn bình thường, Consumer nhận một T | Future Void |
-| `runAfterEither` | Một trong hai nguồn bình thường, Runnable không nhận T | Future Void |
-| `thenCombine` | Cả hai nguồn bình thường, BiFunction nhận T và U | Future V |
-| `thenAcceptBoth` | Cả hai nguồn bình thường, BiConsumer nhận T và U | Future Void |
-| `runAfterBoth` | Cả hai nguồn bình thường, Runnable không nhận dữ liệu | Future Void |
-| `CompletableFuture.anyOf` | Một future trong tập đã hoàn tất, **kể cả exceptional** | Future Object |
-| `CompletableFuture.allOf` | Tất cả future trong tập đã hoàn tất | Future Void, không tổng hợp list giá trị |
+| `applyToEither` | One of two sources normal, Function receives one T | Future U |
+| `acceptEither` | One of two sources normal, Consumer receives one T | Future Void |
+| `runAfterEither` | One of two sources normal, Runnable receives no T | Future Void |
+| `thenCombine` | Both sources normal, BiFunction receives T and U | Future V |
+| `thenAcceptBoth` | Both sources normal, BiConsumer receives T and U | Future Void |
+| `runAfterBoth` | Both sources normal, Runnable receives no data | Future Void |
+| `CompletableFuture.anyOf` | One future in the set completed, **including exceptional** | Future Object |
+| `CompletableFuture.allOf` | All futures in the set completed | Future Void, does not collect a list of values |
 
-### 10.1. `anyOf` khác rõ ở lỗi và kiểu dữ liệu
+### 10.1. `anyOf` Differs Clearly in Errors and Data Type
 
 ~~~java
 CompletableFuture<Integer> fast = new CompletableFuture<>();
@@ -477,9 +477,9 @@ slow.complete("late");
 System.out.println(any.join()); // 7
 ~~~
 
-`anyOf` cho phép các future khác kiểu nhưng trả `Object`; cần type safety khi đọc. Nếu nguồn hoàn tất đầu tiên bằng exception, `anyOf` có thể hoàn thành exceptional ngay. Nó **không** có hợp đồng “đợi một kết quả normal”.
+`anyOf` allows futures of different types but returns `Object`; type safety is needed when reading. If the first source to complete does so with an exception, `anyOf` can complete exceptionally right away. It **has no contract** to "wait for a normal result".
 
-### 10.2. `allOf` không trả các giá trị nguồn
+### 10.2. `allOf` Does Not Return Source Values
 
 ~~~java
 CompletableFuture<String> x =
@@ -491,14 +491,14 @@ CompletableFuture<String> y =
 CompletableFuture<Void> barrier =
     CompletableFuture.allOf(x, y);
 
-barrier.join(); // Trả null khi hoàn tất bình thường.
+barrier.join(); // Returns null when completed normally.
 ~~~
 
-Nếu cần một giá trị kết hợp, `x.thenCombine(y, (a,b) -> a+b)` diễn đạt ý định tốt hơn. Nếu cần lỗi và kết quả từ nhiều nguồn, dùng `handle` để tạo outcome model rồi phối hợp.
+If you need a combined value, `x.thenCombine(y, (a,b) -> a+b)` expresses intent better. If you need errors and results from multiple sources, use `handle` to create an outcome model and coordinate.
 
-## 11. Lựa chọn bài toán: đọc một bản sao hay đợi cả hai?
+## 11. Choosing for the Problem: Read One Replica or Wait for Both?
 
-### 11.1. Hai dịch vụ trả cùng kiểu response
+### 11.1. Two Services Returning the Same Response Type
 
 ~~~java
 CompletableFuture<Response> primary =
@@ -514,19 +514,19 @@ CompletableFuture<View> view =
         backup, response -> toView(response));
 ~~~
 
-Đây là **pseudocode** (các kiểu `Response`, `View` và hàm do ứng dụng cung cấp). Phải đánh giá failure policy. Nếu một nguồn lỗi nhanh còn nguồn kia có thể success, hãy cân nhắc firstSuccessful helper thay vì hiểu sai `applyToEither`.
+This is **pseudocode** (`Response`, `View`, and functions are supplied by the application). You must evaluate the failure policy. If one source can fail fast while the other may succeed, consider the firstSuccessful helper instead of misinterpreting `applyToEither`.
 
-### 11.2. Kiểm tra bảo mật cần cả hai kết quả
+### 11.2. Security Checks Requiring Both Results
 
-Nếu cần hai điều kiện kiểm tra bắt buộc, `runAfterEither` là **sai** vì chỉ cần một normal stage; dùng `thenCombine`, `thenAcceptBoth` hoặc `runAfterBoth` theo việc có cần giá trị hay không.
+If two mandatory checks are required, `runAfterEither` is **wrong** because it only needs one normal stage; use `thenCombine`, `thenAcceptBoth`, or `runAfterBoth` depending on whether values are needed.
 
-### 11.3. Sự kiện chỉ cần một tín hiệu
+### 11.3. Events Needing Only a Single Signal
 
-Hai stage có thể trả kiểu khác nhau, nhưng downstream chỉ cần biết một trong hai hoàn tất bình thường: `runAfterEither` phù hợp. Nếu downstream cần biết nguồn nào và payload, hãy **gắn nhãn nguồn vào kiểu T** rồi dùng `acceptEither`/`applyToEither`, không đoán từ tên thread.
+Two stages may return different types, while downstream only needs to know that one of them completed normally: `runAfterEither` fits. If downstream needs to know which source won and its payload, **tag the source inside type T** and use `acceptEither`/`applyToEither`, rather than guessing from thread names.
 
-## 12. Null và Void trong Either
+## 12. Null and Void in Either
 
-Một `CompletableFuture<String>` có thể hoàn thành **bình thường với null**:
+A `CompletableFuture<String>` can complete **normally with null**:
 
 ~~~java
 CompletableFuture<String> nullable =
@@ -539,44 +539,44 @@ CompletableFuture<String> result =
         pending,
         s -> s == null ? "NULL" : s);
 
-// result.join() là "NULL".
+// result.join() is "NULL".
 ~~~
 
-Ở đây null **không phải** lỗi hoặc chưa completed. `acceptEither` có thể nhận null, nên Consumer phải kiểm tra nếu null không phù hợp. `runAfterEither` không đọc T nên không quan tâm giá trị nguồn có null hay không.
+Here null is **not** an error or incomplete state. `acceptEither` can receive null, so the Consumer must check if null is unacceptable. `runAfterEither` does not read T, so it does not care whether the source value is null.
 
-`Void` của `acceptEither`/`runAfterEither` biểu diễn future của hành động; `join() == null` là bình thường khi action thành công. Để kiểm tra trạng thái trước khi join, dùng `isDone`/`isCompletedExceptionally` tùy mục tiêu, không suy từ null.
+`Void` in `acceptEither`/`runAfterEither` represents the future of the action; `join() == null` is normal when the action succeeds. To check status before joining, use `isDone`/`isCompletedExceptionally` as needed rather than inferring from null.
 
-## 13. Cancellation, timeout và nhánh thua
+## 13. Cancellation, Timeouts, and the Losing Branch
 
-### 13.1. Không có tự động hủy nguồn còn lại
+### 13.1. No Automatic Cancellation of the Remaining Source
 
-Khi dependent đã hoàn thành, hai nguồn vẫn là các future độc lập. Một nguồn chậm có thể tiếp tục sử dụng CPU, DB connection, network hoặc hoàn thành với exception sau khi bạn đã có kết quả mong muốn.
+Once the dependent stage completes, the two sources remain independent futures. A slow source may continue using CPU, DB connections, or network, or complete with an exception after you already have the desired result.
 
-`CompletableFuture.cancel(true)` có thể hoàn thành chính future với `CancellationException`. Tuy nhiên, theo hợp đồng của `CompletableFuture`, tham số `mayInterruptIfRunning` **không điều khiển interruption của computation**. Vì vậy nó **không chắc làm ngừng tác vụ I/O thật** hoặc rollback một request đã gửi. Muốn dừng nguồn cần API cancellation/timeout hợp tác của client/driver và quản lý side effect phù hợp.
+`CompletableFuture.cancel(true)` can complete the future itself with `CancellationException`. However, per `CompletableFuture`'s contract, the `mayInterruptIfRunning` parameter **does not control interruption of the computation**. Thus it is **unlikely to stop real I/O** or roll back an already-sent request. Stopping a source requires cooperative cancellation/timeout APIs on the client/driver and proper side-effect management.
 
-### 13.2. Timeout chờ không phải timeout task
+### 13.2. Wait Timeout Is Not Task Timeout
 
-Java 8 có `get(timeout, TimeUnit.SECONDS)`:
+Java 8 has `get(timeout, TimeUnit.SECONDS)`:
 
 ~~~java
 try {
     String response = result.get(2, TimeUnit.SECONDS);
 } catch (TimeoutException ex) {
-    // Caller không đợi thêm nữa.
+    // Caller will wait no longer.
 }
 ~~~
 
-Đây là đoạn minh họa cần `result` là future String, và method chứa đoạn code phải xử lý/khai báo thêm `InterruptedException` và `ExecutionException`. `get(timeout)` **chỉ giới hạn thời gian chờ caller**; nó không hủy hai nguồn.
+This is an illustrative snippet requiring `result` to be a String future, and the enclosing method must handle or declare `InterruptedException` and `ExecutionException`. `get(timeout)` **only limits how long the caller waits**; it does not cancel the two sources.
 
-Từ **Java 9** có `orTimeout` và `completeOnTimeout`, nhưng hai phương thức này tác động đến **trạng thái future** khi hết hạn, không hứa dừng tác vụ underlying. Không đưa chúng vào mã tuyên bố chỉ dùng API Java 8.
+Starting in **Java 9**, `orTimeout` and `completeOnTimeout` exist, but those two methods affect the **future's state** on expiration and do not promise to stop the underlying task. Do not include them in code claiming to use only Java 8 APIs.
 
-### 13.3. Future đã chọn không bảo đảm exactly-once trong hệ phân tán
+### 13.3. A Selected Future Does Not Guarantee Exactly-Once in Distributed Systems
 
-Nếu hai nguồn đều **ghi đơn hàng** hoặc **chuyển tiền**, việc chọn một response không tự ngăn nguồn còn lại hoàn tất side effect. Với hedged requests cho thao tác đọc idempotent, hãy kiểm soát latency, quota và tải; với thao tác ghi, cần idempotency key và transaction/outbox policy rõ ràng.
+If both sources **write an order** or **transfer money**, picking one response does not prevent the other source from completing its side effect. With hedged requests for idempotent reads, control latency, quota, and load; for write operations, you need explicit idempotency keys and transaction/outbox policies.
 
-## 14. Shared mutable state, happens-before và deadlock
+## 14. Shared Mutable State, Happens-Before, and Deadlock
 
-`CompletableFuture` bảo vệ trạng thái hoàn tất của chính nó; `CompletionStage` có các quan hệ happens-before giữa việc submit stage và xử lý dependent stage theo hợp đồng. Nhưng nó **không làm một `ArrayList` hoặc phép `counter++` dùng chung trở nên thread-safe**.
+`CompletableFuture` protects its own completion state; `CompletionStage` defines happens-before relationships between stage submission and dependent stage execution per its contract. However, it **does not make a shared `ArrayList` or `counter++` thread-safe**.
 
 ~~~java
 int[] counter = {0};
@@ -590,9 +590,9 @@ CompletableFuture<Void> two =
 CompletableFuture.allOf(one, two).join();
 ~~~
 
-Đây là **phản ví dụ**. Hai task có thể đọc cùng counter rồi ghi đè, nên kết quả có thể thiếu lần tăng.
+This is a **counterexample**. Both tasks can read the same counter and overwrite each other, losing increments.
 
-Thay thế:
+Instead:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -604,15 +604,15 @@ CompletableFuture<Void> two =
     CompletableFuture.runAsync(() -> counter.incrementAndGet());
 
 CompletableFuture.allOf(one, two).join();
-// counter.get() == 2 nếu không có writer khác.
+// counter.get() == 2 if there are no other writers.
 ~~~
 
-Trong `acceptEither` và `runAfterEither`, callbacks cũng cần tuân thủ tính an toàn luồng của tài nguyên được ghi. Với một biến local chỉ được callback cập nhật, có thể trả kết quả qua future thay vì tạo shared state.
+In `acceptEither` and `runAfterEither`, callbacks must also respect thread safety of any written resource. For a local variable updated only by a callback, consider returning the result via the future instead of creating shared state.
 
-### Tránh block pool bằng chờ task cùng pool
+### Avoid Blocking a Pool by Waiting on a Task in the Same Pool
 
 ~~~java
-// PHẢN VÍ DỤ — không chạy nguyên văn:
+// COUNTEREXAMPLE — do not run verbatim:
 ExecutorService single = Executors.newSingleThreadExecutor();
 
 CompletableFuture<String> outer =
@@ -624,11 +624,11 @@ CompletableFuture<String> outer =
     }, single);
 ~~~
 
-Outer giữ worker duy nhất và chờ inner cần chính worker đó, nên có thể deadlock. Dùng `thenCompose` hoặc tổ chức dependency không blocking. Một phương thức Either **không tự sửa** chu trình chờ trên executor nhỏ.
+Outer holds the only worker while waiting for inner, which needs that same worker, so it can deadlock. Use `thenCompose` or structure dependencies without blocking. An Either method **does not fix** a wait cycle on a small executor.
 
-## 15. Chương trình Java hoàn chỉnh và đầu ra xác định
+## 15. Complete Java Program and Deterministic Output
 
-Lưu chương trình thành **`EitherStageDemo.java`**. Chương trình dùng API Java 8, biên dịch với JDK 17+. Nó chủ động dùng `complete` theo thứ tự trong main, không dùng sleep hay giả định về tốc độ thread. Phần `applyToEitherAsync` dùng executor riêng và một nguồn đã hoàn thành, cho đầu ra tái lập được.
+Save the program as **`EitherStageDemo.java`**. The program uses Java 8 APIs and compiles on JDK 17+. It explicitly calls `complete` in order inside main, without sleep or assumptions about thread speed. The `applyToEitherAsync` part uses a dedicated executor and one already-completed source, yielding reproducible output.
 
 ~~~java
 import java.util.Locale;
@@ -666,7 +666,7 @@ public class EitherStageDemo {
                 Executors.newSingleThreadExecutor();
 
         try {
-            // 1. applyToEither: biến T thành U.
+            // 1. applyToEither: transform T into U.
             CompletableFuture<String> primary =
                     new CompletableFuture<>();
             CompletableFuture<String> replica =
@@ -685,7 +685,7 @@ public class EitherStageDemo {
             System.out.println("sources="
                     + primary.join() + "/" + replica.join());
 
-            // 2. acceptEither: Consumer<T>, trả Void.
+            // 2. acceptEither: Consumer<T>, returns Void.
             CompletableFuture<String> a =
                     new CompletableFuture<>();
             CompletableFuture<String> b =
@@ -704,7 +704,7 @@ public class EitherStageDemo {
                     + (accepted.join() == null));
             System.out.println("acceptSeen=" + seen.get());
 
-            // 3. runAfterEither: nguồn có kiểu khác nhau.
+            // 3. runAfterEither: sources have different types.
             CompletableFuture<Integer> countStage =
                     new CompletableFuture<>();
             CompletableFuture<String> statusStage =
@@ -721,7 +721,7 @@ public class EitherStageDemo {
             System.out.println("runNull=" + (ran.join() == null));
             System.out.println("runCount=" + runs.get());
 
-            // 4. Async: callback được thực thi qua executor.
+            // 4. Async: callback runs via executor.
             CompletableFuture<String> fast =
                     CompletableFuture.completedFuture("FAST");
             CompletableFuture<String> pending =
@@ -736,7 +736,7 @@ public class EitherStageDemo {
             System.out.println("async=" + async.join());
             pending.complete("LATE");
 
-            // 5. Null là kết quả normal hợp lệ.
+            // 5. Null is a valid normal result.
             CompletableFuture<String> nullable =
                     CompletableFuture.completedFuture(null);
             CompletableFuture<String> never =
@@ -747,8 +747,8 @@ public class EitherStageDemo {
                         never,
                         s -> s == null ? "NULL" : s).join());
 
-            // 6. First-success custom: lỗi một nguồn
-            // chưa khiến result thành lỗi.
+            // 6. Custom first-success: one source failing
+            // does not yet fail the result.
             CompletableFuture<String> fail =
                     new CompletableFuture<>();
             CompletableFuture<String> healthy =
@@ -765,7 +765,7 @@ public class EitherStageDemo {
             healthy.complete("RECOVERED");
             System.out.println("robust=" + robust.join());
 
-            // 7. Khi cả hai lỗi, helper báo lỗi thứ hai.
+            // 7. When both fail, helper reports the second error.
             CompletableFuture<String> failA =
                     new CompletableFuture<>();
             CompletableFuture<String> failB =
@@ -788,7 +788,7 @@ public class EitherStageDemo {
                     + ex.getCause().getClass().getSimpleName());
             }
 
-            // 8. anyOf không cần cùng kiểu.
+            // 8. anyOf does not require the same type.
             CompletableFuture<Integer> firstAny =
                     new CompletableFuture<>();
             CompletableFuture<String> secondAny =
@@ -800,7 +800,7 @@ public class EitherStageDemo {
             secondAny.complete("late");
             System.out.println("anyResult=" + any.join());
 
-            // 9. thenCombine cần hai kết quả.
+            // 9. thenCombine needs both results.
             CompletableFuture<String> x =
                     CompletableFuture.completedFuture("X");
             CompletableFuture<String> y =
@@ -809,7 +809,7 @@ public class EitherStageDemo {
             System.out.println("bothCombined="
                     + x.thenCombine(y, (l, r) -> l + r).join());
 
-            // 10. Consumer tự ném lỗi.
+            // 10. Consumer itself throws an error.
             CompletableFuture<String> ready =
                     CompletableFuture.completedFuture("ok");
             CompletableFuture<String> waiting =
@@ -834,14 +834,14 @@ public class EitherStageDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 EitherStageDemo.java
 java EitherStageDemo
 ~~~
 
-**Đầu ra kỳ vọng:**
+**Expected output:**
 
 ~~~text
 apply=chosen:CACHE
@@ -861,70 +861,70 @@ bothCombined=XY
 consumerError=IllegalArgumentException
 ~~~
 
-### Giải thích vì sao output ổn định
+### Why the Output Is Deterministic
 
-1. `replica.complete("cache")` diễn ra trước `primary.complete("db")` trên main; kết quả apply là `chosen:CACHE`.
-2. Nguồn primary vẫn được hoàn tất, nên `sources=db/cache` chứng minh stage Either không tự hủy nhánh còn lại.
-3. A hoàn thành trước B; Consumer của `acceptEither` ghi `received:A`. Future trả Void nên `acceptNull=true`.
-4. `runAfterEither` của Integer/String kích hoạt Runnable khi status hoàn thành. Counter được tăng một lần; `ran.join()` trả null bình thường.
-5. `fast` đã completed còn `pending` chưa; biến thể Async chạy callback qua executor để đổi `FAST` thành `fast`.
-6. Một nguồn hoàn thành normal với null; Function kiểm tra null và trả `NULL`.
-7. Helper `firstSuccessful` thấy một exception nên vẫn pending; sau thành công của healthy nó trả `RECOVERED`.
-8. Với hai lỗi được main complete tuần tự, helper lấy cause từ lỗi thứ hai `IllegalArgumentException`. **Đây là chính sách helper**, không phải thứ tự error được hứa bởi nhóm Either dựng sẵn.
-9. `anyOf` trả Integer 7 ở dạng Object; `thenCombine` trả `XY` vì nhận đủ hai chuỗi.
-10. Consumer của `acceptEither` tự ném IllegalArgumentException; lỗi nằm trong CompletionException của dependent future.
+1. `replica.complete("cache")` occurs before `primary.complete("db")` on main; the apply result is `chosen:CACHE`.
+2. The primary source still completes, so `sources=db/cache` proves the Either stage does not cancel the other branch.
+3. A completes before B; `acceptEither`'s Consumer writes `received:A`. The future returns Void, so `acceptNull=true`.
+4. `runAfterEither` on Integer/String triggers Runnable when status completes. The counter increments once; `ran.join()` returns null normally.
+5. `fast` is already completed while `pending` is not; the Async variant runs the callback via executor to convert `FAST` to `fast`.
+6. One source completes normally with null; the Function checks for null and returns `NULL`.
+7. The `firstSuccessful` helper sees one exception so it stays pending; after healthy succeeds, it returns `RECOVERED`.
+8. With two errors completed sequentially by main, the helper captures the cause from the second error `IllegalArgumentException`. **This is the helper's policy**, not an error ordering promised by the built-in Either family.
+9. `anyOf` returns Integer 7 as Object; `thenCombine` returns `XY` because it receives both strings.
+10. `acceptEither`'s Consumer throws IllegalArgumentException; the error is inside the dependent future's CompletionException.
 
-Ví dụ dùng `try/finally` để đóng executor và chỉ in kết quả khi đã có completion cần thiết. Nó **không tạo phép race phụ thuộc `Thread.sleep`** và cố ý không tuyên bố output của tình huống một nguồn exceptional còn nguồn kia normal khi dùng directly `applyToEither`.
+The example uses `try/finally` to shut down the executor and only prints results once required completions have occurred. It **does not create a race relying on `Thread.sleep`** and intentionally makes no claims about the output of directly using `applyToEither` when one source is exceptional and the other is normal.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-1. **Coi `applyToEither` là “first successful” không điều kiện.** Khi một nguồn exceptional, tài liệu không bảo đảm dependent bình thường; dùng helper có chính sách rõ nếu cần.
-2. **Dùng `acceptEither` rồi đòi Future trả T.** Nó trả `Void`; muốn giữ T/U, dùng `applyToEither`.
-3. **Dùng `runAfterEither` để đọc nguồn thắng.** Runnable không nhận T; gắn nhãn vào payload rồi dùng Consumer/Function.
-4. **Dùng `runAfterEither` khi cần cả hai xong.** Dùng `runAfterBoth` hoặc `thenCombine`.
-5. **Truyền hai nguồn khác kiểu vào `applyToEither`.** Chúng cần tương thích T; `runAfterEither` có kiểu `CompletionStage<?>`.
-6. **Cho rằng bên trái luôn thắng.** Không có ưu tiên khi race; test theo kết quả thực và giới hạn nghiệp vụ.
-7. **Dùng `Thread.sleep` để “điều khiển” completion order.** Sleep không tạo bảo đảm; tạo future chưa complete và gọi `complete` có kiểm soát trong unit test.
-8. **Cho rằng hậu tố Async tạo một thread mới mỗi lần.** Nó dùng facility/executor; có thể là pool chung và có policy riêng.
-9. **Block executor bằng `join` của task trong cùng executor nhỏ.** Có thể starvation/deadlock; dùng composition không blocking.
-10. **Bỏ qua future mà Consumer/Runnable trả về.** Callback có thể lỗi; cần theo dõi result/exception.
-11. **Coi `anyOf` là “first success”.** Nó có thể hoàn thành exceptional ngay bởi một nguồn lỗi.
-12. **Tưởng `allOf` tự trả list kết quả.** Nó trả Future Void; kết hợp hoặc đọc từng result sau barrier thành công.
-13. **Tin rằng source thua sẽ tự cancel.** Không; cần quản lý I/O timeout/cancellation và tài nguyên.
-14. **Tin rằng `cancel(true)` chắc interrupt task.** Với CompletableFuture, boolean không có hiệu lực điều khiển interruption; cancellation thường được quan sát như `CancellationException`.
-15. **Nhân đôi side effect không idempotent.** Hai request vẫn có thể đều thực hiện thao tác dù chỉ một response được dùng; cần transaction/idempotency.
-16. **Nhầm null với chưa completed.** Future có thể hoàn thành normal với null; xử lý theo quy tắc domain.
-17. **Lạm dụng commonPool cho blocking I/O.** Tách executor và áp dụng giới hạn concurrency/backpressure.
-18. **Không có timeout.** Nếu một nguồn lỗi, nguồn kia treo, helper first-success có thể đợi mãi; timeout từ caller không tự dừng I/O.
-19. **Shared mutable state không đồng bộ.** CompletableFuture thread-safe không bảo vệ `HashMap`/`ArrayList`/counter của bạn.
-20. **Dùng hedging cho dữ liệu khác version.** Fastest không luôn đúng nhất; nếu cần quorum/freshness, phải phối hợp đủ dữ liệu hoặc xác minh thêm.
+1. **Treating `applyToEither` as unconditionally "first successful".** When one source is exceptional, the documentation does not guarantee the dependent completes normally; use a helper with an explicit policy if needed.
+2. **Using `acceptEither` and expecting the Future to return T.** It returns `Void`; to keep T/U, use `applyToEither`.
+3. **Using `runAfterEither` to read which source won.** Runnable does not receive T; tag the payload and use Consumer/Function.
+4. **Using `runAfterEither` when both must finish.** Use `runAfterBoth` or `thenCombine`.
+5. **Passing two sources of different types to `applyToEither`.** They need compatible T; `runAfterEither` takes `CompletionStage<?>`.
+6. **Assuming the left side always wins.** There is no priority in a race; test against actual outcomes and business constraints.
+7. **Using `Thread.sleep` to "control" completion order.** Sleep creates no guarantee; create incomplete futures and call `complete` deterministically in unit tests.
+8. **Thinking the Async suffix creates a new thread every time.** It uses a facility/executor; it can be a shared pool with its own policy.
+9. **Blocking an executor by calling `join` on a task in the same small executor.** Can cause starvation/deadlock; use non-blocking composition.
+10. **Ignoring the future returned by Consumer/Runnable.** Callbacks can fail; monitor results/exceptions.
+11. **Treating `anyOf` as "first success".** It can complete exceptionally right away from a failing source.
+12. **Thinking `allOf` automatically returns a list of results.** It returns a Void Future; combine or read each result after a successful barrier.
+13. **Believing the losing source auto-cancels.** It does not; manage I/O timeouts/cancellation and resources.
+14. **Believing `cancel(true)` guarantees interrupting the task.** With CompletableFuture, the boolean does not control interruption; cancellation is typically observed as `CancellationException`.
+15. **Duplicating non-idempotent side effects.** Both requests can still execute their work even if only one response is used; use transactions/idempotency.
+16. **Confusing null with incomplete.** A future can complete normally with null; handle per domain rules.
+17. **Abusing commonPool for blocking I/O.** Separate executors and apply concurrency limits/backpressure.
+18. **No timeout.** If one source fails and the other hangs, a first-success helper can wait forever; caller timeouts do not stop I/O automatically.
+19. **Unsynchronized shared mutable state.** CompletableFuture's thread safety does not protect your `HashMap`/`ArrayList`/counter.
+20. **Using hedging on versioned data.** Fastest is not always freshest/most accurate; if quorum/freshness is needed, coordinate sufficient data or verify further.
 
-## 17. Checklist thiết kế và kiểm thử
+## 17. Design and Testing Checklist
 
-- Có xác định rõ nghiệp vụ cần **Either**, **Both**, **anyOf** hay **first successful** chưa?
-- Hai nguồn của `applyToEither` và `acceptEither` có kiểu T tương thích không?
-- Callback sau khi một nguồn complete có cần nhận T không? Nó tạo U hay chỉ side effect?
-- Có hiểu rõ `CompletableFuture<Void>` là future của sự hoàn tất, không phải future chứa T không?
-- Có kiểm thử A normal trước B, B normal trước A, hai nguồn normal gần như đồng thời không?
-- Có kiểm thử một nguồn exceptional rồi nguồn kia normal, và cả hai exceptional theo policy thực tế không?
-- Có xử lý trường hợp Function/Consumer/Runnable của continuation tự ném lỗi không?
-- Có dùng `join/get` đúng tại ranh giới mà caller cần kết quả, thay vì block tùy tiện ở giữa pipeline không?
-- Có chọn executor phù hợp cho callback nặng hoặc blocking và quản lý lifecycle/rejection không?
-- Khi cần first-success thật, helper có giới hạn thời gian chờ, quan sát lỗi và không mất các lỗi quan trọng không?
-- Các task nguồn còn lại sau winner được giải quyết/cancel thế nào? Việc hủy có thực sự ngắt I/O không?
-- Dữ liệu trả về của hai nguồn có tương đương về ngữ nghĩa và độ mới không?
-- Có phòng ngừa nhân đôi thao tác side effect qua idempotency key không?
-- Có test một nguồn normal với null, vì null không phải dấu hiệu exceptional không?
-- Có dùng counter/collection an toàn luồng trong callback và tránh ghi đồng thời vào cùng mutable buffer không?
-- Có hiểu rằng `orTimeout` và `completeOnTimeout` thuộc Java 9+, trong khi nhóm Either có từ Java 8 không?
-- Có kiểm thử output đúng bằng các future tự hoàn thành theo thứ tự xác định, thay vì lệ thuộc tên thread hoặc sleep không?
+- Have you clarified whether the business requires **Either**, **Both**, **anyOf**, or **first successful**?
+- Do the two sources of `applyToEither` and `acceptEither` have compatible T types?
+- Does the callback after a source completes need T? Does it produce U or only perform a side effect?
+- Is it clear that `CompletableFuture<Void>` is a completion future, not a future holding T?
+- Have you tested A normal before B, B normal before A, and both normal nearly simultaneously?
+- Have you tested one source exceptional then the other normal, and both exceptional per your actual policy?
+- Have you handled cases where the continuation's Function/Consumer/Runnable itself throws?
+- Are `join/get` used properly at boundaries where the caller needs results, rather than arbitrarily blocking mid-pipeline?
+- Have you chosen an appropriate executor for heavy or blocking callbacks and managed lifecycle/rejection?
+- When true first-success is needed, does the helper bound wait time, observe errors, and avoid losing critical errors?
+- How are the remaining source tasks resolved/cancelled after a winner? Does cancellation actually abort I/O?
+- Are the data returned by both sources semantically equivalent and fresh?
+- Are duplicate side effects prevented with idempotency keys?
+- Have you tested a source completing normally with null, since null is not an exceptional signal?
+- Are thread-safe counters/collections used in callbacks, avoiding concurrent writes to the same mutable buffer?
+- Do you remember that `orTimeout` and `completeOnTimeout` belong to Java 9+, while the Either family exists since Java 8?
+- Do tests verify output deterministically using manually completed futures in controlled order rather than thread names or sleep?
 
-**Kết luận:** `applyToEither` **biến đổi kết quả từ một trong hai nguồn**, `acceptEither` **tiêu thụ kết quả từ một trong hai nguồn**, còn `runAfterEither` **chạy hành động không cần dữ liệu nguồn**. Chúng là công cụ ghép tác vụ hữu ích, nhưng không phải primitive đầy đủ cho “first-success failover” khi có ngoại lệ. Sự chính xác phụ thuộc vào hợp đồng exceptional completion, lựa chọn executor, trạng thái side effect, timeout và việc quản lý nhánh thua. Những nguyên tắc này vẫn áp dụng cho Java hiện đại.
+**Conclusion:** `applyToEither` **transforms the result from one of two sources**, `acceptEither` **consumes the result from one of two sources**, and `runAfterEither` **runs an action without needing source data**. They are useful task-composition tools, but not a complete primitive for "first-success failover" in the presence of exceptions. Correctness depends on exceptional completion contracts, executor choices, side-effect semantics, timeouts, and managing the losing branch. These principles remain applicable in modern Java.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 26 — CompletionStage: Either/Both, exceptional completion và memory consistency](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html)
+- [Oracle Java SE 26 — CompletionStage: Either/Both, exceptional completion, and memory consistency](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html)
 - [Oracle Java SE 26 — CompletableFuture: applyToEither, acceptEither, runAfterEither, Async, anyOf, allOf, cancel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-- [Oracle Java SE 26 — ExecutorService: executor lifecycle và quản lý tài nguyên](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-- [Oracle Java SE 26 — ForkJoinPool và commonPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
+- [Oracle Java SE 26 — ExecutorService: executor lifecycle and resource management](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+- [Oracle Java SE 26 — ForkJoinPool and commonPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
 - [Oracle Java SE 26 — Function/Consumer/BiConsumer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/package-summary.html)

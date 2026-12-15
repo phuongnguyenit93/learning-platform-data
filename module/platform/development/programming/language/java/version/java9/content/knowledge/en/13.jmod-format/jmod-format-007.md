@@ -1,58 +1,58 @@
-# Quản lý hiện vật đầu vào có thể tái tạo cho JMOD
+# Managing Reproducible Input Artifacts for JMOD
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Quản lý hiện vật đầu vào có thể tái tạo là việc xác định, khóa phiên bản, kiểm tra tính toàn vẹn và lưu lại dấu vết của mọi tệp cùng công cụ cần thiết để tạo ra một JMOD. Khi chạy lại quy trình trong cùng điều kiện, nhóm phát triển phải có thể tạo lại cùng nội dung module; với quy trình được chuẩn hóa đầy đủ, mục tiêu cao hơn là tạo ra tệp JMOD có cùng SHA-256.
+Managing reproducible input artifacts means identifying, version-pinning, verifying the integrity of, and recording provenance for every file and tool required to produce a JMOD. When re-running the workflow under the same conditions, the development team must be able to regenerate the exact same module contents; in a fully standardized workflow, the higher goal is to produce a JMOD file with the exact same SHA-256.
 
-Nội dung này tập trung vào JMOD trong quy trình module của Java: chuẩn bị class files và tài nguyên, đóng gói bằng lệnh jmod, kiểm tra gói và cung cấp nó cho jlink. JMOD được giới thiệu cùng hệ thống module của Java 9. Trong công việc hiện tại, hãy dùng JDK còn được duy trì và đã khóa phiên bản; không lấy JDK 9 cũ làm môi trường build mặc định.
+This content focuses on JMOD in the Java module workflow: preparing class files and resources, packaging with the `jmod` command, inspecting the package, and supplying it to `jlink`. JMOD was introduced alongside Java 9's module system. In current work, use a maintained and version-pinned JDK; do not treat the old JDK 9 as the default build environment.
 
-Cần phân biệt ba mức độ:
+Three levels must be distinguished:
 
-- **Tái lập nội dung đầu vào:** cùng commit mã nguồn, dependency, tài nguyên và cấu hình được sử dụng.
-- **Tái lập cấu trúc gói:** JMOD có cùng module descriptor, đường dẫn entry và nội dung tệp.
-- **Tái lập byte:** hai lần build độc lập tạo ra tệp JMOD có cùng SHA-256.
+- **Input content reproducibility:** the same source commit, dependencies, resources, and configuration are used.
+- **Package structure reproducibility:** the JMOD has the same module descriptor, entry paths, and file contents.
+- **Byte-for-byte reproducibility:** two independent builds produce JMOD files with the exact same SHA-256.
 
-Hai mức đầu chưa tự động bảo đảm mức thứ ba. Timestamp, thứ tự entry, compiler, công cụ đóng gói hoặc dữ liệu sinh ra trong build có thể làm thay đổi byte của artifact dù nội dung logic tương đương.
+The first two levels do not automatically guarantee the third. Timestamps, entry ordering, compiler, packaging tool, or build-generated data can alter artifact bytes even when the logical contents are equivalent.
 
-## 2. JMOD nằm ở đâu trong quy trình module
+## 2. Where JMOD Fits in the Module Workflow
 
-JMOD là gói module dành cho công cụ JDK. Nó có thể chứa:
+JMOD is a module package intended for JDK tools. It can contain:
 
-- Class files đã biên dịch, bao gồm module descriptor **module-info.class**.
-- Tài nguyên đi kèm module.
-- Native libraries và các lệnh native.
-- Tệp cấu hình, header files, legal notices và man pages khi module cần các loại dữ liệu này.
+- Compiled class files, including the module descriptor **module-info.class**.
+- Resources accompanying the module.
+- Native libraries and native commands.
+- Configuration files, header files, legal notices, and man pages when the module requires these types of data.
 
-Lệnh **jmod** tạo, liệt kê, mô tả hoặc giải nén JMOD. Công cụ **jlink** đọc module từ module path, giải quyết module graph và tạo runtime image tùy chỉnh.
+The **jmod** command creates, lists, describes, or extracts a JMOD. The **jlink** tool reads modules from the module path, resolves the module graph, and creates a custom runtime image.
 
-Một JMOD không phải là JAR thông thường và không được thêm trực tiếp vào classpath để chạy ứng dụng. Nếu cần phân phối một thư viện hoặc ứng dụng module để chạy trên JDK có sẵn, hãy chọn định dạng triển khai phù hợp, thường là modular JAR. JMOD chủ yếu phục vụ bước liên kết runtime image bằng jlink.
+A JMOD is not an ordinary JAR and is not added directly to the classpath to run an application. If you need to distribute a library or modular application to run on an existing JDK, choose an appropriate deployment format, typically a modular JAR. JMOD primarily serves the runtime image linking step with `jlink`.
 
-Lệnh **jmod create** chỉ đóng gói các đường dẫn được chỉ định. Nó không biên dịch Java source, không tự tải dependency và không tự đóng gói toàn bộ module phụ thuộc. Hãy biên dịch module trước, sau đó bảo đảm mọi module cần thiết đều có mặt trên module path khi chạy jlink.
+The **jmod create** command only packages the specified paths. It does not compile Java sources, does not automatically download dependencies, and does not automatically package all dependent modules. Compile the module first, then ensure all required modules are present on the module path when running `jlink`.
 
-## 3. Xác định đầy đủ đầu vào
+## 3. Identifying All Inputs
 
-Trước khi build, tạo một danh mục đầu vào có thể kiểm tra được. Danh mục nên bao gồm các nhóm sau:
+Before building, create an auditable inventory of inputs. The inventory should include the following groups:
 
-| Nhóm | Nội dung cần khóa | Cách xác minh |
+| Group | What to Pin | How to Verify |
 |---|---|---|
-| Mã nguồn | Commit, trạng thái working tree, submodule và generated source | Ghi commit ID; yêu cầu working tree sạch hoặc lưu rõ các thay đổi được phép |
-| Module descriptor | **module-info.java** và kết quả biên dịch **module-info.class** | Kiểm tra **requires**, **exports**, **opens**, **uses**, **provides** bằng kết quả biên dịch và **jmod describe** |
-| Class files | Toàn bộ class files được đưa vào JMOD | Lưu danh sách đường dẫn và SHA-256 |
-| Resources | Properties, cấu hình mặc định, dữ liệu tĩnh và resource được sinh | Khóa nguồn sinh, encoding và quy tắc tạo tệp |
-| Dependencies | Tọa độ artifact, phiên bản, repository và checksum | Dùng dependency locking hoặc cơ chế checksum verification của build tool |
-| Toolchain | Nhà cung cấp JDK, phiên bản, build number, kiến trúc và checksum gói JDK | Ghi lại phiên bản của **java**, **javac**, **jmod** và **jlink** |
-| Cấu hình đóng gói | Tham số jmod, thư mục staging, module version và target platform | Lưu script build trong version control |
-| Native inputs | Native libraries, command và target OS/CPU | Ghi checksum, kiến trúc và nguồn build của từng tệp |
+| Source code | Commit, working tree status, submodules, and generated sources | Record commit ID; require a clean working tree or explicitly record allowed changes |
+| Module descriptor | **module-info.java** and compiled **module-info.class** | Check **requires**, **exports**, **opens**, **uses**, **provides** via compilation output and **jmod describe** |
+| Class files | All class files included in the JMOD | Store path list and SHA-256 |
+| Resources | Properties, default configurations, static data, and generated resources | Pin generation sources, encoding, and file generation rules |
+| Dependencies | Artifact coordinates, versions, repositories, and checksums | Use dependency locking or the build tool's checksum verification mechanism |
+| Toolchain | JDK vendor, version, build number, architecture, and JDK package checksum | Record versions of **java**, **javac**, **jmod**, and **jlink** |
+| Packaging configuration | `jmod` arguments, staging directory, module version, and target platform | Store build scripts in version control |
+| Native inputs | Native libraries, commands, and target OS/CPU | Record checksum, architecture, and build source of each file |
 
-Không dựa vào một thư mục build còn sót lại từ lần chạy trước. Tạo class files và staging directory mới trong mỗi lần build. Chỉ đưa vào staging các tệp đã được khai báo; loại bỏ tệp tạm, cache, file editor, log, secret và dữ liệu máy cá nhân.
+Do not rely on a leftover build directory from a previous run. Create fresh class files and staging directories in each build. Only include declared files in staging; exclude temporary files, caches, editor files, logs, secrets, and personal machine data.
 
-Nếu build tool tải dependency từ repository, hãy khóa phiên bản và kiểm tra checksum. Tránh phiên bản động, dependency không khóa, snapshot có thể bị thay thế hoặc tải một artifact khác nhau dưới cùng tọa độ. Giữ wrapper và cấu hình repository trong version control để các máy CI sử dụng cùng quy trình.
+If the build tool downloads dependencies from repositories, pin versions and verify checksums. Avoid dynamic versions, unlocked dependencies, or snapshots that can be overwritten or resolve to a different artifact under the same coordinates. Keep wrappers and repository configurations in version control so CI machines use the same workflow.
 
-## 4. Khóa toolchain và môi trường build
+## 4. Pinning the Toolchain and Build Environment
 
-Dùng một bản phân phối JDK cụ thể cho cả bước biên dịch, tạo JMOD và liên kết bằng jlink. Không để **PATH** vô tình chọn một JDK khác với **JAVA_HOME**.
+Use one specific JDK distribution for compilation, JMOD creation, and `jlink` linking. Do not let **PATH** accidentally pick a different JDK from **JAVA_HOME**.
 
-Lưu kết quả các lệnh sau trong build log hoặc provenance manifest:
+Save the output of the following commands in the build log or provenance manifest:
 
 ~~~bash
 java --version
@@ -62,24 +62,24 @@ jlink --version
 jmod --help
 ~~~
 
-Ngoài phiên bản JDK, ghi nhận nhà cung cấp, build number, hệ điều hành, kiến trúc CPU và checksum của gói JDK đã cài. Với module chứa native library hoặc native command, các thông tin nền tảng này là một phần của đầu vào; JMOD cho Linux x64 không thể được xem là artifact tương đương với JMOD chứa native binary cho Windows hoặc macOS.
+In addition to the JDK version, record the vendor, build number, operating system, CPU architecture, and checksum of the installed JDK package. For modules containing native libraries or native commands, this platform information is part of the inputs; a JMOD for Linux x64 cannot be treated as an equivalent artifact to a JMOD containing native binaries for Windows or macOS.
 
-Chuẩn hóa các yếu tố môi trường có thể ảnh hưởng đầu ra:
+Standardize environmental factors that can affect output:
 
-- Dùng locale và timezone đã xác định trong CI.
-- Không đưa đường dẫn tuyệt đối của máy build, thư mục tạm ngẫu nhiên hoặc thông tin cá nhân vào tài nguyên được sinh.
-- Khóa encoding và quy tắc sinh resource.
-- Sắp xếp dữ liệu đầu vào trước khi tạo tệp nếu thứ tự của dữ liệu có thể thay đổi giữa các lần chạy.
-- Không dùng timestamp hiện tại, số ngẫu nhiên hoặc dữ liệu từ dịch vụ bên ngoài mà không lưu lại giá trị đầu vào.
-- Tách thư mục source, thư mục build, staging và output để mỗi lần chạy có thể bắt đầu từ trạng thái sạch.
+- Use a defined locale and timezone in CI.
+- Do not embed absolute paths from the build machine, random temp directories, or personal information into generated resources.
+- Pin encoding and resource generation rules.
+- Sort input data before generating files if data ordering can vary between runs.
+- Do not use the current timestamp, random numbers, or data from external services without recording the input values.
+- Separate source, build, staging, and output directories so each run can start from a clean state.
 
-JMOD và jlink nên dùng cùng dòng phát hành JDK đã được khóa. Không giả định một JMOD tạo bởi một bản JDK bất kỳ sẽ tương thích với mọi bản JDK khác.
+JMOD and `jlink` should use the same pinned JDK release line. Do not assume a JMOD created by an arbitrary JDK will be compatible with every other JDK.
 
-## 5. Chuẩn bị staging directory ổn định
+## 5. Preparing a Stable Staging Directory
 
-Staging directory là tập hợp tệp thực tế mà lệnh jmod sẽ đóng gói. Hãy tạo nó từ đầu trong mỗi lần build, theo cùng cấu trúc thư mục và quy tắc đặt tên.
+The staging directory is the exact set of files that the `jmod` command will package. Create it from scratch on every build, following the same directory structure and naming conventions.
 
-Ví dụ, một module chỉ chứa class files có thể có cấu trúc:
+For example, a module containing only class files may have the structure:
 
 ~~~text
 build/
@@ -92,49 +92,49 @@ build/
   jmods/
 ~~~
 
-Nếu module cần native library hoặc dữ liệu phụ trợ, đưa chúng vào các thư mục riêng và khai báo rõ khi tạo JMOD. Không sao chép toàn bộ thư mục output của dự án vào JMOD một cách tùy tiện.
+If the module needs native libraries or auxiliary data, place them in separate directories and declare them explicitly when creating the JMOD. Do not arbitrarily copy the project's entire output directory into the JMOD.
 
-Kiểm tra các điều kiện sau trước khi đóng gói:
+Check the following conditions before packaging:
 
-1. **module-info.class** thuộc đúng module dự kiến.
-2. Class files và resources được tạo từ đúng commit và dependency đã khóa.
-3. Mỗi tệp có một đường dẫn tương đối ổn định trong staging.
-4. Không có tệp ngoài danh mục, tệp trùng tên do khác chữ hoa/chữ thường hoặc symlink trỏ ra ngoài vùng build.
-5. Native files khớp với target OS và CPU.
-6. Những thư mục tùy chọn không cần thiết được bỏ khỏi lệnh tạo gói.
+1. **module-info.class** belongs to the expected module.
+2. Class files and resources were generated from the exact pinned commit and dependencies.
+3. Each file has a stable relative path in staging.
+4. There are no unlisted files, case-conflicting duplicate filenames, or symlinks pointing outside the build area.
+5. Native files match the target OS and CPU.
+6. Unnecessary optional directories are omitted from the packaging command.
 
-Việc tạo staging từ đầu giúp phát hiện tệp bị xóa khỏi source nhưng vẫn còn sót trong output của lần build trước. Đây là một nguyên nhân phổ biến khiến hai artifact có nội dung khác nhau dù mã nguồn đã giống nhau.
+Creating staging from scratch helps catch files deleted from source that still linger in a previous build's output. This is a common cause of two artifacts having different contents even when the source code is identical.
 
-## 6. Tạo JMOD với metadata ổn định
+## 6. Creating a JMOD with Stable Metadata
 
-Dùng **jmod create** từ JDK đã khóa. Ví dụ sau đóng gói class files của module **com.example.greetings**:
+Use **jmod create** from the pinned JDK. The following example packages the class files of module **com.example.greetings**:
 
 ~~~bash
 jmod create --class-path build/classes --module-version 1.0.0 --target-platform linux-x64 --date 2025-01-01T00:00:00Z build/jmods/com.example.greetings.jmod
 ~~~
 
-Các tham số có ý nghĩa như sau:
+The parameters have the following meanings:
 
-- **--class-path**: thư mục hoặc đầu vào chứa class files và resources cần đóng gói.
-- **--module-version**: phiên bản module được ghi vào metadata của module.
-- **--target-platform**: khai báo nền tảng đích cho JMOD có nội dung phụ thuộc nền tảng. Giá trị này không biên dịch lại native code và không thực hiện cross-compilation.
-- **--date**: đặt timestamp ổn định cho các entry thay vì để thời điểm chạy build quyết định timestamp. Hãy dùng một giá trị ISO-8601 cố định theo chính sách release, chẳng hạn timestamp của commit phát hành.
+- **--class-path**: directory or input containing class files and resources to package.
+- **--module-version**: module version recorded in the module's metadata.
+- **--target-platform**: declares the target platform for a JMOD with platform-dependent contents. This value does not recompile native code and does not perform cross-compilation.
+- **--date**: sets a stable timestamp for entries instead of letting the build execution time determine the timestamp. Use a fixed ISO-8601 value per release policy, such as the release commit timestamp.
 
-Tùy chọn **--date** có ở các JDK hiện đại nhưng không có trong mọi phiên bản JDK cũ. Vì vậy phải xác nhận **jmod --help** của toolchain đã khóa và không giả định JDK 9 ban đầu hỗ trợ tùy chọn này. Khi cần byte-for-byte reproducibility, không được bỏ qua timestamp hoặc để mỗi lần build tự lấy thời gian hiện tại.
+The **--date** option exists in modern JDKs but is not present in all older JDK versions. Therefore, confirm with **jmod --help** of the pinned toolchain and do not assume the original JDK 9 supports this option. When byte-for-byte reproducibility is required, do not omit the timestamp or let each build pick the current time.
 
-JMOD có thể nhận thêm các nhóm đầu vào khi module thực sự cần chúng:
+JMOD can accept additional input groups when the module genuinely needs them:
 
 ~~~bash
 jmod create --class-path build/classes --cmds build/staging/cmds --config build/staging/config --header-files build/staging/include --libs build/staging/lib --legal-notices build/staging/legal --man-pages build/staging/man --module-version 1.0.0 --target-platform linux-x64 --date 2025-01-01T00:00:00Z build/jmods/com.example.native.jmod
 ~~~
 
-Không cần tạo các thư mục rỗng hoặc truyền mọi tùy chọn cho mọi module. Chỉ khai báo những nhóm nội dung có thật và đã được kiểm kê. Nếu module có main class, có thể khai báo **--main-class** theo thiết kế module; nếu không, không thêm metadata không cần thiết.
+There is no need to create empty directories or pass every option for every module. Only declare content groups that actually exist and have been inventoried. If the module has a main class, you can declare **--main-class** per the module design; otherwise, do not add unnecessary metadata.
 
-Giá trị **--date** phải giống nhau giữa các lần build có cùng đầu vào. Đồng thời, phải giữ ổn định thứ tự và tên đường dẫn đầu vào, nội dung class files, resource được sinh và phiên bản công cụ. Chuẩn hóa timestamp chỉ giải quyết một nguồn biến động; nó không tự bảo đảm toàn bộ JMOD sẽ giống byte.
+The **--date** value must be identical across builds with the same inputs. At the same time, keep input ordering and pathnames, class file contents, generated resources, and tool versions consistent. Normalizing timestamps addresses only one source of variance; it does not by itself guarantee the entire JMOD will be byte-identical.
 
-## 7. Kiểm tra JMOD sau khi tạo
+## 7. Inspecting a JMOD After Creation
 
-Không coi việc lệnh **jmod create** trả về thành công là bằng chứng đầy đủ rằng artifact đúng. Chạy các bước kiểm tra sau:
+Do not treat a successful exit from **jmod create** as sufficient proof that the artifact is correct. Run the following inspection steps:
 
 ~~~bash
 jmod describe build/jmods/com.example.greetings.jmod
@@ -142,119 +142,119 @@ jmod list build/jmods/com.example.greetings.jmod
 jmod extract --dir build/verify/extracted build/jmods/com.example.greetings.jmod
 ~~~
 
-Dùng kết quả để xác nhận:
+Use the results to confirm:
 
-- Tên module và module version đúng với release.
-- Module descriptor thể hiện đúng các dependency, exported package, service và main class đã thiết kế.
-- Danh sách entry chỉ chứa tệp được duyệt.
-- Class files, resources, native files và metadata có mặt ở đúng vị trí.
-- Không có tệp nhạy cảm, file tạm hoặc output ngoài phạm vi.
+- The module name and module version match the release.
+- The module descriptor accurately reflects the designed dependencies, exported packages, services, and main class.
+- The entry list contains only approved files.
+- Class files, resources, native files, and metadata are in the right locations.
+- There are no sensitive files, temporary files, or out-of-scope outputs.
 
-Sau khi kiểm tra cấu trúc, tính SHA-256 của JMOD và lưu kết quả cạnh artifact trong provenance record:
+After inspecting the structure, compute the SHA-256 of the JMOD and store the result alongside the artifact in the provenance record:
 
 ~~~bash
 sha256sum build/jmods/com.example.greetings.jmod
 ~~~
 
-Trên PowerShell có thể dùng:
+In PowerShell, you can use:
 
 ~~~powershell
 Get-FileHash .\build\jmods\com.example.greetings.jmod -Algorithm SHA256
 ~~~
 
-Checksum của JMOD xác nhận tính toàn vẹn của chính tệp đã tạo. Nó không chứng minh nguồn gốc đáng tin cậy nếu manifest và checksum được lưu ở cùng một nơi có thể bị thay thế. Với pipeline phát hành, hãy lưu provenance và checksum trong hệ thống artifact có kiểm soát truy cập; ký hoặc attestation theo cơ chế bảo mật của tổ chức khi cần xác minh danh tính bên phát hành.
+The JMOD checksum confirms the integrity of the created file itself. It does not prove a trusted origin if the manifest and checksum are stored in the same location where they could be replaced. For release pipelines, store provenance and checksums in an access-controlled artifact system; sign or attest according to the organization's security mechanisms when publisher identity verification is needed.
 
-## 8. Kiểm tra khả năng liên kết bằng jlink
+## 8. Verifying Linkability with jlink
 
-Đưa JMOD và các module phụ thuộc cần thiết lên module path của jlink. Ví dụ trên shell kiểu Unix:
+Place the JMOD and required dependent modules on `jlink`'s module path. Example on a Unix-like shell:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:build/jmods" --add-modules com.example.greetings --output build/runtime
 ~~~
 
-Trên Windows, dấu phân cách các phần tử của module path là dấu chấm phẩy (**;**); hãy điều chỉnh theo shell đang sử dụng.
+On Windows, the separator for module path elements is a semicolon (**;**); adjust according to the shell in use.
 
-jlink giải quyết module graph từ những module có trên module path. Nó không tự lấy dependency từ repository và cũng không làm cho các dependency bị thiếu xuất hiện trong JMOD. Nếu liên kết thất bại, kiểm tra module path, tên module, module descriptor và các dependency đã khóa.
+`jlink` resolves the module graph from the modules present on the module path. It does not fetch dependencies from repositories and does not make missing dependencies appear inside the JMOD. If linking fails, check the module path, module names, module descriptors, and pinned dependencies.
 
-Sau khi tạo runtime image, chạy kiểm thử smoke test trên nền tảng đích. Với module có native library, kiểm thử trên đúng OS và kiến trúc mà artifact khai báo.
+After creating the runtime image, run smoke tests on the target platform. For modules with native libraries, test on the exact OS and architecture declared by the artifact.
 
-## 9. Chứng minh khả năng tái tạo
+## 9. Proving Reproducibility
 
-Một lần build thành công chỉ chứng minh quy trình có thể tạo artifact. Muốn chứng minh khả năng tái tạo, hãy thực hiện hai lần build độc lập:
+A single successful build only proves that the workflow can produce an artifact. To prove reproducibility, perform two independent builds:
 
-1. Checkout cùng commit vào hai workspace sạch.
-2. Dùng cùng JDK, build tool, dependency lock, repository và cấu hình môi trường.
-3. Tạo staging directory mới ở mỗi workspace.
-4. Dùng cùng tham số jmod, bao gồm cùng **--date** và **--target-platform** khi có.
-5. Tạo JMOD, kiểm tra bằng **jmod describe** và **jmod list**.
-6. Tính SHA-256 của hai JMOD và so sánh.
+1. Check out the same commit into two clean workspaces.
+2. Use the same JDK, build tool, dependency lock, repositories, and environment configuration.
+3. Create a new staging directory in each workspace.
+4. Use the same `jmod` arguments, including the same **--date** and **--target-platform** when applicable.
+5. Create the JMOD, and inspect with **jmod describe** and **jmod list**.
+6. Compute the SHA-256 of both JMODs and compare.
 
-Nếu SHA-256 giống nhau, hai tệp JMOD giống nhau ở mức byte. Nếu checksum khác, không kết luận ngay rằng nội dung module sai hoặc đúng. Trước hết hãy so sánh danh sách entry và module descriptor; sau đó giải nén vào hai thư mục sạch và so sánh từng tệp.
+If the SHA-256 hashes match, the two JMOD files are byte-for-byte identical. If the checksums differ, do not immediately conclude that the module contents are wrong or right. First compare the entry lists and module descriptors; then extract into two clean directories and compare file by file.
 
-Khi nội dung sau giải nén giống nhau nhưng checksum JMOD khác, kiểm tra metadata đóng gói như timestamp và thứ tự entry, cùng phiên bản công cụ tạo gói. Khi class files hoặc resources khác nhau, quay lại kiểm tra compiler, dependency, generated source, locale, timezone, dữ liệu ngoài và trạng thái staging. Mỗi sai khác phải được truy về một đầu vào hoặc bước build cụ thể.
+When extracted contents are identical but JMOD checksums differ, check packaging metadata such as timestamps and entry ordering, along with the packaging tool version. When class files or resources differ, go back and check the compiler, dependencies, generated sources, locale, timezone, external data, and staging state. Every discrepancy must be traced back to a specific input or build step.
 
-## 10. Provenance manifest và lưu trữ
+## 10. Provenance Manifest and Storage
 
-Lưu một manifest bên cạnh JMOD, không phụ thuộc vào nội dung tự khai báo bên trong artifact. Manifest nên ghi:
+Store a manifest alongside the JMOD, without relying on self-reported contents inside the artifact. The manifest should record:
 
-- Tên module, module version, tên tệp JMOD và target platform.
-- Commit mã nguồn, trạng thái working tree và danh sách submodule.
-- Nhà cung cấp, phiên bản, build number, kiến trúc và checksum của JDK.
-- Phiên bản build tool, wrapper, plugin và cấu hình repository.
-- Tọa độ, phiên bản và checksum của dependency.
-- Danh sách input file, đường dẫn tương đối và SHA-256 của từng tệp.
-- Tham số jmod thực tế, bao gồm giá trị **--date**.
-- Kết quả **jmod describe**, **jmod list**, kết quả kiểm thử và SHA-256 cuối cùng của JMOD.
-- Thông tin job CI và thời điểm phát hành theo quy ước của tổ chức.
+- Module name, module version, JMOD filename, and target platform.
+- Source commit, working tree status, and submodule list.
+- JDK vendor, version, build number, architecture, and checksum.
+- Build tool version, wrapper, plugins, and repository configuration.
+- Dependency coordinates, versions, and checksums.
+- List of input files, relative paths, and SHA-256 of each file.
+- Actual `jmod` arguments, including the **--date** value.
+- Output of **jmod describe**, **jmod list**, test results, and final SHA-256 of the JMOD.
+- CI job details and release timestamp per organizational convention.
 
-Manifest phải được tạo từ dữ liệu build thực tế, không nhập tay từ trí nhớ. Không đưa token, password, private key hoặc credential vào manifest, staging hay JMOD. Nếu manifest thay đổi, hãy lưu lại phiên bản mới cùng liên kết tới artifact tương ứng để có thể truy vết.
+The manifest must be generated from actual build data, not entered manually from memory. Do not include tokens, passwords, private keys, or credentials in the manifest, staging, or JMOD. If the manifest changes, save the new version with a link to the corresponding artifact to preserve traceability.
 
-Lưu JMOD, manifest và log trong cùng một bản phát hành bất biến. Không ghi đè artifact đã phát hành bằng một tệp khác có cùng tên; tạo version hoặc build identifier mới để giữ được lịch sử và khả năng đối chiếu.
+Store the JMOD, manifest, and logs within the same immutable release. Do not overwrite a released artifact with another file of the same name; create a new version or build identifier to preserve history and comparability.
 
-## 11. Quy trình CI đề xuất
+## 11. Recommended CI Workflow
 
-Một pipeline có thể được chia thành các bước tuần tự:
+A pipeline can be divided into sequential steps:
 
-1. **Checkout:** lấy đúng commit và kiểm tra trạng thái source.
-2. **Resolve dependencies:** dùng lockfile và checksum verification.
-3. **Prepare toolchain:** chọn JDK đã khóa, xác nhận phiên bản của **javac**, **jmod** và **jlink**.
-4. **Compile:** biên dịch module và resources từ đầu vào đã xác định.
-5. **Stage:** tạo staging directory sạch, kiểm kê tệp và tính checksum đầu vào.
-6. **Package:** chạy **jmod create** với tham số đã lưu, đặc biệt là timestamp ổn định.
-7. **Inspect:** chạy **jmod describe**, **jmod list** và kiểm tra các entry.
-8. **Link and test:** chạy jlink cùng bộ module phụ thuộc và smoke test runtime image.
-9. **Compare:** nếu pipeline kiểm tra reproducibility, build độc lập lần thứ hai và so sánh SHA-256.
-10. **Publish:** lưu JMOD, manifest, checksum và log dưới cùng release identity.
+1. **Checkout:** fetch the exact commit and verify source status.
+2. **Resolve dependencies:** use lockfiles and checksum verification.
+3. **Prepare toolchain:** select the pinned JDK, verify versions of **javac**, **jmod**, and **jlink**.
+4. **Compile:** compile modules and resources from defined inputs.
+5. **Stage:** create a clean staging directory, inventory files, and compute input checksums.
+6. **Package:** run **jmod create** with recorded arguments, especially a stable timestamp.
+7. **Inspect:** run **jmod describe**, **jmod list**, and verify entries.
+8. **Link and test:** run `jlink` with dependent modules and smoke-test the runtime image.
+9. **Compare:** if the pipeline tests reproducibility, run a second independent build and compare SHA-256.
+10. **Publish:** store the JMOD, manifest, checksums, and logs under the same release identity.
 
-Nếu một bước thất bại, pipeline phải giữ lại log và danh sách đầu vào đủ để điều tra. Không phát hành một JMOD được tạo từ staging chưa kiểm tra hoặc từ dependency chưa xác minh.
+If a step fails, the pipeline must retain sufficient logs and input lists for investigation. Do not publish a JMOD created from unverified staging or unverified dependencies.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| **jmod describe** báo module không hợp lệ hoặc không đọc được descriptor | Thiếu **module-info.class**, descriptor không khớp hoặc dùng sai toolchain | Kiểm tra bước biên dịch và nội dung staging; tạo lại bằng JDK đã khóa |
-| jlink báo không tìm thấy module | Module path thiếu JMOD hoặc dependency | Bổ sung đúng module vào module path và kiểm tra tên module |
-| Hai JMOD có checksum khác | Timestamp, toolchain, thứ tự entry, class files hoặc resources khác nhau | So sánh metadata, giải nén và đối chiếu từng entry |
-| JMOD chứa tệp không mong muốn | Staging tái sử dụng từ lần build trước hoặc đóng gói cả thư mục output | Xóa staging trong workspace build sạch và chỉ sao chép tệp đã khai báo |
-| Native module chạy lỗi trên máy đích | Native binary không đúng OS/CPU hoặc thiếu thư viện hệ thống | Kiểm tra target platform và build native artifact trên môi trường tương thích |
-| Build máy cá nhân thành công nhưng CI thất bại | JDK, dependency, environment hoặc đường dẫn không được khóa | Chuẩn hóa toolchain, lockfile, biến môi trường và script build |
+| **jmod describe** reports invalid module or cannot read descriptor | Missing **module-info.class**, descriptor mismatch, or wrong toolchain used | Check compilation step and staging contents; rebuild with the pinned JDK |
+| `jlink` reports module not found | Module path missing JMOD or dependency | Add the right module to the module path and verify module name |
+| Two JMODs have different checksums | Differences in timestamp, toolchain, entry order, class files, or resources | Compare metadata, extract, and diff each entry |
+| JMOD contains unwanted files | Staging reused from previous build or entire output directory packaged | Clear staging in a clean build workspace and copy only declared files |
+| Native module fails on target machine | Native binary does not match OS/CPU or lacks system libraries | Check target platform and build native artifacts in a compatible environment |
+| Local machine build succeeds but CI fails | JDK, dependencies, environment, or paths are not pinned | Standardize toolchain, lockfiles, environment variables, and build scripts |
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Source commit, submodule và generated source đã được xác định.
-- [ ] Dependency và build tool đã khóa phiên bản; checksum đầu vào đã được xác minh.
-- [ ] JDK, **javac**, **jmod** và **jlink** thuộc cùng toolchain đã chọn.
-- [ ] Staging directory được tạo mới và chỉ chứa các tệp được duyệt.
-- [ ] Module descriptor, class files, resources và native inputs đúng với module.
-- [ ] **jmod create** dùng tham số ổn định; **--date** được cố định nếu toolchain hỗ trợ.
-- [ ] **jmod describe** và **jmod list** cho kết quả đúng.
-- [ ] JMOD đã được kiểm tra checksum và lưu provenance manifest.
-- [ ] jlink tạo được runtime image với các module phụ thuộc cần thiết.
-- [ ] Kiểm thử trên nền tảng đích đã đạt.
-- [ ] Hai lần build độc lập đã được so sánh nếu release yêu cầu byte-for-byte reproducibility.
+- [ ] Source commit, submodules, and generated sources are identified.
+- [ ] Dependencies and build tools are version-pinned; input checksums are verified.
+- [ ] JDK, **javac**, **jmod**, and **jlink** belong to the same selected toolchain.
+- [ ] Staging directory is freshly created and contains only approved files.
+- [ ] Module descriptor, class files, resources, and native inputs match the module.
+- [ ] **jmod create** uses stable arguments; **--date** is fixed if supported by the toolchain.
+- [ ] **jmod describe** and **jmod list** yield expected results.
+- [ ] JMOD checksum is verified and provenance manifest is saved.
+- [ ] `jlink` builds a runtime image with the required dependent modules.
+- [ ] Tests on the target platform have passed.
+- [ ] Two independent builds have been compared if the release requires byte-for-byte reproducibility.
 
-## 14. Nguyên tắc cần nhớ
+## 14. Key Principles to Remember
 
-Tính tái tạo bắt đầu từ việc kiểm soát đầu vào, không bắt đầu ở lệnh đóng gói. JMOD chỉ có thể tái tạo ổn định khi mã nguồn, dependency, toolchain, staging, tham số và môi trường đều được ghi nhận và khóa. **--date** giúp loại bỏ biến động timestamp trên JDK hiện đại, còn checksum, kiểm tra entry và build độc lập cung cấp bằng chứng rằng artifact thực sự có thể được tạo lại.
+Reproducibility starts with controlling inputs, not at the packaging command. A JMOD can only be consistently reproduced when source code, dependencies, toolchain, staging, arguments, and environment are all recorded and pinned. **--date** eliminates timestamp variance on modern JDKs, while checksums, entry inspection, and independent builds provide evidence that the artifact can truly be regenerated.
 
-Hãy coi JMOD là đầu vào có provenance cho bước liên kết bằng jlink. Giữ manifest và checksum bên cạnh artifact, kiểm tra module graph trên module path và dùng JDK đang được duy trì. Cách làm này giúp nhóm phát triển truy vết được từng tệp đầu vào, giải thích được sai khác giữa các lần build và phát hành runtime image một cách có kiểm soát.
+Treat the JMOD as an input with provenance for the linking step with `jlink`. Keep manifests and checksums alongside the artifact, validate the module graph on the module path, and use a maintained JDK. This approach enables the development team to trace every input file, explain differences between builds, and release runtime images in a controlled manner.

@@ -1,151 +1,151 @@
-# Java 10 — Bộ nhớ trong container: `-XX:InitialRAMPercentage` và kích thước heap ban đầu
+# Java 10 — Container Memory: `-XX:InitialRAMPercentage` and Initial Heap Size
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi chạy Java trong Docker, Kubernetes hoặc môi trường bị giới hạn RAM, **Java heap ban đầu** và **Java heap tối đa** cần được hiểu tách biệt. Cờ **`-XX:InitialRAMPercentage`** quy định tỷ lệ RAM **dùng làm đầu vào để tính kích thước heap ban đầu**, **không phải phần trăm RAM JVM sẽ dùng tối đa**, và **không phải toàn bộ bộ nhớ của tiến trình**.
+When running Java in Docker, Kubernetes, or RAM-constrained environments, **initial Java heap** and **maximum Java heap** must be understood separately. The **`-XX:InitialRAMPercentage`** flag specifies the percentage of RAM **used as an input to compute the initial heap size**, **not the percentage of RAM the JVM will use at maximum**, and **not the total memory of the process**.
 
-Java 10 là mốc quan trọng vì Oracle/OpenJDK đưa vào hai nhóm cải tiến:
+Java 10 is an important milestone because Oracle/OpenJDK introduced two sets of improvements:
 
-1. **Container awareness** trên Linux, theo thay đổi **JDK-8146115**, giúp JVM tính toán tài nguyên theo các giới hạn CPU/RAM của container thay vì mặc định nhìn toàn bộ máy chủ.
-2. Các cờ **`-XX:InitialRAMPercentage`**, **`-XX:MaxRAMPercentage`** và **`-XX:MinRAMPercentage`**, theo **JDK-8186248**, cho phép điều khiển heap sizing dưới dạng phần trăm RAM hiệu dụng.
+1. **Container awareness** on Linux, under **JDK-8146115**, helping the JVM compute resources based on container CPU/RAM limits rather than defaulting to the entire host machine.
+2. The **`-XX:InitialRAMPercentage`**, **`-XX:MaxRAMPercentage`**, and **`-XX:MinRAMPercentage`** flags, under **JDK-8186248**, allowing heap sizing to be controlled as percentages of effective RAM.
 
-Những cơ chế này **vẫn có ý nghĩa trên Java hiện đại**. Bài tập và ví dụ sử dụng JDK 17+ và xác minh trên OpenJDK 24.0.2, tránh các cờ chia theo `Fraction` đã bị deprecated/removed ở các JDK mới.
+These mechanisms **remain relevant in modern Java**. The exercises and examples use JDK 17+ and are verified on OpenJDK 24.0.2, avoiding the old `Fraction`-based flags that have been deprecated/removed in newer JDKs.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Giải thích mục đích chính xác của `-XX:InitialRAMPercentage`.
-- Phân biệt kích thước ban đầu `InitialHeapSize`, kích thước tối thiểu `MinHeapSize`, tối đa `MaxHeapSize` và vùng đang dùng/committed.
-- Hiểu sự khác nhau giữa `InitialRAMPercentage`, `MaxRAMPercentage` và `MinRAMPercentage`.
-- Biết `-Xms`, `-Xmx` và `-XX:MaxRAM` tương tác với các phần trăm như thế nào.
-- Đọc đúng memory limits của container Linux và lý do kết quả có thể khác host RAM.
-- Hiểu vì sao heap 60% container **không** bảo đảm container chỉ dùng 60% RAM.
-- Kiểm tra giá trị được HotSpot áp dụng qua `-XX:+PrintFlagsFinal`, `MemoryMXBean`, `HotSpotDiagnosticMXBean` và các công cụ Linux/container.
-- Chạy hai chương trình Java đầy đủ cùng bốn cấu hình heap đã kiểm chứng.
-- Đưa ra lựa chọn khởi tạo heap có cơ sở, tránh cả startup GC quá nhiều và cấp phát quá tay.
+- Explain the exact purpose of `-XX:InitialRAMPercentage`.
+- Distinguish initial size `InitialHeapSize`, minimum size `MinHeapSize`, maximum size `MaxHeapSize`, and used/committed regions.
+- Understand the differences among `InitialRAMPercentage`, `MaxRAMPercentage`, and `MinRAMPercentage`.
+- Know how `-Xms`, `-Xmx`, and `-XX:MaxRAM` interact with the percentage flags.
+- Read Linux container memory limits accurately and explain why the result can differ from host RAM.
+- Understand why a heap at 60% of the container does **not** guarantee the container uses only 60% of RAM.
+- Inspect the values applied by HotSpot via `-XX:+PrintFlagsFinal`, `MemoryMXBean`, `HotSpotDiagnosticMXBean`, and Linux/container tools.
+- Run two complete Java programs with four verified heap configurations.
+- Make informed heap initialization choices, avoiding both excessive startup GC and over-allocation.
 
-**Nguyên tắc ghi nhớ:**
+**Rule to remember:**
 
-> `InitialRAMPercentage` giúp JVM **chọn quy mô Java heap lúc bắt đầu** dựa trên lượng RAM **mà JVM dùng làm cơ sở sizing**. Nó không tăng RAM vật lý, không đặt hard limit cho tổng RSS, và không tự quyết định mức `-Xmx`.
+> `InitialRAMPercentage` helps the JVM **choose the Java heap size at startup** based on the amount of RAM **the JVM uses as its sizing basis**. It does not add physical RAM, does not set a hard limit on total RSS, and does not determine `-Xmx`.
 
-## 2. Java heap trong container: bốn kích thước khác nhau
+## 2. Java Heap in a Container: Four Different Sizes
 
-Một ứng dụng Java có ít nhất bốn đại lượng cần phân biệt:
+A Java application has at least four quantities to distinguish:
 
-| Khái niệm | Định nghĩa | Cách quan sát |
+| Concept | Definition | How to observe |
 |---|---|---|
-| **Initial heap** | Kích thước heap ban đầu do VM khởi tạo và áp dụng các quy tắc ergonomics | `InitialHeapSize`; `MemoryUsage.getInit()` |
-| **Minimum heap** | Mức thấp nhất theo chính sách sizing/flags của VM; có thể nhỏ hơn initial | `MinHeapSize` |
-| **Maximum heap** | Giới hạn trên của Java heap do JVM chọn/áp dụng | `MaxHeapSize`; `-Xmx`; `MemoryUsage.getMax()` |
-| **Current committed/used** | Bộ nhớ heap đang được JVM cam kết và phần đang được dùng để chứa đối tượng | `MemoryUsage.getCommitted()` và `getUsed()` |
+| **Initial heap** | Initial heap size initialized by the VM after applying ergonomics rules | `InitialHeapSize`; `MemoryUsage.getInit()` |
+| **Minimum heap** | Lowest level per VM sizing policy/flags; can be smaller than initial | `MinHeapSize` |
+| **Maximum heap** | Upper limit of the Java heap chosen/applied by the JVM | `MaxHeapSize`; `-Xmx`; `MemoryUsage.getMax()` |
+| **Current committed/used** | Heap memory currently committed by the JVM and the portion currently holding objects | `MemoryUsage.getCommitted()` and `getUsed()` |
 
-### 2.1. “Initial” không phải “maximum”
+### 2.1. "Initial" Is Not "Maximum"
 
-Giả sử container có RAM limit **1 GiB**. Nếu không có cờ sizing tường minh khác:
+Suppose a container has a **1 GiB** RAM limit. Without other explicit sizing flags:
 
-- `-XX:InitialRAMPercentage=10`: đề xuất **initial heap khoảng 10%** cơ sở RAM;
-- `-XX:MaxRAMPercentage=60`: đề xuất **maximum heap khoảng 60%** cơ sở RAM.
+- `-XX:InitialRAMPercentage=10`: suggests an **initial heap of around 10%** of the RAM basis;
+- `-XX:MaxRAMPercentage=60`: suggests a **maximum heap of around 60%** of the RAM basis.
 
-Đó là **hai tham số khác nhau**. Lúc khởi động, heap có thể khoảng 100 MiB nhưng **có quyền tăng trưởng** tới hơn 600 MiB, tùy GC và giới hạn đã chọn.
+These are **two different parameters**. At startup, the heap may be around 100 MiB yet **can grow** to over 600 MiB, depending on the GC and chosen limits.
 
-Khi heap tăng từ initial sang maximum, JVM cần commit thêm bộ nhớ/điều chỉnh các vùng heap, điều có thể ảnh hưởng hiệu năng. Khi initial quá lớn, quá trình khởi động và footprint ban đầu cũng có thể tăng.
+When the heap grows from initial to maximum, the JVM needs to commit additional memory and adjust heap regions, which can affect performance. When initial is too large, startup work and initial footprint can also increase.
 
-### 2.2. “Committed” không phải “used”
+### 2.2. "Committed" Is Not "Used"
 
-**Used** thể hiện bộ nhớ thực tế đang được đánh dấu là sử dụng trong heap. **Committed** phản ánh vùng heap JVM đã được hệ thống bảo đảm backing, nhưng không phải tất cả đều có object sống.
+**Used** reflects memory actually marked as in use within the heap. **Committed** reflects the heap region for which the JVM has secured backing from the system, though not all of it holds live objects.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Maximum heap  = 616 MiB
     |
-    +-- Reserved address space cho khả năng mở rộng heap
+    +-- Reserved address space for heap expansion
     |
 Committed now = 106 MiB
     |
 Used now      =   2 MiB
 ```
 
-Đây là **một trường hợp quan sát** trên OpenJDK 24.0.2 với G1, không phải một kết quả sẽ y hệt trên mọi máy. Đặc biệt, **initial heap size** và **committed heap ngay lúc đọc MXBean** có thể khác nhau vì VM/GC ergonomics.
+This is **one observed case** on OpenJDK 24.0.2 with G1, not a result guaranteed to be identical on every machine. In particular, **initial heap size** and **committed heap at the moment `MXBean` is read** may differ due to VM/GC ergonomics.
 
-### 2.3. “Heap maximum” không phải “process memory limit”
+### 2.3. "Heap Maximum" Is Not "Process Memory Limit"
 
-Một process Java còn có:
-- Metaspace cho metadata lớp;
-- Code cache cho JIT-compiled code;
-- Thread stacks và một số native thread structures;
-- Direct byte buffers/NIO và native allocations;
+A Java process also has:
+- Metaspace for class metadata;
+- Code cache for JIT-compiled code;
+- Thread stacks and certain native thread structures;
+- Direct byte buffers/NIO and native allocations;
 - JNI/native libraries, GC bookkeeping;
-- JVM runtime structures và các vùng mmap;
-- Bộ nhớ bị tính trong cgroup theo quy tắc hệ điều hành, có thể bao gồm những trang cache phù hợp.
+- JVM runtime structures and `mmap` regions;
+- Memory charged in the cgroup according to OS rules, which can include applicable cache pages.
 
-**Container memory limit bao phủ nhiều nguồn tiêu thụ hơn Java heap.** Do đó, nếu đặt `-Xmx` bằng toàn bộ limit, container có thể bị OOM-kill dù Java heap chưa đạt maximum.
+**The container memory limit covers more consumption sources than just the Java heap.** Therefore, setting `-Xmx` equal to the entire limit can get the container OOM-killed even when the Java heap has not reached maximum.
 
-## 3. `-XX:InitialRAMPercentage` hoạt động như thế nào?
+## 3. How Does `-XX:InitialRAMPercentage` Work?
 
-Cú pháp:
+Syntax:
 
 ```bash
 java -XX:InitialRAMPercentage=10 -jar app.jar
 ```
 
-**`10` nghĩa là 10%**, không phải 10 MiB, không phải 0,10%, và không cần ký hiệu `%` trong argument.
+**`10` means 10%**, not 10 MiB, not 0.10%, and no `%` sign is needed in the argument.
 
-Theo Oracle `java` command documentation, tham số đặt **initial amount of memory used for Java heap before applying ergonomics heuristics**, theo phần trăm của giá trị RAM làm cơ sở sizing như mô tả ở `-XX:MaxRAM`.
+According to Oracle's `java` command documentation, the parameter sets the **initial amount of memory used for Java heap before applying ergonomics heuristics**, as a percentage of the RAM sizing basis described under `-XX:MaxRAM`.
 
-Một biểu thức dễ hiểu:
+An intuitive expression:
 
 ```text
 rawInitialHeap ≈ effectiveSizingRAM × InitialRAMPercentage / 100
 
 actualInitialHeap = HotSpot ergonomics + alignment + heap policy
-                   áp dụng lên rawInitialHeap
+                   applied to rawInitialHeap
 ```
 
-Đây là **mô hình giải thích**, không phải thuật toán byte-perfect được cam kết trên mọi JDK/GC.
+This is an **explanatory model**, not a byte-perfect algorithm guaranteed across all JDKs/GCs.
 
-### 3.1. Mặc định trên các bản JDK được tài liệu hóa
+### 3.1. Default on Documented JDK Releases
 
-Trong Oracle JDK 17, 21 và 25 docs, **default `InitialRAMPercentage` là 1.5625%**.
+In Oracle JDK 17, 21, and 25 docs, the **default `InitialRAMPercentage` is 1.5625%**.
 
-Ví dụ không chỉ định:
+Example without specifying it:
  
 ```bash
 java -XX:MaxRAM=1g -XX:MaxRAMPercentage=60 -jar app.jar
 ```
 
-Khi thiếu `-Xms` hoặc `InitialHeapSize` và không có yếu tố tùy biến khác, HotSpot dùng default percentage cùng ergonomics để chọn initial heap.
+When `-Xms` or `InitialHeapSize` is omitted and there are no other customizing factors, HotSpot uses the default percentage along with ergonomics to pick the initial heap.
 
-**Không mặc định giá trị sẽ luôn đúng vĩnh viễn** ở mọi runtime/vendor/JDK mới hơn: kiểm tra `-XX:+PrintFlagsFinal` của chính bản JVM cần triển khai.
+**Do not assume the value will remain true forever** across all newer runtimes/vendors/JDKs: check `-XX:+PrintFlagsFinal` on the exact JVM you plan to deploy.
 
-### 3.2. Không tự ấn định minimum heap
+### 3.2. Does Not Automatically Pin Minimum Heap
 
-Một điểm thường bị bỏ qua: `InitialRAMPercentage` chọn **initial heap**, nhưng không nhất thiết nâng **MinHeapSize** lên cùng mức.
+An often-overlooked point: `InitialRAMPercentage` picks the **initial heap**, but does not necessarily raise **`MinHeapSize`** to the same level.
 
-Trong phép thử G1 trên OpenJDK 24.0.2 với `MaxRAM=1g` và `InitialRAMPercentage=10`:
+In a G1 test on OpenJDK 24.0.2 with `MaxRAM=1g` and `InitialRAMPercentage=10`:
 - `InitialHeapSize = 104 MiB`;
 - `MinHeapSize = 8 MiB`.
 
-Vì vậy đừng viết “`InitialRAMPercentage=10` buộc JVM giữ **tối thiểu** 10% RAM làm heap trong suốt vòng đời”. Điều đó **không phải hợp đồng của flag**.
+So do not write "`InitialRAMPercentage=10` forces the JVM to keep **at least** 10% of RAM as heap throughout its lifetime". That is **not the flag's contract**.
 
-Khi muốn đặt **mức khởi tạo và mức sàn** rõ ràng, hãy cân nhắc `-Xms` theo tài liệu GC/JDK hiện hành. Nhưng mức sàn lớn có chi phí memory footprint và ảnh hưởng hoạt động co heap.
+When you want to set an explicit **initial and floor level**, consider `-Xms` according to current GC/JDK documentation. However, a high floor carries a memory footprint cost and affects heap shrinking behavior.
 
-## 4. RAM nào được dùng làm cơ sở phần trăm?
+## 4. Which RAM Is Used as the Percentage Basis?
 
-Một JVM có thể nhìn thấy:
-- RAM vật lý của máy chủ;
-- RAM bị giới hạn bởi container/cgroups;
-- RAM được ghi đè bằng một cờ sizing như `-XX:MaxRAM`.
+A JVM can see:
+- Physical RAM of the host;
+- RAM constrained by container/cgroups;
+- RAM overridden by a sizing flag such as `-XX:MaxRAM`.
 
-Trên HotSpot Linux hiện đại có container awareness bật mặc định, giá trị RAM khả dụng cho sizing xét **ràng buộc môi trường**, trong đó có container memory limit khi được hỗ trợ.
+On modern Linux HotSpot with container awareness enabled by default, the available RAM value used for sizing considers **environment constraints**, including the container memory limit when supported.
 
-Theo Oracle JDK 25 docs, `-XX:MaxRAM` mô tả cơ sở tính toán là giá trị nhỏ hơn giữa **physical memory** và **environment constraints** (ví dụ container), với các giới hạn ergonomics đi kèm. Khi bạn chủ động truyền `-XX:MaxRAM=...`, bạn đang **đặt cơ sở giả định cho tính toán heap**, không tạo ra một hard memory limit mới từ hệ điều hành.
+According to Oracle JDK 25 docs, `-XX:MaxRAM` describes the calculation basis as the smaller of **physical memory** and **environment constraints** (such as a container), subject to accompanying ergonomic limits. When you actively pass `-XX:MaxRAM=...`, you are **setting an assumed basis for heap calculation**, not creating a new OS hard memory limit.
 
-### 4.1. Ví dụ container 1 GiB trên host 64 GiB
+### 4.1. Example: 1 GiB Container on a 64 GiB Host
 
 ```text
 Host physical RAM:         64 GiB
 Linux container hard limit: 1 GiB
-JVM có container support:  effectiveSizingRAM ≈ 1 GiB
+JVM with container support:  effectiveSizingRAM ≈ 1 GiB
 
 InitialRAMPercentage:      10
 MaxRAMPercentage:          60
@@ -153,141 +153,141 @@ MaxRAMPercentage:          60
 Raw initial sizing:       102.4 MiB
 Raw max sizing:           614.4 MiB
 
-Actual heap after ergonomics: phụ thuộc HotSpot, GC, alignment
+Actual heap after ergonomics: depends on HotSpot, GC, alignment
 ```
 
-Không lấy 10% của **64 GiB** nếu JVM đang thật sự nhận diện memory limit 1 GiB của container. Ngược lại, nếu bản JDK quá cũ hoặc container/cgroup không được nhận diện, JVM có thể dùng host memory và tính heap quá lớn.
+It does not take 10% of **64 GiB** if the JVM is genuinely detecting the container's 1 GiB memory limit. Conversely, if the JDK version is too old or container/cgroups are not detected, the JVM may use host memory and size the heap too large.
 
-### 4.2. Từ Java 10 đến cgroups v2
+### 4.2. From Java 10 to cgroups v2
 
-Java 10 có các cải tiến container awareness cho Linux, nhưng những bản đời đầu chủ yếu phục vụ môi trường Docker/cgroups của thời điểm đó. **cgroups v2** được hỗ trợ ở dòng OpenJDK hiện đại (trong các JDK mới hơn và một số bản backport).
+Java 10 had container awareness improvements for Linux, but early builds primarily targeted Docker/cgroups environments of that era. **cgroups v2** is supported in modern OpenJDK lines (in newer JDKs and some backports).
 
-Bởi vậy không khuyên triển khai Java 10 nguyên bản làm runtime container production năm nay. Với hệ thống dùng cgroups v2, chọn một JDK được bảo trì và **xác minh container limit thật**.
+For this reason, deploying original Java 10 as a production container runtime today is not recommended. For systems using cgroups v2, choose a maintained JDK and **verify the actual container limit**.
 
-Một cách kiểm tra trên Linux container:
+One way to check inside a Linux container:
 
 ```bash
 java -XshowSettings:system -version
 ```
 
-`-XshowSettings:system` được Oracle dokument hóa cho Linux, giúp xem container/host configuration mà JVM nhận diện.
+`-XshowSettings:system` is documented by Oracle for Linux, showing the container/host configuration perceived by the JVM.
 
-Muốn xem những chi tiết phát hiện cgroups trên HotSpot:
+To view cgroups detection details in HotSpot:
 
 ```bash
 java -Xlog:os+container=trace -version
 ```
 
-Log có thể nhiều; chỉ bật trace khi cần chẩn đoán. Cú pháp này là **HotSpot Unified Logging**, không phải API Java portable cho mọi VM.
+The log can be verbose; only enable `trace` when diagnosing. This syntax is **HotSpot Unified Logging**, not a portable Java API across all VMs.
 
-### 4.3. Windows và môi trường không phải Linux
+### 4.3. Windows and Non-Linux Environments
 
-`-XX:InitialRAMPercentage` có thể dùng để kiểm tra heap ergonomics trên Windows HotSpot, nhưng cơ chế tự phát hiện Linux cgroups **không áp dụng y nguyên**.
+`-XX:InitialRAMPercentage` can be used to test heap ergonomics on Windows HotSpot, but Linux cgroups auto-detection **does not apply identically**.
 
-**Các kết quả Java chạy được trong bài này đã được kiểm chứng trên Windows/OpenJDK 24.0.2** bằng `-XX:MaxRAM=1g` để tạo **một cơ sở sizing cố định**. Đó **không** phải bằng chứng rằng một Docker Linux container đã được phát hiện.
+**The runnable Java results in this lesson were verified on Windows/OpenJDK 24.0.2** using `-XX:MaxRAM=1g` to create **a fixed sizing basis**. That is **not** evidence that a Linux Docker container was detected.
 
-## 5. Phân biệt các flags thường đi cùng nhau
+## 5. Distinguishing Flags Commonly Used Together
 
-| JVM flag | Cơ chế | Khi dùng |
+| JVM flag | Mechanism | When to use |
 |---|---|---|
-| `-XX:InitialRAMPercentage=N` | Tỷ lệ đầu vào để tính **initial heap** | Muốn khởi tạo heap theo RAM hiệu dụng |
-| `-XX:MaxRAMPercentage=N` | Tỷ lệ đầu vào để tính **max heap** | Muốn giới hạn heap theo RAM hiệu dụng |
-| `-XX:MinRAMPercentage=N` | Tỷ lệ để tính **max heap trong trường hợp RAM nhỏ** | Phân tích small-memory ergonomics |
-| `-XX:MaxRAM=SIZE` | Đặt **cơ sở RAM để tính sizing** | Thử nghiệm sizing hoặc cấu hình có chủ đích |
-| `-XmsSIZE` | Đặt **initial heap và minimum heap** rõ ràng | Muốn initial/minimum tuyệt đối, không theo % |
-| `-XmxSIZE` | Đặt **maximum heap** rõ ràng | Muốn cap heap tuyệt đối |
-| `-XX:InitialHeapSize=SIZE` | Đặt initial heap tường minh | Tuning đặc thù; cần hiểu precedence |
-| `-XX:MinHeapSize=SIZE` | Đặt minimum heap tường minh | Tuning chuyên biệt |
-| `-XX:+UseContainerSupport` | Trên Linux HotSpot hỗ trợ: nhận diện giới hạn container, mặc định bật | Thường giữ default; dùng log để xác minh |
-| `-XX:+AlwaysPreTouch` | Yêu cầu JVM touch pages heap ở startup | Có thể đổi footprint/startup latency |
+| `-XX:InitialRAMPercentage=N` | Input percentage to compute **initial heap** | Want to initialize heap proportional to effective RAM |
+| `-XX:MaxRAMPercentage=N` | Input percentage to compute **max heap** | Want to cap heap proportional to effective RAM |
+| `-XX:MinRAMPercentage=N` | Percentage to compute **max heap in low-RAM cases** | Analyzing small-memory ergonomics |
+| `-XX:MaxRAM=SIZE` | Sets the **RAM basis for sizing calculations** | Sizing experiments or intentional configuration |
+| `-XmsSIZE` | Explicitly sets **initial heap and minimum heap** | Want absolute initial/minimum, not percentage-based |
+| `-XmxSIZE` | Explicitly sets **maximum heap** | Want an absolute heap cap |
+| `-XX:InitialHeapSize=SIZE` | Explicitly sets initial heap | Specific tuning; must understand precedence |
+| `-XX:MinHeapSize=SIZE` | Explicitly sets minimum heap | Specialized tuning |
+| `-XX:+UseContainerSupport` | On supported Linux HotSpot: detects container limits, enabled by default | Usually keep default; use logs to verify |
+| `-XX:+AlwaysPreTouch` | Instructs JVM to touch heap pages at startup | Can change footprint/startup latency |
 
-### 5.1. Tên `MinRAMPercentage` rất dễ gây hiểu nhầm
+### 5.1. The Name `MinRAMPercentage` Is Very Misleading
 
-**`-XX:MinRAMPercentage` không đặt “heap tối thiểu bằng N% RAM”.**
+**`-XX:MinRAMPercentage` does not set "minimum heap equal to N% of RAM".**
 
-Theo Oracle docs, nó ảnh hưởng việc tính **maximum heap trên những máy có RAM nhỏ** (ví dụ dưới khoảng 125 MB theo tài liệu). Nó không phải đồng nghĩa của `-Xms` hay `-XX:MinHeapSize`.
+According to Oracle docs, it affects calculating **maximum heap on machines with small RAM** (e.g. under roughly 125 MB per the documentation). It is not a synonym for `-Xms` or `-XX:MinHeapSize`.
 
-Không viết:
+Do not write:
 
 ```bash
-# SAI nếu ý định là đặt initial/minimum heap 50%:
+# WRONG if the intent is to set initial/minimum heap to 50%:
 java -XX:MinRAMPercentage=50 -jar app.jar
 ```
 
-Nếu mục tiêu là initial heap 10%, phải dùng **`-XX:InitialRAMPercentage=10`**. Nếu mục tiêu là minimum heap cố định, có thể dùng `-Xms` theo yêu cầu thực tế.
+If the goal is 10% initial heap, you must use **`-XX:InitialRAMPercentage=10`**. If the goal is a fixed minimum heap, `-Xms` can be used per actual requirements.
 
-### 5.2. `MaxRAMPercentage` không đồng nghĩa `InitialRAMPercentage`
+### 5.2. `MaxRAMPercentage` Is Not `InitialRAMPercentage`
 
-`-XX:MaxRAMPercentage=60` giới hạn **maximum** theo công thức ergonomics. Nó không yêu cầu JVM cấp phát/commit ngay 60% RAM lúc startup.
+`-XX:MaxRAMPercentage=60` limits the **maximum** per ergonomics formulas. It does not require the JVM to allocate/commit 60% of RAM immediately at startup.
 
-`-XX:InitialRAMPercentage=10` là **initial**, không giới hạn max. Khi thiếu một trong hai, JVM có thể dùng default còn lại hoặc ràng buộc khác.
+`-XX:InitialRAMPercentage=10` is **initial**, not a max limit. When one of the two is omitted, the JVM may use the default of the other or other constraints.
 
-### 5.3. `MaxRAM` không phải hạn mức cgroup
+### 5.3. `MaxRAM` Is Not a Cgroup Cap
 
-`-XX:MaxRAM=1g` không tương đương Docker `--memory=1g`.
+`-XX:MaxRAM=1g` is not equivalent to Docker `--memory=1g`.
 
-- `-XX:MaxRAM` là một **đầu vào heap ergonomics** của HotSpot;
-- `docker run --memory=1g` tạo **giới hạn do môi trường/container** thực thi;
-- Có thể dùng cả hai nhưng **không** đồng nghĩa;
-- Java process vẫn có native memory và có thể vượt budget tổng thể nếu cấu hình không phù hợp.
+- `-XX:MaxRAM` is a HotSpot **heap ergonomics input**;
+- `docker run --memory=1g` creates an **environment/container-enforced limit**;
+- Both can be used, but they are **not** synonymous;
+- The Java process still has native memory and can exceed the overall budget if configured improperly.
 
-## 6. Công thức tính minh họa và vấn đề căn chỉnh
+## 6. Illustrative Calculation Formula and Alignment Issues
 
-Giả sử ta sử dụng `MaxRAM = 1 GiB = 1.073.741.824 bytes`.
+Suppose we use `MaxRAM = 1 GiB = 1,073,741,824 bytes`.
 
-**Đặt initial 10%:**
+**Setting initial to 10%:**
 
 ```text
 1,073,741,824 bytes × 0.10 = 107,374,182.4 bytes
 ≈ 102.4 MiB
 ```
 
-**Đặt maximum 60%:**
+**Setting maximum to 60%:**
 
 ```text
 1,073,741,824 bytes × 0.60 = 644,245,094.4 bytes
 ≈ 614.4 MiB
 ```
 
-Nhưng HotSpot có các bước **ergonomics**, **heap alignment**, **GC region/page sizing**. Vì thế số cuối có thể khác giá trị tính toán thuần túy.
+However, HotSpot applies **ergonomics**, **heap alignment**, and **GC region/page sizing**. Thus, the final number may differ from the pure arithmetic calculation.
 
-Trên **OpenJDK 24.0.2, G1, Windows x64**, khi chạy:
+On **OpenJDK 24.0.2, G1, Windows x64**, running:
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 HeapSizingDemo
 ```
 
-đã quan sát:
+observed:
 
 ```text
 InitialHeapSize = 109051904 bytes = 104 MiB
 MaxHeapSize     = 645922816 bytes = 616 MiB
 ```
 
-**Không phải phép tính sai.** JVM đã áp các quy tắc sizing theo collector/runtime. Đừng dùng số `102.4` hoặc `614.4` như golden output của một JVM không được chỉ định.
+**This is not a calculation error.** The JVM applied sizing rules per collector/runtime. Do not treat `102.4` or `614.4` as golden outputs for an unspecified JVM.
 
-### 6.1. MiB và MB
+### 6.1. MiB and MB
 
-Trong tính toán:
+In calculations:
 - `1 KiB = 1024 bytes`;
-- `1 MiB = 1024 KiB = 1.048.576 bytes`;
+- `1 MiB = 1024 KiB = 1,048,576 bytes`;
 - `1 GiB = 1024 MiB`.
 
-Flag `-XX:MaxRAM=1g` dùng suffix byte-size của Java launcher; trong kết quả đã đo là **1 GiB**. Các tài liệu container/Kubernetes có thể dùng ký hiệu `Mi`/`Gi` khác với `MB`/`GB`. Khi tính budget cần nhất quán đơn vị.
+The flag `-XX:MaxRAM=1g` uses the Java launcher's byte-size suffix; in the measured result it is **1 GiB**. Container/Kubernetes docs may use `Mi`/`Gi` notation, which differs from `MB`/`GB`. Be consistent with units when calculating budgets.
 
-## 7. `-Xms` ghi đè phần trăm initial trong trường hợp nào?
+## 7. When Does `-Xms` Override Initial Percentage?
 
-Khi bạn đặt initial heap tường minh:
+When you set an explicit initial heap:
 
 ```bash
 java -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -Xms256m ...
 ```
 
-HotSpot dùng `-Xms256m` để ấn định **InitialHeapSize=256 MiB** và **MinHeapSize=256 MiB** trong cấu hình đã kiểm chứng, dù giá trị cờ `InitialRAMPercentage` vẫn có thể hiển thị là `10.0` trong diagnostic flags.
+HotSpot uses `-Xms256m` to establish **InitialHeapSize=256 MiB** and **MinHeapSize=256 MiB** in the verified configuration, even though the `InitialRAMPercentage` flag value may still display as `10.0` in diagnostic flags.
 
-**Kết luận:** sự hiện diện của một giá trị flag **không đủ** để kết luận flag ấy thực sự đã quyết định kích thước cuối. Cần kiểm tra **`InitialHeapSize` thực tế**.
+**Conclusion:** the presence of a flag value is **not enough** to conclude that flag actually determined the final size. You must check the **actual `InitialHeapSize`**.
 
-### 7.1. Ví dụ giá trị còn hiện nhưng không còn quyết định
+### 7.1. Example Where a Value Remains Visible but No Longer Decides
 
 ```text
 InitialRAMPercentage = 10.0
@@ -295,23 +295,23 @@ InitialHeapSize      = 268435456 bytes = 256 MiB
 MinHeapSize          = 268435456 bytes = 256 MiB
 ```
 
-Khi có `-Xms`, phần trăm initial không phải là mức phải áp bằng mọi giá. Đây là một lý do không nên vừa đặt `-Xms` vừa đặt `InitialRAMPercentage` nếu không có chủ đích: nó làm cấu hình khó hiểu khi review.
+When `-Xms` is present, the initial percentage is not enforced at all costs. This is one reason not to set both `-Xms` and `InitialRAMPercentage` without intention: it makes configurations harder to understand during review.
 
-### 7.2. `-XX:InitialHeapSize` và thứ tự flags
+### 7.2. `-XX:InitialHeapSize` and Flag Order
 
-Oracle Java launcher docs cũng mô tả một mối quan hệ **thứ tự xuất hiện** giữa `-Xms` và `-XX:InitialHeapSize`: khi cả hai được cung cấp, giá trị được ưu tiên có thể phụ thuộc vị trí trong command line.
+Oracle Java launcher docs also describe an **appearance-order** relationship between `-Xms` and `-XX:InitialHeapSize`: when both are supplied, which value takes precedence can depend on command-line position.
 
-Đừng trộn nhiều flag **điều khiển cùng một mục tiêu** trong production. Hãy chọn một nguồn cấu hình rõ ràng, tránh việc `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, Docker ENTRYPOINT và startup script cộng dồn nhiều cờ trái ngược nhau.
+Do not mix multiple flags **controlling the same target** in production. Choose one clear configuration source, avoiding `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, Docker `ENTRYPOINT`, and startup scripts stacking conflicting flags.
 
-## 8. `-Xmx` ghi đè phần trăm maximum
+## 8. `-Xmx` Overrides Maximum Percentage
 
-Ví dụ:
+Example:
 
 ```bash
 java -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -Xmx320m HeapSizingDemo
 ```
 
-Cấu hình đã thử cho kết quả:
+The tested configuration produced:
 
 ```text
 InitialHeapSize      = 104 MiB
@@ -319,25 +319,25 @@ MaxHeapSize          = 320 MiB
 MaxRAMPercentage     = 60.0
 ```
 
-`MaxRAMPercentage` vẫn là 60.0 theo diagnostic, nhưng `-Xmx320m` ấn định max heap 320 MiB.
+`MaxRAMPercentage` still shows `60.0` in diagnostics, but `-Xmx320m` sets max heap to 320 MiB.
 
-**Không** diễn giải “MaxRAMPercentage 60” thành “JVM không thể có max heap thấp hơn 60% của RAM”. Tương tự `-Xms`, cờ **tường minh** có ý nghĩa quyết định trong trường hợp này.
+**Do not** interpret "MaxRAMPercentage 60" as "the JVM cannot have a max heap lower than 60% of RAM". Like `-Xms`, the **explicit** flag is decisive in this case.
 
-### 8.1. Tương tác khi initial vượt maximum
+### 8.1. Interaction When Initial Exceeds Maximum
 
-Một cấu hình initial quá lớn so với maximum không tạo ra một heap có thể tồn tại hợp lệ. JVM có thể báo lỗi khởi động hoặc điều chỉnh theo quy tắc VM/flags cụ thể.
+A configuration with initial larger than maximum does not produce a valid heap. The JVM may report a startup error or adjust according to specific VM/flag rules.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```bash
 java -Xms800m -Xmx640m -jar app.jar
 ```
 
-Đây là ví dụ **cấu hình không hợp lệ về kích thước**, không phải lời khuyên chạy. Đảm bảo initial/minimum không cao hơn max sau khi JVM áp các giới hạn khác.
+This is an example of an **invalid sizing configuration**, not a recommendation to run. Ensure initial/minimum does not exceed max after the JVM applies other constraints.
 
-## 9. Chương trình hoàn chỉnh 1 — xem heap sizes được chọn
+## 9. Complete Program 1 — Inspecting Chosen Heap Sizes
 
-Lưu tệp **`HeapSizingDemo.java`**:
+Save file **`HeapSizingDemo.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -395,21 +395,21 @@ public class HeapSizingDemo {
 }
 ```
 
-Biên dịch trên JDK 17+:
+Compile on JDK 17+:
 
 ```bash
 javac --release 17 -encoding UTF-8 HeapSizingDemo.java
 ```
 
-Dùng `com.sun.management.HotSpotDiagnosticMXBean` để đọc các flags nội bộ của **HotSpot**. Đây là Java API có tài liệu, nhưng các tên VM flags và việc có chúng là **VM-specific**; chương trình này dùng cho OpenJDK/HotSpot và bản JDK tương thích, không khẳng định mọi JVM vendor phải xuất cùng một tập cờ.
+Uses `com.sun.management.HotSpotDiagnosticMXBean` to read internal **HotSpot** flags. This is a documented Java API, but the VM flag names and their presence are **VM-specific**; this program is for OpenJDK/HotSpot and compatible JDK builds, without claiming every JVM vendor exposes the same set of flags.
 
-### 9.1. Thí nghiệm A: initial 10%, max 60%
+### 9.1. Experiment A: Initial 10%, Max 60%
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 HeapSizingDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2, Windows x64:**
+**Exact stdout verified on OpenJDK 24.0.2, Windows x64:**
 
 ```text
 initialPct=10.0
@@ -423,20 +423,20 @@ committedLeMax=true
 usedLeCommitted=true
 ```
 
-Điểm cần quan sát:
-- `InitialHeapSize` được HotSpot chọn 104 MiB;
-- `MinHeapSize` chỉ 8 MiB, **không** bằng initial;
-- `MaxHeapSize` được chọn 616 MiB;
-- `MemoryMXBean` xác nhận initial và max trong lần thử;
-- Các điều kiện `committed ≤ max`, `used ≤ committed` đúng tại thời điểm đọc.
+Points to observe:
+- `InitialHeapSize` was chosen as 104 MiB by HotSpot;
+- `MinHeapSize` is only 8 MiB, **not** equal to initial;
+- `MaxHeapSize` was chosen as 616 MiB;
+- `MemoryMXBean` confirmed initial and max in the run;
+- Invariants `committed ≤ max` and `used ≤ committed` held at the time of reading.
 
-### 9.2. Thí nghiệm B: thêm `-Xms256m`
+### 9.2. Experiment B: Adding `-Xms256m`
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -Xms256m HeapSizingDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 initialPct=10.0
@@ -450,15 +450,15 @@ committedLeMax=true
 usedLeCommitted=true
 ```
 
-Mặc dù `initialPct=10.0`, **initialHeapMiB=256** bởi `-Xms256m`. Đây là ví dụ trực tiếp cho thấy **flag percentage được khai báo không đồng nghĩa percentage đang điều khiển effective initial heap**.
+Even though `initialPct=10.0`, **`initialHeapMiB=256`** due to `-Xms256m`. This directly shows that **a declared percentage flag does not mean the percentage is controlling the effective initial heap**.
 
-### 9.3. Thí nghiệm C: thêm `-Xmx320m`
+### 9.3. Experiment C: Adding `-Xmx320m`
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -Xmx320m HeapSizingDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 initialPct=10.0
@@ -472,15 +472,15 @@ committedLeMax=true
 usedLeCommitted=true
 ```
 
-Dù `maxPct=60.0`, **maxHeapMiB=320** do `-Xmx` có hiệu lực. Initial vẫn theo quy tắc của `InitialRAMPercentage`.
+Although `maxPct=60.0`, **`maxHeapMiB=320`** because `-Xmx` takes effect. Initial still follows the `InitialRAMPercentage` rule.
 
-### 9.4. Thí nghiệm D: giá trị initial percentage mặc định
+### 9.4. Experiment D: Default Initial Percentage Value
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:MaxRAMPercentage=60 HeapSizingDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 initialPct=1.5625
@@ -494,37 +494,37 @@ committedLeMax=true
 usedLeCommitted=true
 ```
 
-Điểm quan trọng: **default `InitialRAMPercentage=1.5625`** trên JDK được kiểm chứng cho initial heap **16 MiB** với cơ sở 1 GiB. Không nhầm nó với maximum heap đang bằng 616 MiB.
+Key point: **default `InitialRAMPercentage=1.5625`** on the verified JDK yields an initial heap of **16 MiB** with a 1 GiB basis. Do not confuse it with the maximum heap, which is 616 MiB.
 
-### 9.5. Vì sao các con số không portable?
+### 9.5. Why Are the Exact Numbers Not Portable?
 
-Kết quả chính xác phụ thuộc JDK build, garbage collector, heap alignment, platform/architecture, các tùy chọn JVM, và có thể cả điều kiện workload/startup.
+Exact results depend on JDK build, garbage collector, heap alignment, platform/architecture, JVM options, and possibly workload/startup conditions.
 
-Các ví dụ **dùng `-XX:MaxRAM=1g` để cố định sizing input**, không thật sự áp cgroup memory limit. Nếu chạy trong Linux Docker hoặc GC khác, **đừng viết test yêu cầu luôn có đúng 104/616 MiB**; dùng các asserts về quan hệ và kiểm tra effective flags của runtime thật.
+The examples **use `-XX:MaxRAM=1g` to fix the sizing input**, without actually enforcing a cgroup memory limit. If running in Linux Docker or with another GC, **do not write tests asserting exact 104/616 MiB values**; use relational assertions and check effective flags on the real runtime.
 
-## 10. Xem phần trăm, flag origins và hiệu lực thực tế
+## 10. Viewing Percentages, Flag Origins, and Effective Values
 
 ### 10.1. `-XX:+PrintFlagsFinal`
 
-Không cần viết chương trình Java, HotSpot có thể in final VM options:
+Without writing a Java program, HotSpot can print final VM options:
 
 ```bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -XX:+PrintFlagsFinal -version
 ```
 
-Output rất dài. Có thể lọc trên Linux/macOS:
+The output is very long. You can filter on Linux/macOS:
 
 ```bash
 java -XX:MaxRAM=1g -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'InitialRAMPercentage|MaxRAMPercentage|InitialHeapSize|MinHeapSize|MaxHeapSize'
 ```
 
-Trong Windows PowerShell, có thể dùng `Select-String` thay `grep`.
+In Windows PowerShell, `Select-String` can be used instead of `grep`.
 
-Cần đọc các dòng **InitialHeapSize** và **MaxHeapSize**, không chỉ dòng có chữ percentage. `PrintFlagsFinal` thường ghi nguồn giá trị như `{default}`, `{ergonomic}`, `{command line}`; tên/cấu trúc thông tin có thể khác theo JDK.
+Read the **`InitialHeapSize`** and **`MaxHeapSize`** lines, not just the lines containing the word percentage. `PrintFlagsFinal` usually prints value origins such as `{default}`, `{ergonomic}`, `{command line}`; exact formatting/names may vary by JDK.
 
-### 10.2. `VMOption.Origin` từ HotSpot MXBean
+### 10.2. `VMOption.Origin` from HotSpot MXBean
 
-Với `HotSpotDiagnosticMXBean`:
+With `HotSpotDiagnosticMXBean`:
 
 ```java
 var mx = ManagementFactory.getPlatformMXBean(
@@ -535,11 +535,11 @@ System.out.println(option.getValue());
 System.out.println(option.getOrigin());
 ```
 
-**Mảnh code**, cần imports `ManagementFactory` và `HotSpotDiagnosticMXBean` trong chương trình đầy đủ ở trên.
+**Code snippet** — requires `ManagementFactory` and `HotSpotDiagnosticMXBean` imports as in the complete program above.
 
-`getValue()` cho giá trị flag thực; `getOrigin()` cho biết nó do default/ergonomics/VM creation... theo HotSpot. Đây là cách hữu ích để xem **mức size đã chọn** và nguồn quyết định.
+`getValue()` returns the effective flag value; `getOrigin()` indicates whether it came from default, ergonomics, VM creation, etc. per HotSpot. This is a useful way to see the **chosen size** and its decision source.
 
-Không viết code phụ thuộc vào **thứ tự hiển thị** của mọi flag hoặc **chuỗi thông báo lỗi** không được đặc tả.
+Do not write code depending on the **display order** of flags or unspecified **error message strings**.
 
 ### 10.3. `-XshowSettings:vm`
 
@@ -547,28 +547,28 @@ Không viết code phụ thuộc vào **thứ tự hiển thị** của mọi fl
 java -XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=60 -XshowSettings:vm -version
 ```
 
-Công cụ này cho một bức tranh chung về thiết lập VM, đặc biệt estimated maximum heap. Tuy nhiên **không phải mọi con số initial/minimum** đều được in theo cùng cấu trúc. Dùng `-XX:+PrintFlagsFinal` hoặc MXBean nếu cần so sánh cụ thể.
+This tool gives an overview of VM settings, especially the estimated maximum heap. However, **not all initial/minimum numbers** are printed in the same structure. Use `-XX:+PrintFlagsFinal` or MXBean if specific comparisons are needed.
 
-### 10.4. Trong container Linux: `-XshowSettings:system`
+### 10.4. In a Linux Container: `-XshowSettings:system`
 
 ```bash
 java -XshowSettings:system -version
 ```
 
-Mục tiêu là xác minh JVM **nhìn thấy giới hạn cgroups gì**, thay vì chỉ tin Kubernetes manifest hoặc Docker CLI.
+The goal is to verify **what cgroups limits the JVM sees**, rather than blindly trusting a Kubernetes manifest or Docker CLI.
 
-Nếu thấy memory limit không đúng, đừng lập tức đổi `InitialRAMPercentage` để “chữa” việc JVM không nhìn thấy container. Trước tiên kiểm tra JDK container support/cgroups version và cấu hình runtime thật.
+If the memory limit looks wrong, do not immediately change `InitialRAMPercentage` to "work around" the JVM not seeing the container. First check JDK container support/cgroups version and the real runtime configuration.
 
-## 11. Docker Linux — ví dụ giới hạn RAM có chủ đích
+## 11. Linux Docker — Intentional RAM Limit Example
 
-Với Docker đang chạy trên máy Linux và image **Eclipse Temurin JDK 21**, có thể thử:
+With Docker running on a Linux machine and an **Eclipse Temurin JDK 21** image, you can try:
 
 ```bash
 docker run --rm --memory=1g eclipse-temurin:21-jdk \
   java -XshowSettings:system -version
 ```
 
-Quan sát mục liên quan **Provider / Memory Limit / cgroup** tùy Docker và JDK. Sau đó:
+Observe the **Provider / Memory Limit / cgroup** entries depending on Docker and the JDK. Then:
 
 ```bash
 docker run --rm --memory=1g eclipse-temurin:21-jdk \
@@ -578,33 +578,33 @@ docker run --rm --memory=1g eclipse-temurin:21-jdk \
   -XX:+PrintFlagsFinal -version
 ```
 
-Hai lệnh **là mẫu để thực hành trên Docker Linux**, **không phải lệnh đã chạy trong phép thử Windows ở mục 9**. Dung lượng, log và tên fields có thể khác trên runtime của bạn.
+These two commands **are templates for practicing on Linux Docker**, **not commands executed during the Windows test in section 9**. Sizes, logs, and field names may vary on your runtime.
 
-### 11.1. Điều gì nên xảy ra?
+### 11.1. What Should Happen?
 
-Khi Linux HotSpot nhận diện hard memory limit 1 GiB và không có cờ size khác ghi đè:
-- Effective sizing RAM phải phản ánh limit container theo policy VM;
-- Initial và max heap được tính theo 10% và 60% **trước ergonomics**;
-- Cần kiểm tra **InitialHeapSize/MaxHeapSize cuối cùng**, không đoán giá trị byte chính xác;
-- Process Java vẫn sử dụng native memory ngoài heap.
+When Linux HotSpot detects a 1 GiB hard memory limit and no other sizing flags override it:
+- Effective sizing RAM should reflect the container limit per VM policy;
+- Initial and max heap are calculated from 10% and 60% **before ergonomics**;
+- You must inspect the **final `InitialHeapSize`/`MaxHeapSize`**, rather than guessing exact byte values;
+- The Java process still uses native memory outside the heap.
 
-**Nếu container không bị giới hạn memory**, JVM có thể sizing theo host/limits khác. Docker CPU quota không tự tạo ra RAM limit; `--cpus` và `--memory` là các loại hạn mức khác nhau.
+**If the container has no memory limit**, the JVM may size based on host/other limits. Docker CPU quota does not automatically create a RAM limit; `--cpus` and `--memory` are different kinds of limits.
 
-### 11.2. Không dùng `-XX:-UseContainerSupport` như giải pháp mặc định
+### 11.2. Do Not Use `-XX:-UseContainerSupport` as a Default Solution
 
-Cờ tắt container detection có thể giúp chẩn đoán sự khác biệt giữa nhìn host và nhìn container, nhưng trong deployment có memory limit nhỏ nó có thể làm JVM sizing quá lớn so với khả năng thực tế.
+The flag disabling container detection can help diagnose differences between host-based and container-based views, but in deployments with small memory limits it can make the JVM size itself too large for available capacity.
 
-Giữ default support trên Linux HotSpot hiện đại trừ khi có lý do có tài liệu và đã đo đạc. Khi nghi ngờ, dùng `-Xlog:os+container=trace` để kiểm tra.
+Keep the default support on modern Linux HotSpot unless there is a documented, measured reason. When in doubt, use `-Xlog:os+container=trace` to inspect.
 
-### 11.3. Cgroups v1/v2 và phiên bản JDK
+### 11.3. Cgroups v1/v2 and JDK Version
 
-Các môi trường Kubernetes mới thường dùng **cgroups v2**. Không khuyên dùng các bản JDK/container runtime quá cũ không nhận diện đúng memory limit của v2.
+Modern Kubernetes environments typically use **cgroups v2**. Running overly old JDKs/container runtimes that do not accurately detect v2 memory limits is not recommended.
 
-Từ **OpenJDK 15** có hỗ trợ cgroups v2 trong mainline, và có backports trong một số nhánh LTS. Chọn JDK 17/21/25+ được cập nhật thường an toàn hơn về mặt container detection. **Không đồng nhất “Java 10 hỗ trợ Docker” với “mọi môi trường cgroups v2 hiện tại đều hoạt động đúng trên Java 10 nguyên bản”.**
+Since **OpenJDK 15**, cgroups v2 support is in mainline, with backports in some LTS branches. Choosing an updated JDK 17/21/25+ is generally safer for container detection. **Do not equate "Java 10 supports Docker" with "every current cgroups v2 environment works properly on original Java 10".**
 
-## 12. Kubernetes — request và limit không giống nhau
+## 12. Kubernetes — Request and Limit Are Not the Same
 
-Ví dụ một đoạn cấu hình container:
+Example container configuration snippet:
 
 ```yaml
 resources:
@@ -614,18 +614,18 @@ resources:
     memory: "1Gi"
 ```
 
-Đây chỉ là **mảnh YAML**, không phải Pod manifest đầy đủ.
+This is only a **YAML snippet**, not a complete Pod manifest.
 
-- `requests.memory` thường dùng cho scheduling/resource accounting theo chính sách Kubernetes;
-- `limits.memory` là mức hard limit được hệ điều hành/container runtime thực thi;
-- JVM container awareness thường nhìn **memory limit thực tế** cho sizing, không được mặc định coi `requests.memory` là heap limit;
-- Những resource controls nâng cao có thể ảnh hưởng hành vi cụ thể; phải xem cgroup thực tế nếu nghi ngờ.
+- `requests.memory` is typically used for scheduling/resource accounting per Kubernetes policy;
+- `limits.memory` is the hard limit enforced by the OS/container runtime;
+- JVM container awareness generally looks at the **effective memory limit** for sizing, and must not be assumed to treat `requests.memory` as the heap limit;
+- Advanced resource controls can affect specific behavior; check the actual cgroup when in doubt.
 
-Với ví dụ limit 1 GiB, cờ `InitialRAMPercentage=10` chỉ nói về **Java heap ban đầu gần 10% cơ sở sizing**, **không** nghĩa Pod chỉ tiêu thụ 102.4 MiB khi vừa ready.
+In the 1 GiB limit example, `InitialRAMPercentage=10` only refers to an **initial Java heap near 10% of the sizing basis**, **not** that the Pod consumes only 102.4 MiB right when it becomes ready.
 
-### 12.1. Cấu hình mẫu
+### 12.1. Sample Configuration
 
-Một môi trường có thể đặt startup flags:
+An environment might set startup flags:
 
 ```bash
 java -XX:+UseG1GC \
@@ -634,75 +634,75 @@ java -XX:+UseG1GC \
   -jar app.jar
 ```
 
-Đây là **cấu hình minh họa**, không phải “mức chuẩn tốt nhất” cho mọi microservice. Phần 40% chưa dành cho heap cũng **không phải một khoản native memory đã được JVM bảo đảm**; cần đo native allocations, page cache và memory pressure thực tế.
+This is an **illustrative configuration**, not the "best standard" for every microservice. The remaining 40% not given to the heap is **not a native memory reserve guaranteed by the JVM**; you must measure actual native allocations, page cache, and memory pressure.
 
-### 12.2. OOMKilled khác `OutOfMemoryError`
+### 12.2. OOMKilled Differs from `OutOfMemoryError`
 
 **Java `OutOfMemoryError: Java heap space`:**
-- Có thể do Java heap không đủ chỗ cho objects;
-- JVM thường ghi exception hoặc crash tùy xử lý;
-- Có thể xảy ra **trước** khi container chạm memory limit.
+- Can occur because the Java heap lacks room for objects;
+- The JVM typically logs the exception or crashes depending on handling;
+- Can occur **before** the container hits its memory limit.
 
 **Container OOMKilled:**
-- Memory usage theo cgroup/host vượt chính sách kernel;
-- Process có thể bị SIGKILL (thường exit status 137, tùy hệ thống);
-- Không bảo đảm Java có cơ hội in `OutOfMemoryError` hoặc thread dump;
-- Có thể xảy ra dù heap used nhỏ hơn `-Xmx` vì native memory và các nguồn khác.
+- Memory usage per cgroup/host exceeds kernel policy;
+- The process may receive `SIGKILL` (commonly exit status 137, depending on the system);
+- There is no guarantee Java has a chance to print `OutOfMemoryError` or a thread dump;
+- Can occur even when heap used is smaller than `-Xmx` due to native memory and other sources.
 
-Đừng giải quyết container OOMKilled bằng cách **tăng `InitialRAMPercentage`**. Việc đó có thể làm footprint lúc startup lớn hơn và **tệ đi**.
+Do not try to solve container OOMKilled by **increasing `InitialRAMPercentage`**. Doing so can make the startup footprint larger and **make things worse**.
 
-## 13. Initial heap và footprint khi khởi động
+## 13. Initial Heap and Startup Footprint
 
-### 13.1. Initial lớn có lợi khi nào?
+### 13.1. When Is a Large Initial Helpful?
 
-Một JVM với heap ban đầu quá nhỏ có thể phải:
-- Mở rộng heap nhanh khi ứng dụng khởi động;
-- Thu gom GC thường xuyên do allocations của framework;
-- Chịu latency khi heap/GC heuristics điều chỉnh không gian.
+A JVM with an overly small initial heap may have to:
+- Expand the heap rapidly while the application starts up;
+- Run frequent GCs due to framework allocations;
+- Suffer latency while heap/GC heuristics resize space.
 
-Tăng `InitialRAMPercentage` có thể giúp **giảm nhu cầu tăng heap/GC ở giai đoạn warm-up**, nhất là khi live set sau startup khá lớn.
+Increasing `InitialRAMPercentage` can help **reduce heap expansion and GC during warm-up**, especially when the post-startup live set is fairly large.
 
-Tuy nhiên, **không tự động kết luận startup nhanh hơn**. Cần xem GC logs và thời gian đến ready của ứng dụng.
+However, **do not automatically conclude startup will be faster**. Inspect GC logs and application time-to-ready.
 
-### 13.2. Initial lớn có tác hại khi nào?
+### 13.2. When Is a Large Initial Harmful?
 
-- JVM có thể commit/đụng vào nhiều trang bộ nhớ hơn trong lúc startup;
-- Khi dùng `-XX:+AlwaysPreTouch`, startup cost và áp lực resident memory có thể tăng mạnh;
-- Một Pod/container nhỏ có thể bị OOM sớm nếu JVM không còn headroom cho native memory;
-- Nhiều JVM trên cùng node có thể giữ memory footprint cao hơn;
-- Cấu hình không còn phù hợp khi container limit được giảm;
-- Bộ nhớ đặt dành cho heap có thể làm ứng dụng thiếu không gian cho JNI/direct buffers.
+- The JVM may commit/touch more memory pages during startup;
+- With `-XX:+AlwaysPreTouch`, startup cost and resident memory pressure can rise sharply;
+- A small Pod/container can OOM early if the JVM lacks headroom for native memory;
+- Multiple JVMs on the same node maintain higher memory footprints;
+- Configuration becomes unsuitable if the container limit is lowered;
+- Memory committed to the heap can starve the application of space for JNI/direct buffers.
 
-**Cách làm đúng:** chọn initial heap theo **allocation profile + startup/warmup benchmark**, không chỉ vì “container có 1 GiB nên cứ đặt 50%”.
+**Proper practice:** choose initial heap based on **allocation profile + startup/warmup benchmark**, not just "the container has 1 GiB so set 50%".
 
-### 13.3. `-Xms` cố định khác percentage scaling
+### 13.3. Fixed `-Xms` vs. Percentage Scaling
 
-Khi dùng:
-- `-Xms256m`: initial/minimum heap **256 MiB** dù container có 1 GiB hay 2 GiB (trong điều kiện JVM khởi động được);
-- `-XX:InitialRAMPercentage=10`: initial sizing **tỷ lệ** theo RAM hiệu dụng mà VM nhận được.
+When using:
+- `-Xms256m`: initial/minimum heap is **256 MiB** whether the container has 1 GiB or 2 GiB (assuming the JVM can start);
+- `-XX:InitialRAMPercentage=10`: initial sizing **scales** with the effective RAM perceived by the VM.
 
-Percentage phù hợp khi cùng application image chạy ở các memory tiers khác nhau. `-Xms` phù hợp khi muốn dự đoán một mức sàn cố định. Không có một lựa chọn đúng cho mọi workload.
+Percentages fit when the same application image runs across different memory tiers. `-Xms` fits when you want a predictable fixed floor. No single choice fits every workload.
 
-## 14. `-XX:+AlwaysPreTouch` có làm thay ý nghĩa cờ initial?
+## 14. Does `-XX:+AlwaysPreTouch` Change the Meaning of Initial Flags?
 
-`-XX:+AlwaysPreTouch` yêu cầu JVM **touch** các pages mà heap cam kết ở startup, thay vì đợi ứng dụng chạm dần theo cách hệ điều hành quản lý page faults.
+`-XX:+AlwaysPreTouch` instructs the JVM to **touch** committed heap pages at startup, rather than waiting for the application to touch them gradually via OS page faults.
 
-Tác động có thể gồm:
-- Tăng thời gian khởi động;
-- Làm memory trở thành resident sớm hơn;
-- Giảm một số page-fault overhead sau startup;
-- Làm áp lực memory rõ hơn tại thời điểm container vừa khởi động.
+Effects can include:
+- Longer startup time;
+- Memory becoming resident earlier;
+- Fewer page-fault overheads after startup;
+- More visible memory pressure right when the container starts.
 
-Nó **không đổi định nghĩa** `InitialRAMPercentage` thành “hard process memory cap”. Đây là flag về **chiến lược sờ/khởi tạo trang**, không phải thay thế `MaxRAMPercentage`.
+It **does not change the definition** of `InitialRAMPercentage` into a "hard process memory cap". It is a flag about **page touching/initialization strategy**, not a replacement for `MaxRAMPercentage`.
 
-Nếu đang có memory limit chặt và startup burst:
-- Đo cả **startup RSS**, **time-to-ready** và **GC**;
-- Xem `AlwaysPreTouch` có thật sự cần không;
-- Không bắt chước blindly cấu hình từ server on-prem nhiều RAM.
+If you have tight memory limits and startup bursts:
+- Measure **startup RSS**, **time-to-ready**, and **GC**;
+- Check whether `AlwaysPreTouch` is truly needed;
+- Do not blindly copy configs from high-RAM on-prem servers.
 
-## 15. Java heap và direct/native memory — chương trình hoàn chỉnh 2
+## 15. Java Heap and Direct/Native Memory — Complete Program 2
 
-Tạo **`HeapAndDirectDemo.java`**:
+Create **`HeapAndDirectDemo.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -745,14 +745,14 @@ public class HeapAndDirectDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 HeapAndDirectDemo.java
 java -Xms64m -Xmx128m HeapAndDirectDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2:**
+**Exact stdout verified on OpenJDK 24.0.2:**
 
 ```text
 heapArraysMiB=4
@@ -763,238 +763,238 @@ firstDirectByte=77
 heapMaximumSame=true
 ```
 
-### 15.1. Đọc kết quả
+### 15.1. Reading the Result
 
-- `byte[][] arrays` và bốn `byte[]` là **Java heap objects**;
-- `ByteBuffer.allocateDirect(...)` cấp phát vùng lưu dữ liệu direct buffer **ngoài Java heap** (đối tượng wrapper/metadata Java vẫn là Java object);
-- Cả hai cùng tiêu tốn tài nguyên của một tiến trình;
-- Max heap `-Xmx128m` không bị thay đổi vì chỉ có một direct buffer;
-- Kết quả không nói tổng RSS chỉ là 8 MiB: JVM còn nhiều thành phần memory khác.
+- `byte[][] arrays` and the four `byte[]` arrays are **Java heap objects**;
+- `ByteBuffer.allocateDirect(...)` allocates the direct buffer's data storage **outside the Java heap** (the Java wrapper/metadata object itself is still a Java object);
+- Both consume resources of the same process;
+- Max heap `-Xmx128m` is not altered merely by having a direct buffer;
+- The output does not mean total RSS is only 8 MiB: the JVM has many other memory components.
 
-### 15.2. Vì sao không thể lấy `MaxRAMPercentage=100` cho container?
+### 15.2. Why You Cannot Use `MaxRAMPercentage=100` for a Container
 
-Nếu max heap được phép gần bằng toàn bộ container limit, các vùng ngoài heap có thể khiến process vượt limit. Tình trạng có thể xấu đi ở ứng dụng:
-- Nhiều threads và thread stacks;
-- Nhiều class/metaspace;
+If max heap is allowed near the entire container limit, off-heap regions can push the process past the limit. The situation can worsen in applications with:
+- Many threads and thread stacks;
+- Many classes/metaspace;
 - NIO/direct buffers;
 - Native libraries/JNI;
 - JIT code cache;
 - Mmap/cache/network frameworks.
 
-Do đó phải để **headroom** hợp lý, dựa vào đo đạc chứ không chỉ toán học heap.
+Therefore, leave reasonable **headroom** based on measurements, not just heap arithmetic.
 
-## 16. Quan sát tổng memory với NMT và công cụ container
+## 16. Observing Total Memory with NMT and Container Tools
 
 ### 16.1. Native Memory Tracking
 
-HotSpot có **Native Memory Tracking (NMT)** cho nhiều hạng mục native memory. Có thể bật ở startup:
+HotSpot has **Native Memory Tracking (NMT)** for many native memory categories. Enable at startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ```
 
-Trong một process JVM khác hoặc shell chẩn đoán tương ứng, dùng:
+In another JVM process or corresponding diagnostic shell, run:
 
 ```bash
 jcmd PID VM.native_memory summary
 ```
 
-Ở đây `PID` là **mã tiến trình JVM cần kiểm tra**, không phải literal command sẽ chạy thành công nếu chưa thay số PID.
+Here `PID` is the **JVM process ID to inspect**, not a literal command that will succeed without substituting the PID number.
 
-NMT cho biết các category như Java Heap, Class/Metaspace, Thread, Code, GC và Internal theo HotSpot. Nó **không phải trình đo toàn bộ mọi malloc của mọi native library một cách hoàn hảo**; kết hợp với OS/cgroup metrics để đánh giá RSS/memory pressure.
+NMT reports categories such as Java Heap, Class/Metaspace, Thread, Code, GC, and Internal according to HotSpot. It **is not a perfect tracker for every `malloc` of every native library**; combine it with OS/cgroup metrics to assess RSS/memory pressure.
 
-### 16.2. Container metrics
+### 16.2. Container Metrics
 
-Trong Linux container/Kubernetes, xem:
-- Memory current/usage theo cgroup;
-- Container working set/RSS theo runtime và monitoring stack;
+In Linux containers/Kubernetes, inspect:
+- Cgroup memory current/usage;
+- Container working set/RSS per runtime and monitoring stack;
 - Memory limit;
 - OOM events;
 - Java heap used/committed/max;
-- NMT nếu cần;
-- Thread count và direct-buffer usage khi phù hợp.
+- NMT if needed;
+- Thread count and direct-buffer usage where applicable.
 
-**Không so sánh đơn giản “JVM heap used < container limit” rồi kết luận đủ RAM**. Hãy tính cả committed/native/page-cache accounting phù hợp và peak memory.
+**Do not simply compare "JVM heap used < container limit" and conclude there is enough RAM**. Account for committed/native/page-cache accounting appropriately and peak memory.
 
-### 16.3. Heap có thể co sau GC
+### 16.3. Heap Can Shrink After GC
 
-Với những GC/runtime cho phép heap shrinkage, initial không có nghĩa “bộ nhớ này luôn bị giữ suốt đời process”. Ngược lại, có những flags/minimum constraints có thể làm heap khó co xuống.
+With GCs/runtimes that allow heap shrinking, initial does not mean "this memory is pinned for the entire process lifetime". Conversely, certain flags/minimum constraints can make it difficult for the heap to shrink down.
 
-Khi dùng `-Xms`, HotSpot thường đặt minimum heap tương ứng, khiến vùng heap không co thấp hơn mức đó theo chính sách. Khi chỉ dùng `InitialRAMPercentage`, minimum có thể thấp hơn nhiều như đã thấy trong thí nghiệm.
+When using `-Xms`, HotSpot usually sets the corresponding minimum heap, preventing the heap from shrinking below that level per policy. When using only `InitialRAMPercentage`, the minimum can be much lower, as seen in the experiments.
 
-## 17. Tối ưu startup đúng cách: thay đổi từng biến
+## 17. Optimizing Startup Properly: Change One Variable at a Time
 
-Một quy trình an toàn:
+A safe procedure:
 
-1. Giữ nguyên image ứng dụng, image JDK và resource limits;
-2. Đo thời gian **process start → readiness** và số GC trong startup;
-3. Ghi giá trị `InitialHeapSize`, `MinHeapSize`, `MaxHeapSize` thực tế;
-4. Kiểm tra container memory current/peak và CPU quota;
-5. Chọn một vài mức initial percentage để thử (ví dụ **5%**, **10%**, **20%** trong môi trường thử nghiệm);
-6. Giữ `MaxRAMPercentage` cố định khi cần cô lập tác động của initial heap;
-7. Đo trên nhiều lần và xem p50/p95 startup, GC counts, RSS và OOM;
-8. Chỉ đưa cấu hình vào production nếu có lợi ích ổn định, còn đủ native-memory headroom.
+1. Keep the application image, JDK image, and resource limits constant;
+2. Measure **process start → readiness** time and GC count during startup;
+3. Record actual `InitialHeapSize`, `MinHeapSize`, and `MaxHeapSize` values;
+4. Check container memory current/peak and CPU quota;
+5. Pick a few initial percentage levels to test (e.g. **5%**, **10%**, **20%** in a test environment);
+6. Hold `MaxRAMPercentage` constant when isolating the impact of initial heap;
+7. Measure across multiple runs and examine p50/p95 startup, GC counts, RSS, and OOM;
+8. Only promote a configuration to production if it yields consistent gains while retaining sufficient native-memory headroom.
 
-**Không khuyến nghị cụ thể 5/10/20% cho tất cả sản phẩm.** Chúng chỉ là **mức thí nghiệm**, kết quả cuối phải theo profiling của ứng dụng.
+**No specific 5/10/20% is recommended for all products.** They are only **experimental levels**; the final decision must follow profiling of your application.
 
-### 17.1. Tại sao không đặt cùng lúc quá nhiều flags?
+### 17.1. Why Not Change Too Many Flags at Once?
 
-Nếu vừa đổi `InitialRAMPercentage`, `MaxRAMPercentage`, `MaxGCPauseMillis`, GC, CPU quota, thread count và container memory limit, rất khó biết thay đổi nào tác động đến startup.
+If you simultaneously change `InitialRAMPercentage`, `MaxRAMPercentage`, `MaxGCPauseMillis`, GC, CPU quota, thread count, and container memory limit, it becomes very hard to tell which change affected startup.
 
-Hãy cô lập biến và log chính xác cấu hình của từng run.
+Isolate variables and log the exact configuration of each run.
 
-### 17.2. Mục tiêu là production behavior, không phải chỉ heap number
+### 17.2. The Goal Is Production Behavior, Not Just a Heap Number
 
-Một initial heap lớn hơn không có giá trị nếu:
-- Time-to-ready không cải thiện;
-- OOMKilled tăng;
-- RSS peak vượt budget;
-- GC trong giai đoạn bình thường xấu đi;
-- Nhiều bản sao Pod trên một node làm tổng memory overhead tăng.
+A larger initial heap has no value if:
+- Time-to-ready does not improve;
+- OOMKilled increases;
+- RSS peak exceeds budget;
+- Steady-state GC worsens;
+- Multiple Pod replicas on one node raise total memory overhead.
 
-Một initial nhỏ cũng không tốt nếu startup chịu rất nhiều GCs và heap expansion, làm rollout chậm. Cần cân bằng theo workload.
+A tiny initial heap is also bad if startup suffers heavy GCs and heap expansions, slowing rollouts. Balance according to workload.
 
-## 18. Những lỗi cấu hình phổ biến
+## 18. Common Configuration Mistakes
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “`InitialRAMPercentage=10` đặt max heap 10% RAM.” | **Không**. Nó đặt tỷ lệ tính **initial heap**. |
-| “`MaxRAMPercentage=60` có nghĩa JVM dùng 60% RAM ngay khi start.” | **Không**. Nó liên quan **maximum heap**. |
-| “`MinRAMPercentage=50` đặt minimum heap 50% RAM.” | **Không**. Nó liên quan **maximum heap với RAM nhỏ**. |
-| “10% của container 1 GiB là chắc chắn đúng 102.4 MiB initial.” | Chưa chắc. HotSpot ergonomics/alignment có thể cho 104 MiB. |
-| “Chỉ cần thấy flag `InitialRAMPercentage=10` là initial heap phải bằng 10%.” | `-Xms` có thể ghi đè initial size; xem `InitialHeapSize`. |
-| “`-XX:MaxRAM=1g` tạo ra container limit 1 GiB.” | Không. Nó là **input sizing** cho JVM. |
-| “`-Xmx` là tổng bộ nhớ process.” | Không. Nó là cap của Java heap. |
-| “Heap used thấp nghĩa container không thể OOM.” | Sai. Native/direct/metaspace/stacks cũng tiêu tốn RAM. |
-| “`-Xms` chỉ đặt initial, không liên quan minimum.” | Trên HotSpot, nó đặt cả initial và minimum theo tài liệu. |
-| “Initial heap phải bằng committed heap ở mọi mili giây.” | Không. GC ergonomics và thời điểm đo có thể làm committed khác. |
-| “Docker host có 64 GiB thì container 1 GiB cũng sizing theo 64 GiB.” | JDK hiện đại có container support sẽ xét giới hạn container. |
-| “Java 10 container support bảo đảm mọi cgroups v2 hiện tại.” | Không. Cần JDK cập nhật hỗ trợ cgroups v2. |
-| “`-XshowSettings:vm` luôn cho tất cả initial/min/max flags.” | Không. Dùng `PrintFlagsFinal` hoặc MXBean. |
-| “Đặt initial lớn sẽ bảo đảm startup nhanh hơn.” | Không. Cần benchmark; có thể tốn RSS/pre-touch. |
-| “`AlwaysPreTouch` làm heap maximum tăng.” | Không. Nó đổi cách touch memory pages. |
-| “OOMKilled giống Java OutOfMemoryError.” | Khác cơ chế; cgroup SIGKILL có thể xảy ra không có Java stack trace. |
-| “Tăng initial heap sẽ sửa OOMKilled.” | Không có cơ sở; có thể làm tình hình tệ hơn. |
-| “Container request memory là JVM memory limit.” | Thường JVM sizing theo **limit** được cgroup enforce, không phải scheduling request. |
-| “Dùng flags `InitialRAMFraction` trên JDK mới tốt hơn.” | Không. Những dạng Fraction cũ đã deprecated/removed; dùng Percentage. |
+| "`InitialRAMPercentage=10` sets max heap to 10% of RAM." | **No**. It sets the percentage for calculating **initial heap**. |
+| "`MaxRAMPercentage=60` means the JVM uses 60% of RAM right at start." | **No**. It relates to **maximum heap**. |
+| "`MinRAMPercentage=50` sets minimum heap to 50% of RAM." | **No**. It relates to **maximum heap with small RAM**. |
+| "10% of a 1 GiB container is guaranteed to be exactly 102.4 MiB initial." | Not guaranteed. HotSpot ergonomics/alignment can yield 104 MiB. |
+| "Seeing `InitialRAMPercentage=10` means initial heap must be 10%." | `-Xms` can override the initial size; check `InitialHeapSize`. |
+| "`-XX:MaxRAM=1g` creates a 1 GiB container limit." | No. It is a **sizing input** for the JVM. |
+| "`-Xmx` is total process memory." | No. It is the cap for the Java heap. |
+| "Low heap used means the container cannot OOM." | False. Native/direct/metaspace/stacks also consume RAM. |
+| "`-Xms` only sets initial, unrelated to minimum." | On HotSpot, it sets both initial and minimum per documentation. |
+| "Initial heap must equal committed heap at every millisecond." | No. GC ergonomics and measurement timing can make committed differ. |
+| "If the Docker host has 64 GiB, a 1 GiB container still sizes off 64 GiB." | Modern JDKs with container support consider the container limit. |
+| "Java 10 container support guarantees all modern cgroups v2." | No. Requires an updated JDK supporting cgroups v2. |
+| "`-XshowSettings:vm` always shows all initial/min/max flags." | No. Use `PrintFlagsFinal` or MXBean. |
+| "Setting a large initial guarantees faster startup." | No. Must benchmark; can cost RSS/pre-touch. |
+| "`AlwaysPreTouch` increases maximum heap." | No. It changes how memory pages are touched. |
+| "OOMKilled is the same as Java `OutOfMemoryError`." | Different mechanisms; cgroup `SIGKILL` can happen without a Java stack trace. |
+| "Raising initial heap will fix OOMKilled." | Unfounded; can make things worse. |
+| "Container memory request is the JVM memory limit." | Usually the JVM sizes by the cgroup-enforced **limit**, not the scheduling request. |
+| "Using `InitialRAMFraction` flags on newer JDKs is better." | No. Legacy Fraction forms are deprecated/removed; use Percentage. |
 
-## 19. Checklist code review và deployment
+## 19. Code Review and Deployment Checklist
 
-- [ ] Đã xác định mục tiêu là **initial heap**, không phải maximum?
-- [ ] `InitialRAMPercentage` có được ghi đúng dạng số phần trăm, không có ký hiệu `%`?
-- [ ] Có hiểu default 1.5625% là default của JDK được tài liệu hóa, không phải giá trị cố định mọi VM?
-- [ ] Có đọc đúng giá trị `InitialHeapSize` sau ergonomics/alignment?
-- [ ] Có xem `MinHeapSize` để tránh nhầm initial với minimum?
-- [ ] `-Xms` hoặc `InitialHeapSize` có vô tình ghi đè percentage không?
-- [ ] `-Xmx` có ghi đè chính sách max percentage không?
-- [ ] Có phân biệt `MinRAMPercentage` với minimum heap không?
-- [ ] Nếu test dùng `MaxRAM=1g`, có ghi rõ đó **không phải Docker limit** không?
-- [ ] JDK trên Linux có nhận đúng cgroup memory limit không?
-- [ ] Có kiểm tra cgroups v1/v2 tương thích với JDK version không?
-- [ ] Có dùng container memory **limit** thay vì mặc định suy theo **request** không?
-- [ ] Có để headroom cho metaspace/direct buffers/thread stacks/JIT/GC/native?
-- [ ] Có phân biệt `OutOfMemoryError` với cgroup OOMKilled?
-- [ ] Có log startup GC, heap committed, heap max và RSS peak?
-- [ ] Nếu dùng `AlwaysPreTouch`, có đo time-to-ready và memory peak không?
-- [ ] Có tránh ép một giá trị `InitialRAMPercentage` duy nhất cho mọi workloads?
-- [ ] Có đo benchmark nhiều lần và so cùng JDK/CPU/memory limit không?
-- [ ] Có xác nhận production không bị ảnh hưởng vì nhiều flags khác nguồn cùng được inject?
-- [ ] Có cập nhật JDK thay vì giữ runtime cũ chỉ vì các flag Fraction legacy?
+- [ ] Confirmed the target is **initial heap**, not maximum?
+- [ ] Is `InitialRAMPercentage` written properly as a percentage number without a `%` sign?
+- [ ] Understood that the 1.5625% default is a documented JDK default, not a fixed value across all VMs?
+- [ ] Read the actual `InitialHeapSize` value after ergonomics/alignment?
+- [ ] Checked `MinHeapSize` to avoid confusing initial with minimum?
+- [ ] Did `-Xms` or `InitialHeapSize` accidentally override the percentage?
+- [ ] Did `-Xmx` override the max percentage policy?
+- [ ] Distinguished `MinRAMPercentage` from minimum heap?
+- [ ] If testing with `MaxRAM=1g`, clearly noted that it **is not a Docker limit**?
+- [ ] Does the JDK on Linux detect the cgroup memory limit properly?
+- [ ] Checked cgroups v1/v2 compatibility with the JDK version?
+- [ ] Used the container memory **limit** rather than assuming from **request**?
+- [ ] Left headroom for metaspace/direct buffers/thread stacks/JIT/GC/native?
+- [ ] Distinguished `OutOfMemoryError` from cgroup OOMKilled?
+- [ ] Logged startup GC, heap committed, heap max, and RSS peak?
+- [ ] If using `AlwaysPreTouch`, measured time-to-ready and memory peak?
+- [ ] Avoided forcing a single `InitialRAMPercentage` across all workloads?
+- [ ] Benchmarked multiple runs and compared under the same JDK/CPU/memory limit?
+- [ ] Verified production is not affected by multiple injected flags from different sources?
+- [ ] Updated the JDK instead of keeping an old runtime just for legacy Fraction flags?
 
-### 19.1. Ví dụ nhận xét review
+### 19.1. Example Review Comments
 
-> “Cấu hình này đặt `InitialRAMPercentage=50` vì muốn dùng 50% RAM làm giới hạn heap. Đây là nhầm lẫn: nó chỉ tác động đến **heap ban đầu**. Nếu muốn cap max heap theo limit container, hãy xem `MaxRAMPercentage` hoặc `-Xmx`, và vẫn cần chừa native-memory headroom.”
+> "This configuration sets `InitialRAMPercentage=50` intending to cap the heap at 50% of RAM. That is a mistake: it only affects the **initial heap**. If you want to cap max heap relative to the container limit, look at `MaxRAMPercentage` or `-Xmx`, and still leave native-memory headroom."
 
-Một nhận xét khác:
+Another comment:
 
-> “Pod đã có `-Xms256m`, nên `InitialRAMPercentage=10` không quyết định actual initial heap. Hãy chọn một cơ chế rõ ràng và kiểm chứng `InitialHeapSize` qua HotSpot flags.”
+> "The Pod already has `-Xms256m`, so `InitialRAMPercentage=10` does not determine the actual initial heap. Choose one clear mechanism and verify `InitialHeapSize` via HotSpot flags."
 
-## 20. Tự kiểm tra kiến thức
+## 20. Self-Check Knowledge
 
-**1.** `-XX:InitialRAMPercentage=10` có nghĩa gì?
+**1.** What does `-XX:InitialRAMPercentage=10` mean?
 
-**Đáp án:** Initial Java heap được chọn từ **10% của effective sizing RAM trước ergonomics**, không phải hard limit của tổng process memory.
+**Answer:** Initial Java heap is chosen from **10% of effective sizing RAM before ergonomics**, not a hard limit on total process memory.
 
-**2.** Container có limit 1 GiB, raw initial 10% là bao nhiêu?
+**2.** A container has a 1 GiB limit; what is the raw 10% initial?
 
-**Đáp án:** **102.4 MiB** trước alignment/ergonomics.
+**Answer:** **102.4 MiB** before alignment/ergonomics.
 
-**3.** Vì sao trong OpenJDK 24.0.2 demo lại được 104 MiB?
+**3.** Why did the OpenJDK 24.0.2 demo produce 104 MiB?
 
-**Đáp án:** Vì HotSpot/G1 áp dụng heap alignment và ergonomics; raw calculation không phải final bytes.
+**Answer:** Because HotSpot/G1 applies heap alignment and ergonomics; raw calculation is not final bytes.
 
-**4.** `InitialRAMPercentage` đặt minimum heap không?
+**4.** Does `InitialRAMPercentage` set the minimum heap?
 
-**Đáp án:** Không nhất thiết. Trong demo, `InitialHeapSize=104MiB` nhưng `MinHeapSize=8MiB`.
+**Answer:** Not necessarily. In the demo, `InitialHeapSize=104MiB` while `MinHeapSize=8MiB`.
 
-**5.** `MaxRAMPercentage` điều khiển gì?
+**5.** What does `MaxRAMPercentage` control?
 
-**Đáp án:** Maximum heap sizing trước ergonomics, không phải initial heap.
+**Answer:** Maximum heap sizing before ergonomics, not initial heap.
 
-**6.** `MinRAMPercentage` đặt minimum heap?
+**6.** Does `MinRAMPercentage` set minimum heap?
 
-**Đáp án:** Không. Nó liên quan maximum heap sizing ở môi trường RAM nhỏ.
+**Answer:** No. It relates to maximum heap sizing in low-RAM environments.
 
-**7.** Có `-Xms256m` và `InitialRAMPercentage=10`, initial heap thực tế là gì trong demo?
+**7.** With `-Xms256m` and `InitialRAMPercentage=10`, what is the actual initial heap in the demo?
 
-**Đáp án:** **256 MiB**, do `-Xms`.
+**Answer:** **256 MiB**, due to `-Xms`.
 
-**8.** Có `-Xmx320m` và `MaxRAMPercentage=60`, max heap là gì trong demo?
+**8.** With `-Xmx320m` and `MaxRAMPercentage=60`, what is the max heap in the demo?
 
-**Đáp án:** **320 MiB**, do `-Xmx`.
+**Answer:** **320 MiB**, due to `-Xmx`.
 
-**9.** `MaxRAM=1g` có giới hạn RAM container không?
+**9.** Does `MaxRAM=1g` limit container RAM?
 
-**Đáp án:** Không. Nó chỉ đặt RAM basis dùng trong JVM ergonomics.
+**Answer:** No. It only sets the RAM basis used in JVM ergonomics.
 
-**10.** Vì sao không đặt max heap bằng đúng hard memory limit của container?
+**10.** Why not set max heap equal to the container's hard memory limit?
 
-**Đáp án:** Vì tiến trình Java cần memory ngoài heap (direct buffers, metaspace, thread stacks, code cache...), có thể bị OOMKilled.
+**Answer:** Because the Java process needs memory outside the heap (direct buffers, metaspace, thread stacks, code cache...), risking OOMKilled.
 
-**11.** `-XshowSettings:system` phù hợp trên nền nào?
+**11.** On which platform is `-XshowSettings:system` applicable?
 
-**Đáp án:** **Linux**, để xem host/container configuration theo Java launcher docs.
+**Answer:** **Linux**, to view host/container configuration per Java launcher docs.
 
-**12.** Vì sao Java 10 container support không bảo đảm nhận diện tốt cgroups v2 hiện đại?
+**12.** Why does Java 10 container support not guarantee proper detection of modern cgroups v2?
 
-**Đáp án:** Cgroups v2 được hỗ trợ trong các phiên bản JDK về sau và các bản backport; cần dùng runtime đã cập nhật.
+**Answer:** Cgroups v2 was supported in later JDK releases and backports; an updated runtime is required.
 
-**13.** Tại sao `HeapSizingDemo` dùng `HotSpotDiagnosticMXBean`?
+**13.** Why does `HeapSizingDemo` use `HotSpotDiagnosticMXBean`?
 
-**Đáp án:** Để đọc **effective VM flags** như `InitialHeapSize` và `MaxHeapSize` thay vì chỉ suy đoán theo phần trăm.
+**Answer:** To read **effective VM flags** such as `InitialHeapSize` and `MaxHeapSize` instead of merely guessing from percentages.
 
-**14.** Một `DirectByteBuffer` lớn tiêu tốn memory ở đâu?
+**14.** Where does a large `DirectByteBuffer` consume memory?
 
-**Đáp án:** Dữ liệu của direct buffer được cấp ngoài Java heap, vẫn tính vào memory của tiến trình/container theo OS accounting.
+**Answer:** The direct buffer's data is allocated outside the Java heap, yet still counts toward the process/container memory under OS accounting.
 
-**15.** `-XX:+AlwaysPreTouch` có thể tác động đến startup ra sao?
+**15.** How can `-XX:+AlwaysPreTouch` affect startup?
 
-**Đáp án:** Touch các trang heap sớm có thể tăng startup time và memory residency; cần benchmark.
+**Answer:** Touching heap pages early can increase startup time and memory residency; benchmark it.
 
-**16.** `initial heap 10%` có nghĩa ứng dụng không thể dùng quá 10% heap trong runtime?
+**16.** Does "initial heap 10%" mean the application cannot use more than 10% heap at runtime?
 
-**Đáp án:** Không. JVM có thể mở rộng heap tới maximum đã đặt.
+**Answer:** No. The JVM can expand the heap up to the configured maximum.
 
-**17.** Khi Pod bị OOMKilled, tăng initial percentage có chắc giúp không?
+**17.** When a Pod is OOMKilled, is raising initial percentage guaranteed to help?
 
-**Đáp án:** Không. Có thể làm peak memory tệ hơn. Cần kiểm tra cgroup memory usage, native memory, heap, allocation và giới hạn.
+**Answer:** No. It can make peak memory worse. Check cgroup memory usage, native memory, heap, allocations, and limits.
 
-**18.** Điều gì nên đo trước/sau khi tăng initial percentage?
+**18.** What should be measured before and after increasing initial percentage?
 
-**Đáp án:** Actual InitialHeapSize, time-to-ready, GC trong startup, memory peak, RSS/working set và tần suất lỗi OOM.
+**Answer:** Actual `InitialHeapSize`, time-to-ready, GC during startup, memory peak, RSS/working set, and OOM error frequency.
 
-## 21. Nguồn tham khảo chính thức
+## 21. Official References
 
-- [Oracle JDK 10 Release Notes — Java Improvements for Docker Containers](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): thay đổi **JDK-8146115**, **JDK-8186248** và ba flags Percentage xuất hiện ở Java 10.
-- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `InitialRAMPercentage` default 1.5625, `MaxRAMPercentage` default 25, `MinRAMPercentage` default 50 cho small heaps; quan hệ với `-Xms`, `-Xmx`, `MaxRAM`; `UseContainerSupport`, `-XshowSettings:system` và logging.
-- [Oracle Java SE 25 — Factors Affecting Garbage Collection Performance](https://docs.oracle.com/en/java/javase/25/gctuning/factors-affecting-garbage-collection-performance.html): reserved/committed heap, cách heap có thể tăng/giảm và tương tác initial/max.
-- [Oracle JDK 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): xác nhận flags Percentage được hỗ trợ trên một JDK LTS hiện đại.
-- [Oracle Java SE 25 — `MemoryUsage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): ý nghĩa `init`, `used`, `committed`, `max`.
-- [Oracle Java SE 25 — `MemoryMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): API theo dõi Java heap và non-heap memory.
-- [Oracle Java SE 25 — `HotSpotDiagnosticMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): đọc HotSpot VM flags bằng `getVMOption`.
-- [Oracle JDK 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): theo dõi các hạng mục native memory và `jcmd VM.native_memory`.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): phân biệt `requests.memory` và `limits.memory`, cơ chế memory limits.
-- [Kubernetes — About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/): cgroups v1/v2 và yêu cầu JDK hỗ trợ container.
-- [Red Hat Developers — Java 17 Container Awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): bối cảnh hỗ trợ cgroups v2 từ OpenJDK 15 và các nhánh LTS backport.
+- [Oracle JDK 10 Release Notes — Java Improvements for Docker Containers](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): **JDK-8146115**, **JDK-8186248**, and the three Percentage flags introduced in Java 10.
+- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `InitialRAMPercentage` default 1.5625, `MaxRAMPercentage` default 25, `MinRAMPercentage` default 50 for small heaps; relationships with `-Xms`, `-Xmx`, `MaxRAM`; `UseContainerSupport`, `-XshowSettings:system`, and logging.
+- [Oracle Java SE 25 — Factors Affecting Garbage Collection Performance](https://docs.oracle.com/en/java/javase/25/gctuning/factors-affecting-garbage-collection-performance.html): reserved/committed heap, how heap can grow/shrink, and initial/max interactions.
+- [Oracle JDK 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): confirms Percentage flags are supported on a modern LTS JDK.
+- [Oracle Java SE 25 — `MemoryUsage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): meaning of `init`, `used`, `committed`, `max`.
+- [Oracle Java SE 25 — `MemoryMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): API for monitoring Java heap and non-heap memory.
+- [Oracle Java SE 25 — `HotSpotDiagnosticMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): reading HotSpot VM flags with `getVMOption`.
+- [Oracle JDK 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): tracking native memory categories and `jcmd VM.native_memory`.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): distinguishing `requests.memory` and `limits.memory`, memory limit mechanisms.
+- [Kubernetes — About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/): cgroups v1/v2 and JDK container support requirements.
+- [Red Hat Developers — Java 17 Container Awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): context for cgroups v2 support from OpenJDK 15 and LTS backports.
 
-**Kết luận:** **`-XX:InitialRAMPercentage` quyết định cơ sở tính kích thước Java heap ban đầu, không phải giới hạn heap tối đa hay toàn bộ RSS của container.** Trên Linux có container awareness, RAM basis thường phản ánh giới hạn memory của container; HotSpot vẫn áp dụng ergonomics/alignment, và `-Xms` có thể thay thế quyết định theo phần trăm. Khi vận hành, luôn đọc **effective `InitialHeapSize`/`MaxHeapSize`**, chừa budget cho native memory và đo startup/GC/RSS thực tế.
+**Conclusion:** **`-XX:InitialRAMPercentage` determines the basis for calculating the initial Java heap size, not the maximum heap limit or total container RSS.** On Linux with container awareness, the RAM basis typically reflects the container's memory limit; HotSpot still applies ergonomics/alignment, and `-Xms` can replace the percentage-based decision. In operations, always read **effective `InitialHeapSize`/`MaxHeapSize`**, reserve budget for native memory, and measure real startup/GC/RSS.

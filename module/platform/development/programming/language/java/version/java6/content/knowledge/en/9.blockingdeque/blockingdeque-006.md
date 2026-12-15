@@ -1,46 +1,46 @@
-# InterruptedException và hủy tác vụ hợp tác với BlockingDeque
+# InterruptedException and Cooperative Task Cancellation with BlockingDeque
 
-## 1. Vấn đề: làm sao dừng một tác vụ đang chờ?
+## 1. Problem: how to stop a waiting task?
 
-Một tác vụ lấy công việc từ `BlockingDeque` có thể chờ rất lâu khi hàng đợi rỗng. Ngược lại, bên tạo công việc có thể chờ khi deque có giới hạn dung lượng và đã đầy. Khi ứng dụng cần dừng tác vụ, chỉ đổi một biến `running` thành `false` chưa đủ: luồng đang mắc trong lời gọi chờ chưa quay về vòng lặp để đọc biến đó.
+A task taking work from a `BlockingDeque` can wait for a very long time when the queue is empty. Conversely, a work creator can wait when a bounded deque is full. When an application needs to stop a task, simply flipping a `running` variable to `false` is not enough: a thread blocked inside a waiting call has not returned to the loop to read that variable.
 
-Hủy tác vụ hợp tác (cooperative cancellation) là cách bên quản lý gửi yêu cầu dừng, còn tác vụ tự phản hồi tại những điểm phù hợp, kết thúc công việc và giải phóng tài nguyên. Trong Java, ngắt luồng (interrupt) là tín hiệu thường dùng cho mục đích này.
+Cooperative cancellation is the pattern where the manager sends a stop request, and the task responds at appropriate points, finishes its work, and releases resources. In Java, thread interruption is the standard signal used for this purpose.
 
-Cần phân biệt ba việc:
+Three actions must be distinguished:
 
-- **Gửi yêu cầu:** gọi `interrupt()` trên luồng chạy tác vụ.
-- **Nhận biết yêu cầu:** quan sát trạng thái ngắt hoặc nhận `InterruptedException` từ thao tác chờ có hỗ trợ ngắt.
-- **Hoàn tất dừng:** thoát luồng điều khiển của tác vụ sau khi xử lý tài nguyên và trạng thái nghiệp vụ cần thiết.
+- **Sending the request:** calling `interrupt()` on the thread running the task.
+- **Recognizing the request:** observing the interrupt status or catching `InterruptedException` from an interruptible waiting operation.
+- **Completing shutdown:** exiting the task's control flow after handling necessary resources and business state.
 
-Gửi yêu cầu không đồng nghĩa tác vụ đã dừng. Việc dừng nhanh hay chậm phụ thuộc vào những đoạn mã tác vụ thực thi.
+Sending the request does not mean the task has stopped. How quickly it stops depends on what code the task is executing.
 
-Bài này tập trung vào các API hiện hành và ví dụ chạy với Java 17 trở lên. Mối liên hệ với Java 6 là `BlockingDeque` đã có từ phiên bản đó; cơ chế dưới đây vẫn hữu ích khi viết chương trình Java hiện nay.
+This article focuses on current APIs with examples running on Java 17 or later. Its connection to Java 6 is that `BlockingDeque` has existed since that release; the mechanisms below remain useful when writing modern Java programs.
 
-## 2. Hai đường nhận tín hiệu ngắt
+## 2. Two paths to receive an interrupt signal
 
-### 2.1. Khi đang chờ trên deque
+### 2.1. While waiting on the deque
 
-Các thao tác sau cho phép luồng chờ và khai báo `throws InterruptedException`:
+The following operations allow the thread to wait and declare `throws InterruptedException`:
 
-| Nhu cầu | Phương thức ở đầu/cuối deque | Kết quả thông thường |
+| Need | Methods at head/tail of deque | Normal outcome |
 | --- | --- | --- |
-| Lấy phần tử, chờ nếu rỗng | `takeFirst()`, `takeLast()` | Phần tử đã lấy |
-| Thêm phần tử, chờ nếu đầy | `putFirst(e)`, `putLast(e)` | Hoàn tất thêm |
-| Lấy với thời gian chờ giới hạn | `pollFirst(t, unit)`, `pollLast(t, unit)` | Phần tử hoặc `null` khi hết thời gian |
-| Thêm với thời gian chờ giới hạn | `offerFirst(e, t, unit)`, `offerLast(e, t, unit)` | `true` khi thêm được, `false` khi hết thời gian |
+| Remove element, wait if empty | `takeFirst()`, `takeLast()` | Retrieved element |
+| Insert element, wait if full | `putFirst(e)`, `putLast(e)` | Insertion completed |
+| Remove with bounded wait time | `pollFirst(t, unit)`, `pollLast(t, unit)` | Element, or `null` on timeout |
+| Insert with bounded wait time | `offerFirst(e, t, unit)`, `offerLast(e, t, unit)` | `true` if inserted, `false` on timeout |
 
-`take()` tương ứng `takeFirst()`; `put(e)` tương ứng `putLast(e)`. Bản có thời gian chờ vẫn có thể bị ngắt, không phải chỉ có hai kết quả thành công và hết thời gian. Xem [hợp đồng BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+`take()` corresponds to `takeFirst()`; `put(e)` corresponds to `putLast(e)`. Timed variants can still be interrupted rather than only having success and timeout outcomes. See the [BlockingDeque contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Khi dùng `LinkedBlockingDeque`, việc ném `InterruptedException` từ thao tác chờ đi kèm với xóa trạng thái ngắt của luồng hiện tại. Vì thế trong `catch`, không được kỳ vọng `isInterrupted()` vẫn là `true`. Chính ngoại lệ đang mang thông tin “thao tác đã bị ngắt”.
+When using `LinkedBlockingDeque`, throwing `InterruptedException` from a waiting operation clears the current thread's interrupt status. Therefore, inside `catch`, do not expect `isInterrupted()` to still be `true`. The exception itself carries the information "the operation was interrupted."
 
-Không nên dựa vào giả định “deque đang có phần tử nên lời gọi này chắc chắn không phản hồi ngắt”. Thời điểm ngắt và thời điểm thực hiện thao tác có thể xen kẽ; hãy xử lý đầy đủ hợp đồng của phương thức.
+Do not rely on an assumption like "the deque already has an element so this call definitely won't respond to an interrupt." Interrupt timing and operation execution can interleave; handle the method's full contract.
 
-### 2.2. Khi đang tính toán
+### 2.2. While computing
 
-Một vòng lặp tính toán thông thường không tự ném `InterruptedException`. Tác vụ phải chủ động kiểm tra trạng thái ngắt ở các ranh giới công việc đủ nhỏ:
+A normal computation loop does not throw `InterruptedException` on its own. The task must actively check interrupt status at sufficiently small work boundaries:
 
 ```java
-// Đoạn minh họa bên trong tác vụ, không phải chương trình độc lập.
+// Illustrative snippet inside a task, not a standalone program.
 for (int chunk = 0; chunk < chunkCount; chunk++) {
     if (Thread.currentThread().isInterrupted()) {
         return;
@@ -49,47 +49,47 @@ for (int chunk = 0; chunk < chunkCount; chunk++) {
 }
 ```
 
-`chunkCount` và `calculateChunk` thuộc ứng dụng. Mục đích chia thành từng phần là tránh để một lần tính toán rất dài trì hoãn phản hồi hủy.
+`chunkCount` and `calculateChunk` belong to the application. Splitting into chunks prevents a very long computation from delaying cancellation responsiveness.
 
-## 3. Trạng thái ngắt: đọc, xóa và khôi phục
+## 3. Interrupt status: reading, clearing, and restoring
 
-| API | Ý nghĩa trong luồng điều khiển |
+| API | Meaning in control flow |
 | --- | --- |
-| `worker.interrupt()` | Gửi tín hiệu tới luồng `worker` |
-| `Thread.currentThread().isInterrupted()` | Đọc trạng thái của luồng hiện tại, không xóa |
-| `Thread.interrupted()` | Đọc rồi xóa trạng thái của luồng hiện tại |
-| `Thread.currentThread().interrupt()` trong `catch` | Đặt lại trạng thái cho chính luồng đang xử lý ngoại lệ |
+| `worker.interrupt()` | Sends signal to the `worker` thread |
+| `Thread.currentThread().isInterrupted()` | Reads current thread's status without clearing it |
+| `Thread.interrupted()` | Reads and clears current thread's status |
+| `Thread.currentThread().interrupt()` in `catch` | Re-sets status for the current thread handling the exception |
 
-Không dùng `Thread.interrupted()` chỉ để kiểm tra trong điều kiện lặp nếu chưa chủ ý tiêu thụ tín hiệu. Một lần đọc bằng phương thức này có thể làm mã phía sau không còn thấy yêu cầu hủy.
+Do not use `Thread.interrupted()` just to check a loop condition unless you intend to consume the signal. A single read with that method can prevent downstream code from seeing the cancellation request.
 
-Khôi phục cờ cũng không tự thoát vòng lặp. Sau khi khôi phục, luồng điều khiển phải đi tới `return`, `break` hoặc kết thúc phương thức theo chính sách của tác vụ. Các API trạng thái ngắt được mô tả trong [tài liệu Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html).
+Restoring the flag also does not exit a loop by itself. After restoring, control flow must reach `return`, `break`, or exit the method according to the task's policy. Interrupt status APIs are described in the [Thread documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html).
 
-## 4. Chọn một trong hai cách xử lý ngoại lệ
+## 4. Choosing one of two exception-handling approaches
 
-### 4.1. Truyền ngoại lệ lên nơi có quyền quyết định
+### 4.1. Propagating the exception to whoever has authority to decide
 
-Nếu phương thức của bạn được phép khai báo `throws InterruptedException`, thường nên để ngoại lệ đi lên:
+If your method is permitted to declare `throws InterruptedException`, it is usually best to let the exception propagate upward:
 
 ```java
 import java.util.concurrent.BlockingDeque;
 
-// Một phương thức tiện ích; bên gọi quyết định cách hủy.
+// A utility method; the caller decides how to handle cancellation.
 static <E> E receive(BlockingDeque<E> deque)
         throws InterruptedException {
     return deque.takeFirst();
 }
 ```
 
-Đoạn trên là thành viên của một lớp, không phải tệp chạy độc lập. Phương thức không che giấu yêu cầu ngắt, cũng không tự biến nó thành kết quả “không có công việc”.
+The snippet above is a class member, not a standalone executable file. The method neither hides the interrupt request nor turns it into a "no work available" result.
 
-Không cần bắt chỉ để khôi phục cờ rồi ném lại chính `InterruptedException`: ở đây ngoại lệ đã truyền thông tin hủy cho bên gọi. Nếu cần dọn tài nguyên, có thể dùng `finally` mà vẫn để ngoại lệ truyền lên.
+There is no need to catch merely to restore the flag and then rethrow the same `InterruptedException`: here the exception already conveys cancellation to the caller. If resource cleanup is needed, you can use `finally` while still letting the exception propagate.
 
-### 4.2. Khôi phục trạng thái và kết thúc tại ranh giới Runnable
+### 4.2. Restoring status and exiting at a Runnable boundary
 
-`Runnable.run()` không khai báo ngoại lệ kiểm tra. Tại ranh giới này, mẫu thông dụng là:
+`Runnable.run()` does not declare checked exceptions. At this boundary, the standard pattern is:
 
 ```java
-// Đoạn minh họa trong Runnable; process là hàm của ứng dụng.
+// Illustrative snippet in Runnable; process is an application method.
 try {
     while (!Thread.currentThread().isInterrupted()) {
         String job = deque.takeFirst();
@@ -97,26 +97,26 @@ try {
     }
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Kết thúc tác vụ sau catch; không quay lại vòng lặp.
+    // Exit task after catch; do not re-enter the loop.
 } finally {
-    // Giải phóng tài nguyên do tác vụ sở hữu.
+    // Release resources owned by this task.
 }
 ```
 
-Đặt `catch` bên ngoài vòng lặp giúp thể hiện rõ: một lần nhận ngắt sẽ kết thúc toàn bộ tác vụ. `finally` chỉ giải phóng tài nguyên thuộc quyền sở hữu của tác vụ; không tự đóng tài nguyên dùng chung của nhiều tác vụ.
+Placing `catch` outside the loop makes the intent explicit: a single interrupt terminates the whole task. `finally` releases only resources owned by the task; do not automatically close resources shared across multiple tasks.
 
-Một tác vụ ở điểm kết thúc cao nhất có thể có chính sách xử lý ngắt riêng. Điều quan trọng là chính sách đó phải rõ ràng; không để một hàm tiện ích âm thầm ăn mất tín hiệu mà tầng quản lý đang trông đợi.
+A top-level task endpoint may have its own interrupt-handling policy. What matters is that the policy is explicit; do not let a helper silently swallow the signal that the management layer expects.
 
-## 5. Ví dụ chạy đầy đủ: hủy bên nhận và bên gửi
+## 5. Complete runnable example: cancelling receiver and sender
 
-Chương trình tạo hai tình huống tách biệt:
+The program creates two separate situations:
 
-1. Deque rỗng: bên nhận không có phần tử để lấy.
-2. Deque dung lượng một đã đầy: bên gửi không có chỗ để thêm.
+1. Empty deque: the receiver has no element to take.
+2. Capacity-1 full deque: the sender has no space to insert.
 
-`CountDownLatch` cho biết luồng phụ đã tới ngay trước thao tác deque. Nó không chứng minh luồng phụ đã thật sự chuyển sang trạng thái chờ. Điều này có chủ ý: chương trình vẫn đúng nếu yêu cầu ngắt đến ngay trước khi thao tác bắt đầu hoặc trong lúc thao tác đang chờ.
+`CountDownLatch` indicates that the worker thread has reached right before the deque operation. It does not prove the worker thread has actually entered a waiting state. This is intentional: the program remains correct whether the interrupt arrives just before the operation begins or while it is waiting.
 
-Lưu tệp **DequeCancellationDemo.java**:
+Save file **DequeCancellationDemo.java**:
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -190,7 +190,7 @@ public class DequeCancellationDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac DequeCancellationDemo.java
@@ -212,33 +212,33 @@ producer alive: false
 producer deque: [existing]
 ```
 
-Giải thích các điểm quan sát:
+Explanation of observed points:
 
-- `caught: false` cho thấy trạng thái đã được xóa khi ngoại lệ được ném trong hai thao tác này.
-- `restored: true` xác minh đoạn `catch` đã bảo toàn tín hiệu trước khi kết thúc.
-- `cleanup` xuất hiện vì `finally` vẫn chạy khi tác vụ rời thao tác chờ.
-- `join()` giúp luồng chính đợi luồng phụ kết thúc rồi mới in `alive` và trạng thái deque. Thứ tự stdout không phụ thuộc vào việc đoán thời gian bằng `sleep`.
-- Bên nhận không lấy được phần tử; bên gửi không thêm `"new"`. Phần tử `"existing"` vẫn còn nguyên trong deque của bên gửi.
+- `caught: false` shows that the interrupt status was cleared when the exception was thrown in these two operations.
+- `restored: true` verifies that the `catch` block preserved the signal before exiting.
+- `cleanup` appears because `finally` still runs when the task leaves the waiting operation.
+- `join()` makes the main thread wait for the worker thread to terminate before printing `alive` and deque state. Stdout ordering does not depend on timing guesses using `sleep`.
+- The receiver obtained no element; the sender did not add `"new"`. The `"existing"` element remains intact in the sender's deque.
 
-Ví dụ không dùng deque không giới hạn cho tình huống bên gửi: phải tạo deque có giới hạn nhỏ và nạp đầy trước thì mới chắc chắn không có chỗ trống. Xem [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+The example does not use an unbounded deque for the sender scenario: you must create a small bounded deque and fill it beforehand to guarantee no space is available. See [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-## 6. Hết thời gian chờ khác với bị hủy
+## 6. Timing out differs from being cancelled
 
-Với `pollFirst(timeout, unit)`, `null` chỉ nói rằng lần chờ này không lấy được phần tử trong thời gian cho phép. Nó không tự định nghĩa “tác vụ cần dừng”. Ngược lại, `InterruptedException` báo luồng điều khiển cần xử lý ngắt.
+With `pollFirst(timeout, unit)`, `null` only says this wait did not retrieve an element within the allowed time. It does not by itself define "the task must stop." Conversely, `InterruptedException` tells control flow to handle an interrupt.
 
-Ví dụ một vòng nhận có thời gian chờ:
+Example of a timed receive loop:
 
 ```java
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.TimeUnit;
 
-// Phương thức thành viên minh họa, không phải chương trình độc lập.
+// Illustrative member method, not a standalone program.
 static void receiveUntilInterrupted(BlockingDeque<String> deque) {
     try {
         while (!Thread.currentThread().isInterrupted()) {
             String job = deque.pollFirst(1, TimeUnit.SECONDS);
             if (job == null) {
-                continue; // Chưa có việc; chưa đồng nghĩa phải dừng.
+                continue; // No job yet; does not mean stop.
             }
             System.out.println("received: " + job);
         }
@@ -248,67 +248,67 @@ static void receiveUntilInterrupted(BlockingDeque<String> deque) {
 }
 ```
 
-Trong ứng dụng thật, thời gian chờ có thể là dịp kiểm tra hạn chót hoặc một điều kiện dừng khác. Nếu dùng một cờ được luồng khác thay đổi, cần cơ chế bảo đảm khả năng nhìn thấy như `volatile` hoặc `AtomicBoolean`. Cờ đó vẫn không đánh thức một `takeFirst()` đang chờ vô hạn; hãy phối hợp với ngắt hoặc một giao thức đánh thức rõ ràng.
+In a real application, a timeout can serve as an opportunity to check a deadline or another stop condition. If using a flag mutated by another thread, you need a visibility mechanism such as `volatile` or `AtomicBoolean`. Such a flag still will not wake an infinitely waiting `takeFirst()`; pair it with interruption or an explicit wakeup protocol.
 
-Không thay `takeFirst()` bằng vòng `pollFirst()` không có thời gian chờ rồi lặp liên tục. Việc quay vòng khi deque rỗng tiêu tốn CPU mà không bổ sung một chính sách hủy có ích.
+Do not replace `takeFirst()` with a non-timed `pollFirst()` spinning continuously in a loop. Busy-waiting when the deque is empty burns CPU without adding any useful cancellation policy.
 
-## 7. Tác vụ đã lấy phần tử: deque không quản lý phần việc đang xử lý
+## 7. Task already took an element: the deque does not manage in-flight work
 
-Hãy xét trình tự:
+Consider this sequence:
 
 ```text
-takeFirst() trả về job
+takeFirst() returns job
         ↓
-job không còn trong deque
+job is no longer in the deque
         ↓
-tác vụ bắt đầu xử lý job
+task begins processing job
         ↓
-yêu cầu ngắt đến
+interrupt request arrives
 ```
 
-Nếu `takeFirst()` đã thành công, ngắt sau đó không tự đưa phần tử trở lại. Deque cũng không tự hoàn tác thay đổi cơ sở dữ liệu, tệp hoặc yêu cầu HTTP mà mã xử lý đã thực hiện.
+Once `takeFirst()` has succeeded, a subsequent interrupt does not put the element back automatically. Nor does the deque undo database updates, file writes, or HTTP requests the processing code already performed.
 
-Vì vậy cần thiết kế rõ hai chính sách riêng:
+Therefore, two separate policies must be explicitly designed:
 
-- **Chính sách dừng:** dừng trước việc tiếp theo, hay cho phép hoàn tất phần việc hiện tại?
-- **Chính sách công việc dang dở:** bỏ có chủ ý, ghi nhận để xử lý lại, hay chuyển sang cơ chế lưu trữ bền vững có xác nhận hoàn tất?
+- **Shutdown policy:** stop before the next item, or allow the current item to finish?
+- **In-flight work policy:** intentionally discard, record for reprocessing, or move to durable storage with completion acknowledgments?
 
-Với xử lý có tác dụng phụ, khả năng chạy lại an toàn (idempotency) và ranh giới giao dịch cần được quyết định ở tầng nghiệp vụ. Một deque trong bộ nhớ không cung cấp bảo đảm “xử lý đúng một lần”.
+For processing with side effects, safe re-execution (idempotency) and transaction boundaries must be decided at the business layer. An in-memory deque does not provide "exactly-once processing" guarantees.
 
-Nếu muốn kiểm tra ngắt ngay sau khi lấy nhưng trước khi xử lý, phải đồng thời giải quyết quyền sở hữu phần tử vừa lấy. Thêm một `if (isInterrupted()) return;` vào chỗ đó mà không xử lý công việc dang dở có thể làm mất việc.
+If you want to check interruption right after taking an item and before processing it, you must simultaneously address ownership of the retrieved item. Adding `if (isInterrupted()) return;` right there without handling the in-flight item can lose work.
 
-Cũng không tự động `putFirst(job)` vô hạn trong `finally`: deque có thể đã đầy bởi bên gửi khác, tất cả bên nhận có thể đang dừng, hoặc cờ ngắt vẫn đang bật. Hệ quả có thể là chờ không kết thúc hoặc lại nhận ngoại lệ. Cách chuyển việc dang dở phải có giới hạn và một lối xử lý thất bại được thiết kế trước.
+Also do not automatically call an unbounded `putFirst(job)` in `finally`: the deque might already be filled by another sender, all receivers might be shutting down, or the interrupt flag might still be set. The result can be waiting indefinitely or throwing again. Any handoff of unfinished work must be bounded and have a pre-designed failure path.
 
-## 8. Hủy một luồng không đóng toàn bộ deque
+## 8. Cancelling one thread does not close the entire deque
 
-`interrupt()` gửi tới một luồng cụ thể. Nếu có nhiều bên gửi và nhiều bên nhận, ngắt một bên không tự ngắt các bên còn lại và không tạo trạng thái “đã đóng” cho `BlockingDeque`.
+`interrupt()` targets a specific thread. When there are multiple senders and multiple receivers, interrupting one side does not automatically interrupt the others and does not put the `BlockingDeque` into a "closed" state.
 
-Hai mục tiêu dừng thường gặp cần giao thức khác nhau:
+Two common shutdown goals require different protocols:
 
-| Mục tiêu | Hướng thiết kế |
+| Goal | Design direction |
 | --- | --- |
-| Dừng nhanh tác vụ đang chờ | Gửi ngắt tới các tác vụ do thành phần quản lý sở hữu; xử lý phần việc dang dở |
-| Hoàn tất công việc đã nhận rồi dừng | Ngừng nhận việc mới; phối hợp bên gửi/bên nhận để tiêu thụ hết phần việc còn lại; xác nhận hoàn tất |
-| Đợi tác vụ dừng trong thời gian giới hạn | Gửi yêu cầu rồi đợi có giới hạn; báo rõ tác vụ chưa dừng nếu hết thời gian |
+| Quickly stop waiting tasks | Send interrupts to tasks owned by the manager; handle in-flight work |
+| Drain accepted work then stop | Stop accepting new work; coordinate senders/receivers to consume remaining items; confirm completion |
+| Wait for tasks to stop within a time limit | Send request then wait with a bound; report clearly if tasks have not stopped on timeout |
 
-Không dùng `isEmpty()` tại một thời điểm làm bằng chứng tất cả công việc đã hoàn tất: bên nhận có thể đang xử lý phần tử đã lấy, hoặc bên gửi vẫn còn khả năng thêm việc mới.
+Do not use `isEmpty()` at a point in time as proof that all work is finished: a receiver may still be processing an element already taken, or a sender may still be able to add new work.
 
-Nếu lựa chọn phần tử báo kết thúc thay cho ngắt để dừng có trật tự, phải thiết kế rõ việc dừng bên gửi, số lượng bên nhận và thứ tự lấy ở hai đầu. Đây là giao thức của ứng dụng; nó không phải một trạng thái đóng có sẵn của deque.
+If choosing termination markers instead of interrupts for an orderly stop, you must explicitly design stopping senders, receiver counts, and removal ordering at both ends. This is an application protocol, not a built-in closed state of the deque.
 
-## 9. Khi tác vụ chạy trong ExecutorService
+## 9. When tasks run inside an ExecutorService
 
-Khi nộp tác vụ vào bộ thực thi, hãy giữ `Future` của tác vụ để có thể gửi yêu cầu hủy ở cấp tác vụ. Tránh tự giữ rồi ngắt một luồng bất kỳ của bộ thực thi: luồng đó thuộc bộ thực thi và có thể đã chuyển sang chạy công việc khác.
+When submitting tasks to an executor, retain each task's `Future` so you can request cancellation at the task level. Avoid grabbing and interrupting an arbitrary thread from the executor: that thread belongs to the executor and may have already moved on to another task.
 
-`future.cancel(true)` có thể cố gắng ngắt luồng đang chạy nếu cách triển khai hỗ trợ và biết luồng đó. Với tác vụ thông thường được nộp qua `ExecutorService.submit`, mã tác vụ vẫn phải xử lý ngắt hợp tác. Đừng suy rộng rằng mọi kiểu `Future` đều có cùng hành vi ngắt.
+`future.cancel(true)` may attempt to interrupt the running thread if the implementation supports it and knows the thread. For ordinary tasks submitted via `ExecutorService.submit`, task code must still handle interruption cooperatively. Do not overgeneralize that every `Future` implementation shares identical interrupt behavior.
 
-Một `Future` đã mang trạng thái hủy cũng không chứng minh mã tác vụ đã hoàn tất dọn tài nguyên. Nếu cần xác nhận giai đoạn dọn dẹp hoàn thành, hãy có tín hiệu hoàn tất riêng hoặc quản lý việc kết thúc bộ thực thi theo phạm vi sở hữu. Tham khảo [Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)).
+A cancelled `Future` also does not prove the task's code has finished cleaning up resources. If you need confirmation that cleanup finished, use a dedicated completion signal or manage executor termination according to ownership scope. See [Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)).
 
-## 10. Những lỗi dễ làm hỏng cơ chế hủy
+## 10. Mistakes that break cancellation
 
-### Bắt ngoại lệ rồi tiếp tục chờ
+### Catching the exception and keeping waiting
 
 ```java
-// Mẫu sai: minh họa việc làm mất yêu cầu dừng.
+// Incorrect pattern: illustrates losing the stop request.
 while (true) {
     try {
         deque.takeFirst();
@@ -318,29 +318,29 @@ while (true) {
 }
 ```
 
-Ghi log không thay thế quyết định dừng. Sau `catch`, vòng lặp có thể trở lại chờ và tác vụ tiếp tục sống.
+Logging does not replace a shutdown decision. After `catch`, the loop goes right back to waiting and the task stays alive.
 
-### Khôi phục trạng thái nhưng vẫn lặp vô hạn
+### Restoring status while still looping indefinitely
 
-Nếu `catch` nằm trong `while (true)`, khôi phục cờ rồi gọi lại thao tác chờ có hỗ trợ ngắt có thể làm ngoại lệ xảy ra lặp lại nhanh. Phải đổi luồng điều khiển để rời tác vụ; chỉ đặt lại cờ chưa đủ.
+If `catch` sits inside `while (true)`, restoring the flag and immediately calling an interruptible waiting operation again can cause the exception to repeat rapidly. Control flow must change so the task exits; merely resetting the flag is not enough.
 
-### Bắt Exception quá rộng
+### Catching Exception too broadly
 
-Một `catch (Exception e)` dùng chung cho lỗi nghiệp vụ và ngắt dễ dẫn tới “ghi log rồi thử lại” cho mọi lỗi. Nếu cần bắt rộng, xử lý `InterruptedException` riêng trước, rồi áp dụng chính sách cho các lỗi khác. Không biến yêu cầu hủy thành việc tự động thử lại vô hạn.
+A single `catch (Exception e)` shared between business errors and interrupts easily leads to "log and retry" for every failure. If you need a broad catch, handle `InterruptedException` separately first, then apply policy to other errors. Do not turn a cancellation request into an automatic infinite retry.
 
-### Kiểm tra cờ một lần trước phần việc quá lớn
+### Checking the flag once before a huge chunk of work
 
-Một lần kiểm tra ở đầu vòng lặp không làm cho mọi mã bên trong đều có thể dừng. Nếu `process(job)` tính toán rất lâu hoặc gọi API không hỗ trợ ngắt, cần điểm kiểm tra, hạn chót hoặc cơ chế hủy đặc thù của tài nguyên đó.
+A single check at the top of a loop does not make everything inside stoppable. If `process(job)` computes for a very long time or calls uninterruptible APIs, you need checkpoints, deadlines, or resource-specific cancellation mechanisms.
 
-### Xem ngắt là hoàn tác hoặc là xác nhận hoàn tất
+### Treating interruption as rollback or completion confirmation
 
-Yêu cầu ngắt không rút lại phần tử đã được thêm thành công và không tự hoàn tác phần việc đã xử lý. Bên quản lý cần phân biệt “đã gửi yêu cầu” với “tác vụ đã kết thúc”.
+An interrupt request does not retract an element already successfully inserted and does not automatically roll back processed work. The manager must distinguish "request sent" from "task terminated."
 
-## 11. Tự thực hành
+## 11. Practice exercises
 
-1. Trong ví dụ đầy đủ, thay `takeFirst()` bằng `takeLast()`: cơ chế hủy có thay đổi không? Giải thích vì sao hai đầu deque không tạo hai chính sách ngắt khác nhau.
-2. Thay `putLast("new")` bằng `putFirst("new")` khi deque vẫn đầy. Dự đoán và kiểm tra phần tử còn lại sau hủy.
-3. Xóa dòng khôi phục cờ trong một nhánh `catch`. Quan sát dòng `restored`; giải thích vì sao tác vụ vẫn có thể kết thúc nhưng đã không bảo toàn trạng thái ngắt.
-4. Thiết kế bằng lời chính sách xử lý một công việc đã rời deque nhưng mới cập nhật dữ liệu được một phần. Nêu rõ khi nào được thử lại và làm sao tránh tạo tác dụng phụ trùng lặp.
+1. In the full example, replace `takeFirst()` with `takeLast()`: does the cancellation mechanism change? Explain why the two ends of a deque do not create two different interrupt policies.
+2. Replace `putLast("new")` with `putFirst("new")` while the deque is still full. Predict and verify what element remains after cancellation.
+3. Remove the flag-restoration line in one `catch` branch. Observe the `restored` output; explain why the task still terminates yet fails to preserve the interrupt status.
+4. Design in words a policy for handling a job that has already left the deque and partially updated data. Specify when it may be retried and how to prevent duplicate side effects.
 
-Khi áp dụng, hãy xác định đồng thời nơi nhận ngắt, nơi quyết định kết thúc, phần tài nguyên tác vụ sở hữu và số phận công việc dang dở. Bốn quyết định này biến một tín hiệu ngắt thành một cơ chế hủy có thể kiểm soát.
+When applying this, simultaneously determine where interrupts are received, where exit is decided, which resources the task owns, and what happens to in-flight work. Those four decisions turn an interrupt signal into a controllable cancellation mechanism.

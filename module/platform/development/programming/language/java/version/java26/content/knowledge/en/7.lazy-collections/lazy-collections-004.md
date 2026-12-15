@@ -1,28 +1,28 @@
-# Tính giá trị theo chỉ số hoặc theo khóa khi được truy cập
+# Computing values by index or key on access
 
-## 1. Mục tiêu và bối cảnh phiên bản
+## 1. Goal and version context
 
-Java cung cấp hai factory tạo tập hợp có giá trị được tính khi cần:
+Java provides two factories for creating collections whose values are computed on demand:
 
-- `List.ofLazy(int size, IntFunction<? extends E> computingFunction)`: tính phần tử khi một chỉ số được truy cập lần đầu.
-- `Map.ofLazy(Set<? extends K> keys, Function<? super K, ? extends V> computingFunction)`: tính giá trị khi một khóa đã khai báo được truy cập lần đầu.
+- `List.ofLazy(int size, IntFunction<? extends E> computingFunction)`: computes an element when an index is accessed for the first time.
+- `Map.ofLazy(Set<? extends K> keys, Function<? super K, ? extends V> computingFunction)`: computes a value when a declared key is accessed for the first time.
 
-Hai API này thuộc nhóm Lazy Constants:
+These two APIs belong to the Lazy Constants group:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| JDK 26 | JEP 526 — Lazy Constants | Preview lần thứ hai |
-| JDK 27 | JEP 531 — Lazy Constants | Preview lần thứ ba |
+| JDK 26 | JEP 526 — Lazy Constants | Second Preview |
+| JDK 27 | JEP 531 — Lazy Constants | Third Preview |
 
-Tính đến ngày 27/11/2026, JDK 27 là feature release mới hơn. `List.ofLazy` và `Map.ofLazy` vẫn là preview API trong JDK 27; chúng chưa phải hợp đồng ổn định của Java SE. JDK 26 cũng là feature release ngắn hạn và đã kết thúc vòng đời hỗ trợ theo lộ trình Oracle vào tháng 09/2026. Chính sách hỗ trợ thực tế phụ thuộc nhà cung cấp JDK.
+As of November 27, 2026, JDK 27 is the newer feature release. `List.ofLazy` and `Map.ofLazy` are still preview APIs in JDK 27; they are not yet stable Java SE contracts. JDK 26 was also a short-term feature release and reached the end of its support lifecycle on Oracle's roadmap in September 2026. Actual support policies depend on the JDK vendor.
 
-Bài học dùng API Java 27 làm chuẩn hiện hành, đồng thời chỉ ra một khác biệt quan trọng về xử lý lỗi giữa JDK 26 và JDK 27. Không nên đưa hai preview API này vào thư viện hoặc dịch vụ cần tương thích dài hạn nếu tổ chức chưa chấp nhận rủi ro thay đổi preview.
+This lesson uses the Java 27 API as the current baseline while pointing out an important difference in error handling between JDK 26 and JDK 27. Do not expose these two preview APIs in libraries or services requiring long-term compatibility unless the organization accepts the risk of preview changes.
 
-## 2. Lazy List và Lazy Map hoạt động như thế nào?
+## 2. How do Lazy List and Lazy Map work?
 
-Một tập hợp thông thường thường giữ sẵn các phần tử hoặc giá trị khi được tạo. Với lazy collection, lúc tạo chỉ xác định cấu trúc và cách tính. Phần tử hoặc giá trị cụ thể chỉ được tính khi chương trình truy cập đến vị trí hoặc khóa tương ứng.
+A regular collection typically holds pre-existing elements or values when created. With a lazy collection, creation defines only the structure and computation rule. A specific element or value is computed only when the program accesses the corresponding position or key.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> pages = List.ofLazy(
@@ -31,9 +31,9 @@ List<String> pages = List.ofLazy(
 );
 ~~~
 
-Lệnh trên tạo một danh sách có 100 vị trí. Nó chưa cần gọi `loadPage` cho cả 100 vị trí. Khi chương trình gọi `pages.get(42)`, hàm tính mới được gọi cho chỉ số 42. Lần đọc tiếp theo cùng chỉ số lấy lại giá trị đã khởi tạo.
+The statement above creates a list with 100 positions. It does not need to call `loadPage` for all 100 positions yet. Only when the program calls `pages.get(42)` is the computing function invoked for index 42. Subsequent reads at the same index retrieve the already-initialized value.
 
-Với map:
+For a map:
 
 ~~~java
 Set<String> supportedLocales = Set.of("en", "vi", "ja");
@@ -44,15 +44,15 @@ Map<String, Bundle> bundles = Map.ofLazy(
 );
 ~~~
 
-Map biết trước ba khóa hợp lệ. Giá trị cho `"vi"` chỉ được tính khi có truy cập khóa đó. Truy cập `"en"` hoặc `"ja"` không cần khởi tạo giá trị `"vi"`.
+The map knows three valid keys up front. The value for `"vi"` is computed only when that key is accessed. Accessing `"en"` or `"ja"` does not require initializing the `"vi"` value.
 
-Có thể hình dung cơ chế này như một tập hợp các ô giá trị độc lập. Mỗi ô giữ một hàm tính và trạng thái khởi tạo riêng. Khi một ô được truy cập, nó được tính một lần; các lần đọc sau dùng kết quả đã có.
+You can picture this mechanism as a collection of independent value cells. Each cell holds a computing function and its own initialization state. When a cell is accessed, it is computed once; subsequent reads use the existing result.
 
-Các phần tử lazy được xây dựng trên mô hình Lazy Constants. Sau khi một giá trị được khởi tạo, JVM có thể xem liên kết tới giá trị đó như một hằng số và giá trị có thể đủ điều kiện cho một số tối ưu hóa như constant folding. Đây là cơ hội tối ưu hóa của runtime, không phải cam kết mọi lần đọc đều được biên dịch thành hằng số hoặc ứng dụng chắc chắn nhanh hơn. Hãy đo trên workload thực tế.
+Lazy elements are built on the Lazy Constants model. After a value is initialized, the JVM can treat the link to that value as a constant, and the value may qualify for optimizations such as constant folding. This is a runtime optimization opportunity, not a guarantee that every read will be compiled into a constant or that the application will definitely be faster. Measure against real workloads.
 
-## 3. Tạo danh sách tính theo chỉ số với List.ofLazy
+## 3. Creating an index-computed list with List.ofLazy
 
-### 3.1. Cú pháp và ý nghĩa tham số
+### 3.1. Syntax and parameter semantics
 
 ~~~java
 List<E> values = List.ofLazy(
@@ -61,13 +61,13 @@ List<E> values = List.ofLazy(
 );
 ~~~
 
-- `size`: số phần tử của danh sách. Kích thước được cố định ngay khi tạo.
-- `computingFunction`: nhận chỉ số `int` và trả về phần tử tương ứng.
-- `get(index)`: kích hoạt việc tính phần tử tại chỉ số nếu phần tử đó chưa được khởi tạo.
+- `size`: number of elements in the list. The size is fixed at creation time.
+- `computingFunction`: accepts an `int` index and returns the corresponding element.
+- `get(index)`: triggers computing the element at the index if that element has not yet been initialized.
 
-Kích thước âm gây `IllegalArgumentException`; hàm tính `null` gây `NullPointerException`. Chỉ số truy cập vẫn phải nằm trong miền `0` đến `size - 1` như các `List` khác.
+A negative size causes `IllegalArgumentException`; a `null` computing function causes `NullPointerException`. Access indexes must still lie within `0` to `size - 1`, just like any `List`.
 
-Ví dụ danh sách tên báo cáo theo số thứ tự:
+Example of a numbered report-name list:
 
 ~~~java
 List<String> reports = List.ofLazy(
@@ -77,19 +77,19 @@ List<String> reports = List.ofLazy(
 
 System.out.println(reports.size()); // 5
 System.out.println(reports.get(2)); // report-3
-System.out.println(reports.get(2)); // report-3, dùng lại kết quả
+System.out.println(reports.get(2)); // report-3, reuses result
 System.out.println(reports.get(4)); // report-5
 ~~~
 
-Danh sách có kích thước 5 ngay khi được tạo. Việc gọi `size()` không cần tính nội dung các phần tử. Chỉ số bắt đầu từ 0, giống mọi `List` thông thường.
+The list has size 5 as soon as it is created. Calling `size()` does not require computing element contents. Indexes are 0-based, just like every regular `List`.
 
-### 3.2. Ví dụ với phép tính tốn chi phí
+### 3.2. Example with an expensive computation
 
-Giả sử hệ thống có nhiều trang báo cáo, nhưng mỗi request chỉ xem một vài trang:
+Suppose a system has many report pages, yet each request views only a few pages:
 
 ~~~java
 private static Report loadReport(int pageIndex) {
-    // Đọc dữ liệu, tổng hợp và tạo báo cáo cho một trang.
+    // Read data, aggregate, and build a report for one page.
     return new Report("Page " + pageIndex);
 }
 
@@ -99,26 +99,26 @@ private static final List<Report> REPORTS = List.ofLazy(
 );
 ~~~
 
-Khi người dùng mở trang 18:
+When a user opens page 18:
 
 ~~~java
 Report report = REPORTS.get(18);
 ~~~
 
-Chỉ phần tử tại chỉ số 18 được yêu cầu tính. Nếu request khác truy cập lại chỉ số 18, danh sách trả về cùng giá trị đã khởi tạo thay vì gọi lại hàm tính.
+Only the element at index 18 is requested for computation. If another request accesses index 18 again, the list returns the same initialized value instead of calling the computing function again.
 
-Lazy list phù hợp khi:
+A lazy list fits when:
 
-- Số vị trí đã biết trước.
-- Mỗi vị trí có thể được yêu cầu độc lập.
-- Chi phí tính một phần tử đáng kể.
-- Không phải mọi phần tử đều chắc chắn được truy cập.
+- The number of positions is known in advance.
+- Each position can be requested independently.
+- The cost of computing one element is significant.
+- Not every element is guaranteed to be accessed.
 
-Không dùng lazy list như một danh sách vô hạn. API yêu cầu một kích thước hữu hạn và cố định khi tạo.
+Do not use a lazy list as an infinite list. The API requires a finite, fixed size at creation time.
 
-### 3.3. Các view vẫn giữ tính lazy
+### 3.3. Views preserve laziness
 
-Tài liệu Java SE 27 quy định các phần tử trong `subList()` và `reversed()` view của lazy list cũng được tính trễ.
+The Java SE 27 documentation specifies that elements in the `subList()` and `reversed()` views of a lazy list are also computed lazily.
 
 ~~~java
 List<String> pages = List.ofLazy(
@@ -127,19 +127,19 @@ List<String> pages = List.ofLazy(
 );
 
 List<String> middlePages = pages.subList(3, 7);
-String page = middlePages.get(1); // tương ứng chỉ số 4 của pages
+String page = middlePages.get(1); // corresponds to index 4 of pages
 
 List<String> reversePages = pages.reversed();
-String lastPage = reversePages.get(0); // tương ứng chỉ số 9 của pages
+String lastPage = reversePages.get(0); // corresponds to index 9 of pages
 ~~~
 
-Việc tạo view không đồng nghĩa phải tính toàn bộ phần tử. Khi truy cập một vị trí trong view, phần tử tương ứng của danh sách gốc mới được yêu cầu.
+Creating a view does not mean computing all elements. Only when a position in the view is accessed is the corresponding element of the backing list requested.
 
-Lazy list và các view của nó triển khai `RandomAccess`. Tuy vậy, không nên giả định mọi thao tác trên danh sách đều miễn phí: một số phương thức có thể phải đọc nhiều phần tử và vì thế kích hoạt nhiều phép tính.
+A lazy list and its views implement `RandomAccess`. Even so, do not assume every operation on the list is free: some methods may need to read many elements and therefore trigger many computations.
 
-## 4. Tạo map tính theo khóa với Map.ofLazy
+## 4. Creating a key-computed map with Map.ofLazy
 
-### 4.1. Cú pháp và ý nghĩa tham số
+### 4.1. Syntax and parameter semantics
 
 ~~~java
 Map<K, V> values = Map.ofLazy(
@@ -148,13 +148,13 @@ Map<K, V> values = Map.ofLazy(
 );
 ~~~
 
-- `keys`: tập hợp các khóa hợp lệ được xác định ngay khi tạo map.
-- `computingFunction`: nhận khóa và tạo giá trị tương ứng.
-- `get(key)`: nếu khóa thuộc tập khóa đã khai báo, giá trị được tính khi truy cập lần đầu.
+- `keys`: set of valid keys determined right when creating the map.
+- `computingFunction`: accepts a key and produces the corresponding value.
+- `get(key)`: if the key belongs to the declared key set, the value is computed on first access.
 
-Tập khóa và hàm tính phải khác `null`; tập khóa không được chứa khóa `null`. Hàm tính phải trả về giá trị khác `null`.
+Both the key set and computing function must be non-`null`; the key set must not contain `null` keys. The computing function must return a non-`null` value.
 
-Ví dụ tính mã vùng theo mã quốc gia:
+Example computing dialing codes by country code:
 
 ~~~java
 Set<String> countryCodes = Set.of("VN", "JP", "US");
@@ -170,15 +170,15 @@ Map<String, String> callingCodes = Map.ofLazy(
 );
 
 System.out.println(callingCodes.get("VN")); // +84
-System.out.println(callingCodes.get("VN")); // dùng lại giá trị đã tính
-System.out.println(callingCodes.get("FR")); // null: khóa không tồn tại
+System.out.println(callingCodes.get("VN")); // reuses computed value
+System.out.println(callingCodes.get("FR")); // null: key does not exist
 ~~~
 
-Các khóa hợp lệ đã biết từ đầu. `"FR"` không thuộc tập khóa nên không được chuyển tới hàm tính; `get("FR")` trả về `null`.
+Valid keys are known from the start. `"FR"` is not in the key set, so it is not passed to the computing function; `get("FR")` returns `null`.
 
-### 4.2. Tập khóa là cố định
+### 4.2. The key set is fixed
 
-Map được tạo với một tập khóa đã xác định. Nếu tập `Set` ban đầu bị sửa đổi sau khi gọi `Map.ofLazy`, map đã tạo không phản ánh những thay đổi đó.
+The map is created with a fixed set of keys. If the original `Set` is modified after calling `Map.ofLazy`, the created map does not reflect those changes.
 
 ~~~java
 Set<String> keys = new HashSet<>(Set.of("A", "B"));
@@ -193,13 +193,13 @@ keys.add("C");
 System.out.println(values.get("C")); // null
 ~~~
 
-Đây là điểm khác với một `HashMap` có thể thêm khóa bằng `put`. `Map.ofLazy` không phải map cache có thể mở rộng tập khóa trong lúc chạy.
+This differs from a `HashMap`, where keys can be added via `put`. `Map.ofLazy` is not a cache map whose key set can expand at runtime.
 
-Tập khóa đầu vào không được là `null` và không được chứa khóa `null`. Quan hệ tương đương của `Set` phải nhất quán với `equals`; nếu dùng một `Set` có comparator không nhất quán với `equals`, hành vi được xem là không xác định theo hợp đồng API.
+The input key set must not be `null` and must not contain `null` keys. The `Set`'s equivalence relation must be consistent with `equals`; if a `Set` has a comparator inconsistent with `equals`, behavior is undefined under the API contract.
 
-### 4.3. Các view của Map cũng có thể kích hoạt tính toán
+### 4.3. Map views can also trigger computation
 
-Giá trị trong các view `values()` và `entrySet()` cũng được tính trễ. Ví dụ:
+Values in the `values()` and `entrySet()` views are also computed lazily. Example:
 
 ~~~java
 Map<String, String> messages = Map.ofLazy(
@@ -207,17 +207,17 @@ Map<String, String> messages = Map.ofLazy(
         locale -> loadMessageBundle(locale)
 );
 
-String vietnamese = messages.get("vi"); // chỉ tính giá trị vi
+String vietnamese = messages.get("vi"); // computes only the vi value
 
 messages.values().forEach(System.out::println);
-// Khi duyệt values, các giá trị còn chưa khởi tạo cũng sẽ được truy cập.
+// Iterating values will also access any uninitialized values.
 ~~~
 
-Nếu mục tiêu là chỉ tải một vài giá trị, tránh gọi các thao tác duyệt toàn bộ map một cách vô tình. `equals()`, `hashCode()` và `toString()` của lazy map cũng có thể kích hoạt việc tính một hoặc nhiều giá trị.
+If the goal is to load only a few values, avoid accidentally calling operations that traverse the entire map. `equals()`, `hashCode()`, and `toString()` on a lazy map may also trigger computation of one or more values.
 
-## 5. Ví dụ hoàn chỉnh cho cả List và Map
+## 5. Complete example for both List and Map
 
-Tạo file `LazyCollectionsDemo.java`:
+Create the file `LazyCollectionsDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -280,7 +280,7 @@ public class LazyCollectionsDemo {
 }
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 List size: 5
@@ -296,21 +296,21 @@ null
 Bundle computations: 1
 ~~~
 
-Điều cần quan sát:
+What to observe:
 
-1. Tạo danh sách và gọi `size()` chưa tính phần tử nào.
-2. Lần đầu `get(2)` gọi hàm tính cho chỉ số 2.
-3. Lần thứ hai `get(2)` không gọi lại hàm tính.
-4. Lần đầu `get("vi")` tính bundle tiếng Việt; lần đọc sau dùng lại kết quả.
-5. Khóa `"fr"` không có trong tập khóa nên trả về `null`, không gọi hàm tính.
+1. Creating the list and calling `size()` does not compute any elements.
+2. The first `get(2)` calls the computing function for index 2.
+3. The second `get(2)` does not call the computing function again.
+4. The first `get("vi")` computes the Vietnamese bundle; subsequent reads reuse the result.
+5. Key `"fr"` is not in the key set, so it returns `null` without calling the computing function.
 
-## 6. An toàn khi nhiều thread truy cập
+## 6. Thread safety under multi-threaded access
 
-Cả `List.ofLazy` và `Map.ofLazy` bảo đảm hàm tính được gọi nhiều nhất một lần cho mỗi chỉ số hoặc mỗi khóa, kể cả khi nhiều thread truy cập cùng một phần tử đồng thời.
+Both `List.ofLazy` and `Map.ofLazy` guarantee that the computing function is called at most once per index or per key, even when multiple threads access the same element concurrently.
 
-Nếu một thread đang tính phần tử tại chỉ số 3 và thread khác cũng gọi `get(3)`, thread thứ hai chờ kết quả của phép tính đang chạy. Nó không tạo một phép tính thứ hai cho cùng chỉ số.
+If one thread is computing the element at index 3 and another thread also calls `get(3)`, the second thread waits for the result of the ongoing computation. It does not start a second computation for the same index.
 
-Ví dụ kiểm tra cùng một chỉ số từ nhiều thread:
+Example testing the same index from multiple threads:
 
 ~~~java
 import java.util.List;
@@ -333,27 +333,27 @@ if (computations.get() != 1) {
 }
 ~~~
 
-Khi nhiều thread cùng truy cập chỉ số 0, hàm tính chỉ được gọi một lần. Các lần đọc đồng thời còn lại chờ phần tử đó được tính xong.
+When multiple threads concurrently access index 0, the computing function is called only once. The remaining concurrent reads wait for that element to finish computing.
 
-Tuy nhiên, các chỉ số hoặc khóa khác nhau có thể được tính đồng thời. Vì vậy:
+However, different indexes or keys can be computed concurrently. Therefore:
 
-- Hàm tính phải an toàn khi nhiều thread chạy cho các chỉ số/khóa khác nhau.
-- Không dựa vào thứ tự các phần tử được khởi tạo.
-- Hạn chế tác dụng phụ dùng chung như ghi vào một collection không thread-safe.
-- Không dùng khóa của chính lazy collection để tự đồng bộ hóa logic nghiệp vụ.
-- Tránh gọi đệ quy để tính lại chính chỉ số hoặc khóa đang được khởi tạo.
+- The computing function must be thread-safe when running concurrently for different indexes/keys.
+- Do not rely on the order in which elements are initialized.
+- Limit shared side effects such as writing to a non-thread-safe collection.
+- Do not use the lazy collection's own monitor to synchronize business logic.
+- Avoid recursive calls that recompute the exact index or key currently being initialized.
 
-Cơ chế bảo đảm at-most-once cho từng ô giá trị; nó không biến mọi trạng thái dùng chung bên trong hàm tính thành thread-safe.
+The mechanism guarantees at-most-once per value cell; it does not make shared state inside the computing function thread-safe.
 
-## 7. Xử lý lỗi và giá trị null trên JDK 27
+## 7. Error handling and null values on JDK 27
 
-Đây là phần cần đặc biệt lưu ý khi chuyển từ JDK 26 sang JDK 27.
+This section requires special attention when migrating from JDK 26 to JDK 27.
 
-### 7.1. Hàm tính trả về null
+### 7.1. Computing function returns null
 
-Lazy List và Lazy Map không chứa phần tử hoặc giá trị `null`. Nếu hàm tính trả về `null`, lần truy cập sẽ thất bại bằng `NoSuchElementException` với `NullPointerException` làm nguyên nhân.
+Lazy List and Lazy Map cannot contain `null` elements or values. If the computing function returns `null`, the access fails with `NoSuchElementException` having `NullPointerException` as its cause.
 
-Nếu nghiệp vụ cần biểu diễn “không có kết quả”, hãy dùng một kiểu giá trị không null, chẳng hạn `Optional`:
+If business logic must represent "no result", use a non-null value type such as `Optional`:
 
 ~~~java
 List<Optional<String>> results = List.ofLazy(
@@ -364,104 +364,104 @@ List<Optional<String>> results = List.ofLazy(
 );
 ~~~
 
-### 7.2. Hàm tính ném unchecked exception
+### 7.2. Computing function throws an unchecked exception
 
-Theo hợp đồng API JDK 27, khi hàm tính ném unchecked exception cho một chỉ số hoặc khóa:
+Under the JDK 27 API contract, when the computing function throws an unchecked exception for an index or key:
 
-1. Phần tử chuyển sang trạng thái lỗi.
-2. Lần truy cập đang kích hoạt phép tính nhận `NoSuchElementException` với exception gốc làm cause.
-3. Những lần truy cập sau cùng chỉ số/khóa tiếp tục nhận `NoSuchElementException`, không gọi lại hàm tính.
+1. The element transitions to an error state.
+2. The access that triggered the computation receives `NoSuchElementException` with the original exception as its cause.
+3. Subsequent accesses for the same index/key continue to receive `NoSuchElementException`, without re-invoking the computing function.
 
-Vì vậy, lỗi tính toán được ghi nhớ cho ô giá trị đó trong vòng đời của lazy collection. Không xem lần truy cập sau là cơ hội tự động retry.
+Thus, computation failures are remembered for that value cell over the lifetime of the lazy collection. Do not treat subsequent accesses as an opportunity for automatic retry.
 
-Nếu cần retry khi dịch vụ bên ngoài tạm thời lỗi, hãy thiết kế retry/cache riêng hoặc dùng một cấu trúc mutable phù hợp. Lazy collection không phải bộ nhớ đệm tự phục hồi cho thao tác I/O không ổn định.
+If retries are needed when an external service transiently fails, design a separate retry/cache mechanism or use an appropriate mutable structure. A lazy collection is not a self-healing cache for unreliable I/O operations.
 
-### 7.3. Đệ quy vào cùng chỉ số hoặc khóa
+### 7.3. Recursion into the same index or key
 
-Nếu hàm tính trực tiếp hoặc gián tiếp gọi lại chính lazy list/map để tính cùng chỉ số hoặc khóa đang chạy, API phát hiện tình huống đệ quy và ném `NoSuchElementException` với `IllegalStateException` làm cause.
+If the computing function directly or indirectly calls back into the same lazy list/map to compute the very index or key currently running, the API detects the recursion and throws `NoSuchElementException` with `IllegalStateException` as its cause.
 
-Hãy tách phần tính toán thành hàm độc lập hoặc sắp xếp phụ thuộc theo hướng không quay lại chính ô giá trị đang khởi tạo.
+Extract the computation into an independent function or arrange dependencies in a direction that does not circle back to the value cell currently initializing.
 
-### 7.4. Khác biệt lỗi giữa JDK 26 và JDK 27
+### 7.4. Error differences between JDK 26 and JDK 27
 
-Tài liệu API JDK 26 mô tả rằng nếu hàm tính ném exception thì exception được truyền lại cho caller đầu tiên và không ghi nhận giá trị; lần truy cập sau có thể gọi lại hàm tính.
+The JDK 26 API documentation specifies that if the computing function throws an exception, the exception is propagated to the first caller and no value is recorded; a later access may invoke the computing function again.
 
-JDK 27 thay đổi quy tắc: ô giá trị chuyển sang trạng thái lỗi và những lần truy cập sau không gọi lại hàm tính. Vì vậy, khi nâng từ JDK 26 lên JDK 27, hãy kiểm tra các đoạn code đang dựa vào việc đọc lại để thử tính lần nữa.
+JDK 27 changes this rule: the value cell transitions to an error state and subsequent accesses do not call the computing function again. Therefore, when upgrading from JDK 26 to JDK 27, audit code that relies on re-reading to retry computation.
 
-Dùng hành vi JDK 27 làm cơ sở cho thiết kế mới. Không viết logic phụ thuộc vào việc preview API có thể đổi lại ở bản sau.
+Use JDK 27 behavior as the baseline for new designs. Do not write logic that depends on a preview API potentially reverting in a future release.
 
-## 8. Giới hạn và các thao tác có thể kích hoạt tính toán
+## 8. Limitations and operations that can trigger computation
 
-| Đặc điểm | Lazy List | Lazy Map |
+| Characteristic | Lazy List | Lazy Map |
 |---|---|---|
-| Kích thước/cấu trúc | Kích thước cố định | Tập khóa cố định |
-| Điểm kích hoạt | Truy cập chỉ số, ví dụ `get(index)` | Truy cập giá trị của khóa, ví dụ `get(key)` |
-| Tính lại | Tối đa một lần cho mỗi chỉ số | Tối đa một lần cho mỗi khóa |
-| Đồng thời | Nhiều thread cùng chỉ số chờ một phép tính | Nhiều thread cùng khóa chờ một phép tính |
-| Thay đổi collection | Không thêm, xóa hoặc thay thế phần tử | Không thêm, xóa hoặc thay giá trị |
-| Giá trị null | Không cho phép | Không cho phép |
-| Serialization | Không Serializable | Không Serializable |
+| Size/structure | Fixed size | Fixed key set |
+| Trigger point | Index access, e.g. `get(index)` | Key value access, e.g. `get(key)` |
+| Recomputation | At most once per index | At most once per key |
+| Concurrency | Multiple threads on same index wait on one computation | Multiple threads on same key wait on one computation |
+| Collection mutation | Cannot add, remove, or replace elements | Cannot add, remove, or replace values |
+| Null values | Not allowed | Not allowed |
+| Serialization | Not Serializable | Not Serializable |
 
-Một số thao tác có thể khiến nhiều phần tử được khởi tạo:
+Several operations can cause many elements to be initialized:
 
-- Duyệt toàn bộ danh sách hoặc map.
-- Gọi `toString()`, `hashCode()` hoặc `equals()`.
-- Duyệt `values()` hoặc `entrySet()` của lazy map.
-- Chuyển lazy collection thành collection khác bằng cách sao chép hoặc thu thập toàn bộ dữ liệu.
+- Iterating through the entire list or map.
+- Calling `toString()`, `hashCode()`, or `equals()`.
+- Iterating `values()` or `entrySet()` of a lazy map.
+- Converting the lazy collection into another collection by copying or collecting all data.
 
-Do đó, một đoạn log như:
+Consequently, a log statement like:
 
 ~~~java
 logger.debug("pages={}", pages);
 ~~~
 
-có thể gọi `toString()` và làm nhiều phần tử được khởi tạo. Nếu việc tính dữ liệu tốn kém, tránh log trực tiếp toàn bộ lazy collection khi chỉ cần kích thước hoặc một phần tử.
+may call `toString()` and cause many elements to be initialized. If computing data is expensive, avoid directly logging the whole lazy collection when you only need the size or a single element.
 
-Lazy collection là unmodifiable, nhưng không phải immutable sâu. Nếu một phần tử là đối tượng có thể thay đổi, trạng thái bên trong đối tượng đó vẫn có thể đổi sau khi được trả về. Hãy dùng kiểu giá trị bất biến hoặc kiểm soát quyền sửa đổi nếu cần dữ liệu ổn định.
+Lazy collections are unmodifiable, not deeply immutable. If an element is a mutable object, that object's internal state can still change after it is returned. Use immutable value types or control mutability if stable data is required.
 
-## 9. So sánh với các API collection thông thường
+## 9. Comparison with standard collection APIs
 
-| API | Cách hoạt động | Khi nên dùng |
+| API | How it works | When to use |
 |---|---|---|
-| `List.of(...)` / `Map.of(...)` | Giá trị được cung cấp ngay khi tạo | Tập hợp nhỏ, dữ liệu đã sẵn sàng |
-| `List.copyOf(...)` / `Map.copyOf(...)` | Sao chép các giá trị hiện có thành collection unmodifiable | Cần snapshot không sửa đổi |
-| `List.ofLazy(...)` | Tính theo chỉ số khi truy cập lần đầu | Danh sách có kích thước biết trước, phần tử tính độc lập |
-| `Map.ofLazy(...)` | Tính theo khóa đã khai báo khi truy cập lần đầu | Tập khóa cố định, giá trị đắt để tính |
-| `ConcurrentHashMap.computeIfAbsent(...)` | Tính và đưa giá trị vào map mutable khi khóa chưa có | Cache động, có nhu cầu thêm khóa và chính sách retry phù hợp |
+| `List.of(...)` / `Map.of(...)` | Values supplied right at creation | Small collections, data already ready |
+| `List.copyOf(...)` / `Map.copyOf(...)` | Copies existing values into an unmodifiable collection | Need an unmodifiable snapshot |
+| `List.ofLazy(...)` | Computes by index on first access | List with known size, elements computed independently |
+| `Map.ofLazy(...)` | Computes by declared key on first access | Fixed key set, values expensive to compute |
+| `ConcurrentHashMap.computeIfAbsent(...)` | Computes and inserts value into mutable map when key is absent | Dynamic cache needing new keys and an appropriate retry policy |
 
-Không nhầm `Map.ofLazy` với `Map.computeIfAbsent`:
+Do not confuse `Map.ofLazy` with `Map.computeIfAbsent`:
 
-- `Map.ofLazy` không thay đổi tập khóa hoặc giá trị đã khởi tạo; map unmodifiable.
-- `ConcurrentHashMap.computeIfAbsent` thêm giá trị vào một map mutable và phù hợp hơn cho cache có khóa phát sinh trong lúc chạy.
-- `computeIfAbsent` không có mô hình giá trị hằng lazy giống Lazy Constants; không nên kỳ vọng cùng cơ chế tối ưu hóa của JVM.
-- Nếu hàm tính có thể lỗi tạm thời và cần retry ở lần truy cập tiếp theo, cache mutable với chính sách lỗi được thiết kế rõ ràng thường phù hợp hơn.
+- `Map.ofLazy` does not change its key set or already-initialized values; the map is unmodifiable.
+- `ConcurrentHashMap.computeIfAbsent` inserts values into a mutable map and is better suited to caches with keys arising at runtime.
+- `computeIfAbsent` does not have Lazy Constants' lazy-constant value model; do not expect the same JVM optimization mechanisms.
+- If the computing function can fail transiently and needs retries on subsequent accesses, a mutable cache with an explicitly designed failure policy is usually more suitable.
 
-Không cần tự viết một `AbstractList` hoặc `AbstractMap` chỉ để trì hoãn việc tính theo index/key khi có thể dùng các factory chuẩn này. Tuy nhiên, vì các factory vẫn là preview, hãy chọn giải pháp stable nếu ứng dụng không thể chấp nhận preview API.
+There is no need to hand-roll an `AbstractList` or `AbstractMap` solely to defer per-index/key computation when these standard factories are available. However, because the factories remain in preview, choose a stable solution if the application cannot accept preview APIs.
 
-## 10. Khi nào nên và không nên dùng?
+## 10. When should and shouldn't you use them?
 
-### Nên cân nhắc
+### Worth considering
 
-- Danh sách có số vị trí cố định nhưng phần lớn phần tử ít khi được truy cập.
-- Pool gồm một số lượng cố định các thành phần đắt để khởi tạo; mỗi vị trí chỉ cần tạo khi có người dùng đầu tiên.
-- Map có một tập khóa hữu hạn đã biết và mỗi giá trị cần tính độc lập.
-- Giá trị sau khi tính có thể được giữ lại trong suốt vòng đời collection.
-- Hàm tính không phụ thuộc vào thứ tự truy cập và an toàn khi nhiều khóa/chỉ số khác nhau được tính song song.
+- A list with a fixed number of positions where most elements are rarely accessed.
+- A pool of a fixed number of expensive-to-initialize components; each slot needs to be created only when the first consumer arrives.
+- A map with a finite, known key set where each value must be computed independently.
+- Computed values that can be retained for the lifetime of the collection.
+- Computing functions that do not depend on access order and are safe when different keys/indexes are computed in parallel.
 
-### Không nên dùng
+### Should not use
 
-- Tập khóa thay đổi thường xuyên hoặc danh sách cần thêm/xóa phần tử.
-- Nguồn dữ liệu có thể vô hạn hoặc không biết kích thước trước.
-- Hàm tính phụ thuộc vào side effect phải chạy đúng một lần theo thứ tự nghiệp vụ.
-- Hàm tính thực hiện network call hoặc truy vấn có thể lỗi tạm thời và cần retry tự động.
-- Giá trị có thể là `null` mà không được bọc trong một kiểu holder.
-- Ứng dụng cần API ổn định cho thư viện công khai hoặc runtime cũ không hỗ trợ preview.
+- Key sets that change frequently or lists needing elements added/removed.
+- Data sources that may be infinite or have unknown size up front.
+- Computing functions relying on side effects that must execute strictly once in a business-defined order.
+- Computing functions performing network calls or queries that can fail transiently and need automatic retry.
+- Values that may be `null` without being wrapped in a holder type.
+- Applications needing stable APIs for public libraries or older runtimes that do not support preview.
 
-Lazy collection trì hoãn công việc và ghi nhớ kết quả. Nó không thay thế cache phân tán, không quản lý thời hạn hết hạn, không tự làm mới dữ liệu và không bảo đảm kết quả giữa các instance của ứng dụng giống nhau.
+A lazy collection defers work and remembers results. It does not replace a distributed cache, does not manage expiration, does not refresh data automatically, and does not guarantee identical results across different application instances.
 
-## 11. Biên dịch và chạy với preview API
+## 11. Compiling and running with preview APIs
 
-Các factory `List.ofLazy` và `Map.ofLazy` là preview API. Phải bật preview ở cả bước biên dịch và chạy, bằng cùng feature release.
+The `List.ofLazy` and `Map.ofLazy` factories are preview APIs. Preview must be enabled at both compile time and runtime, using the same feature release.
 
 JDK 27:
 
@@ -477,33 +477,33 @@ javac --release 26 --enable-preview -d out LazyCollectionsDemo.java
 java --enable-preview -cp out LazyCollectionsDemo
 ~~~
 
-Không cần thêm module incubator vì các API nằm trong `java.util`. Không dùng `--enable-preview` với một JDK khác phiên bản đã dùng để biên dịch preview bytecode.
+No incubator module needs to be added because the APIs live in `java.util`. Do not use `--enable-preview` on a JDK version different from the one used to compile the preview bytecode.
 
-Nếu compiler không nhận ra `List.ofLazy` hoặc `Map.ofLazy`, kiểm tra:
+If the compiler does not recognize `List.ofLazy` or `Map.ofLazy`, check:
 
-1. JDK compiler có từ phiên bản 26 trở lên không.
-2. `--release` có đang đặt thấp hơn 26 không.
-3. `--enable-preview` đã được bật khi biên dịch chưa.
-4. IDE, CI và runtime có cùng feature release không.
+1. Is the JDK compiler version 26 or newer?
+2. Is `--release` set lower than 26?
+3. Was `--enable-preview` enabled during compilation?
+4. Are the IDE, CI, and runtime using the same feature release?
 
-### Mở rộng liên quan trong JDK 27
+### Related extension in JDK 27
 
-JDK 27 bổ sung `Set.ofLazy(Set, Predicate)` trong cùng nhóm preview Lazy Constants. Lazy set tính việc một ứng viên có thuộc tập hợp hay không khi có truy vấn membership. Đây là mở rộng cho trường hợp kiểm tra điều kiện theo phần tử; bài học này tập trung vào hai API truy xuất giá trị theo chỉ số và khóa.
+JDK 27 adds `Set.ofLazy(Set, Predicate)` in the same Lazy Constants preview group. A lazy set computes whether a candidate belongs to the set when membership is queried. This extends the pattern to per-element condition checks; this lesson focuses on the two APIs retrieving values by index and key.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`List.ofLazy` và `Map.ofLazy` cung cấp cách chuẩn để tính giá trị theo nhu cầu mà không phải tự xây dựng collection memoization:
+`List.ofLazy` and `Map.ofLazy` provide a standard way to compute values on demand without building custom memoizing collections:
 
-- List xác định trước kích thước và tính mỗi phần tử khi chỉ số được truy cập.
-- Map xác định trước tập khóa và tính mỗi giá trị khi khóa được truy cập.
-- Mỗi chỉ số hoặc khóa được tính tối đa một lần, kể cả khi có nhiều thread cùng truy cập.
-- Collection không cho phép sửa đổi và không chứa giá trị null.
-- Trên JDK 27, lỗi tính toán được ghi nhớ thành trạng thái lỗi; lần đọc sau không tự thử lại.
-- Cả hai API vẫn là preview trong JDK 27. Chỉ dùng khi dự án chấp nhận yêu cầu bật preview và rủi ro thay đổi API.
+- List pre-defines its size and computes each element when its index is accessed.
+- Map pre-defines its key set and computes each value when its key is accessed.
+- Each index or key is computed at most once, even under concurrent multi-threaded access.
+- The collections are unmodifiable and cannot contain null values.
+- On JDK 27, computation failures are recorded as an error state; subsequent reads do not auto-retry.
+- Both APIs remain preview in JDK 27. Use them only when the project accepts the preview flag requirement and API change risk.
 
-Khi cần cache động, retry hoặc hợp đồng ổn định, hãy chọn collection mutable và cơ chế đồng bộ/cache phù hợp. Khi dùng lazy collection, hãy giữ tập vị trí hoặc khóa ổn định, làm hàm tính an toàn với nhiều thread và tránh các thao tác vô tình duyệt toàn bộ dữ liệu.
+When a dynamic cache, retries, or a stable contract is required, choose mutable collections and an appropriate synchronization/caching mechanism. When using lazy collections, keep the slot or key set stable, make the computing function thread-safe, and avoid operations that accidentally traverse all data.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [JEP 526 — Lazy Constants (Second Preview, JDK 26)](https://openjdk.org/jeps/526)
 - [JEP 531 — Lazy Constants (Third Preview, JDK 27)](https://openjdk.org/jeps/531)
@@ -516,4 +516,3 @@ Khi cần cache động, retry hoặc hợp đồng ổn định, hãy chọn co
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [Java Release Support Timeline](https://ops.java/releases/?lang=en)
 - [Performance Improvements in JDK 27 — Inside Java](https://inside.java/2026/09/28/performance-update-jdk27/)
-

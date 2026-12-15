@@ -1,133 +1,133 @@
-# Chế độ `-Xshare:off` để tạo phép đo đối chứng khi vận hành AppCDS (Java 10+)
+# `-Xshare:off` Mode for Creating a Control Baseline When Operating AppCDS (Java 10+)
 
-## 1. Mục tiêu và kết luận quan trọng nhất
+## 1. Objective and Key Takeaway
 
-**Application Class-Data Sharing (AppCDS)** là một khả năng của HotSpot JVM cho phép sử dụng những dữ liệu lớp đã được chuẩn bị trong một shared archive, giúp giảm một phần chi phí nạp lớp và có thể cải thiện thời gian khởi động hoặc mức tiêu thụ bộ nhớ của các JVM có cùng dữ liệu lớp. AppCDS được giới thiệu trong **JDK 10 qua JEP 310**; cơ chế CDS nền có từ trước và được tiếp tục cải tiến trong các JDK sau.
+**Application Class-Data Sharing (AppCDS)** is a HotSpot JVM capability that lets the JVM use pre-prepared class data from a shared archive, reducing part of class loading overhead and potentially improving startup time or memory consumption across JVMs sharing the same class data. AppCDS was introduced in **JDK 10 via JEP 310**; the underlying CDS mechanism existed earlier and continued evolving in subsequent JDKs.
 
-Nếu muốn biết CDS/AppCDS **thực sự đem lại lợi ích bao nhiêu**, trước hết phải có phép đo đối chứng. Tùy chọn:
+To know how much benefit CDS/AppCDS **actually delivers**, you first need a control baseline. The option:
 
 ~~~bash
 java -Xshare:off -jar app.jar
 ~~~
 
-được HotSpot dùng để **không sử dụng class data sharing** trong lần chạy đó. Đây là cấu hình đối chứng quan trọng, vì nó loại bỏ lợi ích của **cả shared archive nền của JDK lẫn AppCDS archive tùy chỉnh**.
+is used by HotSpot to **disable class data sharing** for that run. This is an important control configuration because it removes the benefit of **both the JDK's base shared archive and any custom AppCDS archive**.
 
-**Nhưng:** `-Xshare:off` **không chỉ tắt riêng AppCDS**. Do đó, nếu lấy chênh lệch giữa một lần chạy `-Xshare:off` và một lần chạy với AppCDS rồi tuyên bố toàn bộ phần chênh là do *các lớp ứng dụng* được chia sẻ, bạn đã **gộp cả lợi ích của CDS nền**.
+**However:** `-Xshare:off` **does not turn off AppCDS alone**. Therefore, if you take the difference between an `-Xshare:off` run and an AppCDS run and claim the entire gap comes from sharing *application classes*, you have **lumped in the benefit of base CDS**.
 
-Để đánh giá rõ hơn, hãy phân biệt **ba cấu hình**:
-1. **A — CDS OFF:** `-Xshare:off` để đo khi không dùng shared class data.
-2. **B — CDS mặc định:** `-Xshare:auto` (hoặc để JVM dùng mặc định) nhưng **không chỉ định archive AppCDS riêng**.
-3. **C — CDS + AppCDS:** dùng cùng JDK và cùng ứng dụng với **dynamic application archive** đã tạo và được xác nhận sử dụng.
+To evaluate clearly, distinguish **three configurations**:
+1. **A — CDS OFF:** `-Xshare:off` to measure without shared class data.
+2. **B — Default CDS:** `-Xshare:auto` (or letting the JVM use its default) **without specifying a custom AppCDS archive**.
+3. **C — CDS + AppCDS:** using the same JDK and application with a **dynamic application archive** created and verified in use.
 
-Khi các điều kiện khác được giữ nhất quán:
-- **A so với B** giúp nhận diện lợi ích của CDS nền.
-- **B so với C** là so sánh phù hợp hơn để đánh giá phần đóng góp bổ sung của AppCDS.
-- **A so với C** phản ánh lợi ích **kết hợp** của CDS nền và AppCDS; không được gán trọn chênh lệch này cho riêng ứng dụng.
+When all other conditions stay consistent:
+- **A vs. B** identifies the benefit of base CDS.
+- **B vs. C** is the proper comparison for evaluating the incremental contribution of AppCDS.
+- **A vs. C** reflects the **combined** benefit of base CDS and AppCDS; do not attribute that entire delta solely to application classes.
 
-Bài học thuộc nhóm **Vận hành AppCDS**, đi sâu vào cách dùng `-Xshare:off` cho benchmark thực tế, xác minh JVM đã tắt CDS, tránh các biến nhiễu và đọc đúng ý nghĩa số đo. Ví dụ chạy độc lập trên **JDK 17+**, đồng thời nêu rõ khác biệt với **AOT cache của những JDK hiện đại**.
+This lesson belongs to **AppCDS Operations** and dives into using `-Xshare:off` for practical benchmarks, verifying the JVM disabled CDS, avoiding confounding variables, and reading measurements accurately. Examples run standalone on **JDK 17+**, while clearly noting differences from **AOT cache in modern JDKs**.
 
-## 2. CDS/AppCDS nhắm đến chi phí nào?
+## 2. Which Costs Does CDS/AppCDS Target?
 
-Một lần khởi động JVM bao gồm nhiều công việc:
+A JVM startup involves many tasks:
 
 ~~~text
-Tạo Java process
+Spawn Java process
     │
     ▼
 JVM bootstrap / runtime initialization
     │
     ▼
-Tìm class, đọc class/JAR, parse và chuẩn bị metadata
+Locate classes, read class/JAR, parse and prepare metadata
     │
     ▼
-Loading / linking / initialization khi cần
+Loading / linking / initialization as needed
     │
     ▼
-Khởi tạo framework, tạo object, I/O, network, database...
+Framework init, object allocation, I/O, network, database...
     │
     ▼
-Ứng dụng đạt trạng thái sẵn sàng / trả request đầu tiên
+Application reaches ready state / serves first request
 ~~~
 
-Đây chỉ là **mô hình khái niệm**; trong thực tế các class có thể được nạp lười (*lazy loading*) và các bước chuẩn bị không nhất thiết tuyến tính như sơ đồ.
+This is only a **conceptual model**; in practice, classes can load lazily (*lazy loading*) and preparation steps are not strictly linear as shown.
 
-CDS/AppCDS hướng tới việc tận dụng **dữ liệu lớp đã chuẩn bị** từ archive. Những lớp có thể dùng archive không cần thực hiện lại toàn bộ một số công việc như đọc và phân tích class file, tạo một phần metadata theo cách thông thường.
+CDS/AppCDS targets reusing **prepared class data** from an archive. Classes eligible to use the archive avoid repeating part of tasks like reading and parsing class files and building metadata the traditional way.
 
-Tuy nhiên, CDS truyền thống **không loại bỏ**:
-- Việc khởi tạo lớp theo ngữ nghĩa Java; các `static initializer` cần chạy ở mỗi process vẫn chạy.
-- Khởi tạo dependency injection, framework, configuration, các object nghiệp vụ.
-- Network/database latency, đọc dữ liệu đầu vào của ứng dụng.
-- JIT compilation hoặc quá trình warmup toàn bộ ứng dụng.
-- Mọi thao tác nạp lớp, vì có thể có lớp không nằm trong archive hoặc không dùng được archive.
+However, traditional CDS **does not eliminate**:
+- Class initialization per Java semantics; `static initializer` blocks required per process still run.
+- Dependency injection, framework, configuration, and business object initialization.
+- Network/database latency and reading application input data.
+- JIT compilation or overall application warmup.
+- All class loading operations, since some classes may be absent from the archive or ineligible for it.
 
-Vì vậy, một benchmark đáng tin phải đo **startup hoặc tài nguyên theo mốc nghiệp vụ**, thay vì cho rằng mọi chênh lệch đều đến từ một lớp cụ thể.
+Consequently, a trustworthy benchmark must measure **startup or resources at a business milestone**, rather than assuming every difference stems from a specific class.
 
-### Kích thước hiệu quả phụ thuộc workload
+### Effect Size Depends on Workload
 
-Nếu một CLI nhỏ chủ yếu chạy `main` trong thời gian rất ngắn, lợi ích CDS có thể đáng chú ý so với tổng runtime. Nếu một dịch vụ mất nhiều giây đợi database, phần tiết kiệm vài chục mili giây ở class loading có thể bị che khuất.
+If a small CLI primarily runs `main` very briefly, CDS gains can be noticeable relative to total runtime. If a service spends several seconds waiting on a database, saving tens of milliseconds in class loading may be overshadowed.
 
-Không có một tỷ lệ phần trăm tăng tốc **được JDK bảo đảm** cho mọi ứng dụng. Chỉ báo cáo con số sau khi đo bằng các điều kiện thực tế.
+There is no speedup percentage **guaranteed by the JDK** across all applications. Only report numbers after measuring under real conditions.
 
-## 3. Tùy chọn `-Xshare`: `off`, `auto`, `on`
+## 3. `-Xshare` Options: `off`, `auto`, `on`
 
-Theo tài liệu `java` launcher của HotSpot, ba chế độ phổ biến là:
+Per HotSpot `java` launcher documentation, the three common modes are:
 
-| Tùy chọn | Hành vi | Dùng khi nào |
+| Option | Behavior | When to Use |
 | --- | --- | --- |
-| `-Xshare:off` | **Không cố gắng sử dụng shared class data** | Phép đo đối chứng, chẩn đoán ảnh hưởng CDS |
-| `-Xshare:auto` | Dùng archive nếu có thể, thường là mặc định | Chạy thông thường, đo trường hợp CDS mặc định |
-| `-Xshare:on` | **Yêu cầu** archive được sử dụng; nếu không thể có thể thoát với lỗi | Kiểm thử tính hợp lệ/tương thích của archive |
+| `-Xshare:off` | **Does not attempt to use shared class data** | Control baseline, diagnosing CDS impact |
+| `-Xshare:auto` | Uses an archive if possible; usually the default | Normal runs, measuring default CDS |
+| `-Xshare:on` | **Requires** an archive to be used; exits with error if unable | Testing archive validity/compatibility |
 
-**Lưu ý production:** Oracle ghi rõ `-Xshare:on` chủ yếu dành cho **testing**, không nên dùng bừa làm mặc định production: một archive không phù hợp có thể khiến JVM **không khởi động được**. Với production, thường để `auto` hoặc cấu hình được khuyến nghị cho đúng phiên bản/distribution, và kiểm tra log để biết hiệu quả thực tế.
+**Production note:** Oracle states `-Xshare:on` is mainly for **testing** and should not be set blindly as a production default: an unsuitable archive can prevent the JVM from **starting**. In production, typically leave `auto` or the recommended config for your release/distribution, and inspect logs to confirm real behavior.
 
-**`-Xshare:off` không phải một “chế độ máy chậm” giả lập.** Nó đơn giản loại bỏ việc sử dụng dữ liệu lớp đã chia sẻ. Nó không giảm CPU quota, không tắt JIT, không đổi GC, không giới hạn bộ nhớ và không mô phỏng điều kiện network chậm.
+**`-Xshare:off` is not a simulated "slow machine mode."** It simply disables using shared class data. It does not throttle CPU quota, disable JIT, change GC, limit memory, or simulate slow network conditions.
 
-### Tại sao `-Xshare:off` khác với “không có archive ứng dụng”?
+### Why Does `-Xshare:off` Differ from "No Application Archive"?
 
-Một JDK hiện đại thường có **base CDS archive** chứa lớp lõi của JDK. Khi chạy:
+A modern JDK usually ships with a **base CDS archive** holding core JDK classes. Running:
 
 ~~~bash
 java -jar app.jar
 ~~~
 
-HotSpot có thể dùng **archive mặc định** dù bạn không truyền `-XX:SharedArchiveFile=...`.
+allows HotSpot to use the **default archive** even without passing `-XX:SharedArchiveFile=...`.
 
-Vì thế câu “chạy không có flag AppCDS” không có nghĩa là **CDS đã tắt**. Còn:
+Thus "running without AppCDS flags" does not mean **CDS is off**. Only:
 
 ~~~bash
 java -Xshare:off -jar app.jar
 ~~~
 
-mới là cấu hình **CDS off** rõ ràng.
+is explicitly **CDS off**.
 
-**Đừng gắn `-Xshare:off` vào lệnh tạo dynamic archive** kiểu `-XX:ArchiveClassesAtExit` để mong JVM vừa tắt chia sẻ vừa tạo archive động như bình thường. Hãy tạo archive ở lượt training riêng, rồi dùng `-Xshare:off` trong **lượt baseline** riêng. Mặc dù `-Xshare:off` có thể xuất hiện trong một số quy trình cũ để **thu danh sách class bằng `-XX:DumpLoadedClassList`**, đó là một bước thu dữ liệu khác với việc dùng archive trong runtime.
+**Do not attach `-Xshare:off` to a dynamic archive creation command** like `-XX:ArchiveClassesAtExit` expecting the JVM to disable sharing and create a dynamic archive normally at the same time. Create the archive in a separate training run, then use `-Xshare:off` in a separate **baseline run**. Although `-Xshare:off` appears in some workflows to **collect a class list via `-XX:DumpLoadedClassList`**, that is a data collection step distinct from runtime archive usage.
 
-## 4. Phân biệt chính xác ba câu hỏi của benchmark
+## 4. Separating the Three Benchmark Questions Precisely
 
-**Câu hỏi A: CDS nói chung có ích cho ứng dụng không?**  
-So sánh **A = CDS off** với **B = CDS mặc định**, trong cùng môi trường. Chênh lệch có thể phản ánh phần lớp JDK nền cùng các cải tiến CDS được runtime tự sử dụng.
+**Question A: Does CDS in general help the application?**  
+Compare **A = CDS off** with **B = default CDS** in the same environment. The difference reflects core JDK classes plus CDS improvements automatically utilized by the runtime.
 
-**Câu hỏi B: Archive của ứng dụng có thêm lợi ích không?**  
-So sánh **B = CDS nền** với **C = CDS nền + AppCDS archive**. Đây là so sánh chính cho một nhóm đang cân nhắc triển khai archive ứng dụng.
+**Question B: Does an application archive add further benefit?**  
+Compare **B = base CDS** with **C = base CDS + AppCDS archive**. This is the primary comparison for a team considering deploying an application archive.
 
-**Câu hỏi C: Toàn bộ cơ chế chia sẻ đem lại bao nhiêu lợi ích so với không chia sẻ?**  
-So sánh **A = off** với **C = AppCDS**; đây là **lợi ích tổng hợp**, không được tuyên bố chỉ là “AppCDS nhanh hơn X%” nếu không phân rã phạm vi.
+**Question C: How much total benefit does the whole sharing mechanism provide vs. no sharing?**  
+Compare **A = off** with **C = AppCDS**; this is the **combined benefit**, and must not be reported as "AppCDS alone is X% faster" without breaking down scope.
 
-| Phép so sánh | Diễn giải hợp lý | Điều không được kết luận |
+| Comparison | Valid Interpretation | Invalid Conclusion |
 | --- | --- | --- |
-| A vs B | Ảnh hưởng của CDS mặc định | Chính xác lợi ích riêng của archive ứng dụng |
-| B vs C | Ảnh hưởng tăng thêm của AppCDS, nếu C thật sự dùng app archive | CDS bị tắt hoàn toàn ở B |
-| A vs C | Ảnh hưởng tổng của CDS nền + AppCDS | Mọi chênh lệch chỉ do các class của ứng dụng |
-| A vs A (lặp nhiều lượt) | Độ nhiễu của baseline không CDS | Không có biến động do OS/JVM |
-| B vs B (lặp nhiều lượt) | Độ nhiễu của CDS mặc định | Một lần chạy nhanh hơn là hiệu quả ổn định |
+| A vs B | Impact of default CDS | Exact standalone benefit of the application archive |
+| B vs C | Incremental impact of AppCDS, if C actually used the app archive | That CDS was completely off in B |
+| A vs C | Combined impact of base CDS + AppCDS | That all differences come solely from application classes |
+| A vs A (repeated) | Noise level of the non-CDS baseline | Zero variation from OS/JVM |
+| B vs B (repeated) | Noise level of default CDS | That one faster run proves stable gain |
 
-Để kết luận có căn cứ, không chỉ so **trung bình thời gian** mà còn xem **median, percentiles và độ phân tán** của các lượt chạy.
+For solid conclusions, examine not just **mean time** but also **median, percentiles, and dispersion** across runs.
 
-## 5. Một chương trình Java 17+ độc lập để thực hành
+## 5. Standalone Java 17+ Program for Practice
 
-Chương trình này cố ý nhỏ, có một lớp lồng với **static initializer** để xác nhận rằng CDS/AppCDS chỉ tối ưu cách nạp **dữ liệu lớp**, không tự bỏ qua những tác dụng phụ khởi tạo lớp theo Java.
+This program is intentionally small and includes a nested class with a **static initializer** to confirm that CDS/AppCDS optimizes loading **class data**, without skipping Java class initialization side effects.
 
-Tạo tệp **AppCdsBaselineDemo.java**:
+Create **AppCdsBaselineDemo.java**:
 
 ~~~java
 public class AppCdsBaselineDemo {
@@ -150,11 +150,11 @@ public class AppCdsBaselineDemo {
 }
 ~~~
 
-Đây là **chương trình hoàn chỉnh**. Nó chỉ sử dụng Java SE, không cần dependency bên ngoài.
+This is a **complete program**. It uses only Java SE, requiring no external dependencies.
 
-### Biên dịch và đóng gói thành JAR
+### Compile and Package as a JAR
 
-Chạy trong **thư mục thực hành mới** có tệp nguồn trên:
+Run in a **new practice directory** containing the source file above:
 
 ~~~bash
 mkdir build
@@ -162,22 +162,22 @@ javac --release 17 -d build AppCdsBaselineDemo.java
 jar --create --file=appcds-baseline.jar --main-class=AppCdsBaselineDemo -C build .
 ~~~
 
-Phân tích:
-- `javac --release 17` xác định ngôn ngữ, API và target class-file của Java 17.
-- `-d build` đưa class files vào thư mục output.
-- `jar --create` đưa **cả class chính lẫn nested class** vào `appcds-baseline.jar`.
-- `--main-class=AppCdsBaselineDemo` cho phép chạy bằng `java -jar`.
-- Dùng JAR cho bài AppCDS vì một số quy trình HotSpot CDS truyền thống có **giới hạn với classpath chứa thư mục class không rỗng**.
+Breakdown:
+- `javac --release 17` targets Java 17 language, APIs, and class-file format.
+- `-d build` places class files in the output directory.
+- `jar --create` packages **both the main class and nested class** into `appcds-baseline.jar`.
+- `--main-class=AppCdsBaselineDemo` enables running via `java -jar`.
+- JAR packaging is used for the AppCDS exercise because certain traditional HotSpot CDS workflows have **restrictions on classpaths containing non-empty class directories**.
 
-Lệnh `mkdir build` giả định thư mục `build` chưa tồn tại; nếu làm trong dự án có sẵn, chọn thư mục output riêng và tránh ghi đè dữ liệu khác.
+`mkdir build` assumes `build` does not yet exist; if working inside an existing project, pick a dedicated output directory to avoid overwriting other data.
 
-### Chạy kiểm tra tính đúng đắn
+### Run Correctness Check
 
 ~~~bash
 java -jar appcds-baseline.jar
 ~~~
 
-**Đầu ra từ mã ứng dụng, giống nhau ở cả ba chế độ A/B/C:**
+**Application output, identical across all three modes A/B/C:**
 
 ~~~text
 Application started
@@ -186,19 +186,19 @@ result = 21
 Application ready
 ~~~
 
-Dòng `Calculator initialized` xuất hiện khi `Calculator` lần đầu được dùng. Mỗi lần khởi động JVM độc lập đều cần thực hiện class initialization hợp lệ; CDS truyền thống **không lưu một lần thực thi static initializer để bỏ qua nó trong các lần chạy sau**.
+`Calculator initialized` appears when `Calculator` is first used. Each independent JVM launch must still perform valid class initialization; traditional CDS **does not snapshot a static initializer run to skip it in subsequent runs**.
 
-**Quan trọng:** ví dụ chỉ kiểm tra **tính đúng đắn và dòng chảy thao tác**. Vì chương trình quá nhỏ, chênh lệch thời gian thực có thể bé hơn nhiễu hệ thống. Muốn kết luận hiệu năng phải dùng một ứng dụng đại diện và phép đo nhiều lượt.
+**Important:** this example tests only **correctness and operational workflow**. Because the program is tiny, real timing differences can be smaller than system noise. Performance conclusions require a representative application and multi-iteration measurements.
 
-## 6. Cấu hình A — `-Xshare:off` làm baseline
+## 6. Configuration A — `-Xshare:off` as the Baseline
 
-Chạy cùng JAR với tùy chọn tắt CDS:
+Run the same JAR with CDS disabled:
 
 ~~~bash
 java -Xshare:off -jar appcds-baseline.jar
 ~~~
 
-**Stdout ứng dụng:**
+**Application stdout:**
 
 ~~~text
 Application started
@@ -207,51 +207,51 @@ result = 21
 Application ready
 ~~~
 
-Ý nghĩa:
-- JVM **không sử dụng shared class data** từ archive.
-- Lớp vẫn được tải, xác minh/liên kết/khởi tạo theo Java/VM như bình thường.
-- Lời gọi `Calculator.multiply(7, 3)` vẫn cho kết quả `21`.
-- Không tắt JIT, garbage collector, class loading hay cơ chế Java module.
+Meaning:
+- The JVM **does not use shared class data** from an archive.
+- Classes still load, verify/link/initialize per Java/VM rules as usual.
+- Calling `Calculator.multiply(7, 3)` still returns `21`.
+- JIT, garbage collector, class loading, and Java modules are not disabled.
 
-Phép đo A là baseline **“CDS không được sử dụng”**, không phải baseline “JVM không tối ưu gì”.
+Measurement A is the **"CDS not used"** baseline, not a "JVM with zero optimizations" baseline.
 
-### Kiểm chứng A thật sự không dùng shared classes
+### Verifying A Genuinely Uses No Shared Classes
 
-Trên HotSpot hỗ trợ Unified Logging:
+On HotSpot supporting Unified Logging:
 
 ~~~bash
 java -Xshare:off -Xlog:class+load=info -jar appcds-baseline.jar
 ~~~
 
-Những dòng class loading sẽ được in ra thêm. **Đừng coi log là stdout cố định**; định dạng và số dòng thay đổi theo JDK, OS, distribution.
+Additional class loading lines will be printed. **Do not treat logs as fixed stdout**; formatting and line counts vary by JDK, OS, and distribution.
 
-Để xác thực, xem nguồn nạp các lớp điển hình và bảo đảm chúng không được báo là nạp từ **`shared objects file`** khi CDS đã tắt. Các lớp `Calculator` và `AppCdsBaselineDemo` nên đến từ JAR ứng dụng trong case A.
+To verify, inspect the loading source of typical classes and ensure they are not reported as loaded from **`shared objects file`** when CDS is off. `Calculator` and `AppCdsBaselineDemo` should load from the application JAR in case A.
 
-Lệnh chẩn đoán khác:
+Another diagnostic command:
 
 ~~~bash
 java -Xshare:off -Xlog:cds=info -jar appcds-baseline.jar
 ~~~
 
-Nhưng số lượng và nội dung các dòng `cds` ở chế độ off có thể khác nhau. **Đừng dựa vào đúng một chuỗi log do ví dụ tự dựng**; dùng kết hợp cấu hình launch, log về nguồn nạp class và tài liệu runtime.
+However, the count and content of `cds` log lines in `off` mode can vary. **Do not rely on an exact fabricated log string**; combine launch configuration, class source logs, and runtime documentation.
 
-**Không bật verbose class logging trong các lượt đo chính**, vì việc ghi hàng trăm/nghìn dòng cũng có thể làm chậm startup và làm biến dạng kết quả.
+**Do not enable verbose class logging during primary timing runs**, as printing hundreds or thousands of lines slows startup and skews results.
 
-## 7. Cấu hình B — CDS mặc định, chưa dùng archive ứng dụng riêng
+## 7. Configuration B — Default CDS Without a Custom Application Archive
 
-Chạy:
+Run:
 
 ~~~bash
 java -Xshare:auto -jar appcds-baseline.jar
 ~~~
 
-Hoặc trên JDK có CDS bật mặc định:
+Or on a JDK with CDS enabled by default:
 
 ~~~bash
 java -jar appcds-baseline.jar
 ~~~
 
-**Stdout ứng dụng:**
+**Application stdout:**
 
 ~~~text
 Application started
@@ -260,62 +260,62 @@ result = 21
 Application ready
 ~~~
 
-Lúc này HotSpot **có thể sử dụng archive mặc định của JDK**. Phần dữ liệu lớp nền có thể được ánh xạ từ shared archive, nhưng lớp thuộc `appcds-baseline.jar` **không nhất thiết** nằm trong archive mặc định.
+Here HotSpot **may use the JDK's default archive**. Core platform class data can be mapped from the shared archive, while classes in `appcds-baseline.jar` are **not necessarily** in the default archive.
 
-Nếu JDK bị lược bỏ default archive, hoặc có cờ/điều kiện ngăn CDS, chế độ `auto` có thể không dùng archive. Vì vậy:
-- Đừng nói “B chắc chắn có sharing” nếu chưa kiểm chứng.
-- Đừng nói “B là chế độ AppCDS đầy đủ”.
-- Để phép so sánh A/B có ý nghĩa, cần xác minh B thật sự có CDS nền khả dụng.
+If a JDK lacks a default archive, or flags/conditions prevent CDS, `auto` mode might not use an archive. Therefore:
+- Do not claim "B definitely uses sharing" without verifying.
+- Do not call "B full AppCDS mode."
+- For the A/B comparison to be meaningful, verify that base CDS is actually active in B.
 
-### Kiểm tra lớp nền lấy từ archive
+### Checking Platform Classes Loaded from the Archive
 
 ~~~bash
 java -Xshare:auto -Xlog:class+load=info -jar appcds-baseline.jar
 ~~~
 
-Trong các phiên bản HotSpot phù hợp, một số lớp nền có thể có log nguồn:
+In compatible HotSpot versions, some platform classes will log a source:
 
 ~~~text
 source: shared objects file
 ~~~
 
-Đây là **mẫu văn bản cần tìm trong log JVM**, không phải stdout ứng dụng. Một số VM/JDK có thể thêm thông tin vùng archive như `shared objects file (top)` hoặc có format log khác.
+This is a **text pattern to look for in JVM logs**, not application stdout. Some VMs/JDKs may add archive region info like `shared objects file (top)` or use a different log format.
 
-## 8. Cấu hình C — AppCDS với archive riêng
+## 8. Configuration C — AppCDS with a Custom Archive
 
-### 8.1. Tạo dynamic archive bằng lượt chạy training
+### 8.1. Creating a Dynamic Archive via a Training Run
 
-Cách tạo dynamic archive được hỗ trợ trong **JDK 17+**:
+Dynamic archive creation supported in **JDK 17+**:
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=appcds-baseline.jsa -jar appcds-baseline.jar
 ~~~
 
-Lệnh này:
-1. Khởi động **chương trình thật** trong một lần chạy huấn luyện.
-2. Cho VM biết những lớp đã được sử dụng.
-3. Yêu cầu HotSpot ghi một dynamic CDS archive `appcds-baseline.jsa` khi kết thúc nếu đủ điều kiện.
+This command:
+1. Starts the **actual program** in a training run.
+2. Lets the VM observe which classes were used.
+3. Instructs HotSpot to write a dynamic CDS archive `appcds-baseline.jsa` upon exit if eligible.
 
-Dùng một **tên archive chưa được sử dụng** hoặc làm mới một cách có kiểm soát. Tránh dùng nhầm archive cũ của một JDK/JAR khác. Chỉ tiếp tục sang bước dùng archive sau khi quá trình training thành công và artifact mới hợp lệ.
+Use an **unused archive name** or refresh in a controlled way. Avoid accidentally reusing an old archive from a different JDK/JAR. Only proceed to using the archive after training succeeds and the new artifact is valid.
 
-**Trong bước tạo archive:**
-- Không thêm `-Xshare:off` vào cùng lượt tạo dynamic archive theo mẫu này.
-- Dùng đúng JDK, JAR và classpath/module setup sẽ dùng trong benchmark.
-- Đảm bảo thư mục có quyền ghi archive.
-- Nếu ứng dụng thật có nhiều đường chạy, training cần đại diện cho những phần bạn mong muốn tối ưu.
-- Lưu ý chạy training có thể tạo tác dụng phụ nghiệp vụ (gửi email, gọi API, ghi DB...). Dùng môi trường huấn luyện an toàn.
+**During the archive creation step:**
+- Do not add `-Xshare:off` to the same dynamic archive creation run in this pattern.
+- Use the exact JDK, JAR, and classpath/module setup that will be used in the benchmark.
+- Ensure the directory is writable for the archive.
+- If the real app has multiple execution paths, training must represent the paths you want to optimize.
+- Be aware that running training can trigger business side effects (sending email, calling APIs, writing DB...). Use a safe training environment.
 
-**Stdout ứng dụng trong training** vẫn là bốn dòng giống mục 5, nhưng JVM có thể phát sinh diagnostic messages khác theo cấu hình và phiên bản. **Không dùng lượt tạo archive làm một mẫu startup runtime bình thường** trong phép so sánh A/B/C: nó có thêm công việc ghi archive ở cuối.
+**Application stdout during training** remains the four lines from section 5, though the JVM may emit additional diagnostic messages depending on configuration and version. **Do not include the archive creation run as a normal C runtime startup sample** in the A/B/C comparison: it performs extra work writing the archive at exit.
 
-### 8.2. Dùng dynamic archive trong lần chạy tiếp theo
+### 8.2. Using the Dynamic Archive in Subsequent Runs
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=appcds-baseline.jsa -jar appcds-baseline.jar
 ~~~
 
-Khi archive tương thích và được dùng, HotSpot có thể nạp **các lớp ứng dụng có trong archive** ngoài lớp nền. Lệnh này là cấu hình **C**.
+When the archive is compatible and used, HotSpot can load **application classes present in the archive** in addition to platform classes. This command is configuration **C**.
 
-**Stdout ứng dụng vẫn là:**
+**Application stdout remains:**
 
 ~~~text
 Application started
@@ -324,81 +324,81 @@ result = 21
 Application ready
 ~~~
 
-Sự khác nhau không nằm ở đáp án của chương trình mà nằm ở **chi phí nạp/chuẩn bị dữ liệu lớp**. Không được dùng output nghiệp vụ để suy ra trực tiếp archive đã thật sự được dùng.
+The difference is not in the program's answer, but in the **cost of loading/preparing class data**. Never use business output directly to infer that an archive was used.
 
-### 8.3. Xác nhận class ứng dụng lấy từ shared archive
+### 8.3. Confirming Application Classes Load from the Shared Archive
 
-Chạy một lượt chẩn đoán **ngoài benchmark**:
+Run a diagnostic pass **outside the benchmark**:
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=appcds-baseline.jsa -Xlog:class+load=info -jar appcds-baseline.jar
 ~~~
 
-Tìm những class có tên:
+Look for classes named:
 - `AppCdsBaselineDemo`;
 - `AppCdsBaselineDemo$Calculator`.
 
-Nếu các lớp được lấy từ archive, Unified Logging trong các JDK phù hợp sẽ thể hiện nguồn như:
+If the classes load from the archive, Unified Logging in compatible JDKs will show a source like:
 
 ~~~text
 source: shared objects file
 ~~~
 
-Đây là **mẫu log**, không bảo đảm nguyên dòng log giống nhau giữa các JDK. Nếu chỉ thấy `java.lang.String` hoặc lớp JDK khác được chia sẻ, bạn **chưa chứng minh lớp ứng dụng có trong AppCDS archive**.
+This is a **log pattern**, with no guarantee of identical verbatim lines across JDKs. If only `java.lang.String` or other JDK classes show as shared, you **have not proved application classes are in the AppCDS archive**.
 
-Có thể xem thêm:
+You can also inspect:
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=appcds-baseline.jsa -jar appcds-baseline.jar
 ~~~
 
-Những dòng log này giúp phát hiện archive không tương thích hoặc không được map. Dùng log để xác minh trạng thái **C thực sự có tác dụng**, rồi tắt log khi đo thời gian.
+These log lines help detect incompatible or unmapped archives. Use logs to verify **C is genuinely active**, then turn logging off when timing.
 
-## 9. Đừng nhầm vị trí JVM option với argument của ứng dụng
+## 9. Do Not Confuse JVM Option Position with Application Arguments
 
-Cờ JVM phải nằm **trước** `-jar` (hoặc trước main class theo cách gọi):
+JVM flags must come **before** `-jar` (or before the main class depending on invocation):
 
 ~~~bash
-# ĐÚNG: -Xshare:off được truyền cho JVM.
+# CORRECT: -Xshare:off is passed to the JVM.
 java -Xshare:off -jar appcds-baseline.jar
 ~~~
 
-Nhưng:
+However:
 
 ~~~bash
-# SAI nếu muốn tắt CDS:
+# WRONG if you intend to disable CDS:
 java -jar appcds-baseline.jar -Xshare:off
 ~~~
 
-Ở lệnh thứ hai, sau khi xác định `-jar appcds-baseline.jar`, chuỗi `-Xshare:off` thường trở thành **argument của `main(String[] args)`**, không phải JVM option. Chương trình ví dụ không đọc `args` nên có thể vẫn in bốn dòng bình thường, khiến người dùng tưởng chế độ đã được kích hoạt.
+In the second command, after `-jar appcds-baseline.jar`, the string `-Xshare:off` becomes an **argument to `main(String[] args)`**, not a JVM option. Because the example program ignores `args`, it still prints all four lines normally, misleading users into thinking the mode took effect.
 
-**Bài học:** đừng chỉ nhìn chương trình “chạy được”. Hãy xác thực lệnh và nguồn nạp class khi kiểm tra trạng thái CDS.
+**Lesson:** do not just check that the program "runs." Verify both command ordering and class loading sources when checking CDS state.
 
-### Không trộn cờ A và C
+### Do Not Mix Flags for A and C
 
-Đừng xây một lệnh benchmark với ý nghĩa mâu thuẫn như “vừa tắt CDS vừa yêu cầu sử dụng AppCDS archive”:
+Do not construct a contradictory benchmark command meaning "both disable CDS and request an AppCDS archive":
 
 ~~~bash
-# Không dùng làm cấu hình C.
+# Do not use as configuration C.
 java -Xshare:off -XX:SharedArchiveFile=appcds-baseline.jsa -jar appcds-baseline.jar
 ~~~
 
-Về mặt mục tiêu, `-Xshare:off` nói không sử dụng dữ liệu chia sẻ; chỉ định archive không khiến cấu hình ấy trở thành AppCDS. Tùy JDK, một số tổ hợp cờ có thể bị bỏ qua, cảnh báo hoặc từ chối; **đừng dựa vào hành vi ngoài hợp đồng mà hãy chọn cấu hình A/B/C tách biệt**.
+In intent, `-Xshare:off` says not to use shared data; specifying an archive does not turn that configuration into AppCDS. Depending on the JDK, certain flag combinations may be ignored, warned about, or rejected; **do not rely on out-of-contract behavior—keep A/B/C configurations distinct**.
 
-## 10. Đo startup như thế nào để có thể tin kết quả?
+## 10. How to Measure Startup So Results Are Trustworthy
 
-### 10.1. Chọn một mốc “đã sẵn sàng”
+### 10.1. Choose a "Ready" Milestone
 
-Một CLI ngắn có thể đo **tổng thời gian process** từ khi bắt đầu đến khi thoát. Một dịch vụ server thường có mốc hữu ích hơn:
-- Thời gian từ khi process được tạo đến khi báo **readiness**;
-- Thời gian đến **request đầu tiên thành công**;
-- Thời gian đến khi đăng ký service hoặc load cấu hình xong.
+A short CLI can measure **total process time** from launch to exit. A server service usually has a better milestone:
+- Time from process creation until reporting **readiness**;
+- Time to **first successful request**;
+- Time until service registration or configuration loading completes.
 
-`System.nanoTime()` ở đầu `main()` **không bao phủ toàn bộ startup JVM**, vì nhiều lớp đã được nạp **trước khi `main` chạy**. Nếu muốn đo startup toàn process, dùng công cụ đo từ bên ngoài hoặc tracing thích hợp.
+`System.nanoTime()` at the start of `main()` **does not cover full JVM startup**, because many classes already loaded **before `main` ran**. To measure whole-process startup, use an external timer or appropriate tracing.
 
-### 10.2. Một cặp lệnh đo tối giản trên Linux/macOS
+### 10.2. Minimal Timing Commands on Linux/macOS
 
-Nếu có `/usr/bin/time`:
+If `/usr/bin/time` is available:
 
 ~~~bash
 /usr/bin/time -p java -Xshare:off -jar appcds-baseline.jar
@@ -406,9 +406,9 @@ Nếu có `/usr/bin/time`:
 /usr/bin/time -p java -Xshare:auto -XX:SharedArchiveFile=appcds-baseline.jsa -jar appcds-baseline.jar
 ~~~
 
-Công cụ thời gian sẽ in `real`, `user`, `sys` theo khả năng hệ điều hành. **Không đưa ra stdout thời gian cố định**, vì phụ thuộc tốc độ máy, nhiệt độ, CPU load, OS page cache và nhiều yếu tố khác.
+The timing utility prints `real`, `user`, and `sys` per OS capability. **Do not hardcode fixed timing numbers**, as they depend on hardware speed, thermal state, CPU load, OS page cache, and many other factors.
 
-Trên Windows PowerShell, khi muốn một phép đo tương đương theo thời gian tường:
+In Windows PowerShell, for an equivalent wall-clock measurement:
 
 ~~~powershell
 Measure-Command { & java -Xshare:off -jar appcds-baseline.jar | Out-Null }
@@ -416,335 +416,335 @@ Measure-Command { & java -Xshare:auto -jar appcds-baseline.jar | Out-Null }
 Measure-Command { & java -Xshare:auto -XX:SharedArchiveFile=appcds-baseline.jsa -jar appcds-baseline.jar | Out-Null }
 ~~~
 
-Đây là **lệnh minh họa**. Đường dẫn `java` và thư mục làm việc phải giống nhau cho các lượt, và phần pipe cũng là một ít overhead cần giữ nhất quán.
+These are **illustrative commands**. The `java` path and working directory must match across runs, and the pipe adds small overhead that must stay consistent.
 
-**Không nên lấy ba kết quả đơn lẻ làm kết luận.** Các lệnh trên chỉ là cách kiểm tra ban đầu; benchmark nghiêm túc phải chạy nhiều lần.
+**Do not draw conclusions from three single runs.** The commands above are only an initial check; serious benchmarks require many iterations.
 
-### 10.3. Đo nhiều lượt, tránh thứ tự thiên lệch
+### 10.3. Measure Many Iterations and Avoid Order Bias
 
-Quy trình cơ bản:
-1. Cố định **JDK build/vendor, JAR và dependency, đường dẫn, classpath/module path**.
-2. Dùng các JVM options khác **giống nhau** ở cả A/B/C, ví dụ heap limit, GC và logging. Chỉ thay biến được khảo sát.
-3. **Không đo lượt training/dump archive** như một lượt startup C.
-4. Chạy **nhiều lượt**, mỗi lượt tạo JVM process mới; không xem nhiều lần gọi method trong cùng một process là nhiều mẫu startup.
-5. Thử thứ tự A/B/C thay đổi hoặc luân phiên để giảm việc C luôn được hưởng OS page cache nóng hơn A.
-6. Theo dõi **thời gian tường**, median, percentile 90/95 và độ phân tán. Có thể đo cả CPU time, nhưng không dùng CPU time thay cho startup-to-ready.
-7. Tránh class loading verbose log, profiling nặng và `-XX:+PrintCompilation` trong lượt đo chính nếu chúng không hiện diện ở mọi cấu hình.
-8. Cố định CPU quota/container limits; tránh backup, antivirus scan và công việc nền không kiểm soát.
-9. Đảm bảo chương trình cho **kết quả đúng giống nhau** và đạt cùng mốc readiness.
-10. Khi nhiều JVM chạy trên cùng host, đo memory shared/private/PSS nếu công cụ hỗ trợ, không chỉ tổng RSS.
-11. Ghi kèm **version JDK, OS, kiến trúc CPU, cách tạo archive**, ngày đo và config đầy đủ.
-12. Không suy luận một lần nhanh hơn là tác động riêng của CDS nếu các lượt đo có nhiễu lớn hơn chênh lệch.
+Basic procedure:
+1. Pin **JDK build/vendor, JAR and dependencies, paths, classpath/module path**.
+2. Keep all other JVM options **identical** across A/B/C, such as heap limits, GC, and logging. Vary only the factor under study.
+3. **Never count the archive training/dump run** as a C startup sample.
+4. Run **many iterations**, each spawning a new JVM process; do not treat multiple method calls inside one process as multiple startup samples.
+5. Alternate or interleave A/B/C order so C does not always benefit from a warmer OS page cache than A.
+6. Track **wall-clock time**, median, 90th/95th percentiles, and spread. CPU time can also be recorded, but do not substitute CPU time for startup-to-ready.
+7. Avoid verbose class loading logs, heavy profiling, and `-XX:+PrintCompilation` during main timing runs unless present across all configurations.
+8. Pin CPU quota/container limits; avoid uncontrolled backups, antivirus scans, and background jobs.
+9. Verify the program produces the **exact same correct results** and reaches the same readiness milestone.
+10. When multiple JVMs run on one host, measure shared/private/PSS memory if tools support it, not just total RSS.
+11. Record **JDK version, OS, CPU architecture, archive creation method**, measurement date, and full configuration.
+12. Do not attribute one faster run to CDS alone if measurement noise exceeds the difference.
 
-### Bảng ghi kết quả đề xuất
+### Suggested Results Recording Table
 
-| Lần đo | Cấu hình | Java build | JAR hash/version | Startup-to-ready (ms) | Ghi chú |
+| Run | Configuration | Java Build | JAR Hash/Version | Startup-to-Ready (ms) | Notes |
 | --- | --- | --- | --- | ---: | --- |
-| 1 | A — `-Xshare:off` | Giữ cố định | Giữ cố định | Số đo thực tế | Cold/warm cache |
-| 2 | B — CDS nền | Giữ cố định | Giữ cố định | Số đo thực tế | Xác minh archive nền |
-| 3 | C — AppCDS | Giữ cố định | Giữ cố định | Số đo thực tế | Xác minh app classes |
-| ... | Lặp lại, đảo thứ tự | Giữ cố định | Giữ cố định | Số đo thực tế | Thống kê sau nhiều lượt |
+| 1 | A — `-Xshare:off` | Fixed | Fixed | Actual measurement | Cold/warm cache |
+| 2 | B — Base CDS | Fixed | Fixed | Actual measurement | Verify base archive |
+| 3 | C — AppCDS | Fixed | Fixed | Actual measurement | Verify app classes |
+| ... | Repeat, alternate order | Fixed | Fixed | Actual measurement | Multi-run statistics |
 
-**Đây là mẫu bảng để tự điền**, không chứa kết quả benchmark được bịa ra.
+**This is a template table to fill in yourself**, not fabricated benchmark results.
 
-## 11. Cách tính chênh lệch startup mà không thổi phồng kết quả
+## 11. How to Calculate Startup Differences Without Inflating Results
 
-Giả sử **một tập số liệu giả định chỉ để giải thích công thức**, không phải thực nghiệm:
+Suppose a **purely hypothetical dataset used only to explain the math**, not an experiment:
 
-| Nhánh | Median startup giả định |
+| Branch | Hypothetical Median Startup |
 | --- | ---: |
 | A: CDS off | 500 ms |
-| B: CDS mặc định | 450 ms |
+| B: Default CDS | 450 ms |
 | C: CDS + AppCDS | 420 ms |
 
-Khi đó:
+Then:
 
-- Lợi ích của CDS nền so với off: `(500-450)/500 = 10%` giảm thời gian so với **A**.
-- Lợi ích tăng thêm của AppCDS so với CDS nền: `(450-420)/450 ≈ 6,67%` giảm so với **B**.
-- Lợi ích tổng từ off đến AppCDS: `(500-420)/500 = 16%` giảm so với **A**.
+- Benefit of base CDS vs. off: `(500-450)/500 = 10%` time reduction relative to **A**.
+- Incremental benefit of AppCDS vs. base CDS: `(450-420)/450 ≈ 6.67%` reduction relative to **B**.
+- Total benefit from off to AppCDS: `(500-420)/500 = 16%` reduction relative to **A**.
 
-**Không cộng 10% với 6,67% và coi bằng 16,67% lợi ích tổng**, vì phần trăm dùng các mẫu số khác nhau.
+**Do not add 10% and 6.67% and call it a 16.67% total benefit**, because those percentages use different denominators.
 
-Cũng cần phân biệt **giảm thời gian** với **tăng tốc độ**:
-- Giảm thời gian từ 500 xuống 420 ms: `16%`.
-- Hệ số tăng tốc `500/420 ≈ 1,19 lần`.
+Also distinguish **time reduction** from **speedup factor**:
+- Time reduction from 500 to 420 ms: `16%`.
+- Speedup factor `500/420 ≈ 1.19x`.
 
-**Nhắc lại:** ba con số 500/450/420 ms hoàn toàn là **minh họa số học**, không được ghi vào báo cáo như kết quả đo CDS thực.
+**Reminder:** the numbers 500/450/420 ms are purely **arithmetic illustrations** and must never be reported as real CDS measurements.
 
-## 12. Đối chứng về bộ nhớ: RSS, PSS và shared pages
+## 12. Memory Control Comparison: RSS, PSS, and Shared Pages
 
-CDS/AppCDS không chỉ có tác động startup; nó còn có thể làm giảm mức nhân bản **metadata đọc-only** giữa các JVM có cùng archive.
+CDS/AppCDS does not only affect startup; it can also reduce duplication of **read-only metadata** across JVMs using the same archive.
 
-Nhưng đo bộ nhớ cần tinh tế:
+However, memory measurement requires care:
 
-| Chỉ số | Ý nghĩa | Rủi ro diễn giải |
+| Metric | Meaning | Interpretation Risk |
 | --- | --- | --- |
-| Java heap used/committed | Bộ nhớ heap object và GC | Không bao gồm toàn bộ VM metadata/shared archive |
-| RSS | Những trang vật lý resident được tính cho một process | Trang shared có thể xuất hiện trong RSS của **nhiều process** |
-| PSS | Chia phần trang shared theo tỷ lệ dùng chung | Hữu ích hơn khi đo tổng footprint của nhiều process |
-| Private dirty / USS | Bộ nhớ riêng của process | Giúp thấy phần không được chia sẻ |
-| Native memory statistics | Metaspace, VM structures... | Cần công cụ và cách hạch toán đúng phiên bản |
-| Mapped archive bytes | Phần tệp archive được map | Không đồng nghĩa tất cả trang đã resident, hoặc toàn bộ RAM bị chiếm riêng |
+| Java heap used/committed | Object heap and GC memory | Excludes VM metadata/shared archive regions |
+| RSS | Resident physical pages attributed to a process | Shared pages can appear in the RSS of **multiple processes** |
+| PSS | Splits shared resident pages proportionally across sharers | Better for measuring aggregate footprint of multiple processes |
+| Private dirty / USS | Memory private to the process | Highlights unshared footprint |
+| Native memory statistics | Metaspace, VM structures... | Requires version-appropriate tools and accounting |
+| Mapped archive bytes | Portion of archive mapped into address space | Does not mean all pages are resident or exclusively consuming RAM |
 
-Nếu có ba JVM cùng map một vùng read-only, mỗi JVM có thể tính vùng đó trong RSS. Cộng cả ba RSS **không bằng** số trang vật lý duy nhất đang dùng.
+If three JVMs map the same read-only region, each JVM may count that region in its RSS. Summing all three RSS values **does not equal** the unique physical pages in use.
 
-Để đánh giá bộ nhớ:
-1. So sánh **A/B/C** với cùng số instance, cùng workload, cùng heap/GC configuration.
-2. Xem PSS, private/shared pages hoặc metric tương đương nếu có.
-3. Đo ở cùng trạng thái khởi động/ready và sau cùng lượng công việc đại diện.
-4. Không kết luận về bộ nhớ chỉ từ kích thước tệp `.jsa` trên đĩa.
-5. Phân biệt footprint khi **một JVM** và khi **nhiều JVM cùng host**: CDS có thể có lợi ích chia sẻ rõ hơn ở trường hợp nhiều JVM.
+To evaluate memory:
+1. Compare **A/B/C** with the same instance count, workload, and heap/GC settings.
+2. Inspect PSS, private/shared pages, or equivalent metrics when available.
+3. Measure at the same startup/ready state and after the same representative work.
+4. Never infer memory usage solely from the `.jsa` file size on disk.
+5. Separate footprint for **one JVM** vs. **multiple JVMs on the same host**: CDS sharing benefits often show more clearly in the multi-JVM case.
 
-`-Xshare:off` là baseline hợp lý để quan sát “không dùng shared class metadata”; nhưng mọi sự thay đổi về **heap objects, GC và JIT** vẫn cần được kiểm soát trong thử nghiệm.
+`-Xshare:off` is a valid baseline for observing "no shared class metadata"; however, all variations in **heap objects, GC, and JIT** must still be controlled in experiments.
 
-## 13. Điều kiện để phép đo C thực sự dùng AppCDS
+## 13. Conditions for Measurement C to Actually Use AppCDS
 
-Một archive tên `appcds-baseline.jsa` tồn tại **không đồng nghĩa JVM chắc chắn dùng nó**.
+An archive named `appcds-baseline.jsa` existing **does not guarantee the JVM uses it**.
 
-Những nguyên nhân làm archive không dùng được hoặc không bao phủ lớp mong muốn:
-- **JDK build/version** khác so với lúc tạo archive.
-- JAR đã bị thay, classpath hoặc module-related options không tương thích.
-- Không có quyền đọc archive hoặc tệp archive bị hỏng.
-- Một số VM flags/xung đột module options vô hiệu hóa CDS.
-- Lớp không được nạp trong lần training hoặc không đủ điều kiện archive.
-- Các class loader/framework/plugin sinh class động không tạo ra cùng điều kiện như lúc training.
+Reasons an archive may be unused or miss target classes:
+- **JDK build/version** differs from archive creation time.
+- JAR changed, or classpath/module options are incompatible.
+- Missing read permission or corrupted archive file.
+- Certain VM flags/conflicting module options disable CDS.
+- Classes were not loaded during training or are ineligible for archiving.
+- Dynamic class loaders/frameworks/plugins generate classes under different conditions than training.
 
-Nếu C rơi về chế độ không dùng archive, so sánh B với C có thể không phản ánh lợi ích AppCDS, dù hai lệnh nhìn “đúng cú pháp”.
+If C falls back to running without the archive, comparing B vs. C will not reflect AppCDS gains, even if both commands look "syntactically right."
 
-### Chế độ `auto` và tính tương thích
+### `auto` Mode and Compatibility
 
-`-Xshare:auto` cho phép chia sẻ **khi có thể**, không phải cam kết sẽ luôn dùng archive. Khi cần xác thực, hãy kiểm tra log `-Xlog:cds`, `-Xlog:class+load` trên lượt chẩn đoán riêng. Nếu muốn *fail fast* để kiểm tra trong môi trường thử nghiệm, chế độ `on` có thể hữu ích nhưng cần hiểu nguy cơ JVM không khởi động khi archive không dùng được.
+`-Xshare:auto` enables sharing **when possible**, not as a guarantee the archive is always used. When verification is required, inspect `-Xlog:cds` and `-Xlog:class+load` on a separate diagnostic run. If *fail-fast* verification is needed in test environments, `on` can help, provided you understand the risk of the JVM failing to start when the archive is unusable.
 
-### Đổi JDK hoặc JAR sau training
+### Changing JDK or JAR After Training
 
-Lúc thay đổi application artifact hoặc runtime, nên tạo lại archive. Đừng dùng “tên file `.jsa` vẫn như cũ” làm bằng chứng nó tương thích.
+Whenever application artifacts or runtimes change, regenerate the archive. Never use "the `.jsa` filename stayed the same" as proof of compatibility.
 
-Một quy trình triển khai hợp lý:
-- Build và đóng gói **JAR chính thức**.
-- Tạo archive từ JDK/container image dùng trong deployment.
-- Giữ **cặp JAR + archive** cùng phiên bản trong release artifact.
-- Sau khi nâng JDK hoặc đổi dependency, tạo lại archive rồi kiểm tra.
-- Chỉ dùng archive từ nguồn tin cậy, bảo vệ quyền ghi và tính toàn vẹn.
+A sound deployment workflow:
+- Build and package the **official JAR**.
+- Create the archive using the JDK/container image used in deployment.
+- Keep the **JAR + archive pair** versioned together in release artifacts.
+- After upgrading the JDK or changing dependencies, regenerate the archive and verify.
+- Use archives only from trusted sources; protect write permissions and integrity.
 
-## 14. Giới hạn của `-Xshare:off` trong JDK mới có AOT cache
+## 14. Limits of `-Xshare:off` in Newer JDKs with AOT Cache
 
-Từ JDK 24, HotSpot có thêm các cơ chế **Ahead-of-Time (AOT) cache** mở rộng những tối ưu được chuẩn bị trước khi ứng dụng chạy. JDK 25 bổ sung lựa chọn command-line thuận tiện hơn cho quy trình AOT. Đây là tiến hóa của JVM, không phải nguyên trạng AppCDS ở Java 10.
+Starting in JDK 24, HotSpot introduced **Ahead-of-Time (AOT) cache** mechanisms expanding optimizations prepared before application execution. JDK 25 added more convenient command-line options for AOT workflows. This is an evolution of the JVM, not identical to Java 10 AppCDS.
 
-Vì vậy, trước khi benchmark trên JDK 24/25+ cần xác định **đối tượng muốn tắt/so sánh**:
-- **CDS truyền thống**, điều khiển bằng `-Xshare:off`/`auto`.
-- **AOT cache** được chọn qua những tùy chọn `-XX:AOTCache`, `-XX:AOTMode` theo phiên bản.
-- Những tối ưu khác vẫn hoạt động, như JIT/GC, vốn **không bị tắt** bởi `-Xshare:off`.
+Therefore, before benchmarking on JDK 24/25+, identify **what you intend to disable/compare**:
+- **Traditional CDS**, controlled by `-Xshare:off`/`auto`.
+- **AOT cache**, selected via `-XX:AOTCache`, `-XX:AOTMode` options depending on version.
+- Other active optimizations like JIT/GC, which are **not disabled** by `-Xshare:off`.
 
-Trên JDK hỗ trợ chế độ AOT mới, một cấu hình thử nghiệm liên quan có thể là:
+On JDKs supporting the new AOT modes, a related test configuration might be:
 
 ~~~bash
 java -XX:AOTMode=off -jar appcds-baseline.jar
 ~~~
 
-**Cờ này thuộc các JDK mới có `AOTMode` (ví dụ JDK 25); không dùng trên JDK 17.** Theo tài liệu JDK 25, `AOTMode=off` nghĩa là **không sử dụng AOT cache**. Nó được dùng khi câu hỏi benchmark là về các cải tiến AOT cache hiện đại, không tự thay thế nguyên tắc A/B/C của AppCDS ở JDK 17.
+**This flag belongs to newer JDKs with `AOTMode` (such as JDK 25); do not use it on JDK 17.** Per JDK 25 documentation, `AOTMode=off` means **do not use an AOT cache**. It is used when the benchmark question concerns modern AOT cache improvements, and does not automatically replace the A/B/C AppCDS principles on JDK 17.
 
-**Không trộn tùy tiện cờ AOT mới với `-Xshare:off` và archive `.jsa` cũ** rồi giả định mọi combination có ngữ nghĩa giống nhau. Hãy đọc tài liệu launcher của **đúng JDK build**; với JDK 25, AOT mode mặc định và các trường hợp fallback khác với logic sử dụng một dynamic CDS archive truyền thống.
+**Do not arbitrarily mix new AOT flags with `-Xshare:off` and old `.jsa` archives** assuming all combinations share the same semantics. Read the launcher documentation for your **exact JDK build**; on JDK 25, default AOT modes and fallback behavior differ from traditional dynamic CDS archive logic.
 
-### Cách thiết kế benchmark khi ứng dụng chuyển sang AOT cache
+### Designing a Benchmark When Migrating to AOT Cache
 
-Cần nêu rõ:
-1. Tính năng và artifact đang đo: **base CDS archive**, **AppCDS `.jsa`**, hay **AOT cache `.aot`**.
-2. Nhánh đối chứng không dùng cache nào theo **đúng contract của runtime**.
-3. Nhánh có cache đã **load thành công** và đã được xác minh bằng log phù hợp (ví dụ `-Xlog:aot` trên HotSpot mới).
-4. Training/assembly được chạy tách khỏi lượt đo runtime, trừ khi chính quy trình tạo cache là đối tượng đo.
-5. Application JAR, JDK, OS/CPU và những JVM flags có tính tương thích phải nhất quán.
+Clearly state:
+1. Which feature and artifact are measured: **base CDS archive**, **AppCDS `.jsa`**, or **AOT cache `.aot`**.
+2. Which control branch disables caching per the **exact runtime contract**.
+3. That the cached branch **loaded successfully** and was verified via appropriate logs (e.g., `-Xlog:aot` on newer HotSpot).
+4. That training/assembly runs separately from runtime measurements, unless cache creation itself is what is being measured.
+5. That application JAR, JDK, OS/CPU, and compatibility-affecting JVM flags are consistent.
 
-**Thông điệp xuyên suốt:** một baseline có tên “OFF” phải thực sự tắt đúng **thành phần bạn muốn khảo sát** và không được âm thầm thay đổi biến khác.
+**Overarching message:** a baseline called "OFF" must genuinely disable the exact **component under study** without silently altering other variables.
 
-## 15. Những điều `-Xshare:off` không làm
+## 15. Things `-Xshare:off` Does Not Do
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Tắt CDS nghĩa là JVM không nạp class nữa” | JVM vẫn nạp/lien kết/khởi tạo lớp đúng ngữ nghĩa Java; chỉ không dùng class data sharing |
-| “Tắt CDS cũng tắt JIT” | Sai; **`-Xint`** liên quan chế độ interpreted-only, không phải `-Xshare:off` |
-| “Tắt CDS cũng tắt GC” | Sai; GC hoạt động theo cấu hình JVM bình thường |
-| “Tắt CDS làm chương trình trả kết quả khác” | Không được làm thay đổi tính đúng đắn; nếu thấy khác, cần điều tra bug hoặc yếu tố khác |
-| “Tắt CDS loại bỏ mọi cache của OS/JVM” | Sai; OS page cache, buffer, JIT và nhiều cache khác vẫn tồn tại |
-| “Tắt CDS đo được chi phí riêng của AppCDS” | Không chính xác nếu so trực tiếp với C; A còn tắt cả CDS nền |
-| “Không truyền `SharedArchiveFile` thì CDS đã off” | Sai; JDK thường có base CDS archive |
-| “Mọi Java SE VM phải hỗ trợ `-Xshare`” | Không; đây là tùy chọn HotSpot/JVM-specific, cần kiểm tra bản phân phối |
-| “Chạy `-Xshare:on` càng tốt cho production” | Không; có nguy cơ fail khi archive không dùng được |
-| “`-Xshare:off` làm JVM giống hoàn toàn JVM của JDK cũ” | Không; chỉ thay một lựa chọn chia sẻ dữ liệu lớp, các tối ưu JDK khác vẫn có |
+| "Turning off CDS means the JVM stops loading classes" | The JVM still loads/links/initializes classes per Java semantics; it just skips class data sharing |
+| "Turning off CDS also turns off JIT" | False; **`-Xint`** relates to interpreted-only mode, not `-Xshare:off` |
+| "Turning off CDS also turns off GC" | False; GC runs per normal JVM configuration |
+| "Turning off CDS makes the program return different results" | Must never alter correctness; if results differ, investigate bugs or other factors |
+| "Turning off CDS clears all OS/JVM caches" | False; OS page cache, buffers, JIT, and other caches remain |
+| "Turning off CDS measures the standalone cost of AppCDS" | Inaccurate if compared directly against C; A also disables base CDS |
+| "Not passing `SharedArchiveFile` means CDS is off" | False; JDKs normally include a base CDS archive |
+| "Every Java SE VM must support `-Xshare`" | No; it is a HotSpot/JVM-specific option—check your distribution |
+| "Running `-Xshare:on` is always better for production" | No; risks startup failure when the archive is unusable |
+| "`-Xshare:off` makes the JVM behave identically to an old JDK" | No; it only toggles class data sharing; all other JDK optimizations remain |
 
-Một lỗi thường gặp nữa là vô tình đặt JVM option **sau** `-jar`, khiến `main` nhận nó như argument; lúc đó phép đối chứng không còn hợp lệ.
+Another common error is accidentally placing a JVM option **after** `-jar`, turning it into an argument to `main` and invalidating the control run.
 
-## 16. Những lỗi thường gặp khi benchmark AppCDS
+## 16. Common Pitfalls When Benchmarking AppCDS
 
-### Lỗi 1 — Chỉ có hai nhánh `off` và `AppCDS`
+### Pitfall 1 — Only Two Branches: `off` and `AppCDS`
 
-Nếu không có nhánh **B — CDS mặc định**, bạn không tách được phần tiết kiệm từ JDK base archive. Thêm B để báo cáo đúng mức đóng góp của archive ứng dụng.
+Without branch **B — Default CDS**, you cannot separate savings from the JDK base archive. Include B to accurately report the application archive's contribution.
 
-### Lỗi 2 — Không xác minh C thực sự dùng archive
+### Pitfall 2 — Failing to Verify C Actually Uses the Archive
 
-Nếu archive không tương thích hoặc các lớp mong muốn chưa nằm trong archive, “chế độ C” có thể không phản ánh AppCDS như dự định. Hãy xác minh nguồn class bằng log.
+If the archive is incompatible or target classes are missing from it, "mode C" may not reflect AppCDS as intended. Verify class sources via logs.
 
-### Lỗi 3 — Dùng lần training làm một mẫu hiệu năng C
+### Pitfall 3 — Counting the Training Run as a Mode C Performance Sample
 
-Training với `ArchiveClassesAtExit` thêm công việc thu thập/dump archive, nên không đại diện cho runtime **đọc** archive ở những lần chạy tiếp theo.
+Training with `ArchiveClassesAtExit` adds archive collection/dumping overhead, so it does not represent runtime **reading** of the archive on subsequent runs.
 
-### Lỗi 4 — Mỗi nhánh sử dụng JDK hoặc JAR khác
+### Pitfall 4 — Different JDKs or JARs Across Branches
 
-Khi JDK build, classpath, dependency hoặc flags khác nhau, kết luận “CDS giúp X ms” không còn cô lập được nguyên nhân. Cố định artifact và cấu hình, trừ cờ liên quan CDS.
+When JDK builds, classpaths, dependencies, or flags differ, claims like "CDS saves X ms" fail to isolate cause. Pin artifacts and configuration, varying only CDS flags.
 
-### Lỗi 5 — Đo duy nhất một lần
+### Pitfall 5 — Measuring Only Once
 
-Startup bị ảnh hưởng bởi JIT/OS page cache, frequency scaling, CPU quota, I/O và load nền. Cần nhiều lượt, thay đổi thứ tự và dùng số liệu phân phối.
+Startup is affected by JIT/OS page cache, frequency scaling, CPU quota, I/O, and background load. Run many iterations, vary ordering, and report distribution metrics.
 
-### Lỗi 6 — In log quá nhiều trong lượt benchmark
+### Pitfall 6 — Printing Heavy Logs During Benchmarks
 
-`-Xlog:class+load=info` có thể làm chậm process. Bật log ở lượt chẩn đoán, tắt khi đo.
+`-Xlog:class+load=info` can slow down the process. Enable logging on diagnostic runs and disable it during timing runs.
 
-### Lỗi 7 — Đo chỉ trong `main`
+### Pitfall 7 — Measuring Only Inside `main`
 
-Phần JVM bootstrap và class loading trước `main` đã diễn ra. Muốn đo startup toàn trình, dùng công cụ từ bên ngoài hoặc mốc readiness/launcher.
+JVM bootstrap and early class loading happen before `main`. To measure full startup, use external timers or readiness/launcher milestones.
 
-### Lỗi 8 — Nhầm giảm thời gian với tăng throughput
+### Pitfall 8 — Confusing Reduced Startup Time with Higher Throughput
 
-Startup-to-ready giảm không tự chứng minh throughput ổn định tăng. Cần benchmark workload sau warmup riêng.
+Lower startup-to-ready time does not automatically prove higher steady-state throughput. Benchmark post-warmup workloads separately.
 
-### Lỗi 9 — Tính tổng RSS của nhiều JVM như RAM vật lý riêng
+### Pitfall 9 — Summing RSS Across Multiple JVMs as Unique Physical RAM
 
-Shared archive pages có thể tính vào RSS từng process. PSS/shared-private memory sẽ phù hợp hơn khi muốn đo chia sẻ bộ nhớ.
+Shared archive pages may be counted in each process's RSS. PSS/shared-private memory metrics are more appropriate for measuring memory sharing.
 
-### Lỗi 10 — Dùng archive cũ với JDK/JAR mới
+### Pitfall 10 — Reusing an Old Archive with a New JDK/JAR
 
-Archive phụ thuộc build và classpath. Tái tạo archive khi đổi JDK, JAR, dependency hoặc điều kiện runtime quan trọng.
+Archives depend on build and classpath. Regenerate the archive whenever changing JDK, JAR, dependencies, or key runtime conditions.
 
-### Lỗi 11 — Kết luận có CDS chỉ vì `-Xshare:auto` có mặt
+### Pitfall 11 — Concluding CDS Is Active Just Because `-Xshare:auto` Is Present
 
-`auto` nghĩa là **dùng khi có thể**, không bảo đảm thực sự dùng. Xem log và xác nhận tình trạng archive.
+`auto` means **use when possible**, not a guarantee it was actually used. Check logs and verify archive status.
 
-### Lỗi 12 — Đặt `-Xshare:off` sau tên JAR
+### Pitfall 12 — Placing `-Xshare:off` After the JAR Name
 
-Lúc đó cờ có thể chỉ là `args` cho `main`, làm benchmark tưởng tắt CDS nhưng thực tế không thay cấu hình JVM.
+There the flag may simply become `args` for `main`, tricking the benchmark into thinking CDS was off when JVM configuration never changed.
 
-### Lỗi 13 — Xem mọi tối ưu AOT mới là AppCDS cũ
+### Pitfall 13 — Treating All New AOT Optimizations as Legacy AppCDS
 
-Trên JDK 24/25+, AOT cache có cơ chế và flags riêng. Chọn baseline theo cache muốn đo, không trộn tùy tiện.
+On JDK 24/25+, AOT cache has its own mechanisms and flags. Choose baselines matching the cache under test rather than mixing arbitrarily.
 
-### Lỗi 14 — Báo một tỷ lệ hiệu năng không có môi trường và sai số
+### Pitfall 14 — Reporting a Speedup Percentage Without Environment or Variance
 
-Một báo cáo “tăng 20%” thiếu JDK, OS, CPU, JAR, số lần chạy, độ phân tán và định nghĩa startup là **không đủ khả năng tái lập**.
+A report claiming "20% faster" without JDK, OS, CPU, JAR, iteration count, spread, and startup definition is **not reproducible**.
 
-## 17. Mẫu quy trình thực tế cho nhóm vận hành
+## 17. Practical Workflow Template for Operations Teams
 
-Một quy trình triển khai/đo đạc có thể có những bước sau.
+A deployment/measurement workflow can include these steps.
 
-**Bước 1 — Cố định artifact và runtime.**  
-Xác nhận `java --version`, phiên bản JAR, CPU/OS và các JVM options. Nếu dùng container, cố định image digest hoặc bản phát hành tương đương.
+**Step 1 — Pin artifacts and runtime.**  
+Verify `java --version`, JAR version, CPU/OS, and JVM options. With containers, pin the image digest or equivalent release.
 
-**Bước 2 — Xác định mốc đo.**  
-Với CLI: thời gian process từ launch tới exit. Với web service: readiness hoặc first successful response. Không hoán đổi các mốc mà không ghi rõ.
+**Step 2 — Define the measurement milestone.**  
+For CLIs: process time from launch to exit. For web services: readiness or first successful response. Never swap milestones without noting it explicitly.
 
-**Bước 3 — Tạo archive.**  
-Chạy training `ArchiveClassesAtExit` một lần trong môi trường an toàn, dùng JAR/runtime phù hợp.
+**Step 3 — Create the archive.**  
+Run `ArchiveClassesAtExit` training once in a safe environment using the right JAR/runtime.
 
-**Bước 4 — Xác thực archive.**  
-Bật `-Xlog:cds` và `-Xlog:class+load` ở một lượt riêng; kiểm tra class ứng dụng trong shared archive.
+**Step 4 — Validate the archive.**  
+Enable `-Xlog:cds` and `-Xlog:class+load` in a separate pass; verify application classes appear in the shared archive.
 
-**Bước 5 — Đo A/B/C.**  
-Chạy ba cấu hình với mọi tùy chọn khác giữ nguyên. Luân phiên thứ tự, lặp đủ số lượt, ghi dữ liệu thô.
+**Step 5 — Measure A/B/C.**  
+Run all three configurations with all other options unchanged. Alternate execution order, repeat enough iterations, and record raw data.
 
-**Bước 6 — Phân tích.**  
-Tính median, percentiles, chênh lệch tuyệt đối (ms) và tương đối (%), ghi rõ baseline làm mẫu số. Có thể bổ sung đo PSS/private pages khi cần.
+**Step 6 — Analyze.**  
+Compute medians, percentiles, absolute difference (ms), and relative difference (%), clearly stating which baseline is the denominator. Supplement with PSS/private pages when needed.
 
-**Bước 7 — Xác nhận tính đúng đắn.**  
-Ứng dụng phải hoàn thành cùng tác vụ, cùng bộ test và cho kết quả nghiệp vụ tương đương ở cả ba nhánh.
+**Step 7 — Verify correctness.**  
+The application must complete the same tasks, pass the same tests, and yield equivalent business results across all three branches.
 
-**Bước 8 — Quyết định vận hành.**  
-Nếu B gần C, archive ứng dụng có thể không mang thêm lợi ích đáng kể trong workload ấy. Nếu C tốt hơn B ổn định và overhead training/deploy chấp nhận được, có thể xem xét triển khai AppCDS. Không quyết định chỉ từ số liệu một lượt.
+**Step 8 — Operational decision.**  
+If B is close to C, an application archive may offer negligible extra gain for that workload. If C consistently beats B and training/deploy overhead is acceptable, consider deploying AppCDS. Never decide from a single run.
 
-**Bước 9 — Tái kiểm tra sau thay đổi.**  
-Khi JDK, JAR, dependency hoặc startup path thay đổi, tái tạo archive và benchmark lại.
+**Step 9 — Re-verify after changes.**  
+When JDK, JAR, dependencies, or startup paths change, rebuild the archive and re-benchmark.
 
-**Bước 10 — Giữ khả năng fallback.**  
-Production nên có chiến lược an toàn khi archive không hợp lệ, tránh làm ứng dụng dừng khởi động vì cờ yêu cầu sharing bắt buộc.
+**Step 10 — Preserve fallback capability.**  
+Production should have a safe strategy when an archive is invalid, avoiding startup outages caused by mandatory sharing flags.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-**Câu 1.** `-Xshare:off` làm gì?
+**Question 1.** What does `-Xshare:off` do?
 
-**Đáp án:** Yêu cầu HotSpot **không cố sử dụng shared class data**, tức tắt CDS trong lần chạy ấy. JVM vẫn chạy chương trình bình thường.
+**Answer:** Instructs HotSpot **not to attempt to use shared class data**, disabling CDS for that run. The JVM still executes the program normally.
 
-**Câu 2.** `-Xshare:off` có chỉ tắt archive ứng dụng mà vẫn giữ CDS nền không?
+**Question 2.** Does `-Xshare:off` disable only the application archive while keeping base CDS?
 
-**Đáp án:** Không. Nó tắt cả việc dùng CDS nền và AppCDS, nên là baseline **không chia sẻ dữ liệu lớp**.
+**Answer:** No. It disables both base CDS and AppCDS, serving as the **no class data sharing** baseline.
 
-**Câu 3.** Vì sao so sánh A = off với C = AppCDS chưa cho biết chính xác lợi ích riêng của AppCDS?
+**Question 3.** Why does comparing A = off with C = AppCDS fail to isolate the standalone benefit of AppCDS?
 
-**Đáp án:** Vì C có thể dùng cả base CDS và app archive, còn A tắt cả hai. Cần thêm B = CDS nền để tách phần tăng thêm của app archive.
+**Answer:** Because C may use both base CDS and the app archive, whereas A disables both. You need B = base CDS to isolate the incremental contribution of the app archive.
 
-**Câu 4.** Chế độ nào phù hợp hơn để chạy ứng dụng thật khi archive có thể không dùng được?
+**Question 4.** Which mode is more appropriate for running real applications when an archive might be unusable?
 
-**Đáp án:** `-Xshare:auto` hoặc mặc định tương ứng của HotSpot, vì dùng sharing khi có thể; không lạm dụng `-Xshare:on` trong production.
+**Answer:** `-Xshare:auto` or HotSpot's equivalent default, because it uses sharing when possible; avoid abusing `-Xshare:on` in production.
 
-**Câu 5.** Có thể dùng `-Xshare:on` để kiểm tra archive không?
+**Question 5.** Can `-Xshare:on` be used to verify an archive?
 
-**Đáp án:** Có, cho mục đích thử nghiệm/diagnostic. Nhưng nếu archive không dùng được thì JVM có thể thoát khi khởi động, nên không dùng làm mặc định production.
+**Answer:** Yes, for testing/diagnostic purposes. However, if the archive is unusable the JVM can exit at startup, so do not use it as a production default.
 
-**Câu 6.** Sau khi bật `-Xshare:off`, class vẫn được khởi tạo và `static initializer` vẫn chạy chứ?
+**Question 6.** When `-Xshare:off` is enabled, are classes still initialized and do `static initializer` blocks still run?
 
-**Đáp án:** Có. CDS là tối ưu dữ liệu lớp; việc tắt nó không làm mất semantics Java.
+**Answer:** Yes. CDS is a class data optimization; disabling it does not alter Java semantics.
 
-**Câu 7.** Lệnh nào tạo dynamic AppCDS archive theo cách dùng được trên JDK 17+?
+**Question 7.** Which command creates a dynamic AppCDS archive in a way usable on JDK 17+?
 
-**Đáp án:** `java -XX:ArchiveClassesAtExit=appcds-baseline.jsa -jar appcds-baseline.jar` với JAR và runtime phù hợp.
+**Answer:** `java -XX:ArchiveClassesAtExit=appcds-baseline.jsa -jar appcds-baseline.jar` with a matching JAR and runtime.
 
-**Câu 8.** Làm sao kiểm tra lớp ứng dụng được lấy từ shared archive?
+**Question 8.** How do you verify that application classes load from the shared archive?
 
-**Đáp án:** Bật `-Xlog:class+load=info` ở một lượt chẩn đoán, tìm class cụ thể cùng nguồn nạp shared archive; xem thêm `-Xlog:cds=info`.
+**Answer:** Enable `-Xlog:class+load=info` on a diagnostic run and look for the specific classes along with the shared archive source; also check `-Xlog:cds=info`.
 
-**Câu 9.** Vì sao không nên đo startup với class logging verbose bật?
+**Question 9.** Why shouldn't you measure startup with verbose class logging enabled?
 
-**Đáp án:** Logging thêm I/O và chi phí xử lý, có thể làm sai lệch thời gian mà bạn muốn đo.
+**Answer:** Logging adds I/O and processing overhead, distorting the timing you want to measure.
 
-**Câu 10.** Vì sao không nên xem RSS của từng JVM là tổng bộ nhớ vật lý duy nhất khi dùng CDS?
+**Question 10.** Why shouldn't you treat each JVM's RSS as unique physical memory when using CDS?
 
-**Đáp án:** Các trang shared read-only có thể được tính vào RSS của nhiều process. Cần chỉ số PSS/private/shared khi có thể.
+**Answer:** Read-only shared pages can be counted in the RSS of multiple processes. Use PSS/private/shared metrics where available.
 
-**Câu 11.** Nếu output chương trình giống nhau ở cả ba nhánh, có thể kết luận C chắc chắn dùng AppCDS không?
+**Question 11.** If program output is identical across all three branches, can you conclude C definitely used AppCDS?
 
-**Đáp án:** Không. Output nghiệp vụ chỉ chứng minh một phần tính đúng đắn; phải xác minh nguồn nạp class/log CDS.
+**Answer:** No. Business output only proves partial functional correctness; you must verify class loading sources and CDS logs.
 
-**Câu 12.** Nếu benchmark trên JDK 25 có AOT cache mới, có nên coi `-Xshare:off` và `-XX:AOTMode=off` là hai chuỗi tên đồng nghĩa tuyệt đối không?
+**Question 12.** When benchmarking on JDK 25 with the new AOT cache, should `-Xshare:off` and `-XX:AOTMode=off` be treated as exact synonyms?
 
-**Đáp án:** Không. Chúng thuộc các cơ chế/nhánh điều khiển khác nhau. Chọn và xác minh baseline theo chính tính năng muốn khảo sát, đối chiếu tài liệu JDK mục tiêu.
+**Answer:** No. They control different mechanisms/branches. Choose and verify baselines according to the specific feature under study, consulting target JDK docs.
 
-**Câu 13.** Lợi ích tổng từ A=500 ms đến C=420 ms là giảm bao nhiêu thời gian theo tỷ lệ?
+**Question 13.** For A = 500 ms and C = 420 ms, what is the proportional time reduction?
 
-**Đáp án:** `(500-420)/500 = 16%` giảm thời gian so với A. Đây là ví dụ số học, không phải benchmark thực.
+**Answer:** `(500-420)/500 = 16%` time reduction relative to A. This is an arithmetic example, not a real benchmark.
 
-**Câu 14.** Nếu C không nhanh hơn B một cách ổn định sau nhiều lần đo, nên kết luận gì?
+**Question 14.** If C is not consistently faster than B over repeated runs, what should you conclude?
 
-**Đáp án:** Với workload/JDK/điều kiện đã đo, lợi ích tăng thêm của archive ứng dụng **chưa được chứng minh rõ**, không nên tự gán hiệu quả.
+**Answer:** For the measured workload/JDK/conditions, incremental benefit from the application archive **has not been clearly demonstrated**, so no gain should be claimed.
 
-**Câu 15.** Nếu không thêm `-Xshare:off` vào lệnh `java -jar app.jar`, có phải đó là baseline không CDS không?
+**Question 15.** If you omit `-Xshare:off` from `java -jar app.jar`, is that a non-CDS baseline?
 
-**Đáp án:** Không. JDK hiện đại có thể sử dụng **base CDS archive mặc định** ngay cả khi không chỉ định archive tùy chỉnh.
+**Answer:** No. Modern JDKs can use the **default base CDS archive** even without specifying a custom archive.
 
-## 19. Ghi nhớ cuối bài
+## 19. Final Takeaways
 
-1. **`-Xshare:off` là công tắc tắt CDS trên HotSpot**, rất hữu ích để tạo **baseline không dùng shared class data**.
-2. Nó tắt **cả CDS nền và AppCDS**, không riêng archive ứng dụng.
-3. Muốn đánh giá phần tăng thêm của AppCDS, nên có đủ **A (off), B (CDS nền), C (CDS + AppCDS)**.
-4. Dùng **`ArchiveClassesAtExit`** trong lượt training tách riêng, **`SharedArchiveFile`** trong lượt chạy C; không tính training vào startup runtime.
-5. Xác minh trạng thái bằng **`-Xlog:class+load`** và **`-Xlog:cds`**, không chỉ nhìn sự tồn tại của `.jsa`.
-6. Đo **nhiều lượt**, giữ JDK/JAR/workload/VM flags nhất quán, thay đổi thứ tự để hạn chế nhiễu.
-7. Phân biệt **startup, throughput và memory footprint**; CDS không tự loại bỏ static initialization, I/O, JIT hoặc GC.
-8. Khi đo RAM có nhiều JVM, chú ý **shared pages/PSS**, không chỉ RSS.
-9. **`-Xshare:on` chủ yếu để thử nghiệm**, có thể làm startup thất bại; production nên có chiến lược fallback phù hợp.
-10. JDK 24/25+ có **AOT cache**; chọn cờ đối chứng theo tính năng hiện đại cụ thể, không áp dụng máy móc toàn bộ cách đo Java 10.
-11. Chỉ báo cáo **số tăng tốc thực tế có nguồn đo**, không dùng các con số minh họa làm kết luận triển khai.
+1. **`-Xshare:off` is the CDS off-switch on HotSpot**, very useful for creating a **no shared class data baseline**.
+2. It disables **both base CDS and AppCDS**, not just the application archive.
+3. To evaluate AppCDS's incremental gain, include **A (off), B (base CDS), and C (CDS + AppCDS)**.
+4. Use **`ArchiveClassesAtExit`** in a separate training run and **`SharedArchiveFile`** in C runs; never count training as runtime startup.
+5. Verify state using **`-Xlog:class+load`** and **`-Xlog:cds`**, not merely by checking `.jsa` existence.
+6. Measure **multiple iterations**, keeping JDK/JAR/workload/VM flags consistent and alternating run order to curb noise.
+7. Distinguish **startup, throughput, and memory footprint**; CDS does not eliminate static initialization, I/O, JIT, or GC.
+8. When measuring RAM across multiple JVMs, watch **shared pages/PSS**, not just RSS.
+9. **`-Xshare:on` is mainly for testing**, as it can fail startup; production should adopt an appropriate fallback policy.
+10. JDK 24/25+ includes **AOT cache**; pick control flags matching the specific modern feature rather than mechanically applying all Java 10 measurement conventions.
+11. Report only **measured speedup numbers with provenance**, never illustrative figures as deployment conclusions.
 
-**Tài liệu tham khảo chính thức và còn áp dụng:**
-- [Oracle Java SE 17 — `java` launcher, `-Xshare` modes và AppCDS](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html).
+**Official and Applicable References:**
+- [Oracle Java SE 17 — `java` launcher, `-Xshare` modes and AppCDS](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html).
 - [Oracle Java SE 17 — Class Data Sharing](https://docs.oracle.com/en/java/javase/17/vm/class-data-sharing.html).
-- [Oracle Java SE 25 — `java` launcher, CDS archive và AOT modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+- [Oracle Java SE 25 — `java` launcher, CDS archives and AOT modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 - [OpenJDK — JEP 310: Application Class-Data Sharing](https://openjdk.org/jeps/310).
 - [OpenJDK — JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483).
 - [OpenJDK — JEP 514: Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514).

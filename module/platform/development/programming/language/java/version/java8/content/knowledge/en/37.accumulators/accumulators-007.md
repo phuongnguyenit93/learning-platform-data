@@ -1,47 +1,47 @@
-# Atomic updateAndGet, getAndUpdate và các biến thể accumulate trong Java
+# Atomic updateAndGet, getAndUpdate, and accumulate Variants in Java
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương trình đa luồng, **đọc một biến, tính giá trị mới rồi ghi lại** tưởng như đơn giản nhưng có thể làm mất cập nhật:
+In multi-threaded programs, **reading a variable, computing a new value, and writing it back** looks simple yet can lose updates:
 
 ```java
 int old = counter;
 counter = old + 1;
 ```
 
-*Đây là đoạn mã minh họa cho biến `int` thường, không phải chương trình độc lập.*
+*This is an illustrative code snippet for a regular `int` variable, not a standalone program.*
 
-Khi nhiều thread chạy đồng thời, hai thread có thể đọc **cùng giá trị cũ** rồi ghi đè nhau. Kể cả khi khai báo biến là `volatile`, biểu thức `counter++` vẫn là thao tác đọc–tính–ghi gồm nhiều bước, **không phải** một cập nhật nguyên tử.
+When multiple threads run concurrently, two threads can read **the same old value** and overwrite each other. Even when the variable is declared `volatile`, `counter++` remains a multi-step read-compute-write operation, **not** an atomic update.
 
-Các lớp trong `java.util.concurrent.atomic` giải quyết trường hợp một giá trị cần được cập nhật theo hàm phụ thuộc vào giá trị hiện tại. Từ **Java 8**, chúng có bốn nhóm phương thức rất hữu ích:
+The classes in `java.util.concurrent.atomic` solve the case where a single value must be updated according to a function of its current value. Since **Java 8**, they provide four very useful method groups:
 
-- `getAndUpdate(updateFunction)`: tính và ghi giá trị mới một cách atomic, nhưng **trả giá trị cũ**.
-- `updateAndGet(updateFunction)`: tính và ghi giá trị mới một cách atomic, nhưng **trả giá trị mới**.
-- `getAndAccumulate(x, accumulatorFunction)`: gộp giá trị hiện tại với đối số `x`, **trả giá trị cũ**.
-- `accumulateAndGet(x, accumulatorFunction)`: gộp giá trị hiện tại với `x`, **trả giá trị mới**.
+- `getAndUpdate(updateFunction)`: computes and stores the new value atomically, while **returning the old value**.
+- `updateAndGet(updateFunction)`: computes and stores the new value atomically, while **returning the new value**.
+- `getAndAccumulate(x, accumulatorFunction)`: combines the current value with argument `x`, **returning the old value**.
+- `accumulateAndGet(x, accumulatorFunction)`: combines the current value with `x`, **returning the new value**.
 
-Đây là các phương thức **vẫn hiện hành** trong `AtomicInteger`, `AtomicLong`, `AtomicReference` và những dạng atomic array/field updater. Chúng tiện hơn việc tự viết vòng lặp compare-and-set cho nhiều phép cập nhật đơn giản, nhưng **có một lưu ý an toàn cực kỳ quan trọng**: hàm cập nhật có thể **bị gọi lại** khi có tranh chấp giữa các thread.
+These methods **remain current** in `AtomicInteger`, `AtomicLong`, `AtomicReference`, and the atomic array/field-updater classes. They are more convenient than hand-writing compare-and-set loops for many straightforward updates, yet **carry one critical safety caveat**: the update function may be **invoked again** when contention occurs between threads.
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Chọn đúng giữa `getAndUpdate` và `updateAndGet` dựa trên dữ liệu trả về.
-2. Phân biệt cập nhật **một tham số** và tích lũy **hai tham số**.
-3. Đọc chính xác thứ tự đối số của accumulator function: **(current, x)**.
-4. Viết hàm pure/side-effect-free để dùng an toàn trong vòng CAS retry.
-5. Sử dụng các biến thể trên `AtomicInteger`, `AtomicLong`, `AtomicReference`, `AtomicIntegerArray`, `AtomicReferenceArray` và `AtomicIntegerFieldUpdater`.
-6. Bảo vệ nhiều field **liên quan trong cùng một immutable state** bằng `AtomicReference`.
-7. Chứng minh cập nhật đúng khi nhiều thread cùng làm việc, không dựa vào `Thread.sleep`.
-8. Hiểu vì sao atomic **không đồng nghĩa** transaction nhiều object, cập nhật trong database, hoặc exactly-once side effect.
-9. Xử lý overflow, exception trong lambda, null reference và lựa chọn `LongAdder` khi cần counters có mức tranh chấp cao.
-10. Thiết kế code review, test và đo hiệu năng dựa trên bảo đảm thật của Java.
+1. Choose properly between `getAndUpdate` and `updateAndGet` based on the returned value.
+2. Distinguish **single-parameter** updates from **two-parameter** accumulation.
+3. Read the parameter order of an accumulator function accurately: **(current, x)**.
+4. Write pure/side-effect-free functions safe for use inside a CAS retry loop.
+5. Use variants on `AtomicInteger`, `AtomicLong`, `AtomicReference`, `AtomicIntegerArray`, `AtomicReferenceArray`, and `AtomicIntegerFieldUpdater`.
+6. Protect multiple **related fields inside a single immutable state** with `AtomicReference`.
+7. Prove correct multi-threaded updates without relying on `Thread.sleep`.
+8. Understand why atomic **does not mean** a multi-object transaction, a database update, or an exactly-once side effect.
+9. Handle overflow, exceptions in lambdas, `null` references, and choose `LongAdder` when high-contention counters are needed.
+10. Design code reviews, tests, and performance benchmarks grounded in Java's actual guarantees.
 
-Các chương trình chạy được trong bài sử dụng **Java 17+** để tận dụng `record` và `List.of`/`List.copyOf`; những thao tác atomic được học đều có từ Java 8 và vẫn được hỗ trợ trong Java hiện hành.
+The runnable programs in this lesson use **Java 17+** to take advantage of `record` and `List.of`/`List.copyOf`; all atomic operations covered have existed since Java 8 and remain supported in current Java.
 
-## 2. Khái niệm atomic read–modify–write
+## 2. Atomic read-modify-write concept
 
-Một cập nhật dạng `newValue = f(currentValue)` cần bảo đảm không bị chen vào một cách khiến update của thread khác bị mất. Các phương thức `updateAndGet`/`getAndUpdate` cung cấp một **thao tác cập nhật atomic đối với một biến atomic đó**.
+An update of the form `newValue = f(currentValue)` must ensure another thread's update cannot interleave in a way that causes updates to be lost. The `updateAndGet`/`getAndUpdate` methods provide an **atomic update operation on that single atomic variable**.
 
-Ví dụ, có `AtomicInteger count` chứa 10:
+For example, given `AtomicInteger count` holding `10`:
 
 ```text
 updateAndGet(current -> current * 2)
@@ -57,24 +57,24 @@ getAndUpdate(current -> current + 5)
    returns 20
 ```
 
-Lưu ý rằng cả hai cập nhật **state giống nhau nếu dùng cùng một hàm**. Khác biệt là **giá trị mà caller nhận lại**. Nếu caller cần biết số đã được ghi sau update, chọn `updateAndGet`; nếu cần tính chênh lệch hoặc biết snapshot trước thay đổi, chọn `getAndUpdate`.
+Note that both update **the same state if given the same function**. The difference is **the value returned to the caller**. If the caller needs the value written after the update, choose `updateAndGet`; if it needs to compute a delta or inspect the pre-update snapshot, choose `getAndUpdate`.
 
-Mô hình tương tự áp dụng cho `accumulate`: hàm nhận **hai** đối số, trong đó đối số đầu là giá trị hiện có, đối số thứ hai là dữ liệu mới cần gộp vào.
+The same model applies to `accumulate`: the function takes **two** arguments, where the first argument is the existing value and the second argument is the new data to combine.
 
-### 2.1. Bảng bốn phương thức
+### 2.1. Table of the four methods
 
-| API | Functional interface | Công thức nguyên tử | Trả về |
+| API | Functional interface | Atomic formula | Returns |
 | --- | --- | --- | --- |
-| `getAndUpdate(f)` | `IntUnaryOperator` / `LongUnaryOperator` / `UnaryOperator<V>` | `new = f(current)` | **current cũ** |
-| `updateAndGet(f)` | Như trên | `new = f(current)` | **new đã cập nhật** |
-| `getAndAccumulate(x,f)` | `IntBinaryOperator` / `LongBinaryOperator` / `BinaryOperator<V>` | `new = f(current,x)` | **current cũ** |
-| `accumulateAndGet(x,f)` | Như trên | `new = f(current,x)` | **new đã cập nhật** |
+| `getAndUpdate(f)` | `IntUnaryOperator` / `LongUnaryOperator` / `UnaryOperator<V>` | `new = f(current)` | **old `current`** |
+| `updateAndGet(f)` | Same as above | `new = f(current)` | **updated `new`** |
+| `getAndAccumulate(x,f)` | `IntBinaryOperator` / `LongBinaryOperator` / `BinaryOperator<V>` | `new = f(current,x)` | **old `current`** |
+| `accumulateAndGet(x,f)` | Same as above | `new = f(current,x)` | **updated `new`** |
 
-Đối với array/field updater, còn phải đưa **index** hoặc **object chủ** vào trước các tham số trên. Không có tham số `parallelismThreshold` ở các phương thức này: đó là tham số của **bulk operations khác**, không thuộc atomic update.
+For array/field updaters, you also pass the **index** or **target object** before the parameters above. There is no `parallelismThreshold` parameter on these methods: that parameter belongs to **other bulk operations**, not single atomic updates.
 
-## 3. Ví dụ `AtomicInteger`: giá trị trả về trước và sau
+## 3. `AtomicInteger` example: before and after return values
 
-Lưu `AtomicReturnValuesDemo.java`:
+Save `AtomicReturnValuesDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -106,7 +106,7 @@ public class AtomicReturnValuesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac AtomicReturnValuesDemo.java
@@ -125,31 +125,31 @@ afterMultiply = 88
 final = 88
 ```
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-- `getAndUpdate(v -> v * 2)` chuyển 10 → 20, nhưng trả **10**.
-- `updateAndGet(v -> v + 5)` chuyển 20 → 25, trả **25**.
-- `getAndAccumulate(3,(current,x)->current-x)` chuyển 25 → 22, trả **25**.
-- `accumulateAndGet(4,(current,x)->current*x)` chuyển 22 → 88, trả **88**.
+- `getAndUpdate(v -> v * 2)` transitions `10 → 20`, yet returns **10**.
+- `updateAndGet(v -> v + 5)` transitions `20 → 25`, returning **25**.
+- `getAndAccumulate(3,(current,x)->current-x)` transitions `25 → 22`, returning **25**.
+- `accumulateAndGet(4,(current,x)->current*x)` transitions `22 → 88`, returning **88**.
 
-**Điểm cần ghi nhớ:** `getAndUpdate` và `updateAndGet` không nên bị đánh giá chỉ qua giá trị trả về. Muốn biết trạng thái sau update, dùng `get()` hoặc giá trị mới của `updateAndGet`; muốn biết state trước đó, dùng return từ `getAndUpdate`.
+**Key point to remember:** `getAndUpdate` and `updateAndGet` should not be judged solely by their return value. To know the post-update state, use `get()` or the new value returned by `updateAndGet`; to know the prior state, use the return value from `getAndUpdate`.
 
-### 3.1. So với `getAndIncrement` và `incrementAndGet`
+### 3.1. Compared with `getAndIncrement` and `incrementAndGet`
 
-Các phép đơn giản có sẵn:
+Built-in simple operations:
 
-- `counter.getAndIncrement()`: cộng 1, trả giá trị cũ.
-- `counter.incrementAndGet()`: cộng 1, trả giá trị mới.
-- `counter.getAndAdd(delta)` và `counter.addAndGet(delta)`: cộng số cho trước, trả giá trị cũ/mới.
-- `counter.getAndSet(value)`: thay bằng giá trị cho trước, trả giá trị cũ.
+- `counter.getAndIncrement()`: adds 1, returns the old value.
+- `counter.incrementAndGet()`: adds 1, returns the new value.
+- `counter.getAndAdd(delta)` and `counter.addAndGet(delta)`: adds the given delta, returning old/new value.
+- `counter.getAndSet(value)`: replaces with the given value, returning the old value.
 
-Nếu chỉ cộng 1, dùng `incrementAndGet` có thể rõ nghĩa và phù hợp hơn `updateAndGet(v -> v + 1)`. Các phương thức nhận lambda phát huy tác dụng khi có **logic chuyển trạng thái tùy biến**: giới hạn tối đa, chuyển trạng thái có điều kiện, bitmask, rolling sequence, dựng immutable DTO mới.
+If only adding 1, `incrementAndGet` is clearer and more appropriate than `updateAndGet(v -> v + 1)`. Lambda-taking methods shine when there is **custom state-transition logic**: clamping to a maximum, conditional transitions, bitmasks, rolling sequences, or constructing a new immutable DTO.
 
-## 4. Thứ tự tham số `(current, x)` của accumulator
+## 4. Parameter order `(current, x)` in accumulators
 
-Javadoc quy định hàm nhị phân nhận **giá trị hiện tại làm tham số thứ nhất**, còn `x` được truyền vào `accumulate` làm tham số thứ hai. Đây là điểm rất dễ đảo nhầm.
+The Javadoc specifies that the binary function receives **the current value as the first parameter**, and `x` passed into `accumulate` as the second parameter. This is very easy to swap accidentally.
 
-Ví dụ từ state 10:
+Example starting from state `10`:
 
 ```text
 getAndAccumulate(3, (current, x) -> current * 10 + x)
@@ -160,9 +160,9 @@ new     = 10 * 10 + 3 = 103
 returns old = 10
 ```
 
-Không được suy ngược phép tính thành `3*10+10=40`.
+Do not invert the calculation to `3 * 10 + 10 = 40`.
 
-Lưu `AtomicAccumulateOrderDemo.java`:
+Save `AtomicAccumulateOrderDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -204,15 +204,15 @@ previousBeforeLastMinus = 101
 final = 97
 ```
 
-**Phân biệt với parallel reduction:** `AtomicInteger.accumulateAndGet` cập nhật **một ô trạng thái** theo thứ tự atomic nào đó; hàm nhị phân **không bắt buộc** phải giao hoán/kết hợp được như reducer dùng cho các bulk parallel reductions. Phép trừ hay nối chuỗi **hợp lệ ở đây** nếu được định nghĩa rõ ràng. Nhưng nếu nhiều thread cùng gọi với giá trị khác nhau, **thứ tự cập nhật thực tế có thể khác nhau**, nên kết quả cuối của hàm không giao hoán có thể phụ thuộc lịch thực thi.
+**Distinction from parallel reduction:** `AtomicInteger.accumulateAndGet` updates **a single state slot** in some atomic order; the binary function **does not have to be commutative or associative** like a reducer used for bulk parallel reductions. Subtraction or string concatenation **is valid here** if clearly defined. However, if multiple threads call with different values concurrently, **the actual update order can vary**, so the final result of a non-commutative function may depend on execution scheduling.
 
-**Đối với accumulator function:** yêu cầu chính từ Javadoc là **side-effect-free**, vì nó có thể được đánh giá lại khi CAS retry. Điều này khác với yêu cầu đại số đối với các bộ `LongAccumulator`/`ConcurrentHashMap.reduce` dùng reduction song song.
+**For the accumulator function:** the primary Javadoc requirement is **side-effect-free**, because it may be re-evaluated on CAS retry. This differs from the algebraic requirements on `LongAccumulator`/`ConcurrentHashMap.reduce` used in parallel reductions.
 
-## 5. `AtomicLong`: phép cập nhật với số nguyên 64 bit
+## 5. `AtomicLong`: updates on 64-bit integers
 
-`AtomicLong` có cùng bốn nhóm phương thức, nhưng dùng `LongUnaryOperator` và `LongBinaryOperator`.
+`AtomicLong` has the same four method groups, using `LongUnaryOperator` and `LongBinaryOperator`.
 
-Lưu `AtomicLongUpdateDemo.java`:
+Save `AtomicLongUpdateDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -259,24 +259,24 @@ oldBeforeDivide = 3000
 final = 1000
 ```
 
-`Long::sum` làm thao tác cộng như một biểu thức trong CAS loop. Nếu chỉ cần cộng `delta` vào long atomic, `getAndAdd(delta)` hoặc `addAndGet(delta)` thường trực tiếp và diễn đạt ý định rõ hơn.
+`Long::sum` expresses addition inside a CAS loop. If you only need to add `delta` to an atomic `long`, `getAndAdd(delta)` or `addAndGet(delta)` is more direct and expresses intent more clearly.
 
-**Không nhầm AtomicLong với xử lý giao dịch tiền tệ đầy đủ.** Một scalar `long` có thể mô hình hóa số đơn vị tiền nhỏ nhất, nhưng atomic cập nhật một giá trị không tự kiểm soát nhiều tài khoản, ledger entries, persistence, authorization hoặc rollback trên database. Các quy tắc đó cần thiết kế giao dịch ở tầng ứng dụng/storage.
+**Do not confuse `AtomicLong` with full monetary transaction processing.** A scalar `long` can model smallest currency units, yet atomically updating one value does not manage multiple accounts, ledger entries, persistence, authorization, or database rollbacks. Those rules require transactional design at the application/storage layer.
 
-## 6. Cập nhật có điều kiện: chặn giá trị vượt ngưỡng
+## 6. Conditional updates: clamping values at bounds
 
-Một ứng dụng có thể cần clamp counter vào `[0, max]` hoặc chỉ chuyển trạng thái nếu thỏa điều kiện.
+An application may need to clamp a counter within `[0, max]` or transition state only when a condition holds.
 
-`updateAndGet` hỗ trợ hàm tính giá trị mới từ state hiện tại:
+`updateAndGet` supports computing the new value from the current state:
 
 ```java
 int capped = count.updateAndGet(
         current -> Math.min(10, current + 5));
 ```
 
-*Snippet giả định `count` là `AtomicInteger` đã khai báo.*
+*Snippet assumes `count` is an already-declared `AtomicInteger`.*
 
-Lưu `AtomicBoundedCounterDemo.java`:
+Save `AtomicBoundedCounterDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -316,23 +316,23 @@ afterDecrease = 6
 afterMax = 9
 ```
 
-Tính đúng đắn **phụ thuộc vào invariant**. Với phép `current + delta`, nếu có nguy cơ tràn `int` trước khi `Math.min` chạy, clamp bằng `Math.min(max, current + delta)` **chưa đủ**. Cần kiểm tra overflow hoặc dùng kiểu rộng hơn và các hàm `Math.addExact`, trừ khi đã chứng minh input trong khoảng an toàn.
+Correctness **depends on invariants**. With `current + delta`, if `int` overflow can occur before `Math.min` executes, clamping via `Math.min(max, current + delta)` **is insufficient**. You must check for overflow or use a wider type and `Math.addExact`, unless inputs are proven to stay within a safe range.
 
-### 6.1. Muốn biết thao tác có thành công không?
+### 6.1. Wanting to know whether the operation succeeded?
 
-`updateAndGet` trả **state mới**, nhưng đôi khi state mới không cho biết “yêu cầu này được chấp nhận hay từ chối”.
+`updateAndGet` returns the **new state**, yet sometimes the new state does not tell you "whether this request was accepted or rejected".
 
-Ví dụ inventory có 0 hàng: lambda `current > 0 ? current - 1 : current` giữ 0. Hai lần gọi có thể cùng trả 0, nhưng một lần có thể vừa bán đơn vị cuối cùng và lần khác không bán được. Nếu cần kết quả nghiệp vụ per-request, hãy dùng:
+For instance, with inventory at `0` units: `current > 0 ? current - 1 : current` keeps `0`. Two calls can both return `0`, where one just sold the last unit and the other sold nothing. If a per-request business outcome is needed, use:
 
-- Một vòng `compareAndSet` thiết kế để trả **trạng thái thành công/thất bại rõ ràng** sau CAS thành công.
-- `AtomicReference` giữ immutable state/metadata đầy đủ rồi quyết định kết quả theo contract.
-- Khóa hoặc transaction trong các trường hợp update nhiều biến/trạng thái ngoài JVM.
+- A `compareAndSet` loop designed to return an **explicit success/failure status** once CAS succeeds.
+- An `AtomicReference` holding full immutable state/metadata and determining the outcome per contract.
+- A lock or transaction when updating multiple variables or out-of-JVM state.
 
-**Không phát sinh sự kiện “đã bán hàng” ngay trong lambda**; lambda có thể bị gọi lại khi tranh chấp và tạo duplicate side effect.
+**Do not emit a "sold item" event inside the lambda**; the lambda can be invoked again under contention and cause duplicate side effects.
 
-## 7. Cơ chế CAS: vì sao callback có thể chạy nhiều lần?
+## 7. CAS mechanism: why can the callback run multiple times?
 
-Triển khai có thể dùng vòng **compare-and-set (CAS)**:
+The implementation can use a **compare-and-set (CAS)** loop:
 
 ```text
 read current
@@ -348,55 +348,55 @@ CAS(current, new) --------------+
                                 +-- evaluate f(latest) again
 ```
 
-Đây là **mô hình khái niệm** để hiểu behavior. JDK có thể tối ưu vòng lặp, dùng `weakCompareAndSetVolatile` trong nội bộ và tránh tính lại nếu giá trị đọc chưa đổi; không dựa vào số lần gọi hàm cụ thể như một contract.
+This is a **conceptual model** for understanding behavior. The JDK may optimize the loop, use `weakCompareAndSetVolatile` internally, and avoid recomputation if the read value has not changed; do not rely on a specific invocation count as a contract.
 
-Javadoc Oracle nêu rõ: **update function nên không có side effect vì nó có thể được áp dụng lại khi nỗ lực cập nhật thất bại do tranh chấp giữa thread**.
+The Oracle Javadoc states clearly: **the update function should be side-effect-free because it may be reapplied when attempted updates fail due to contention among threads**.
 
-Vì vậy **đừng** viết:
+Therefore **do not** write:
 
 ```java
 counter.updateAndGet(current -> {
-    sendPaymentRequest();    // SAI: có thể chạy nhiều lần
+    sendPaymentRequest();    // WRONG: may execute multiple times
     return current + 1;
 });
 ```
 
-*Snippet là anti-pattern minh họa; `counter` và `sendPaymentRequest` không được định nghĩa. Không chạy trên môi trường thật.*
+*Snippet is an illustrative anti-pattern; `counter` and `sendPaymentRequest` are undefined. Do not run in production.*
 
-Hoặc:
+Or:
 
 ```java
 counter.accumulateAndGet(delta, (current, amount) -> {
-    auditLog.append("charged"); // SAI: không bảo đảm exactly once
+    auditLog.append("charged"); // WRONG: no exactly-once guarantee
     return current + amount;
 });
 ```
 
-*Snippet anti-pattern, không phải chương trình độc lập.*
+*Anti-pattern snippet, not a standalone program.*
 
-Hàm đúng nên tính **một kết quả chỉ từ các đối số và dữ liệu bất biến**:
+A valid function computes **a result solely from its arguments and immutable data**:
 
 ```java
 counter.accumulateAndGet(delta,
         (current, amount) -> current + amount);
 ```
 
-*Snippet giả định `counter` và `delta` đã khai báo.*
+*Snippet assumes `counter` and `delta` are already declared.*
 
-Nếu cập nhật thành công và bạn cần gửi notification, có thể thực hiện side effect **sau khi operation trả về**, nhưng vẫn phải xem xét mô hình lỗi (process crash giữa update và notification, retry phía caller, yêu cầu idempotency). Một atomic variable trong RAM không cung cấp transaction với hệ thống ngoài.
+If the update succeeds and you need to send a notification, perform the side effect **after the operation returns**, while still accounting for failure modes (process crash between update and notification, caller retries, idempotency requirements). An in-memory atomic variable does not form a transaction with external systems.
 
-## 8. Demo kiểm thử CAS retry bằng hai thread có đồng bộ
+## 8. Demo testing CAS retry deterministically with two synchronized threads
 
-Có thể chứng minh **hàm đã được tính lại** bằng cách tạo một cuộc tranh chấp có chủ đích:
+You can prove **the function is recomputed** by orchestrating intentional contention:
 
-1. Thread A vào lần tính lambda đầu tiên, đọc `current = 0` rồi tạm đợi.
-2. Thread B ghi atomically giá trị `10`.
-3. Thread A tiếp tục: CAS dựa trên `0` thất bại vì state đã đổi thành `10`.
-4. Vòng update tính lại hàm trên giá trị mới và kết thúc ở `11`.
+1. Thread A enters the first lambda evaluation, reads `current = 0`, and pauses.
+2. Thread B atomically writes the value `10`.
+3. Thread A resumes: CAS expecting `0` fails because the state changed to `10`.
+4. The update loop re-evaluates the function on the new value and ends at `11`.
 
-Trong test này, một counter ghi nhận **số lần callback được gọi** là instrumentation cố ý; trong code production chính side effect như vậy **không nên** đặt trong hàm cập nhật.
+In this test, a counter recording **how many times the callback was invoked** is intentional test instrumentation; in real production code, such side effects **must not** be placed in the update function.
 
-Lưu `AtomicRetryUnderContentionDemo.java`:
+Save `AtomicRetryUnderContentionDemo.java`:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -462,27 +462,27 @@ final = 11
 lambdaInvokedAgain = true
 ```
 
-**Ý nghĩa:** một lần gọi `updateAndGet` không đồng nghĩa **một lần gọi lambda**. Bất kỳ I/O, gửi message, sinh ID không idempotent hoặc mutation state bên ngoài trong lambda đều có nguy cơ chạy hơn một lần.
+**Significance:** one call to `updateAndGet` does not mean **one call to the lambda**. Any I/O, message sending, non-idempotent ID generation, or external state mutation inside the lambda risks executing more than once.
 
-Hàm tính thuần:
+A pure computation function:
 
 ```java
 current -> current + 1
 ```
 
-được phép đánh giá lại bao nhiêu lần cũng cho ý nghĩa giống nhau trên **mỗi giá trị current mà nó nhận được**.
+can be re-evaluated any number of times and retain the exact same meaning for **each `current` value it receives**.
 
-### 8.1. Side-effect-free khác với “không được tạo object”
+### 8.1. Side-effect-free differs from "cannot allocate objects"
 
-Một lambda `AtomicReference.updateAndGet(old -> new State(...))` có thể **tạo object immutable mới** và vẫn side-effect-free theo nghĩa ứng dụng: nó không sửa object đã publish hay gửi I/O. Nếu CAS thất bại, object trung gian có thể bị bỏ và lambda chạy lại; đây là chi phí allocation chấp nhận được khi cần state immutable.
+A lambda `AtomicReference.updateAndGet(old -> new State(...))` can **create a new immutable object** and still be side-effect-free in application terms: it does not mutate any published object or perform I/O. If CAS fails, the intermediate object can be discarded and the lambda re-runs; that allocation cost is acceptable when immutable state is needed.
 
-**Không nên** mutate một `List`/`Map` đã được nhiều thread chia sẻ trong lambda rồi trả lại chính object đó; CAS chỉ bảo vệ **reference**, không đảo ngược các mutation đã xảy ra.
+**Do not** mutate a `List`/`Map` already shared across threads inside the lambda and return that same object; CAS only guards the **reference**, without rolling back mutations already made.
 
-## 9. `AtomicReference<V>` với immutable state nhiều trường
+## 9. `AtomicReference<V>` with a multi-field immutable state
 
-`AtomicInteger`/`AtomicLong` bảo vệ **một giá trị primitive**. Khi hai hoặc nhiều trường phải cùng thay đổi theo invariant, có thể đặt chúng vào **một object immutable** và dùng `AtomicReference<State>` để thay **toàn bộ state** bằng một CAS.
+`AtomicInteger`/`AtomicLong` guard **one primitive value**. When two or more fields must change together under an invariant, place them in **an immutable object** and use `AtomicReference<State>` to swap **the entire state** in a single CAS.
 
-Lưu `AtomicReferenceStateDemo.java`:
+Save `AtomicReferenceStateDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -525,28 +525,28 @@ updated = AccountState[balance=85, revision=2]
 final = AccountState[balance=85, revision=2]
 ```
 
-Cách viết này bảo đảm reader gọi `account.get()` nhận một **pair balance + revision cùng từ một state đã publish**, không phải balance mới và revision cũ bị trộn do hai atomic độc lập.
+This style guarantees a reader calling `account.get()` receives a **balance + revision pair from the same published state**, never a new balance mixed with an old revision from two independent atomics.
 
-**Quan trọng:** object phải thực sự immutable ở các field có liên quan. Java `record` có các field final, nhưng nếu record chứa một `ArrayList` mutable hoặc một object khác có mutable state, record đó chỉ **shallow immutable**; mutation bên trong vẫn có thể xảy ra ngoài CAS. Dùng các cấu trúc bất biến hoặc defensive copy khi cần.
+**Important:** the object must be genuinely immutable in all relevant fields. A Java `record` has `final` fields, yet if the record holds a mutable `ArrayList` or another object with mutable state, that record is only **shallowly immutable**; internal mutation can still happen outside CAS. Use immutable structures or defensive copies where needed.
 
-**Không coi đây là hệ thống chuyển tiền nhiều tài khoản**: CAS trên một AtomicReference đảm bảo cập nhật **một reference trong một process**, không tạo transaction giữa hai tài khoản, hai tiến trình hoặc database. Kiểm soát quy tắc số dư và persistence ở tầng nghiệp vụ phù hợp.
+**Do not mistake this for a multi-account money transfer system**: CAS on one `AtomicReference` ensures atomic updates of **one reference within one process**, not a transaction across two accounts, two processes, or a database. Enforce balance rules and persistence at the appropriate business layer.
 
-## 10. Cập nhật danh sách bằng cách tạo bản copy bất biến
+## 10. Updating lists by creating an immutable copy
 
-Một lỗi phổ biến với `AtomicReference<List<T>>`:
+A common bug with `AtomicReference<List<T>>`:
 
 ```java
 ref.updateAndGet(list -> {
-    list.add("A");     // SAI nếu list đang chia sẻ
+    list.add("A");     // WRONG if list is shared
     return list;
 });
 ```
 
-*Snippet phản ví dụ: nếu callback chạy nhiều lần, danh sách có thể bị sửa nhiều lần; CAS không bảo vệ mutation của `list`.*
+*Counterexample snippet: if the callback runs multiple times, the list can be modified multiple times; CAS does not protect mutations of `list`.*
 
-Thay vào đó, lấy state cũ làm nguồn chỉ đọc, tạo một list **mới**, thay reference bằng list bất biến:
+Instead, treat the old state as read-only input, build a **new** list, and swap the reference to an immutable list:
 
-Lưu `AtomicReferenceListDemo.java`:
+Save `AtomicReferenceListDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -591,15 +591,15 @@ afterMore = [A, B, C]
 sameFinal = true
 ```
 
-Ở đây mỗi lần CAS thử lại chỉ tạo **bản copy cục bộ mới**, không chạm một list dùng chung. Sau khi CAS thành công, state là một list **unmodifiable** theo contract của `List.copyOf`. `List.copyOf` không cho phép phần tử null và cũng không làm immutable các object mutable bên trong list.
+Here each CAS retry only creates a **fresh local copy**, never touching a shared list. Once CAS succeeds, the state is an **unmodifiable** list per the `List.copyOf` contract. `List.copyOf` disallows `null` elements and does not make mutable objects inside the list immutable.
 
-**Giới hạn hiệu năng:** copy cả danh sách mỗi lần cập nhật có chi phí O(n). Nếu danh sách rất lớn, ghi liên tục hoặc nhiều thread cùng append, đây có thể không phải cấu trúc phù hợp. Cân nhắc concurrent queue, cấu trúc persistent immutable hoặc batching tùy bài toán; đừng dùng CAS-loop copy list như một giải pháp chung cho mọi collection.
+**Performance limitation:** copying the entire list on every update costs $O(n)$. If the list is very large, written continuously, or appended to by many threads, this may not be the right structure. Consider a concurrent queue, persistent immutable structures, or batching depending on the problem; do not use CAS-loop list copying as a universal collection solution.
 
-## 11. `AtomicReference` cho phép null — nhưng lambda phải xử lý
+## 11. `AtomicReference` allows null — yet lambdas must handle it
 
-Khác với `ConcurrentHashMap` không chấp nhận value null, `AtomicReference<V>` có thể giữ `null` như một trạng thái hợp lệ. Nếu lambda gọi method trên current mà không kiểm tra null, có thể ném `NullPointerException`.
+Unlike `ConcurrentHashMap`, which rejects `null` values, `AtomicReference<V>` can hold `null` as a valid state. If a lambda calls a method on `current` without checking for `null`, it can throw `NullPointerException`.
 
-Lưu `AtomicReferenceNullDemo.java`:
+Save `AtomicReferenceNullDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -639,21 +639,21 @@ extended = ready!
 final = ready!
 ```
 
-Nếu callback trả null, `AtomicReference` có thể cập nhật thành null. Điều này có thể là contract hợp lệ như “không có giá trị”, nhưng phải xem xét cách các thread khác đọc và cách code bảo vệ null.
+If a callback returns `null`, `AtomicReference` can update to `null`. That may be a valid contract meaning "no value", provided you account for how other threads read it and guard against `null`.
 
-Một `null` từ atomic reference không đồng nghĩa “future bị lỗi” hay “key thiếu trong map”; đây là giá trị hiện tại của chính reference, cần được giải thích theo domain.
+A `null` from an atomic reference does not mean "failed future" or "missing map key"; it is the current value of the reference itself and must be interpreted according to the domain.
 
-## 12. Mảng atomic: `AtomicIntegerArray` và `AtomicReferenceArray`
+## 12. Atomic arrays: `AtomicIntegerArray` and `AtomicReferenceArray`
 
-Khi cần nhiều slot độc lập, các class atomic array cung cấp overload nhận **index**:
+When many independent slots are needed, atomic array classes provide overloads taking an **index**:
 
 - `getAndUpdate(index, operator)` / `updateAndGet(index, operator)`.
 - `getAndAccumulate(index, x, operator)` / `accumulateAndGet(index, x, operator)`.
 - `get(index)`, `set(index,value)`, `compareAndSet(index,expected,update)`.
 
-Mỗi phép cập nhật bảo vệ **một slot**. Nó **không** làm thao tác cập nhật hai index khác nhau trở thành một transaction.
+Each update protects **a single slot**. It **does not** turn updates across two different indices into one transaction.
 
-Lưu `AtomicArrayVariantsDemo.java`:
+Save `AtomicArrayVariantsDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -713,23 +713,23 @@ values = [0, 12, 6]
 referenceValues = [A, b!]
 ```
 
-Các index từ 0 đến `length()-1`. Truy cập ngoài phạm vi ném `IndexOutOfBoundsException`. Cũng giống `AtomicReference` thường, `AtomicReferenceArray` bảo vệ **việc thay reference ở một slot**, không tự bảo vệ mutable object được trỏ tới.
+Indices run from `0` to `length()-1`. Out-of-bounds access throws `IndexOutOfBoundsException`. Just like regular `AtomicReference`, `AtomicReferenceArray` protects **swapping the reference at a single slot**, not mutable objects pointed to by that slot.
 
-**Chọn kiểu:** nếu cần một mảng dài với từng phần tử có update atomically, atomic array hợp lý; nếu cần một invariant liên quan tất cả index, cân nhắc immutable aggregate state, lock hoặc cấu trúc phù hợp hơn.
+**Choosing types:** if you need a long array where each element is updated atomically, an atomic array makes sense; if you need an invariant spanning all indices, consider immutable aggregate state, locks, or a better-suited structure.
 
-## 13. `AtomicIntegerFieldUpdater`: cập nhật một field volatile trong object
+## 13. `AtomicIntegerFieldUpdater`: updating a volatile field in an object
 
-Không phải lúc nào cũng cần bọc mỗi counter trong một object `AtomicInteger`. `AtomicIntegerFieldUpdater<T>` cung cấp atomic update đối với một field `volatile int` có quyền truy cập hợp lệ trong một object thuộc class đích.
+You do not always need to wrap every counter in an `AtomicInteger` object. `AtomicIntegerFieldUpdater<T>` provides atomic updates to an accessible `volatile int` field in an object of the target class.
 
-Yêu cầu quan trọng:
+Important requirements:
 
-- Field mục tiêu phải có kiểu đúng (ví dụ `volatile int` cho `AtomicIntegerFieldUpdater`).
-- Không được là field tùy ý không volatile hoặc dùng sai kiểu dữ liệu.
-- Java access control vẫn áp dụng; việc gọi `newUpdater(...)` có thể thất bại do field không tồn tại, sai modifier hoặc không đủ quyền.
-- Các cập nhật của updater áp dụng cho **field trên object được truyền vào**, không phải một object updater tự lưu counter.
-- Hàm callback vẫn phải side-effect-free và có thể bị tính lại khi contention.
+- The target field must have the right type (e.g., `volatile int` for `AtomicIntegerFieldUpdater`).
+- It cannot be an arbitrary non-volatile field or wrong data type.
+- Java access controls still apply; calling `newUpdater(...)` can fail if the field does not exist, has invalid modifiers, or lacks visibility.
+- The updater's updates apply to **the field on the passed-in object**, not an updater object storing its own counter.
+- The callback function must still be side-effect-free and may be recomputed under contention.
 
-Lưu `AtomicFieldUpdaterDemo.java`:
+Save `AtomicFieldUpdaterDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
@@ -770,17 +770,17 @@ updated = 7
 fieldValue = 7
 ```
 
-Có các họ tương tự như `AtomicLongFieldUpdater` và `AtomicReferenceFieldUpdater`, với yêu cầu modifier/kiểu field tương ứng.
+Analogous classes exist such as `AtomicLongFieldUpdater` and `AtomicReferenceFieldUpdater`, with corresponding field modifier and type requirements.
 
-### 13.1. Khi nào không nên dùng field updater?
+### 13.1. When should you avoid field updaters?
 
-`AtomicFieldUpdater` có nhiều ràng buộc field, quyền truy cập và chi tiết layout object. Nếu không có lý do rõ về memory footprint hoặc tương thích object model, dùng `AtomicInteger`/`AtomicReference` thường trực quan hơn. Trong các codebase mới có nhu cầu access mode chi tiết hoặc cập nhật field với VarHandle, `VarHandle` là API hiện hành từ Java 9; nhưng không nên tự chuyển mọi code sang VarHandle nếu chỉ cần bốn phép cập nhật thông dụng.
+`AtomicFieldUpdater` imposes constraints on fields, access rights, and object layout details. Without a clear reason involving memory footprint or object-model compatibility, using `AtomicInteger`/`AtomicReference` is usually more straightforward. In newer codebases needing fine-grained access modes or field updates via `VarHandle`, `VarHandle` has been the modern API since Java 9; however, do not rewrite everything to `VarHandle` if only these four common update operations are needed.
 
-## 14. Nhiều thread cập nhật chung một AtomicInteger
+## 14. Multiple threads updating a shared AtomicInteger
 
-Muốn chứng minh **không mất update**, chạy nhiều thread, mỗi thread cập nhật 1.000 lần, rồi chờ mọi task hoàn tất trước khi đọc kết quả. Đây là bài test tính đúng đắn, không đo tốc độ.
+To prove **no lost updates**, run multiple threads, each updating 1,000 times, and await completion of all tasks before reading the result. This is a correctness test, not a speed benchmark.
 
-Lưu `AtomicConcurrentCounterDemo.java`:
+Save `AtomicConcurrentCounterDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -831,20 +831,20 @@ actual = 4000
 correct = true
 ```
 
-Ở đây kết quả cuối là 4000 vì phép cộng 1 là cập nhật atomic cho một biến và **toàn bộ writers đã kết thúc trước khi assert**. Không cần phụ thuộc cách thread interleave.
+Here the final result is 4000 because adding 1 is an atomic update on a single variable and **all writers finished before the assertion**. It does not depend on how threads interleave.
 
-**Đừng suy từ bài test này rằng updateAndGet luôn tối ưu nhất cho counter.** Nếu nghiệp vụ chỉ tăng 1, `incrementAndGet` diễn đạt ngắn hơn; nếu chỉ cần thống kê tổng cộng rất nhiều thread, `LongAdder` có thể cho throughput tốt hơn dưới contention, nhưng `sum()` có semantics khác khi đang cập nhật. Xem mục 19.
+**Do not infer from this test that `updateAndGet` is always optimal for counters.** If business logic only increments by 1, `incrementAndGet` is shorter; if only high-throughput summation across many threads is needed, `LongAdder` may deliver better throughput under contention, though `sum()` has different semantics during updates. See Section 18.
 
-## 15. Bảo toàn invariant nhiều field với AtomicReference
+## 15. Preserving multi-field invariants with AtomicReference
 
-Một ví dụ nhiều field là hàng tồn kho gồm:
+A multi-field example is inventory consisting of:
 
-- `available`: số lượng còn lại.
-- `sold`: số lượng đã bán.
+- `available`: remaining quantity.
+- `sold`: quantity sold.
 
-Giả sử hệ thống ban đầu có 3 đơn vị và chỉ cho giảm available khi available > 0. Muốn giữ invariant `available + sold == 3`, đặt cả hai vào **cùng một record** rồi cập nhật cả state bằng `AtomicReference.updateAndGet`.
+Suppose the system starts with 3 units and only decrements `available` when `available > 0`. To preserve the invariant `available + sold == 3`, place both in **the same record** and update the entire state via `AtomicReference.updateAndGet`.
 
-Lưu `AtomicInventoryInvariantDemo.java`:
+Save `AtomicInventoryInvariantDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -905,19 +905,19 @@ invariant = true
 nonNegative = true
 ```
 
-Có 5 request tranh chấp 3 đơn vị; **chỉ ba đơn vị được trừ vào state**, hai request còn lại giữ state ở 0. Tuy nhiên, ví dụ này **không trả trạng thái thành công cho mỗi request**, không ghi order, không có persistence hay transaction phân tán. Trong hệ thống bán hàng thật, cần thiết kế cách báo kết quả cho từng request và phối hợp database/đơn hàng.
+5 requests contend for 3 units; **only three units are deducted from state**, and the remaining two requests leave state at 0. However, this example **does not return per-request success status**, does not persist orders, and provides no persistence or distributed transactions. In a real sales system, you must design how each request gets its result and coordinate with the database/orders.
 
-**Không đặt `chargeCreditCard()` bên trong lambda cập nhật**: do CAS retry, một request có thể bị charge nhiều lần dù chỉ một lần cập nhật state. Tách bước ghi nhận quyết định bán hàng và bước tương tác hệ thống ngoài thành workflow giao dịch/idempotent rõ ràng.
+**Do not place `chargeCreditCard()` inside the update lambda**: due to CAS retries, one request could be charged multiple times for a single state update. Separate recording the sale decision from external-system interactions into an explicit transactional/idempotent workflow.
 
-## 16. Overflow và exception của update function
+## 16. Overflow and exceptions in update functions
 
-`AtomicInteger` và `AtomicLong` có phạm vi số hữu hạn. Nếu hàm cập nhật dùng phép `current + 1` với `int` ở `Integer.MAX_VALUE`, kết quả Java tràn về `Integer.MIN_VALUE` theo quy tắc số nguyên.
+`AtomicInteger` and `AtomicLong` have finite numeric ranges. If an update function computes `current + 1` on an `int` at `Integer.MAX_VALUE`, Java wraps around to `Integer.MIN_VALUE` per integer rules.
 
-`AtomicInteger` làm phép cập nhật atomically, **không tự kiểm tra overflow**.
+`AtomicInteger` performs updates atomically, **without automatically checking for overflow**.
 
-Nếu nghiệp vụ không cho phép overflow, dùng `Math.addExact`/`Math.multiplyExact` trong updater (hoặc quy tắc kiểm tra bằng phạm vi rộng hơn) để ném exception thay vì ghi giá trị tràn.
+If business logic forbids overflow, use `Math.addExact`/`Math.multiplyExact` in the updater (or a wider-range check) to throw an exception rather than storing a wrapped value.
 
-Lưu `AtomicOverflowDemo.java`:
+Save `AtomicOverflowDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -958,13 +958,13 @@ wrapped = -2147483648
 checkedValue = 2147483647
 ```
 
-Trong ví dụ không có concurrent writer, exception xảy ra **trước khi cập nhật**, nên `checked` vẫn giữ `Integer.MAX_VALUE`. Nhưng khi có thread khác, không nên khẳng định sau exception toàn bộ state “chưa ai thay đổi”: một thread khác vẫn có thể cập nhật AtomicInteger đồng thời.
+In this single-threaded example with no concurrent writers, the exception occurs **before the update**, so `checked` retains `Integer.MAX_VALUE`. However, when other threads exist, do not assume that after an exception "nobody modified the state": another thread could still update the `AtomicInteger` concurrently.
 
-### 16.1. Nếu lambda ném exception
+### 16.1. What if the lambda throws an exception?
 
-Nếu update function throw, **lần thử cập nhật đó** không tạo giá trị mới từ hàm. Exception được truyền cho caller (được bọc thêm hay không tùy call path của ứng dụng). Đừng nuốt exception rồi giả vờ cập nhật thành công.
+If the update function throws, **that update attempt** produces no new value from the function. The exception propagates to the caller (wrapped or unwrapped depending on the application call path). Never swallow the exception and pretend the update succeeded.
 
-Lưu `AtomicUpdateExceptionDemo.java`:
+Save `AtomicUpdateExceptionDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1007,20 +1007,20 @@ afterRejected = 3
 afterValid = 2
 ```
 
-Với code gọi API thực, nên log nguyên nhân tại tầng được phép và trả thông báo domain phù hợp. Không biến exception từ callback thành một side effect khác chạy bên trong vòng CAS rồi bỏ qua.
+In production call paths, log the cause at the authorized layer and return an appropriate domain error. Never turn a callback exception into another side effect inside the CAS loop and ignore it.
 
-## 17. Phép cập nhật đơn nhất không biến cả workflow thành atomic
+## 17. A single atomic update does not make a whole workflow atomic
 
-Một AtomicInteger đảm bảo atomicity của việc cập nhật **một giá trị**; nó không tự tạo atomicity cho:
+An `AtomicInteger` guarantees atomicity for updating **a single value**; it does not create atomicity for:
 
-- Hai `AtomicInteger` riêng lẻ.
-- Hai slot khác nhau trong `AtomicIntegerArray`.
-- Một update AtomicReference và một database transaction.
-- Một atomic counter với một network request đã gửi.
-- Việc cập nhật object mutable nằm sau một AtomicReference.
-- Một quy trình nhiều bước có quy tắc kiểm tra và side effect tách rời mà không có bảo vệ.
+- Two separate `AtomicInteger` instances.
+- Two different slots in an `AtomicIntegerArray`.
+- An `AtomicReference` update and a database transaction.
+- An atomic counter and a sent network request.
+- Updating a mutable object sitting behind an `AtomicReference`.
+- A multi-step workflow with unguarded check rules and separated side effects.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 if (balance.get() >= amount) {
@@ -1028,48 +1028,48 @@ if (balance.get() >= amount) {
 }
 ```
 
-*Đây là snippet anti-pattern: `balance` và `amount` cần được khai báo. Check và update là hai thao tác riêng, nên nhiều thread có thể cùng đọc đủ số dư rồi cùng trừ.*
+*This is an anti-pattern snippet: `balance` and `amount` would need to be declared. Check and update are two separate operations, so multiple threads can both read sufficient balance and both deduct.*
 
-**Cách sửa** với một numeric state: dùng `updateAndGet` có condition ngay trong callback để giữ invariant về state, rồi thiết kế cách báo thành công; hoặc viết CAS loop trả kết quả đúng khi operation chỉ được chấp nhận nếu đủ số dư. Nếu nghiệp vụ cần nhiều trường/kết quả, dùng immutable state trong một AtomicReference; nếu cần nhiều tài khoản/database, dùng transaction hoặc cơ chế đồng bộ thích hợp.
+**How to fix** for a single numeric state: place the condition right inside the `updateAndGet` callback to uphold the state invariant and design a way to signal success; or write a CAS loop returning a valid outcome when the operation is accepted only if balance suffices. If business logic needs multiple fields/results, use immutable state inside one `AtomicReference`; if multiple accounts or a database are involved, use a transaction or appropriate synchronization mechanism.
 
-### 17.1. CAS retry và visibility
+### 17.1. CAS retry and visibility
 
-Theo Java API hiện hành, các phương thức này có **memory effects như `VarHandle.compareAndSet`**. Điều đó bao gồm các bảo đảm cập nhật/quan sát state phù hợp với CAS trên chính biến atomic.
+Per current Java API documentation, these methods have **memory effects like `VarHandle.compareAndSet`**. That includes the update/observation guarantees appropriate for CAS on that atomic variable itself.
 
-Không nên mô tả mỗi lần đọc state là một transaction snapshot của toàn ứng dụng. Thread-safe ở cấp atomic variable **không đồng nghĩa** an toàn khi truy cập hàng chục object mutable mà lambda đóng trên đó.
+Do not describe every state read as an application-wide transactional snapshot. Thread safety at the atomic-variable level **does not imply** safety when accessing dozens of mutable objects captured by the lambda.
 
-### 17.2. Reference equality và ABA
+### 17.2. Reference equality and ABA
 
-`AtomicReference.compareAndSet(expected,newValue)` so sánh **reference identity** cho expected state; các phương thức functional update có thể dùng CAS nội bộ. Trong một số thuật toán lock-free, hiện tượng **ABA** xảy ra khi state đổi A→B→A làm một CAS chỉ xét reference tưởng rằng không có thay đổi.
+`AtomicReference.compareAndSet(expected,newValue)` compares **reference identity** for the expected state; functional update methods may use CAS internally. In some lock-free algorithms, the **ABA** phenomenon occurs when state changes `A→B→A`, making a reference-only CAS believe nothing changed.
 
-`AtomicStampedReference` và `AtomicMarkableReference` là API hiện hành để xử lý các trường hợp cần version/mark, nhưng **không có nghĩa mọi AtomicReference.updateAndGet đều phải dùng stamped reference**. Chỉ dùng những primitive đó khi thiết kế thuật toán có nguy cơ ABA cụ thể, và cần kiểm tra invariant bằng test.
+`AtomicStampedReference` and `AtomicMarkableReference` are current APIs for handling cases needing versions or marks, though **that does not mean every `AtomicReference.updateAndGet` must use a stamped reference**. Use those primitives only when designing an algorithm with a specific ABA risk, and verify invariants with tests.
 
-Trong ví dụ immutable record `AccountState(balance, revision)`, revision được ghi trong state để minh họa dữ liệu; nó không tự thay thế mọi cơ chế chống ABA trong một thuật toán CAS đặc thù.
+In the `AccountState(balance, revision)` immutable record example, `revision` is stored in the state to illustrate data; it does not automatically replace every ABA-prevention mechanism in a specialized CAS algorithm.
 
-## 18. Lựa chọn giữa AtomicInteger, AtomicLong, AtomicReference và LongAdder
+## 18. Choosing between AtomicInteger, AtomicLong, AtomicReference, and LongAdder
 
-| Nhu cầu | Kiểu/API nên xem xét | Vì sao |
+| Need | Type/API to consider | Why |
 | --- | --- | --- |
-| Một counter int với logic custom | `AtomicInteger.updateAndGet` / `accumulateAndGet` | Cập nhật scalar atomically |
-| Một counter long với logic custom | `AtomicLong` | Dải số rộng hơn |
-| Chỉ tăng/giảm số 1 hoặc delta | `incrementAndGet` / `getAndAdd` | Ý định đơn giản, không cần lambda |
-| Một bất biến liên quan vài field | `AtomicReference<ImmutableState>` | Thay cả state bằng một CAS |
-| Nhiều slot độc lập | `AtomicIntegerArray`/`AtomicReferenceArray` | Atomicity từng index |
-| Một field volatile trong object hiện hữu | `Atomic*FieldUpdater` | Không cần wrapper Atomic riêng nhưng phải thỏa ràng buộc |
-| Bộ đếm thống kê contention cao, không cần từng giá trị updated sau mỗi thao tác | `LongAdder` | Có thể giảm contention |
-| Phép tích lũy giao hoán/kết hợp với identity | `LongAccumulator` | API tích lũy chuyên biệt |
-| Nhiều giá trị có transaction nghiệp vụ chung | Lock/DB transaction/aggregate state | Một atomic scalar không đủ |
+| An `int` counter with custom logic | `AtomicInteger.updateAndGet` / `accumulateAndGet` | Atomically updates a scalar |
+| A `long` counter with custom logic | `AtomicLong` | Wider numeric range |
+| Only incrementing/decrementing by 1 or a delta | `incrementAndGet` / `getAndAdd` | Simpler intent, no lambda needed |
+| An invariant spanning a few fields | `AtomicReference<ImmutableState>` | Replaces entire state in one CAS |
+| Many independent slots | `AtomicIntegerArray`/`AtomicReferenceArray` | Per-index atomicity |
+| A `volatile` field in an existing object | `Atomic*FieldUpdater` | Avoids wrapper object, must meet constraints |
+| High-contention stats counter, no need for updated value per op | `LongAdder` | Can reduce contention |
+| Associative/commutative accumulation with identity | `LongAccumulator` | Specialized accumulation API |
+| Multiple values sharing a business transaction | Lock/DB transaction/aggregate state | One atomic scalar is insufficient |
 
-**Bảo đảm khác nhau:**
+**Different guarantees:**
 
-- `AtomicLong.addAndGet` trả **giá trị mới chính xác** của operation được thực hiện tại thời điểm atomic update.
-- `LongAdder.add` trả `void`; `LongAdder.sum()` **không phải snapshot nguyên tử** khi các thread đang cập nhật. Nó phù hợp với thống kê cần throughput, chứ không thay hoàn toàn AtomicLong cho các thuật toán cần `compareAndSet`, giá trị trước/sau của chính update hoặc điều kiện gắn với update.
-- `LongAccumulator.accumulate(x)` tích lũy với function và identity, kết quả có thể được đọc qua `get()`; các điều kiện đại số và snapshot là khác với AtomicLong functional update. Đừng dùng nó khi kết quả phụ thuộc một thứ tự operation cụ thể.
-- `AtomicReference` tiện để bảo vệ consistency của state nhỏ/immutable, nhưng mỗi retry có thể tạo nhiều object hơn và tăng contention khi state lớn.
+- `AtomicLong.addAndGet` returns the **exact new value** of the operation at the point of the atomic update.
+- `LongAdder.add` returns `void`; `LongAdder.sum()` **is not an atomic snapshot** while threads are updating. It suits throughput-oriented statistics rather than fully replacing `AtomicLong` for algorithms needing `compareAndSet`, before/after values of an individual update, or update-coupled conditions.
+- `LongAccumulator.accumulate(x)` accumulates using a function and identity, readable via `get()`; its algebraic and snapshot conditions differ from `AtomicLong` functional updates. Do not use it when results depend on a specific operation order.
+- `AtomicReference` is convenient for maintaining consistency of small/immutable state, though each retry may allocate more objects and increase contention if state is large.
 
-### 18.1. Ví dụ so kết quả khi không có writer đang chạy
+### 18.1. Example comparing results with no writers running
 
-Lưu `AtomicVsLongAdderDemo.java`:
+Save `AtomicVsLongAdderDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -1113,69 +1113,69 @@ max = 30
 sameSum = true
 ```
 
-Từ bài test không concurrent writer này, hai tổng bằng nhau. Không suy ra latency giống nhau hoặc `LongAdder.sum()` có atomic snapshot trong lúc thread khác vẫn đang tăng. Muốn so hiệu năng, phải benchmark trên workload thực với số thread, contention và môi trường CPU đại diện.
+In this test without concurrent writers, both sums match. Do not infer identical latency or that `LongAdder.sum()` provides an atomic snapshot while other threads continue incrementing. To compare performance, benchmark on a real workload with representative thread counts, contention, and CPU environment.
 
-## 19. Cách chọn phương thức theo giá trị caller cần
+## 19. Choosing the method based on what the caller needs
 
-Câu hỏi nhanh:
+Quick questions:
 
-- “Tôi cần **giá trị trước khi thay đổi**?” → `getAndUpdate` hoặc `getAndAccumulate`.
-- “Tôi cần **giá trị vừa được ghi**?” → `updateAndGet` hoặc `accumulateAndGet`.
-- “Tôi có **chỉ một giá trị hiện tại** cần tính lại?” → unary update.
-- “Tôi có một **đối số x mới** muốn đưa vào phép gộp?” → binary accumulate.
-- “Tôi chỉ cộng một hằng số?” → `getAndAdd` / `addAndGet` thường rõ ràng hơn.
-- “Tôi cần nhiều field luôn nhất quán?” → `AtomicReference<ImmutableState>` hoặc cơ chế đồng bộ phù hợp.
-- “Tôi phải gọi network/API trong quá trình cập nhật?” → **không đặt vào callback CAS**; thiết kế workflow/idempotency ngoài lambda.
-- “Tôi cần biết một request có được chấp nhận không?” → đừng tự suy từ giá trị sau update khi nhiều tình huống có thể tạo cùng giá trị; cần kết quả nghiệp vụ rõ ràng.
+- "Do I need the **value before the change**?" → `getAndUpdate` or `getAndAccumulate`.
+- "Do I need the **value just written**?" → `updateAndGet` or `accumulateAndGet`.
+- "Do I have **only one current value** to recompute?" → unary update.
+- "Do I have a **new argument `x`** to fold into the operation?" → binary accumulate.
+- "Am I only adding a constant?" → `getAndAdd` / `addAndGet` is usually clearer.
+- "Do I need multiple fields always consistent?" → `AtomicReference<ImmutableState>` or an appropriate synchronization mechanism.
+- "Must I call a network/API during the update?" → **do not place inside the CAS callback**; design workflow/idempotency outside the lambda.
+- "Do I need to know whether a request was accepted?" → do not deduce from post-update state when multiple cases yield the same value; return an explicit business result.
 
-### 19.1. Bẫy với hàm không giao hoán
+### 19.1. Trap with non-commutative functions
 
-Một hàm như `(current,x) -> current - x` dùng được cho `accumulateAndGet`, bởi vì mỗi CAS thành công tạo ra một bước cập nhật tuần tự hóa trên một atomic variable. Tuy nhiên, nếu hai thread đồng thời gọi `accumulateAndGet(2, subtract)` và `accumulateAndGet(5, subtract)`, thứ tự CAS thành công không được chọn theo thứ tự lời gọi trong source code.
+A function like `(current,x) -> current - x` works with `accumulateAndGet`, because each successful CAS establishes a serialized update step on a single atomic variable. However, if two threads concurrently call `accumulateAndGet(2, subtract)` and `accumulateAndGet(5, subtract)`, the order in which CAS succeeds is not determined by call order in source code.
 
-Với phép cộng/trừ đơn giản, có thể tình cờ kết quả cuối giống nhau, nhưng với phép nối chuỗi, ghép trạng thái, phép nhân–cộng phụ thuộc thứ tự hoặc các quy tắc phi giao hoán khác, kết quả có thể khác.
+With simple addition/subtraction, the final number may happen to match, yet with string concatenation, state merging, order-dependent multiply-add, or other non-commutative rules, the outcome can vary.
 
-**Không lấy behavior này để suy ngược rằng reducer của `ConcurrentHashMap.reduce` có thể không associative/commutative.** Các bulk parallel reductions là một nhóm API khác, có yêu cầu đại số riêng do có thể chia và kết hợp các nhánh theo cây.
+**Do not extrapolate from this behavior to conclude `ConcurrentHashMap.reduce` reducers can be non-associative/non-commutative.** Bulk parallel reductions are a different API family with distinct algebraic requirements because branches can be split and combined in a tree.
 
-## 20. Test chiến lược: kiểm chứng đúng mà không dựa vào timing
+## 20. Testing strategy: verifying correctness without depending on timing
 
-Bộ kiểm thử tốt cho atomic functional updates nên có:
+A solid test suite for atomic functional updates should cover:
 
-1. **Old/new return**: với cùng hàm, kiểm tra return từ `getAndUpdate` là state cũ và `updateAndGet` là state mới.
-2. **Thứ tự đối số**: accumulator phải tính từ `(current,x)`, không phải `(x,current)`.
-3. **Cạnh biên**: zero, số âm, giới hạn max/min, overflow.
-4. **Hàm từ chối**: lambda ném exception thì không ghi một giá trị mới từ lần thử đó.
-5. **Contention**: nhiều thread cùng cập nhật; đợi tất cả hoàn tất trước khi assert kết quả.
-6. **CAS retry**: orchestration với latch; test chứng minh callback có thể chạy lại, không gọi I/O.
-7. **Reference immutable state**: mọi field trong một state luôn giữ invariant.
-8. **Atomic array**: đúng index, lỗi out-of-bounds, cập nhật từng slot.
-9. **Field updater**: field volatile, access level hợp lệ và fail khi field không đúng contract.
-10. **Value null**: `AtomicReference` có thể giữ null, lambda phải xử lý nếu domain cho phép.
-11. **LongAdder**: sau khi writers dừng, tổng đúng; không assert snapshot nguyên tử khi writers đang tăng.
-12. **No external side effects**: callback không gửi email, tạo order hay cập nhật hệ thống ngoài.
-13. **No exact lambda count**: trừ một test điều khiển retry có chủ đích, không giả định callback đúng một lần.
-14. **Memory and performance**: đo contention, allocation và throughput riêng; correctness test không phải benchmark.
+1. **Old/new return values**: with the same function, verify `getAndUpdate` returns the old state and `updateAndGet` returns the new state.
+2. **Argument order**: accumulators must compute from `(current,x)`, not `(x,current)`.
+3. **Boundary cases**: zero, negative numbers, max/min bounds, overflow.
+4. **Rejecting functions**: when the lambda throws an exception, no new value from that attempt is written.
+5. **Contention**: multiple threads updating concurrently; await completion of all before asserting the final result.
+6. **CAS retry**: orchestrated with latches; verify the callback can re-run without performing I/O.
+7. **Immutable state reference**: all fields within a state preserve the invariant.
+8. **Atomic arrays**: valid indices, out-of-bounds errors, per-slot updates.
+9. **Field updaters**: `volatile` field, valid access level, and failure when the field violates contract.
+10. **Null values**: `AtomicReference` can hold `null`; lambdas must handle it if the domain permits `null`.
+11. **LongAdder**: after writers stop, sum is exact; do not assert atomic snapshots while writers are incrementing.
+12. **No external side effects**: callbacks never send emails, create orders, or update external systems.
+13. **No exact lambda count assumptions**: except in a deliberately controlled retry test, never assume the callback runs exactly once.
+14. **Memory and performance**: measure contention, allocation, and throughput separately; correctness tests are not benchmarks.
 
-**Đừng dùng `Thread.sleep` để cố ép contention** rồi phụ thuộc vào thứ tự thread. Ví dụ `AtomicRetryUnderContentionDemo` dùng `CountDownLatch` tạo đúng ranh giới CAS; ví dụ `AtomicConcurrentCounterDemo` đợi tất cả task qua `CompletableFuture.allOf` trước khi kiểm tra.
+**Do not use `Thread.sleep` to try to force contention** and rely on thread ordering. Example `AtomicRetryUnderContentionDemo` uses `CountDownLatch` to create the exact CAS boundary; `AtomicConcurrentCounterDemo` awaits all tasks via `CompletableFuture.allOf` before checking.
 
-### 20.1. Bài tập thực hành
+### 20.1. Practice exercises
 
-**Bài 1 — Return values.** Khởi tạo `AtomicInteger(7)`, gọi `getAndUpdate(v->v*2)` rồi `accumulateAndGet(5,Integer::sum)`. In giá trị cũ và giá trị mới.
+**Exercise 1 — Return values.** Initialize `AtomicInteger(7)`, call `getAndUpdate(v->v*2)`, then `accumulateAndGet(5,Integer::sum)`. Print the old and new values.
 
-**Bài 2 — Hạn mức.** Có một quota tối đa 10. Viết `updateAndGet` để tăng 5 nhưng không vượt 10; giải thích cách tránh overflow khi current gần `Integer.MAX_VALUE`.
+**Exercise 2 — Cap.** Given a maximum quota of 10, write `updateAndGet` to add 5 without exceeding 10; explain how to avoid overflow when `current` is near `Integer.MAX_VALUE`.
 
-**Bài 3 — Functional accumulator.** Giải thích vì sao `accumulateAndGet(3,(current,x)->current*10+x)` trên giá trị 10 cho ra 103. Nếu đảo đối số thì kết quả nào sai?
+**Exercise 3 — Functional accumulator.** Explain why `accumulateAndGet(3,(current,x)->current*10+x)` on value 10 yields 103. If arguments are swapped, what wrong result occurs?
 
-**Bài 4 — Retry hazard.** Nếu cập nhật được gọi 1 lần nhưng lambda bị tính 2 lần do CAS thất bại, điều gì xảy ra với `sendEmail()` nằm trong lambda? Nêu cách tách side effect.
+**Exercise 4 — Retry hazard.** If an update is invoked once yet the lambda evaluates twice due to a CAS failure, what happens to `sendEmail()` inside the lambda? Describe how to separate side effects.
 
-**Bài 5 — Immutable state.** Có record `State(int available, int sold)`. Dùng `AtomicReference` để chuyển 1 đơn vị từ available sang sold nếu có hàng, giữ invariant tổng không đổi.
+**Exercise 5 — Immutable state.** Given record `State(int available, int sold)`, use `AtomicReference` to move 1 unit from `available` to `sold` if stock remains, keeping the total invariant constant.
 
-**Bài 6 — Atomic arrays.** Dùng `AtomicIntegerArray` có 3 slot; tăng slot 1 bằng 5 rồi cộng thêm 7 với `accumulateAndGet`. Chứng minh slot 0 và slot 2 không thay đổi.
+**Exercise 6 — Atomic arrays.** Use a 3-slot `AtomicIntegerArray`; increment slot 1 by 5 and then add 7 with `accumulateAndGet`. Prove slots 0 and 2 remain unchanged.
 
-**Bài 7 — LongAdder.** Với 10 thread cập nhật counter nhiều lần, khi nào nên dùng `LongAdder` hơn `AtomicLong`? Nếu thuật toán cần trả số mới sau mỗi update thì thay thế có đầy đủ nghĩa không?
+**Exercise 7 — LongAdder.** With 10 threads updating a counter many times, when should you choose `LongAdder` over `AtomicLong`? If the algorithm must return the new number after every update, is it a full semantic replacement?
 
-### 20.2. Lời giải Java cho bài 1
+### 20.2. Java solution for Exercise 1
 
-Lưu `AtomicPractice.java`:
+Save `AtomicPractice.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1217,64 +1217,64 @@ final = 19
 status = READY
 ```
 
-Lời giải bài 2 xem `AtomicBoundedCounterDemo` kèm phần overflow. Bài 3 xem `AtomicAccumulateOrderDemo`. Bài 4 xem `AtomicRetryUnderContentionDemo`. Bài 5 xem `AtomicInventoryInvariantDemo`. Bài 6 xem `AtomicArrayVariantsDemo`. Bài 7 xem `AtomicVsLongAdderDemo`.
+For Exercise 2 solution, see `AtomicBoundedCounterDemo` plus the overflow notes. For Exercise 3, see `AtomicAccumulateOrderDemo`. For Exercise 4, see `AtomicRetryUnderContentionDemo`. For Exercise 5, see `AtomicInventoryInvariantDemo`. For Exercise 6, see `AtomicArrayVariantsDemo`. For Exercise 7, see `AtomicVsLongAdderDemo`.
 
-## 21. Lỗi phổ biến và cách phòng tránh
+## 21. Common mistakes and how to prevent them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm `getAndUpdate` trả giá trị mới | Caller nhận số cũ rồi tính sai | Đọc rõ tên: `getAnd...` trả old |
-| Nhầm `updateAndGet` trả giá trị cũ | Sai logic tính chênh lệch | Kiểm tra return semantics |
-| Đảo `(current,x)` thành `(x,current)` | Sai phép trừ, ghép chuỗi, cập nhật có thứ tự | Current luôn là đối số thứ nhất |
-| Đưa gửi email/I/O vào lambda | Có thể chạy nhiều lần do CAS retry | Hàm side-effect-free; I/O ngoài CAS |
-| Mutate object cũ trong AtomicReference | State có thể đã bị thay đổi trước CAS thành công | Dựng immutable state mới |
-| Nghĩ CAS trên reference bảo vệ mọi mutable field phía sau | Race trên object mutable | Dùng deep immutable hoặc synchronization |
-| Dùng `volatile int++` thay AtomicInteger | Mất increment | `incrementAndGet`/`updateAndGet` |
-| Nghĩ `updateAndGet` bảo vệ hai AtomicInteger độc lập | Invariant nhiều biến vẫn bị chen | Một immutable aggregate hoặc lock/transaction |
-| Dùng `Math.min(max, current+delta)` khi có nguy cơ overflow | Có thể âm hóa trước clamp | Kiểm tra overflow / `Math.addExact` |
-| Nuốt exception trong operator và trả state bất kỳ | Che lỗi nghiệp vụ | Báo lỗi hoặc có contract fallback minh bạch |
-| Giả định lambda đúng một lần | Duplicate side effect hoặc metrics sai | Không làm side effect trong updater |
-| Dùng `AtomicReference<List>` rồi gọi `list.add` | Mutation ngoài CAS, race | Copy local rồi publish immutable list |
-| Coi `getAndUpdate` là transaction database | Chỉ atomic trong JVM | Transaction ở storage/DB |
-| Dùng CAS nhưng cần biết request bán hàng có được chấp nhận | Giá trị state mới không luôn đủ để suy ra | Thiết kế result riêng và CAS loop hợp lệ |
-| Coi AtomicInteger increment và LongAdder.add có mọi semantics giống nhau | LongAdder không trả updated value, sum không atomic snapshot | Chọn theo contract |
-| Đưa custom function không giao hoán vào bulk parallel reduction | Kết quả tùy cách nhóm | Phân biệt reduction và atomic accumulator |
-| Benchmark một lần bằng `System.nanoTime` và kết luận speedup | Dễ bị JIT, scheduling, tải máy chi phối | Warmup, JMH, đo workloads đại diện |
-| Quên xử lý null của AtomicReference | NPE khi callback truy cập null | Chính sách init rõ ràng |
-| Dùng FieldUpdater cho field không volatile | Khởi tạo updater lỗi | Tuân thủ kiểu/volatile/access contract |
+| Thinking `getAndUpdate` returns the new value | Caller receives old number and miscalculates | Read names carefully: `getAnd...` returns old |
+| Thinking `updateAndGet` returns the old value | Broken delta logic | Verify return semantics |
+| Swapping `(current,x)` to `(x,current)` | Wrong subtraction, concatenation, ordered updates | `current` is always the first argument |
+| Putting email/I/O inside the lambda | May run multiple times on CAS retries | Side-effect-free function; I/O outside CAS |
+| Mutating the old object in `AtomicReference` | State may already be changed before CAS succeeds | Build a new immutable state |
+| Thinking CAS on reference protects mutable fields behind it | Races on mutable objects | Use deep immutability or synchronization |
+| Using `volatile int++` instead of `AtomicInteger` | Lost increments | `incrementAndGet`/`updateAndGet` |
+| Thinking `updateAndGet` protects two independent `AtomicInteger`s | Multi-variable invariant can still be torn | Single immutable aggregate or lock/transaction |
+| Using `Math.min(max, current+delta)` when overflow is possible | Can wrap negative before clamping | Check overflow / `Math.addExact` |
+| Swallowing exceptions in operator and returning arbitrary state | Masks business errors | Propagate errors or define transparent fallback contract |
+| Assuming lambda runs exactly once | Duplicate side effects or wrong metrics | No side effects in updaters |
+| Using `AtomicReference<List>` and calling `list.add` | Mutation outside CAS, races | Copy locally and publish immutable list |
+| Treating `getAndUpdate` as a database transaction | Only atomic inside the JVM | Transactions at storage/DB layer |
+| Using CAS when needing to know if a sale request was accepted | New state value may not distinguish outcomes | Design explicit outcome and valid CAS loop |
+| Treating `AtomicInteger` increment and `LongAdder.add` as having identical semantics | `LongAdder` returns no updated value, `sum` is no atomic snapshot | Pick according to contract |
+| Passing non-commutative custom functions into bulk parallel reduction | Results depend on grouping | Distinguish parallel reduction from atomic accumulator |
+| Benchmarking once with `System.nanoTime` and claiming speedup | Skewed by JIT, scheduling, machine load | Warmup, JMH, representative workloads |
+| Forgetting to handle `null` in `AtomicReference` | NPE when callback accesses `null` | Clear initialization policy |
+| Using `FieldUpdater` on a non-volatile field | Updater initialization fails | Follow type/volatile/access contract |
 
-## 22. Checklist code review trước khi đưa vào production
+## 22. Production code-review checklist
 
-- Giá trị tôi cần trả là **trước** hay **sau** cập nhật?
-- Đây là phép unary update hay accumulate với đối số `x`?
-- Tôi có đang dùng đúng thứ tự `(current,x)` không?
-- Có biến/mutable object được capture vào lambda trong khi thread khác có thể sửa không?
-- Lambda có hoàn toàn side-effect-free không? Có I/O, random không kiểm soát, sinh số thứ tự, log đếm sự kiện hoặc mutation shared state không?
-- Nếu CAS retry 10 lần, việc tính lambda 10 lần có vẫn an toàn không?
-- Tôi có cần trả **trạng thái chấp nhận/từ chối** của chính request thay vì chỉ state mới không?
-- Đã tránh read-check-write rời rạc cho invariant đang bị tranh chấp chưa?
-- Có overflow hoặc giá trị ngoài range có thể lọt qua operator không?
-- Với AtomicReference, state mới có immutable thực sự hay chỉ shallow immutable?
-- Nếu nhiều field liên quan, chúng có nằm trong một state được publish atomically không?
-- Với array, tôi có hiểu atomicity là **mỗi index** chứ không phải cả mảng không?
-- Với field updater, target field có đúng kiểu `volatile` và access level không?
-- Khi có exception trong updater, code có báo lỗi thay vì giả thành công không?
-- Đã test contention bằng latch/barrier và assert sau khi writers hoàn tất chưa?
-- Nếu dùng `LongAdder` hoặc `LongAccumulator`, có hiểu rằng snapshot/ordering và return semantics khác AtomicLong không?
-- Nếu có database/network, đã xác định rõ ranh giới transaction/idempotency chưa?
-- Đã chọn API Java hiện hành và không dùng kiến thức legacy không?
+- Is the value I need returned **before** or **after** the update?
+- Is this a unary update or an accumulate with argument `x`?
+- Am I using the right `(current,x)` order?
+- Are any variables/mutable objects captured into the lambda while other threads can modify them?
+- Is the lambda completely side-effect-free? Does it perform I/O, uncontrolled randomness, sequence generation, event-counting logs, or shared-state mutation?
+- If CAS retries 10 times, is evaluating the lambda 10 times still safe?
+- Do I need to return the **accepted/rejected status** of this specific request rather than just the new state?
+- Have I avoided separate read-check-write sequences on contended invariants?
+- Could overflow or out-of-range values slip past the operator?
+- With `AtomicReference`, is the new state truly immutable rather than shallowly immutable?
+- If multiple fields are related, do they reside in one atomically published state?
+- With arrays, do I understand atomicity is **per index**, not across the whole array?
+- With field updaters, does the target field have the right `volatile` modifier and access level?
+- When an exception occurs in an updater, does the code report an error instead of faking success?
+- Have I tested contention using latches/barriers and asserted after writers finish?
+- If using `LongAdder` or `LongAccumulator`, do I understand snapshot/ordering and return semantics differ from `AtomicLong`?
+- If a database/network is involved, are transaction/idempotency boundaries clearly defined?
+- Have I chosen current Java APIs and avoided legacy knowledge?
 
-## 23. Tài liệu Oracle Java hiện hành
+## 23. Current Oracle Java documentation
 
 - `AtomicInteger` — `getAndUpdate`, `updateAndGet`, `getAndAccumulate`, `accumulateAndGet`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
-- `AtomicLong` — các biến thể long: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html
-- `AtomicReference` — các biến thể reference: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html
-- `AtomicIntegerArray` — cập nhật theo index: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html
+- `AtomicLong` — `long` variants: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html
+- `AtomicReference` — reference variants: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html
+- `AtomicIntegerArray` — per-index updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html
 - `AtomicReferenceArray` — reference array: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReferenceArray.html
-- `AtomicIntegerFieldUpdater` — cập nhật field volatile: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerFieldUpdater.html
-- `AtomicReferenceFieldUpdater` — updater reference field: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReferenceFieldUpdater.html
-- `LongAdder` — counter khi có contention: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
-- `LongAccumulator` — accumulator có identity: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html
-- `VarHandle` — memory effects và compareAndSet: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html
+- `AtomicIntegerFieldUpdater` — updating `volatile` fields: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerFieldUpdater.html
+- `AtomicReferenceFieldUpdater` — reference field updater: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReferenceFieldUpdater.html
+- `LongAdder` — contended counter: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
+- `LongAccumulator` — accumulator with identity: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html
+- `VarHandle` — memory effects and `compareAndSet`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html
 
-**Tổng kết:** `getAndUpdate` và `getAndAccumulate` trả **state cũ**, còn `updateAndGet` và `accumulateAndGet` trả **state mới**. `accumulatorFunction(current,x)` nhận **current trước, x sau**. Các cập nhật được thực hiện atomically đối với một biến/slot/field được quản lý, nhưng **lambda có thể được tính lại khi tranh chấp**, vì vậy phải side-effect-free và không mutate object chia sẻ. Khi bài toán có nhiều field, cần cùng một immutable state hoặc cơ chế transaction phù hợp. Chọn AtomicInteger/AtomicLong/AtomicReference hay LongAdder theo **bảo đảm nghiệp vụ thật sự cần**, không chỉ theo cái tên “atomic”.
+**Summary:** `getAndUpdate` and `getAndAccumulate` return the **old state**, whereas `updateAndGet` and `accumulateAndGet` return the **new state**. `accumulatorFunction(current,x)` receives **`current` first, `x` second**. Updates are performed atomically on a single managed variable/slot/field, yet **the lambda may be recomputed under contention**, so it must be side-effect-free and never mutate shared objects. When a problem spans multiple fields, you need a single immutable state or an appropriate transaction mechanism. Choose `AtomicInteger`/`AtomicLong`/`AtomicReference` or `LongAdder` based on the **actual business guarantees required**, not merely the word "atomic".

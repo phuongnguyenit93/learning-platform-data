@@ -1,72 +1,72 @@
-# Readability, exports và opens trong Java Platform Module System
+# Readability, exports, and opens in the Java Platform Module System
 
-> **Chương:** Đóng gói JDK  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các thay đổi của nền tảng Java vẫn hữu ích trong Java hiện đại. Bài này giải thích cách Java Platform Module System (JPMS) kiểm soát quan hệ phụ thuộc, quyền truy cập package và reflection thông qua `requires`, `exports` và `opens`, đồng thời áp dụng các quy tắc đóng gói mạnh của JDK hiện nay.
+> **Chapter:** JDK Encapsulation  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring Java platform changes that remain useful in modern Java. This lesson explains how the Java Platform Module System (JPMS) controls dependency relationships, package access, and reflection through `requires`, `exports`, and `opens`, while applying today's JDK strong encapsulation rules.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt readability của module với quyền truy cập package.
-- Khai báo `requires`, `requires transitive` và `requires static` đúng mục đích.
-- Dùng `exports` để công bố API công khai cho module khác.
-- Dùng qualified exports để giới hạn module được phép truy cập package.
-- Dùng `opens` và qualified opens cho reflection lúc runtime.
-- Phân biệt `exports`, `opens` và `open module`.
-- Chẩn đoán lỗi `InaccessibleObjectException` và xử lý bằng module descriptor.
-- Hiểu vai trò giới hạn của `--add-exports` và `--add-opens` trong quá trình chuyển đổi.
-- Tránh phụ thuộc vào JDK internals và các tùy chọn đã lỗi thời.
+- Distinguish module readability from package accessibility.
+- Declare `requires`, `requires transitive`, and `requires static` for their intended purposes.
+- Use `exports` to expose public APIs to other modules.
+- Use qualified exports to restrict which modules may access a package.
+- Use `opens` and qualified opens for runtime reflection.
+- Distinguish `exports`, `opens`, and `open module`.
+- Diagnose `InaccessibleObjectException` errors and resolve them using module descriptors.
+- Understand the limited role of `--add-exports` and `--add-opens` during migration.
+- Avoid depending on JDK internals and obsolete options.
 
-## 1. Vì sao JPMS cần readability, exports và opens?
+## 1. Why does JPMS need readability, exports, and opens?
 
-Java Platform Module System được giới thiệu trong Java 9 để tổ chức ứng dụng và JDK thành các module có ranh giới rõ ràng. Mỗi module có thể khai báo:
+The Java Platform Module System was introduced in Java 9 to organize applications and the JDK into modules with clear boundaries. Each module can declare:
 
-- Nó phụ thuộc vào module nào.
-- Package nào được công bố cho module khác.
-- Package nào cho phép framework hoặc thư viện truy cập sâu bằng reflection.
+- Which modules it depends on.
+- Which packages are exposed to other modules.
+- Which packages allow frameworks or libraries deep access via reflection.
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are often confused:
 
-1. **Readability:** module hiện tại có đọc được module khác trong đồ thị phụ thuộc hay không.
-2. **Exports:** package có được công bố để module đọc nó sử dụng các kiểu và thành viên public hay không.
-3. **Opens:** package có cho phép truy cập sâu bằng reflection tại runtime hay không.
+1. **Readability:** whether the current module can read another module in the dependency graph.
+2. **Exports:** whether a package is exposed so modules reading it can use its public types and members.
+3. **Opens:** whether a package permits deep reflective access at runtime.
 
-Một module có thể đọc được module khác nhưng vẫn không truy cập được một package chưa được export. Tương tự, package được export không có nghĩa các trường private được mở cho deep reflection.
+A module may read another module yet still be unable to access an unexported package. Likewise, an exported package does not mean private fields are open for deep reflection.
 
-JPMS tách các quyền này để module có thể công bố API cần thiết, giữ phần triển khai nội bộ được đóng gói và chỉ mở reflection ở những package thật sự cần.
+JPMS separates these permissions so modules can expose necessary APIs, keep implementation internals encapsulated, and open reflection only for packages that genuinely need it.
 
-## 2. Mô hình ba lớp: readability, exports và opens
+## 2. Three-layer model: readability, exports, and opens
 
-Có thể hình dung quy trình truy cập giữa hai module như sau:
+The access flow between two modules can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Module A muốn sử dụng package trong Module B"] --> B{"A đọc được B?"}
-    B -->|Không| C["Khai báo requires phù hợp"]
+    A["Module A wants to use a package in Module B"] --> B{"Can A read B?"}
+    B -->|No| C["Declare appropriate requires"]
     C --> B
-    B -->|Có| D{"Package đã exports cho A?"}
-    D -->|Không| E["B khai báo exports hoặc qualified exports"]
+    B -->|Yes| D{"Is package exported to A?"}
+    D -->|No| E["B declares exports or qualified exports"]
     E --> D
-    D -->|Có| F["A dùng được kiểu và thành viên public được công bố"]
-    F --> G{"Cần reflection vào thành viên không public?"}
-    G -->|Không| H["Dùng API public"]
-    G -->|Có| I["B khai báo opens package cho A"]
-    I --> J["Reflection sâu được cho phép tại runtime"]
+    D -->|Yes| F["A can use exposed public types and members"]
+    F --> G{"Need reflection into non-public members?"}
+    G -->|No| H["Use public API"]
+    G -->|Yes| I["B declares opens package to A"]
+    I --> J["Deep reflection is allowed at runtime"]
 ```
 
-Các bước này trả lời những câu hỏi khác nhau:
+These steps answer different questions:
 
-- `requires` thiết lập quan hệ đọc module.
-- `exports` công bố package cho truy cập Java thông thường.
-- `opens` cho phép framework hoặc mã reflection truy cập sâu vào package tại runtime.
+- `requires` establishes the module readability relationship.
+- `exports` exposes a package for ordinary Java access.
+- `opens` allows frameworks or reflection code deep access into a package at runtime.
 
-Không thể dùng `requires` để thay thế `exports`, cũng không thể dùng `exports` để thay thế `opens`.
+You cannot use `requires` to replace `exports`, nor can you use `exports` to replace `opens`.
 
-## 3. Readability: requires khai báo module phụ thuộc
+## 3. Readability: requires declares module dependencies
 
-Một module có tên được khai báo trong `module-info.java`. Chỉ thị `requires` cho biết module hiện tại phụ thuộc và cần đọc module khác.
+A named module is declared in `module-info.java`. The `requires` directive indicates that the current module depends on and needs to read another module.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.billing {
@@ -75,17 +75,17 @@ module com.example.billing {
 }
 ```
 
-Module `com.example.billing` đọc được `java.sql` và `com.example.customer` theo đồ thị module. Vì vậy, mã trong billing có thể tham chiếu các kiểu public thuộc package mà các module đó export cho billing.
+Module `com.example.billing` reads `java.sql` and `com.example.customer` in the module graph. Therefore, code in billing can reference public types belonging to packages that those modules export to billing.
 
-`java.base` được mọi module tự động đọc; không cần khai báo `requires java.base`.
+`java.base` is automatically read by every module; declaring `requires java.base` is unnecessary.
 
-Readability không tự động mở toàn bộ package của module phụ thuộc. Nếu module billing đọc được module customer nhưng package chứa API chưa được export, mã billing vẫn không thể import và sử dụng API trong package đó.
+Readability does not automatically open every package of a dependent module. If billing reads customer, yet the package containing an API is not exported, billing code still cannot import and use APIs in that package.
 
 ### 3.1. requires transitive
 
-Dùng `requires transitive` khi API public của module hiện tại để lộ kiểu thuộc một module phụ thuộc và module sử dụng API đó cũng cần đọc module phụ thuộc.
+Use `requires transitive` when the public API of the current module exposes types belonging to a dependent module and modules consuming that API also need to read the dependent module.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.customer.api {
@@ -94,7 +94,7 @@ module com.example.customer.api {
 }
 ```
 
-Giả sử public API của `com.example.customer.api` trả về `CustomerId` thuộc module `com.example.shared.types`, và package chứa `CustomerId` được module shared types export. Module ứng dụng chỉ cần khai báo:
+Suppose the public API of `com.example.customer.api` returns `CustomerId` from module `com.example.shared.types`, and the package containing `CustomerId` is exported by shared types. The application module only needs to declare:
 
 ```java
 module com.example.application {
@@ -102,15 +102,15 @@ module com.example.application {
 }
 ```
 
-Vì quan hệ phụ thuộc được khai báo là transitive, module application cũng đọc được `com.example.shared.types`.
+Because the dependency relationship is declared transitive, the application module also reads `com.example.shared.types`.
 
-Không dùng `requires transitive` chỉ để làm cho dependency dễ dùng hơn. Chỉ dùng khi kiểu từ dependency thực sự xuất hiện trong API mà consumer cần truy cập. Nếu không, hãy dùng `requires` thông thường để tránh làm đồ thị readability lan rộng không cần thiết.
+Do not use `requires transitive` merely to make dependencies more convenient. Use it only when types from the dependency actually appear in the API that consumers need to access. Otherwise, use regular `requires` to avoid unnecessarily expanding the readability graph.
 
 ### 3.2. requires static
 
-`requires static` khai báo dependency cần có khi biên dịch nhưng có thể không hiện diện ở runtime.
+`requires static` declares a dependency required at compile time that may be absent at runtime.
 
-Ví dụ thường gặp là annotation hoặc kiểu chỉ dùng trong quá trình biên dịch:
+A common example is annotations or types used only during compilation:
 
 ```java
 module com.example.domain {
@@ -119,15 +119,15 @@ module com.example.domain {
 }
 ```
 
-Chỉ thị này không có nghĩa module có thể sử dụng dependency tùy ý khi dependency vắng mặt. Nếu đường chạy thực tế cần nạp hoặc gọi kiểu của module đó, module vẫn phải được cung cấp ở runtime.
+This directive does not mean the module can freely use the dependency when it is absent. If an actual execution path needs to load or call types from that module, the module must still be provided at runtime.
 
-Hãy dùng `requires static` cho dependency thực sự chỉ cần ở compile-time hoặc có điều kiện; đừng dùng nó để che giấu một dependency runtime bắt buộc.
+Use `requires static` for dependencies that are truly compile-time-only or conditional; do not use it to hide a mandatory runtime dependency.
 
-## 4. Exports: công bố package cho module khác
+## 4. Exports: exposing packages to other modules
 
-Chỉ thị `exports` cho phép module khác đọc và sử dụng các kiểu public trong package được công bố.
+The `exports` directive allows other modules to read and use public types in the exposed package.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.customer {
@@ -135,7 +135,7 @@ module com.example.customer {
 }
 ```
 
-Trong package `com.example.customer.api`, một kiểu public có thể được consumer sử dụng:
+In the `com.example.customer.api` package, a public type can be used by consumers:
 
 ```java
 package com.example.customer.api;
@@ -146,7 +146,7 @@ public record CustomerView(
 ) {}
 ```
 
-Module consumer khai báo dependency:
+A consumer module declares the dependency:
 
 ```java
 module com.example.report {
@@ -154,7 +154,7 @@ module com.example.report {
 }
 ```
 
-Sau đó có thể import và dùng API:
+Then it can import and use the API:
 
 ```java
 package com.example.report;
@@ -169,13 +169,13 @@ public class CustomerReport {
 }
 ```
 
-`exports` không làm mọi thành viên trong package trở thành public. Quy tắc truy cập Java thông thường vẫn áp dụng: consumer sử dụng được các kiểu và thành viên mà ngôn ngữ cho phép truy cập, chẳng hạn kiểu public và public member của kiểu đó.
+`exports` does not make every member in the package public. Ordinary Java access rules still apply: consumers can use types and members allowed by the language, such as public types and public members of those types.
 
-Các package khác của module customer vẫn được đóng gói nếu không export. Consumer không thể import một lớp implementation chỉ vì lớp đó có modifier `public` nhưng nằm trong package chưa được export.
+Other packages in the customer module remain encapsulated if not exported. A consumer cannot import an implementation class simply because that class has the `public` modifier while residing in an unexported package.
 
-## 5. Qualified exports: chỉ công bố cho module được chọn
+## 5. Qualified exports: exposing only to selected modules
 
-Nếu API chỉ dành cho một số module cụ thể, dùng qualified exports:
+If an API is intended only for specific modules, use qualified exports:
 
 ```java
 module com.example.customer {
@@ -185,21 +185,21 @@ module com.example.customer {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mọi module đọc được `com.example.customer` có thể sử dụng package `com.example.customer.api`.
-- Chỉ `com.example.billing` và `com.example.reporting` được sử dụng package `com.example.customer.spi` qua truy cập Java thông thường.
-- Module khác không nhận quyền truy cập package SPI chỉ vì nó đọc được module customer.
+- Any module reading `com.example.customer` can use the `com.example.customer.api` package.
+- Only `com.example.billing` and `com.example.reporting` can use the `com.example.customer.spi` package via ordinary Java access.
+- Other modules do not gain access to the SPI package simply because they read the customer module.
 
-Qualified exports giúp giữ API nội bộ giữa các module trong cùng một ứng dụng, đồng thời hạn chế việc vô tình biến package hỗ trợ thành API công khai cho toàn hệ sinh thái.
+Qualified exports help keep internal APIs shared among modules within the same application while avoiding accidentally turning supporting packages into public APIs for the entire ecosystem.
 
-Nếu một package cần trở thành API ổn định cho nhiều consumer độc lập, hãy cân nhắc export không giới hạn và quản lý tương thích API rõ ràng.
+If a package needs to become a stable API for many independent consumers, consider unconditional exports and manage API compatibility explicitly.
 
-## 6. Opens: cho phép deep reflection tại runtime
+## 6. Opens: allowing deep reflection at runtime
 
-Một số framework cần truy cập trường hoặc constructor không public để thực hiện dependency injection, binding, serialization hoặc ánh xạ dữ liệu.
+Some frameworks need access to non-public fields or constructors to perform dependency injection, binding, serialization, or data mapping.
 
-`opens` cho phép reflection sâu vào package tại runtime:
+`opens` allows deep reflection into a package at runtime:
 
 ```java
 module com.example.customer {
@@ -208,9 +208,9 @@ module com.example.customer {
 }
 ```
 
-Chỉ thị trên mở package `com.example.customer.model` cho reflection từ các module khác. Nó không công bố package này như API Java thông thường để module khác import kiểu của nó khi biên dịch.
+The directive above opens the `com.example.customer.model` package for reflection from other modules. It does not expose this package as an ordinary Java API for other modules to import its types during compilation.
 
-Ví dụ một entity có trường private:
+Example of an entity with a private field:
 
 ```java
 package com.example.customer.model;
@@ -225,7 +225,7 @@ public class CustomerEntity {
 }
 ```
 
-Một framework có thể lấy trường và yêu cầu quyền truy cập sâu:
+A framework can retrieve the field and request deep access:
 
 ```java
 import java.lang.reflect.Field;
@@ -249,11 +249,11 @@ public class EntityInspector {
 }
 ```
 
-Để chỉ mở cho framework cụ thể, dùng qualified opens thay vì mở package cho mọi module.
+To open only to a specific framework, use qualified opens instead of opening the package to every module.
 
-## 7. Qualified opens: giới hạn module được reflection truy cập
+## 7. Qualified opens: restricting modules granted reflective access
 
-Ví dụ module domain chỉ mở package model cho module persistence:
+Example of a domain module opening its model package only to the persistence module:
 
 ```java
 module com.example.customer {
@@ -264,33 +264,33 @@ module com.example.customer {
 }
 ```
 
-Module `com.example.persistence` có thể thực hiện deep reflection trong package model tại runtime. Module khác không nhận quyền này.
+Module `com.example.persistence` can perform deep reflection within the model package at runtime. Other modules do not receive this permission.
 
-Qualified opens thường phù hợp khi:
+Qualified opens is usually suitable when:
 
-- Chỉ một framework hoặc module mapper cần truy cập field private.
-- Các package khác của module vẫn cần đóng gói.
-- Muốn giảm phạm vi truy cập reflection.
-- Ứng dụng có nhiều module và cần thể hiện rõ quan hệ tin cậy.
+- Only a single framework or mapper module needs to access private fields.
+- Other packages in the module still need to stay encapsulated.
+- You want to minimize the scope of reflective access.
+- The application has multiple modules and needs to state trust relationships explicitly.
 
-Tên module ở vế `to` phải khớp tên module thực tế của thư viện hoặc framework. Khi dùng thư viện bên thứ ba, kiểm tra tên module được khai báo hoặc tên automatic module mà thư viện cung cấp.
+The module name in the `to` clause must match the actual module name of the library or framework. When using third-party libraries, verify the declared module name or automatic module name provided by the library.
 
-## 8. Phân biệt exports và opens
+## 8. Distinguishing exports and opens
 
-| Đặc điểm | `exports` | `opens` |
+| Characteristic | `exports` | `opens` |
 | --- | --- | --- |
-| Mục đích | Công bố API cho truy cập Java thông thường | Cho phép deep reflection tại runtime |
-| Thời điểm | Compile-time và runtime | Runtime |
-| Import kiểu từ package | Có thể, nếu module đọc được module nguồn và kiểu được phép truy cập | Không tạo quyền import package lúc biên dịch |
-| Truy cập public API | Có | Không thay thế exports |
-| Reflection vào private member | Không tự cấp quyền | Có thể, trong phạm vi package được mở |
-| Có thể giới hạn module nhận quyền | Có, bằng qualified exports | Có, bằng qualified opens |
+| Purpose | Exposes API for ordinary Java access | Permits deep reflection at runtime |
+| Timing | Compile-time and runtime | Runtime |
+| Importing types from package | Possible, if module reads source module and type is accessible | Does not grant package import permission at compile time |
+| Public API access | Yes | Does not replace exports |
+| Reflection into private members | Does not automatically grant access | Possible, within the opened package scope |
+| Can limit recipient modules | Yes, via qualified exports | Yes, via qualified opens |
 
-Hai chỉ thị này giải quyết hai nhu cầu khác nhau. Một package có thể vừa export vừa open nếu thiết kế thật sự cần cả API công khai và deep reflection. Tuy nhiên, không nên mở rộng quyền chỉ để làm framework ngừng báo lỗi mà chưa hiểu package nào cần thiết.
+These two directives solve two distinct needs. A package can be both exported and opened if the design genuinely needs both public API access and deep reflection. However, do not grant broad permissions just to silence a framework error without understanding which package is needed.
 
-## 9. Open module: mở mọi package cho reflection
+## 9. Open module: opening all packages for reflection
 
-Java hỗ trợ khai báo module dạng `open module`:
+Java supports declaring a module as `open module`:
 
 ```java
 open module com.example.reflection.integration {
@@ -299,21 +299,21 @@ open module com.example.reflection.integration {
 }
 ```
 
-`open module` làm mọi package trong module được mở cho deep reflection tại runtime. Các package vẫn không tự động được export cho truy cập Java thông thường.
+`open module` opens all packages in the module for deep reflection at runtime. Packages are still not automatically exported for ordinary Java access.
 
-Dạng này có thể hữu ích với ứng dụng hoặc thư viện có thiết kế phụ thuộc reflection trên gần như toàn bộ package. Tuy nhiên, nó mở rộng phạm vi truy cập đáng kể.
+This form can be useful for applications or libraries whose design relies on reflection across nearly every package. However, it widens access scope substantially.
 
-Nếu chỉ một vài package cần framework truy cập sâu, hãy dùng qualified `opens` cho từng package. Module được khai báo bằng `open module` không khai báo thêm các chỉ thị `opens` riêng; chọn một cơ chế mở package phù hợp ngay trong module descriptor.
+If only a few packages need deep framework access, use qualified `opens` per package. A module declared with `open module` does not declare separate `opens` directives; choose one appropriate package-opening mechanism in the module descriptor.
 
-## 10. Ví dụ thiết kế module đầy đủ
+## 10. Complete module design example
 
-Một ứng dụng có ba module:
+An application has three modules:
 
-- `com.example.customer`: cung cấp API domain.
-- `com.example.persistence`: cần reflection vào model để ánh xạ dữ liệu.
-- `com.example.report`: chỉ dùng API công khai.
+- `com.example.customer`: provides the domain API.
+- `com.example.persistence`: needs reflection into the model for data mapping.
+- `com.example.report`: only uses the public API.
 
-Cấu trúc module descriptor của domain:
+Domain module descriptor structure:
 
 ```java
 module com.example.customer {
@@ -324,7 +324,7 @@ module com.example.customer {
 }
 ```
 
-Module persistence:
+Persistence module:
 
 ```java
 module com.example.persistence {
@@ -332,7 +332,7 @@ module com.example.persistence {
 }
 ```
 
-Module report:
+Report module:
 
 ```java
 module com.example.report {
@@ -340,45 +340,45 @@ module com.example.report {
 }
 ```
 
-Kết quả:
+Result:
 
-- Cả persistence và report đều đọc được module customer.
-- Cả hai đều sử dụng được package API đã export.
-- Chỉ persistence được deep reflection vào package model.
-- Report không thể import kiểu trong model nếu package đó chưa export.
-- `requires` không tự mở package model cho reflection.
+- Both persistence and report read the customer module.
+- Both can use the exported API package.
+- Only persistence is granted deep reflection into the model package.
+- Report cannot import types in model if that package is not exported.
+- `requires` does not automatically open the model package for reflection.
 
-Cách tổ chức này giữ public contract nhỏ, trong khi vẫn cho phép framework persistence thực hiện công việc nội bộ cần thiết.
+This organization keeps the public contract small while still allowing the persistence framework to perform its required internal work.
 
-## 11. Reflection và lỗi InaccessibleObjectException
+## 11. Reflection and InaccessibleObjectException errors
 
-Khi một framework gọi `setAccessible(true)` trên thành viên không public của package chưa được mở, JVM có thể ném `InaccessibleObjectException`.
+When a framework calls `setAccessible(true)` on a non-public member of an unopened package, the JVM may throw `InaccessibleObjectException`.
 
-Thông báo thường cho biết module nguồn không mở package cho module gọi reflection.
+The message typically states that the source module does not open the package to the reflection-calling module.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```java
 Field field = SomeJdkType.class.getDeclaredField("value");
 field.setAccessible(true);
 ```
 
-Nếu package chứa field không mở cho module của ứng dụng, lời gọi có thể thất bại. Đây là biểu hiện của encapsulation đang được thực thi, không phải lỗi cần tắt cơ chế bảo vệ toàn cục.
+If the package containing the field is not open to the application's module, the call may fail. This indicates encapsulation is being enforced, not a bug requiring you to disable protection globally.
 
-Với mã do ứng dụng sở hữu:
+For application-owned code:
 
-1. Xác định package thực sự cần reflection.
-2. Xác định module gọi reflection.
-3. Thêm qualified `opens package to caller.module;` vào module descriptor của module sở hữu package.
-4. Chạy lại test tích hợp trên runtime mục tiêu.
+1. Identify the package that truly needs reflection.
+2. Identify the module invoking reflection.
+3. Add a qualified `opens package to caller.module;` to the descriptor of the module owning the package.
+4. Re-run integration tests on the target runtime.
 
-Nếu package thuộc JDK, ứng dụng không thể sửa `module-info.java` của JDK. Hãy ưu tiên API công khai được hỗ trợ hoặc nâng cấp thư viện không còn dựa vào implementation nội bộ.
+If the package belongs to the JDK, the application cannot edit the JDK's `module-info.java`. Prefer supported public APIs or upgrade libraries that no longer rely on internal implementations.
 
-## 12. MethodHandles.privateLookupIn cũng chịu quy tắc module
+## 12. MethodHandles.privateLookupIn is also subject to module rules
 
-Reflection không phải cơ chế duy nhất cần quyền truy cập sâu. `MethodHandles.privateLookupIn` cũng tuân theo ranh giới module.
+Reflection is not the only mechanism requiring deep access. `MethodHandles.privateLookupIn` also obeys module boundaries.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -390,19 +390,19 @@ Lookup privateLookup = MethodHandles.privateLookupIn(
 );
 ```
 
-Để thao tác này thành công giữa hai module khác nhau:
+For this operation to succeed between two different modules:
 
-- Module gọi phải đọc module chứa `targetClass`.
-- Package chứa class mục tiêu phải được mở cho module gọi.
-- Lookup hiện tại phải có quyền phù hợp theo quy tắc `MethodHandles`.
+- The calling module must read the module containing `targetClass`.
+- The package containing the target class must be open to the calling module.
+- The current lookup must have appropriate privileges under `MethodHandles` rules.
 
-Vì vậy, khi chuyển từ reflection sang method handles, không nên giả định có thể bỏ qua encapsulation của JPMS. Cả hai đều phải tuân theo quyền truy cập được module descriptor cho phép.
+Therefore, when switching from reflection to method handles, do not assume JPMS encapsulation can be bypassed. Both must obey the access permissions granted by the module descriptor.
 
-## 13. Module descriptor và cấu hình runtime
+## 13. Module descriptors and runtime configuration
 
-Các quyền `exports` và `opens` nên được khai báo ngay trong `module-info.java` của module sở hữu package.
+`exports` and `opens` permissions should be declared directly in the `module-info.java` of the module owning the package.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.application {
@@ -411,9 +411,9 @@ module com.example.application {
 }
 ```
 
-Khi chạy ứng dụng modular, JVM xây dựng module graph từ module path và các chỉ thị trong descriptor.
+When running a modular application, the JVM builds a module graph from the module path and directives in the descriptors.
 
-Có thể dùng launcher option để xem quá trình phân giải module:
+You can use a launcher option to view module resolution:
 
 ```bash
 java --show-module-resolution \
@@ -421,142 +421,142 @@ java --show-module-resolution \
      --module com.example.application/com.example.Main
 ```
 
-Thông tin này giúp kiểm tra module nào được tìm thấy và quan hệ phụ thuộc nào được giải quyết. Nếu module không được tìm thấy, hãy kiểm tra module path và tên module trước khi thay đổi quyền export hoặc open.
+This output helps verify which modules are found and which dependency relationships are resolved. If a module is not found, check the module path and module name before changing export or open permissions.
 
-Không dùng `opens` để xử lý lỗi `ModuleNotFoundException`; đó là vấn đề phân giải module, khác với vấn đề truy cập package.
+Do not use `opens` to fix `ModuleNotFoundException`; that is a module resolution issue, distinct from package access issues.
 
-## 14. --add-exports và --add-opens là cầu nối chuyển đổi có giới hạn
+## 14. --add-exports and --add-opens are limited transitional bridges
 
-Trong một số trường hợp, ứng dụng cần chạy tạm với dependency cũ trong khi chờ nâng cấp. Launcher có thể bổ sung quyền export hoặc open cho một package cụ thể.
+In some cases, an application needs to run temporarily with legacy dependencies while awaiting upgrades. The launcher can supplement export or open permissions for a specific package.
 
-Ví dụ `--add-exports`:
+Example `--add-exports`:
 
 ```bash
 java --add-exports java.base/sun.nio.ch=ALL-UNNAMED \
      -jar application.jar
 ```
 
-Tùy chọn này bổ sung quyền truy cập Java thông thường đến package được chỉ định cho module đích. Nó không cấp quyền deep reflection vào private member.
+This option supplements ordinary Java access to the specified package for the target module. It does not grant deep reflection into private members.
 
-Ví dụ `--add-opens`:
+Example `--add-opens`:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED \
      -jar application.jar
 ```
 
-Tùy chọn này mở package cho deep reflection lúc runtime. Nó không làm package trở thành API có thể import khi biên dịch.
+This option opens the package for deep reflection at runtime. It does not make the package an importable API during compilation.
 
-`ALL-UNNAMED` chỉ các classpath code thuộc unnamed module. Nếu ứng dụng là named module, hãy chỉ rõ tên module đích thay vì dùng `ALL-UNNAMED`.
+`ALL-UNNAMED` refers to classpath code belonging to unnamed modules. If the application is a named module, specify the target module name instead of using `ALL-UNNAMED`.
 
-Một số giới hạn cần nhớ:
+Limitations to remember:
 
-- `--add-exports` có thể dùng khi biên dịch và runtime.
-- `--add-opens` là quyền mở cho reflection tại runtime; nó không thay thế export lúc biên dịch.
-- Mỗi tùy chọn chỉ nên cấp cho đúng package và đúng module cần thiết.
-- Không đưa các quyền rộng vào cấu hình production mà không đánh giá tác động đóng gói.
-- Với module do ứng dụng sở hữu, ưu tiên chỉnh `module-info.java`.
-- Với thư viện bên thứ ba, ưu tiên nâng cấp hoặc thay thế thư viện.
+- `--add-exports` can be used at compile time and runtime.
+- `--add-opens` is a runtime reflection-opening permission; it does not replace exports at compile time.
+- Each option should only be granted for the exact package and exact module needed.
+- Do not put broad permissions into production configurations without evaluating encapsulation impact.
+- For application-owned modules, prefer editing `module-info.java`.
+- For third-party libraries, prefer upgrading or replacing the library.
 
-## 15. Không dựa vào --illegal-access trong Java hiện đại
+## 15. Do not rely on --illegal-access in modern Java
 
-`--illegal-access` từng là tùy chọn chuyển tiếp trong các bản Java đầu tiên có JPMS để hỗ trợ phát hiện và di chuyển khỏi một số truy cập nội bộ JDK.
+`--illegal-access` used to be a transitional option in early Java releases with JPMS to assist with detecting and migrating away from certain internal JDK accesses.
 
-Trong Java 17 trở lên, tùy chọn này đã obsolete và không còn mở rộng quyền truy cập như cách dùng trong giai đoạn chuyển tiếp. Không dùng `--illegal-access=permit` hoặc các biến thể của nó để khắc phục lỗi trên JDK hiện đại.
+In Java 17 and later, this option is obsolete and no longer expands access permissions as it did during the transition period. Do not use `--illegal-access=permit` or its variants to fix errors on modern JDKs.
 
-Java 16 đã đặt mặc định đóng gói mạnh hơn đối với nhiều API nội bộ của JDK; JEP 403 hoàn thiện việc đóng gói mạnh các internals trong Java 17. Các ứng dụng nên dùng API Java SE được hỗ trợ và xử lý rõ các package cần mở cho framework.
+Java 16 established stronger default encapsulation for many internal JDK APIs; JEP 403 completed strong encapsulation of internals in Java 17. Applications should use supported Java SE APIs and explicitly address packages that need to be opened for frameworks.
 
-Nếu log vẫn hướng dẫn thêm `--illegal-access`, hãy kiểm tra thư viện phát ra thông báo và nâng cấp nó. Đừng coi hướng dẫn dành cho runtime cũ là giải pháp cho JDK hiện tại.
+If logs still suggest adding `--illegal-access`, inspect the library emitting the message and upgrade it. Do not treat guidance meant for older runtimes as a solution for current JDKs.
 
-## 16. Đóng gói mạnh và JDK internals
+## 16. Strong encapsulation and JDK internals
 
-Các package nội bộ như một số package `sun.*` hoặc `com.sun.*` không phải API Java SE ổn định. Tên class và hành vi của chúng có thể thay đổi giữa các phiên bản JDK.
+Internal packages such as certain `sun.*` or `com.sun.*` packages are not stable Java SE APIs. Their class names and behavior can change between JDK versions.
 
-Không nên:
+Do not:
 
-- Import JDK internals chỉ vì chúng giải quyết được vấn đề nhanh.
-- Dùng reflection để truy cập field hoặc method private của JDK.
-- Duy trì danh sách `--add-opens` rộng để che lỗi của nhiều dependency.
-- Giả định một package nội bộ vẫn tồn tại ở JDK kế tiếp.
-- Tắt đóng gói mạnh chỉ để một framework cũ tiếp tục hoạt động.
+- Import JDK internals just because they solve a problem quickly.
+- Use reflection to access private JDK fields or methods.
+- Maintain a broad `--add-opens` list to mask errors from multiple dependencies.
+- Assume an internal package still exists in the next JDK.
+- Disable strong encapsulation just to keep a legacy framework running.
 
-Nên:
+Do:
 
-- Tìm API công khai trong Java SE thay thế.
-- Nâng cấp framework và thư viện lên phiên bản hỗ trợ JPMS/JDK hiện tại.
-- Nếu cần, thay dependency cũ bằng thư viện duy trì API công khai.
-- Chỉ thêm qualified `opens` cho package của ứng dụng khi framework thật sự cần deep reflection.
-- Kiểm tra dependency bằng công cụ `jdeps`.
+- Find public Java SE replacement APIs.
+- Upgrade frameworks and libraries to versions supporting JPMS/current JDKs.
+- If necessary, replace legacy dependencies with libraries that maintain public APIs.
+- Only add qualified `opens` for application packages when a framework genuinely needs deep reflection.
+- Check dependencies using the `jdeps` tool.
 
-## 17. Dùng jdeps để phát hiện phụ thuộc JDK internals
+## 17. Using jdeps to detect JDK internals dependencies
 
-`jdeps` là công cụ phân tích dependency đi kèm JDK. Có thể dùng `--jdk-internals` để tìm các tham chiếu đến API nội bộ JDK trong artifact:
+`jdeps` is a dependency analysis tool included with the JDK. You can use `--jdk-internals` to find references to JDK internal APIs in an artifact:
 
 ```bash
 jdeps --jdk-internals application.jar
 ```
 
-Kết quả giúp xác định class hoặc dependency nào đang tham chiếu JDK internals. Đây là bước rà soát tĩnh; nó không thay thế kiểm thử runtime vì reflection có thể tạo phụ thuộc mà phân tích bytecode không nhận diện đầy đủ.
+The output helps identify which classes or dependencies reference JDK internals. This is a static screening step; it does not replace runtime testing because reflection can introduce dependencies that bytecode analysis does not fully detect.
 
-Khi tìm thấy dependency có tham chiếu internals:
+When finding a dependency that references internals:
 
-1. Xác định dependency trực tiếp hoặc gián tiếp tạo tham chiếu.
-2. Kiểm tra phiên bản mới có dùng API công khai hay không.
-3. Thay thế hoặc nâng cấp dependency.
-4. Chạy test trên JDK mục tiêu.
-5. Chỉ dùng `--add-exports`/`--add-opens` tạm thời nếu có lý do rõ ràng và phạm vi hẹp.
+1. Identify the direct or transitive dependency creating the reference.
+2. Check whether a newer version uses public APIs.
+3. Replace or upgrade the dependency.
+4. Run tests on the target JDK.
+5. Use `--add-exports`/`--add-opens` temporarily only if there is a clear reason and narrow scope.
 
-## 18. Quy trình chẩn đoán lỗi truy cập module
+## 18. Diagnostic workflow for module access errors
 
-Khi ứng dụng báo lỗi module access, hãy xác định chính xác loại lỗi trước khi thay đổi cấu hình.
+When an application reports a module access error, determine the exact error category before changing configuration.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `package ... is not visible` khi biên dịch | Module không đọc được dependency hoặc package chưa export | Kiểm tra `requires` và `exports` |
-| `NoClassDefFoundError` hoặc `ClassNotFoundException` | Module hoặc dependency không có trong runtime path | Kiểm tra module path/classpath và module resolution |
-| `IllegalAccessError` | Truy cập Java thông thường bị module boundary chặn tại runtime | Kiểm tra readability và package exports |
-| `InaccessibleObjectException` | Deep reflection vào package chưa được mở | Thêm qualified `opens` nếu package thuộc ứng dụng; nâng cấp dependency nếu thuộc JDK |
-| `trySetAccessible()` trả về `false` | Runtime không cho phép mở quyền truy cập sâu | Kiểm tra package có được mở cho caller module không |
-| `IllegalAccessException` khi reflection | Caller không có quyền truy cập thành viên theo quy tắc Java hoặc module | Kiểm tra modifier, readability và package có được mở cho caller không |
+| `package ... is not visible` at compile time | Module does not read dependency or package is not exported | Check `requires` and `exports` |
+| `NoClassDefFoundError` or `ClassNotFoundException` | Module or dependency is missing from runtime path | Check module path/classpath and module resolution |
+| `IllegalAccessError` | Ordinary Java access blocked by module boundary at runtime | Check readability and package exports |
+| `InaccessibleObjectException` | Deep reflection into an unopened package | Add qualified `opens` if package belongs to application; upgrade dependency if it belongs to JDK |
+| `trySetAccessible()` returns `false` | Runtime does not allow enabling deep access | Check whether package is open to caller module |
+| `IllegalAccessException` during reflection | Caller lacks permission to access member per Java or module rules | Check modifiers, readability, and whether package is open to caller |
 
-Không dùng `opens` để sửa lỗi thiếu dependency. Không dùng `requires` để sửa lỗi deep reflection. Xác định đúng lớp quyền bị thiếu sẽ giúp module descriptor vẫn giữ được ranh giới đóng gói cần thiết.
+Do not use `opens` to fix a missing dependency error. Do not use `requires` to fix a deep reflection error. Pinpointing the exact missing permission layer keeps module descriptors maintaining proper encapsulation boundaries.
 
-## 19. Checklist thiết kế module
+## 19. Module design checklist
 
-Trước khi công bố hoặc mở package, hãy kiểm tra:
+Before publishing or opening a package, check:
 
-- [ ] Module có khai báo đúng dependency bằng `requires` không?
-- [ ] Có cần `requires transitive`, hay `requires` thông thường là đủ?
-- [ ] Public API có chỉ nằm trong package cần export không?
-- [ ] Package SPI có cần qualified exports không?
-- [ ] Framework có thực sự cần deep reflection không?
-- [ ] Có thể dùng qualified opens thay cho mở toàn module không?
-- [ ] Package được mở có thuộc module ứng dụng hay thuộc JDK?
-- [ ] Dependency có phiên bản hỗ trợ JDK hiện tại không?
-- [ ] Có tham chiếu JDK internals cần thay thế không?
-- [ ] Các module access test đã chạy trên JDK mục tiêu chưa?
+- [ ] Does the module declare the right dependencies with `requires`?
+- [ ] Is `requires transitive` needed, or is regular `requires` sufficient?
+- [ ] Are public APIs located only in packages intended for export?
+- [ ] Do SPI packages need qualified exports?
+- [ ] Does the framework genuinely need deep reflection?
+- [ ] Can qualified opens be used instead of opening the entire module?
+- [ ] Does the opened package belong to an application module or the JDK?
+- [ ] Does the dependency have a version supporting the current JDK?
+- [ ] Are there JDK internals references that need replacing?
+- [ ] Have module access tests been run on the target JDK?
 
-Mỗi `exports` hoặc `opens` đều là một phần của hợp đồng module. Hãy cấp đúng quyền mà consumer cần, không mở rộng chỉ để tránh một thông báo lỗi.
+Every `exports` or `opens` is part of the module contract. Grant only the permissions consumers need, rather than opening broadly just to avoid an error message.
 
-## 20. Bài tập tự luyện
+## 20. Self-practice exercises
 
-### Bài 1: Readability có đủ không?
+### Exercise 1: Is readability enough?
 
-Module `com.example.report` khai báo `requires com.example.customer`, nhưng compiler báo package `com.example.customer.internal` không visible. Nguyên nhân có thể là gì?
+Module `com.example.report` declares `requires com.example.customer`, yet the compiler reports package `com.example.customer.internal` is not visible. What could be the cause?
 
-**Đáp án:** `requires` chỉ thiết lập readability. Package `internal` chưa được module customer export cho report. Nếu đó là API cần dùng, hãy thiết kế export phù hợp; nếu là implementation detail, report không nên phụ thuộc trực tiếp vào nó.
+**Answer:** `requires` only establishes readability. The `internal` package has not been exported by the customer module to report. If it is an API meant for use, design an appropriate export; if it is an implementation detail, report should not depend on it directly.
 
-### Bài 2: Chọn exports hay opens?
+### Exercise 2: Choose exports or opens?
 
-Một thư viện cần import kiểu public trong package API. Nên dùng `exports` hay `opens`?
+A library needs to import public types in an API package. Should you use `exports` or `opens`?
 
-**Đáp án:** Dùng `exports`. `opens` chỉ cấp quyền deep reflection tại runtime, không làm package có thể import khi biên dịch.
+**Answer:** Use `exports`. `opens` only grants deep reflection permission at runtime and does not make a package importable at compile time.
 
-### Bài 3: Framework cần đọc field private
+### Exercise 3: Framework needs to read private fields
 
-Module persistence dùng reflection để đọc field private trong package model của module domain. Nên khai báo gì?
+The persistence module uses reflection to read private fields in the model package of the domain module. What should be declared?
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 module com.example.domain {
@@ -565,25 +565,25 @@ module com.example.domain {
 }
 ```
 
-Module persistence cũng cần khai báo dependency phù hợp để sử dụng module domain.
+The persistence module also needs to declare an appropriate dependency to use the domain module.
 
-### Bài 4: requires transitive có cần thiết không?
+### Exercise 4: Is requires transitive necessary?
 
-Module API public trả về kiểu `Money` từ module `com.example.money`. Consumer cần đọc cả hai module để biên dịch. Module API có thể khai báo `requires transitive com.example.money` không?
+A public API module returns type `Money` from module `com.example.money`. Consumers need to read both modules to compile. Can the API module declare `requires transitive com.example.money`?
 
-**Đáp án:** Có, nếu kiểu `Money` là một phần của API public và consumer cần đọc module money. Chỉ dùng khi dependency thực sự được phơi ra qua API.
+**Answer:** Yes, if type `Money` is part of the public API and consumers need to read the money module. Only use it when the dependency is genuinely exposed through the API.
 
-### Bài 5: Xử lý lỗi trên JDK hiện đại
+### Exercise 5: Handling errors on modern JDKs
 
-Một thư viện cũ yêu cầu chạy với `--illegal-access=permit` trên JDK 21. Nên làm gì?
+A legacy library asks to run with `--illegal-access=permit` on JDK 21. What should you do?
 
-**Đáp án:** Không dựa vào tùy chọn đó vì nó không còn mở quyền truy cập trên JDK hiện đại. Nâng cấp hoặc thay thư viện. Nếu cần mở package của module ứng dụng cho reflection, khai báo qualified `opens`; nếu phụ thuộc JDK internals, tìm API công khai thay thế.
+**Answer:** Do not rely on that option because it no longer opens access on modern JDKs. Upgrade or replace the library. If an application module package needs to be opened for reflection, declare qualified `opens`; if it depends on JDK internals, find a replacement public API.
 
-## Ghi nhớ
+## Key takeaways
 
-Readability, exports và opens là ba lớp quyền khác nhau trong JPMS. `requires` xác định module có thể đọc dependency; `exports` công bố package cho truy cập Java thông thường; `opens` cho phép deep reflection tại runtime. Dùng qualified exports và qualified opens để giới hạn module nhận quyền. `open module` mở tất cả package cho reflection và nên được cân nhắc kỹ. Khi gặp `InaccessibleObjectException`, xác định module gọi và package đích trước khi sửa descriptor. Trên JDK hiện đại, tránh phụ thuộc JDK internals và không dùng `--illegal-access`; ưu tiên API công khai, nâng cấp dependency và chỉ dùng `--add-exports` hoặc `--add-opens` như cầu nối chuyển đổi có phạm vi hẹp.
+Readability, exports, and opens are three distinct permission layers in JPMS. `requires` determines whether a module can read a dependency; `exports` exposes a package for ordinary Java access; `opens` allows deep reflection at runtime. Use qualified exports and qualified opens to restrict recipient modules. `open module` opens all packages for reflection and should be weighed carefully. When encountering `InaccessibleObjectException`, identify the calling module and target package before editing descriptors. On modern JDKs, avoid depending on JDK internals and do not use `--illegal-access`; prefer public APIs, upgrade dependencies, and use `--add-exports` or `--add-opens` only as narrowly scoped transitional bridges.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Java SE 26, Module Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-7.html#jls-7.7).
 - [Java Platform Module System — JEP 261](https://openjdk.org/jeps/261).

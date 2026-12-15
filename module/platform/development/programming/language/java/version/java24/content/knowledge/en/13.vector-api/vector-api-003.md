@@ -1,61 +1,61 @@
-# VectorSpecies, số lane và lựa chọn species phù hợp
+# VectorSpecies, Lane Count, and Choosing the Right Species
 
-## 1. Mục tiêu và trạng thái Vector API
+## 1. Objectives and Vector API status
 
-Sau bài học, bạn có thể giải thích sự khác nhau giữa **species**, **shape** và **số lane**; chọn `SPECIES_PREFERRED`, `SPECIES_MAX` hay species cố định; tính toán kích thước vector; viết vòng lặp SIMD có xử lý phần đuôi; và đánh giá hiệu năng đúng theo CPU/JDK đang sử dụng.
+After this lesson, you will be able to explain the difference between **species**, **shape**, and **lane count**; choose between `SPECIES_PREFERRED`, `SPECIES_MAX`, or a fixed species; compute vector sizes; write SIMD loops with tail handling; and properly evaluate performance for the CPU/JDK in use.
 
-> **Tình trạng đến tháng 11/2026:** Trong JDK 24, Vector API là **JEP 489 — Vector API (Ninth Incubator)**, nằm trong module `jdk.incubator.vector`. JDK 25 tiếp tục với JEP 508 (Tenth Incubator), JDK 26 với JEP 529 (Eleventh Incubator), JDK 27 với **JEP 537 (Twelfth Incubator)**. Như vậy, tính năng **vẫn chưa trở thành API Java SE chuẩn**. Để dùng phải truyền `--add-modules jdk.incubator.vector` ở **cả biên dịch và chạy**, không phải `--enable-preview`. Vì incubator có thể thay đổi hoặc bị gỡ bỏ trong phiên bản tương lai, hãy kiểm tra phiên bản JDK và giữ một phương án scalar khi cần duy trì tương thích lâu dài.
+> **Status as of November 2026:** In JDK 24, the Vector API is **JEP 489 — Vector API (Ninth Incubator)**, residing in the `jdk.incubator.vector` module. JDK 25 continues with JEP 508 (Tenth Incubator), JDK 26 with JEP 529 (Eleventh Incubator), and JDK 27 with **JEP 537 (Twelfth Incubator)**. Thus, the feature **has not yet become a standard Java SE API**. To use it, you must pass `--add-modules jdk.incubator.vector` at **both compile and run time**, not `--enable-preview`. Because an incubator may change or be removed in a future release, check the JDK version and keep a scalar option when long-term compatibility is needed.
 
-JDK 24 đã qua chu kỳ cập nhật thông thường của bản non-LTS; với dự án mới nên sử dụng JDK còn được nhà cung cấp hỗ trợ. Kiến thức về species và số lane vẫn áp dụng trong các bản Vector API hiện hành, dù trạng thái incubator còn kéo dài.
+JDK 24 has passed the normal update cycle for a non-LTS release; for new projects, use a JDK still supported by its vendor. Knowledge of species and lane counts still applies to current Vector API releases, even though the incubator phase persists.
 
-Trong module `JAVA_VERSION_JAVA24`, SIMD hỗ trợ tính toán trên dữ liệu số độc lập, khác với Stream Gatherers, Class-File API, virtual threads, AOT và mật mã hậu lượng tử. Kết hợp SIMD với các công nghệ đó cần kiến trúc cụ thể; bản thân Vector API không tự mang lại concurrency đa luồng hoặc kích hoạt AOT.
+In the `JAVA_VERSION_JAVA24` module, SIMD supports computation over independent numeric data, distinct from Stream Gatherers, Class-File API, virtual threads, AOT, and post-quantum cryptography. Combining SIMD with those technologies requires specific architecture; the Vector API itself does not provide multi-threaded concurrency or enable AOT.
 
-## 2. SIMD, lane, shape và element type
+## 2. SIMD, lane, shape, and element type
 
-SIMD (*Single Instruction, Multiple Data*) áp dụng một phép toán lên nhiều phần tử trong một vector. Mỗi phần tử mang một giá trị nguyên thủy và được gọi là một **lane**.
+SIMD (*Single Instruction, Multiple Data*) applies one operation to multiple elements in a vector. Each element holds a primitive value and is called a **lane**.
 
 ```text
-Mảng A:        [1] [2] [3] [4]    [5] [6] [7] [8]
-Mảng B:        [8] [7] [6] [5]    [4] [3] [2] [1]
+Array A:       [1] [2] [3] [4]    [5] [6] [7] [8]
+Array B:       [8] [7] [6] [5]    [4] [3] [2] [1]
                |   |   |   |      |   |   |   |
                v   v   v   v      v   v   v   v
-Kết quả:       [9] [9] [9] [9]    [9] [9] [9] [9]
-               < 4 lane int >      < 4 lane int >
+Result:        [9] [9] [9] [9]    [9] [9] [9] [9]
+               < 4 int lanes >    < 4 int lanes >
 ```
 
-**`VectorSpecies<E>`** biểu diễn đúng một tổ hợp giữa:
+**`VectorSpecies<E>`** represents a specific combination of:
 
-- **Element type (`ETYPE`):** loại giá trị nguyên thủy trong một lane, ví dụ `int` hoặc `double`.
-- **Vector shape (`VSHAPE`):** kích thước toàn vector tính theo bit, chẳng hạn 128/256/512 bit.
-- **Vector length (`VLENGTH`):** số lane trong vector, xác định từ shape và kích thước phần tử.
+- **Element type (`ETYPE`):** the primitive type stored in each lane, such as `int` or `double`.
+- **Vector shape (`VSHAPE`):** total size of the vector in bits, such as 128/256/512 bits.
+- **Vector length (`VLENGTH`):** number of lanes in the vector, determined by the shape and element size.
 
-Công thức:
+Formula:
 
 ```text
 species.length() = species.vectorBitSize() / species.elementSize()
 
-Ví dụ:
-256 bit / 32 bit mỗi int    = 8 lane
-256 bit / 64 bit mỗi double = 4 lane
-128 bit /  8 bit mỗi byte   = 16 lane
+Examples:
+256 bits / 32 bits per int    = 8 lanes
+256 bits / 64 bits per double = 4 lanes
+128 bits /  8 bits per byte   = 16 lanes
 ```
 
-Bảng số lane tính theo shape danh nghĩa:
+Table of lane counts by nominal shape:
 
-| Element type | Kích thước lane | Shape 128 bit | Shape 256 bit | Shape 512 bit |
+| Element type | Lane size | 128-bit shape | 256-bit shape | 512-bit shape |
 |---|---:|---:|---:|---:|
-| `byte` | 8 bit | 16 | 32 | 64 |
-| `short` | 16 bit | 8 | 16 | 32 |
-| `int` / `float` | 32 bit | 4 | 8 | 16 |
-| `long` / `double` | 64 bit | 2 | 4 | 8 |
+| `byte` | 8 bits | 16 | 32 | 64 |
+| `short` | 16 bits | 8 | 16 | 32 |
+| `int` / `float` | 32 bits | 4 | 8 | 16 |
+| `long` / `double` | 64 bits | 2 | 4 | 8 |
 
-Các kiểu vector tương ứng là `ByteVector`, `ShortVector`, `IntVector`, `LongVector`, `FloatVector` và `DoubleVector`. Tham số generic như `VectorSpecies<Integer>` mô tả lane **int nguyên thủy**, không có nghĩa mỗi lane đang chứa một đối tượng `Integer` được boxing.
+The corresponding vector types are `ByteVector`, `ShortVector`, `IntVector`, `LongVector`, `FloatVector`, and `DoubleVector`. A generic type parameter like `VectorSpecies<Integer>` describes **primitive `int`** lanes, not that each lane holds a boxed `Integer` object.
 
-**Quan trọng:** Độ rộng shape trong API **không chứng minh CPU có SIMD native độ rộng ấy**. Vector API vẫn có thể chạy đúng khi JVM dùng các phép toán scalar fallback; tăng tốc chỉ xảy ra khi phần cứng, compiler JIT và phép toán hỗ trợ tối ưu thích hợp.
+**Important:** A shape width in the API **does not prove the CPU has native SIMD of that width**. The Vector API can still run correctly when the JVM uses scalar fallback operations; speedup only happens when hardware, the JIT compiler, and the operations support appropriate optimization.
 
-## 3. Đọc thông tin từ VectorSpecies
+## 3. Reading metadata from VectorSpecies
 
-Ví dụ trên JDK 24:
+Example on JDK 24:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -71,49 +71,49 @@ System.out.println(species.vectorByteSize());  // 32
 System.out.println(species.length());          // 8
 ```
 
-Đây là **đoạn minh họa đặt trong một method**; chương trình Java hoàn chỉnh nằm ở phần 5. Ý nghĩa các accessor:
+This is an **illustrative snippet placed inside a method**; a complete Java program is in section 5. Meaning of the accessors:
 
-| API | Ý nghĩa | Đơn vị |
+| API | Meaning | Unit |
 |---|---|---|
-| `elementType()` | Kiểu primitive của lane, như `int.class` | Class |
-| `elementSize()` | Độ rộng **một lane** | bit |
-| `vectorShape()` | Độ rộng/shape của toàn vector | `VectorShape` |
-| `vectorBitSize()` | Tổng kích thước vector | bit |
-| `vectorByteSize()` | Tổng kích thước vector | byte |
-| `length()` | Số lane trên **mỗi** vector | phần tử |
+| `elementType()` | Primitive type of a lane, e.g. `int.class` | Class |
+| `elementSize()` | Width of **one lane** | bits |
+| `vectorShape()` | Width/shape of the entire vector | `VectorShape` |
+| `vectorBitSize()` | Total vector size | bits |
+| `vectorByteSize()` | Total vector size | bytes |
+| `length()` | Number of lanes **per** vector | elements |
 
-Quan hệ luôn đúng:
+Invariant that always holds:
 
 ```java
 assert species.length() * species.elementSize()
         == species.vectorBitSize();
 ```
 
-Đừng nhầm `species.length()` với số byte. Một vector gồm 8 lane `int` chiếm 8 × 4 = 32 byte dữ liệu, không phải 8 byte.
+Do not confuse `species.length()` with byte count. A vector of 8 `int` lanes occupies 8 × 4 = 32 bytes of data, not 8 bytes.
 
-## 4. Chọn preferred, max hay fixed species
+## 4. Choosing preferred, max, or fixed species
 
-### 4.1. SPECIES_PREFERRED: lựa chọn mặc định
+### 4.1. SPECIES_PREFERRED: the default choice
 
 ```java
 VectorSpecies<Integer> species = IntVector.SPECIES_PREFERRED;
 
-// Tương đương cách hỏi trực tiếp platform:
+// Equivalent to querying the platform directly:
 VectorSpecies<Integer> preferred = VectorSpecies.ofPreferred(int.class);
 ```
 
-Preferred species lấy shape **được platform hiện tại ưu tiên**, thường là lựa chọn phù hợp nhất để JIT tận dụng SIMD trên máy đang chạy. API hướng đến shape tương thích giữa các element type, giúp phép reinterpretation giữa những kiểu lane khác nhau thuận tiện hơn.
+Preferred species obtains the shape **preferred by the current platform**, usually the best choice for the JIT to leverage SIMD on the running machine. The API aims for compatible shapes across element types, making reinterpretations between different lane types more convenient.
 
-**Không hardcode số lane của preferred species.** Máy CI hoặc production có thể trả 4, 8, 16 hoặc một số lượng khác, tùy phần cứng và JVM. Code đúng phải dựa trên `species.length()` khi xác định block size.
+**Do not hardcode the lane count of preferred species.** CI or production machines may return 4, 8, 16, or another count depending on hardware and JVM. Correct code must rely on `species.length()` when determining block size.
 
-Khi dùng nhiều lần, lưu species trong hằng `static final` là cách phổ biến để JIT dễ tối ưu:
+When reused frequently, storing the species in a `static final` constant is a common pattern to help the JIT optimize:
 
 ```java
 static final VectorSpecies<Integer> SPECIES =
         IntVector.SPECIES_PREFERRED;
 ```
 
-### 4.2. SPECIES_MAX: độ rộng lớn nhất không đồng nghĩa tốc độ cao nhất
+### 4.2. SPECIES_MAX: widest width does not mean highest speed
 
 ```java
 VectorSpecies<Integer> species = IntVector.SPECIES_MAX;
@@ -121,39 +121,39 @@ VectorSpecies<Integer> largest =
         VectorSpecies.ofLargestShape(int.class);
 ```
 
-`SPECIES_MAX` trả shape lớn nhất thích hợp cho **kiểu lane cụ thể**, có thể khác preferred nếu phần cứng hỗ trợ hình dạng lớn hơn với một số element type nhưng không đồng đều cho tất cả. Nhiều nền tảng trả cùng shape ở `SPECIES_MAX` và `SPECIES_PREFERRED`.
+`SPECIES_MAX` returns the largest suitable shape for a **specific lane type**, which may differ from preferred if the hardware supports larger shapes for certain element types but not uniformly across all of them. Many platforms return the same shape for `SPECIES_MAX` and `SPECIES_PREFERRED`.
 
-Điểm quan trọng: **max không mặc định nhanh hơn preferred**. Các phép shuffle, chuyển kiểu, memory access, JIT lowering, tần số CPU hoặc chi phí xử lý tail có thể làm shape rộng hơn kém hiệu quả. Chỉ chọn max sau benchmark thực tế.
+Key point: **max is not faster than preferred by default**. Shuffles, type conversions, memory access, JIT lowering, CPU clock frequency, or tail-handling costs can make wider shapes less effective. Choose max only after real benchmarks.
 
-### 4.3. Fixed species: hình dạng xác định
+### 4.3. Fixed species: explicit shape
 
 ```java
-VectorSpecies<Integer> s128 = IntVector.SPECIES_128; // 4 lane
-VectorSpecies<Integer> s256 = IntVector.SPECIES_256; // 8 lane
-VectorSpecies<Integer> s512 = IntVector.SPECIES_512; // 16 lane
+VectorSpecies<Integer> s128 = IntVector.SPECIES_128; // 4 lanes
+VectorSpecies<Integer> s256 = IntVector.SPECIES_256; // 8 lanes
+VectorSpecies<Integer> s512 = IntVector.SPECIES_512; // 16 lanes
 ```
 
-Có thể tạo species bằng:
+You can also construct a species with:
 
 ```java
 VectorSpecies<Integer> s256 =
         VectorSpecies.of(int.class, VectorShape.S_256_BIT);
 ```
 
-Đây là cách yêu cầu **hình dạng logic cố định**, hữu ích khi kiểm thử thuật toán, so sánh shape hay triển khai một đoạn xử lý có yêu cầu rõ. Nhưng **không ép CPU phải có thanh ghi SIMD 512 bit**; runtime vẫn có thể thực thi bằng scalar fallback hoặc cách hạ mã khác.
+This requests a **fixed logical shape**, useful when testing algorithms, comparing shapes, or implementing processing with explicit requirements. However, it **does not force the CPU to have 512-bit SIMD registers**; the runtime may still execute via scalar fallback or other lowering strategies.
 
-| Lựa chọn | Khi nào cân nhắc | Rủi ro |
+| Option | When to consider | Risk |
 |---|---|---|
-| `SPECIES_PREFERRED` | **Mặc định** cho code portable trên nhiều phần cứng | Lane count thay đổi theo máy |
-| `SPECIES_MAX` | Thử nghiệm tối ưu với kiểu lane cụ thể | Shape lớn nhất chưa chắc nhanh nhất |
-| `SPECIES_128/256/512` | Kiểm thử kích thước xác định, đo hiệu năng, thuật toán đặc thù | Trên CPU khác có thể không có SIMD native tương ứng |
-| `VectorSpecies.of(...)` | Lấy species theo element type + shape do chương trình chọn | Phải kiểm tra tính đúng của chọn kiểu, shape và các phép chuyển đổi |
+| `SPECIES_PREFERRED` | **Default** for portable code across diverse hardware | Lane count varies by machine |
+| `SPECIES_MAX` | Experimenting with optimization for a specific lane type | Largest shape is not guaranteed to be fastest |
+| `SPECIES_128/256/512` | Testing fixed sizes, performance measurements, specialized algorithms | Other CPUs may lack matching native SIMD |
+| `VectorSpecies.of(...)` | Selecting species by program-chosen element type + shape | Must verify correctness of type, shape, and conversions |
 
-**Quy tắc thực dụng:** khởi đầu bằng `SPECIES_PREFERRED`; chỉ chuyển sang max/fixed khi đã có baseline scalar và đo benchmark trên máy đích.
+**Practical rule:** start with `SPECIES_PREFERRED`; switch to max/fixed only after establishing a scalar baseline and benchmarking on the target machine.
 
-## 5. Chương trình quan sát species trên chính máy chạy
+## 5. Program to inspect species on your own machine
 
-Tạo file `SpeciesInspector.java`:
+Create the file `SpeciesInspector.java`:
 
 ```java
 import jdk.incubator.vector.DoubleVector;
@@ -186,7 +186,7 @@ public class SpeciesInspector {
 }
 ```
 
-Xác minh cả `java` và `javac` đều là **JDK 24**, sau đó chạy:
+Verify both `java` and `javac` are **JDK 24**, then run:
 
 ```bash
 java --version
@@ -195,19 +195,19 @@ javac --add-modules jdk.incubator.vector SpeciesInspector.java
 java --add-modules jdk.incubator.vector SpeciesInspector
 ```
 
-Bạn có thể thấy cảnh báo:
+You may see a warning:
 
 ```text
 WARNING: Using incubator modules: jdk.incubator.vector
 ```
 
-Đây là **cảnh báo bình thường**; nếu không có lỗi khác, chương trình vẫn chạy. Với species cố định 128/256/512, lane count được tính toán trước như bảng. **Không có một đầu ra cố định cho preferred/max trên mọi máy**, do đó bài học cố ý không cung cấp số lane giả định.
+This is a **normal warning**; if there are no other errors, the program still runs. For fixed 128/256/512 species, lane counts match the precomputed table. **There is no single fixed output for preferred/max across all machines**, so the lesson intentionally avoids giving assumed lane counts.
 
-Đối với JDK 25, 26 hoặc 27, vẫn dùng module incubator bằng `--add-modules jdk.incubator.vector` ở cả biên dịch và chạy; cần biên dịch lại và chạy test trên phiên bản đích. Không dùng `--enable-preview` như một cách thay thế.
+For JDK 25, 26, or 27, still enable the incubator module with `--add-modules jdk.incubator.vector` at both compile and run time; recompile and run tests on the target version. Do not use `--enable-preview` as a substitute.
 
-## 6. Dùng loopBound để tránh truy cập quá cuối mảng
+## 6. Using loopBound to avoid reading past the end of an array
 
-Bài toán: cộng hai mảng `int[]` theo từng vị trí, đầu ra có cùng độ dài.
+Problem: element-wise addition of two `int[]` arrays into an output array of the same length.
 
 ```java
 static void addVector(int[] a, int[] b, int[] out) {
@@ -225,37 +225,37 @@ static void addVector(int[] a, int[] b, int[] out) {
         va.add(vb).intoArray(out, i);
     }
 
-    // Đuôi chưa đủ một vector: xử lý scalar.
+    // Tail shorter than one full vector: scalar handling.
     for (; i < a.length; i++) {
         out[i] = a[i] + b[i];
     }
 }
 ```
 
-`species.loopBound(n)` trả **bội số lớn nhất của số lane không vượt quá n**, giúp giới hạn vòng lặp vector ở các block đủ phần tử.
+`species.loopBound(n)` returns the **largest multiple of the lane count not exceeding n**, bounding the vector loop to full-element blocks.
 
-Ví dụ `species.length() == 8` và `n == 19`:
+Example with `species.length() == 8` and `n == 19`:
 
 ```text
 loopBound(19) = 16
 
-Block vector #1: chỉ số 0..7
-Block vector #2: chỉ số 8..15
-Phần còn lại:    chỉ số 16..18 (3 phần tử)
+Vector block #1: indices 0..7
+Vector block #2: indices 8..15
+Remainder:       indices 16..18 (3 elements)
 ```
 
-Nếu mảng ngắn hơn một vector, `loopBound` bằng 0 và **toàn bộ** dữ liệu được xử lý scalar. Nếu mảng rỗng, cả hai vòng lặp bỏ qua. Công thức tổng quát:
+If the array is shorter than one vector, `loopBound` is 0 and **all** data is processed scalar. If the array is empty, both loops are skipped. General formula:
 
 ```text
 bound = species.loopBound(n)
 bound <= n < bound + species.length()
 ```
 
-Không tự tối ưu bằng bit masking như `n & ~(lanes - 1)` chỉ vì trên một CPU quen thuộc số lane bằng lũy thừa 2. API không yêu cầu người viết mã giả định mọi shape tương lai như vậy; `loopBound` là lựa chọn rõ ràng, portable hơn.
+Do not optimize manually with bit masking like `n & ~(lanes - 1)` just because on familiar CPUs the lane count is a power of two. The API does not require callers to assume that for all future shapes; `loopBound` is clearer and more portable.
 
-## 7. Dùng VectorMask để xử lý phần đuôi
+## 7. Using VectorMask to handle the tail
 
-Một lựa chọn khác là dùng **mask** trong mỗi lượt tải/ghi vector, không cần vòng lặp scalar:
+Another option is to use a **mask** on each vector load/store, eliminating the scalar loop:
 
 ```java
 static void addMasked(int[] a, int[] b, int[] out) {
@@ -275,19 +275,19 @@ static void addMasked(int[] a, int[] b, int[] out) {
 }
 ```
 
-Với 8 lane và 19 phần tử, lượt cuối tại `i = 16` chỉ bật ba lane hợp lệ. Các lane ngoài khoảng `[0, 19)` không được tải/ghi vượt biên. Gọi `species.indexInRange(offset, limit)` tạo một `VectorMask<Integer>` sao cho lane `k` hợp lệ khi `offset + k` nằm trong khoảng.
+With 8 lanes and 19 elements, the final pass at `i = 16` enables only three valid lanes. Lanes outside `[0, 19)` are not loaded/stored out of bounds. Calling `species.indexInRange(offset, limit)` creates a `VectorMask<Integer>` where lane `k` is valid if `offset + k` lies within the range.
 
-**Điểm cần nhớ:**
+**Key points to remember:**
 
-- Nếu `i + species.length() > array.length`, phiên bản `fromArray(...)` **không mask** có thể ném `IndexOutOfBoundsException`.
-- Mảng A, B và out phải có chiều dài phù hợp; ví dụ đã kiểm tra trước.
-- Masked load chỉ điền các lane hợp lệ, các lane bị mask thường nhận giá trị mặc định; masked store không ghi vào lane vô hiệu.
-- Mask mọi lượt lặp có thể chậm hơn vòng đầy đủ + scalar tail. Việc chọn cách nào cần benchmark, không suy diễn từ cú pháp.
-- Đối với phép reduction/so sánh, phải xét cách các lane vô hiệu ảnh hưởng phép toán và phần tử trung hòa phù hợp.
+- If `i + species.length() > array.length`, the **unmasked** `fromArray(...)` overload can throw `IndexOutOfBoundsException`.
+- Arrays A, B, and out must have compatible lengths; the example validates this upfront.
+- A masked load fills only valid lanes while masked-out lanes usually receive a default value; a masked store does not write to inactive lanes.
+- Masking every iteration can be slower than a full-block loop + scalar tail. Choosing between them requires benchmarking, not guessing from syntax.
+- For reductions/comparisons, account for how inactive lanes affect the operation and choose appropriate identity elements.
 
-## 8. Bài thực hành hoàn chỉnh: đối chiếu scalar và vector
+## 8. Complete lab: comparing scalar and vector
 
-Tạo file `VectorSpeciesDemo.java`:
+Create the file `VectorSpeciesDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -359,99 +359,99 @@ public class VectorSpeciesDemo {
 }
 ```
 
-Chạy trên JDK 24:
+Run on JDK 24:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorSpeciesDemo.java
 java --add-modules jdk.incubator.vector VectorSpeciesDemo
 ```
 
-Hai dòng kết quả không phụ thuộc CPU:
+Two CPU-independent output lines:
 
 ```text
 Values: [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
 Scalar/vector/masked agree.
 ```
 
-Tên species và số lane ở các dòng còn lại **phụ thuộc nền tảng**. Với mảng 11 phần tử, hãy kiểm tra kỹ trường hợp số lane 4, 8, 16 và đầu vào rỗng. Ví dụ dùng `int` để so sánh đúng với quy tắc overflow của kiểu nguyên thủy; với `float`/`double` còn phải kiểm tra NaN, Infinity, -0.0 và tính toán có thể thay đổi thứ tự làm tròn.
+The species name and lane count on the remaining lines are **platform-dependent**. With an 11-element array, carefully inspect cases of 4, 8, and 16 lanes as well as empty inputs. The example uses `int` to match primitive overflow rules cleanly; for `float`/`double`, you must also test NaN, Infinity, -0.0, and calculations that may change rounding order.
 
-## 9. Những khác biệt dễ nhầm
+## 9. Easily confused distinctions
 
-| Khái niệm | Không đồng nghĩa với |
+| Concept | Does NOT mean |
 |---|---|
-| `species.length()` | Kích thước byte của vector; phải dùng `vectorByteSize()`. |
-| `SPECIES_PREFERRED` | Một con số lane cố định trên mọi CPU. |
-| `SPECIES_MAX` | Loại species luôn nhanh nhất. |
-| `SPECIES_512` | Bằng chứng CPU/JVM có lệnh SIMD 512 bit. |
-| SIMD | Sử dụng nhiều core CPU hoặc nhiều virtual threads; SIMD làm việc song song trên **lane** của một vector. |
-| Cùng kiểu `int` | Cùng species: còn phải xét shape/độ rộng vector. |
-| Có `jdk.incubator.vector` | Đã có API ổn định theo Java SE; nó vẫn là **incubator**. |
+| `species.length()` | Byte size of the vector; use `vectorByteSize()` for that. |
+| `SPECIES_PREFERRED` | A fixed lane count across all CPUs. |
+| `SPECIES_MAX` | Always the fastest species. |
+| `SPECIES_512` | Proof that the CPU/JVM executes 512-bit SIMD instructions. |
+| SIMD | Using multiple CPU cores or virtual threads; SIMD operates in parallel across **lanes** of a vector. |
+| Same `int` type | Same species: vector shape/width also matters. |
+| Having `jdk.incubator.vector` | Having a Java SE stable API; it is still an **incubator**. |
 
-Phần lớn phép toán vector theo lane yêu cầu **hai vector cùng species**. Ví dụ `IntVector.SPECIES_128` và `IntVector.SPECIES_256` không được trộn trực tiếp trong phép `add` như thể chúng có cùng số lane. Khi thực sự phải đổi kiểu hoặc shape, đọc tài liệu `withShape`, `withLanes`, `convertShape`, `reinterpretShape` và kiểm tra luật nới/thu hẹp, padding và số part. Với phép cộng hai mảng cùng kiểu như trong bài, dùng **một species chung** cho cả load và store là dễ hiểu nhất.
+Most lane-wise vector operations require **two vectors of the same species**. For example, `IntVector.SPECIES_128` and `IntVector.SPECIES_256` cannot be mixed directly in `add` as if they had the same lane count. When you truly must change type or shape, read the documentation for `withShape`, `withLanes`, `convertShape`, and `reinterpretShape`, and check widening/narrowing rules, padding, and part numbers. For adding two same-typed arrays as in this lesson, using **one common species** for both load and store is clearest.
 
-## 10. Chọn species theo hiệu năng và khả năng triển khai
+## 10. Choosing a species for performance and deployability
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. **Viết baseline scalar** đúng, bao gồm kiểm tra kích thước, overflow hoặc các giá trị đặc biệt.
-2. Dùng `SPECIES_PREFERRED` và viết vòng xử lý dựa trên `species.length()`.
-3. Test mảng có độ dài `0`, `1`, `lanes - 1`, `lanes`, `lanes + 1`, nhiều block và dữ liệu lớn. Đối chiếu với kết quả scalar.
-4. Đo bằng **JMH** với đủ warm-up, forks, input kích thước thực tế. Tránh đo bằng một lần `System.nanoTime()` hoặc benchmark không tiêu thụ kết quả do JIT có thể loại bỏ tính toán.
-5. Sau khi có baseline, thử các fixed species và `SPECIES_MAX`; đo trên **CPU đích** chứ không chỉ trên máy lập trình.
-6. Xem xét locality/cache, throughput, chi phí mask, shuffle, conversion, reduction, đặc điểm JIT và tương thích các CPU x86-64/AArch64.
-7. Kiểm thử nâng cấp JDK 25–27: incubator không cam kết binary/source stability. Giữ bản mã scalar hoặc baseline tương thích nếu sản phẩm cần hỗ trợ nhiều JDK.
+1. **Write a correct scalar baseline**, including size validation, overflow handling, or special values.
+2. Use `SPECIES_PREFERRED` and write the loop in terms of `species.length()`.
+3. Test arrays of lengths `0`, `1`, `lanes - 1`, `lanes`, `lanes + 1`, multiple blocks, and large datasets. Compare against scalar results.
+4. Measure using **JMH** with sufficient warmup, forks, and realistic input sizes. Avoid measuring with a single `System.nanoTime()` or benchmarks that fail to consume outputs, which the JIT can eliminate.
+5. Once you have a baseline, try fixed species and `SPECIES_MAX`; measure on the **target CPU**, not just the developer machine.
+6. Consider locality/cache, throughput, mask/shuffle/conversion/reduction overhead, JIT behavior, and x86-64/AArch64 compatibility.
+7. Test JDK 25–27 upgrades: incubators do not promise binary/source stability. Maintain scalar code or a compatible baseline if your product must support multiple JDKs.
 
-API có **scalar fallback** khi phần cứng/JIT không sinh được lệnh native tối ưu. Ngay cả trên CPU có AVX/NEON, một phép toán không được vector hóa hiệu quả vẫn có thể chậm hơn vòng scalar đơn giản. **Không suy từ vector width rằng hiệu năng tăng tuyến tính theo số lane**.
+The API has a **scalar fallback** when hardware/JIT cannot emit optimal native instructions. Even on CPUs with AVX/NEON, an operation that is not vectorized effectively can still be slower than a simple scalar loop. **Do not infer from vector width that performance scales linearly with lane count.**
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân và cách xử lý |
+| Symptom | Cause and resolution |
 |---|---|
-| `package jdk.incubator.vector is not visible` | Thiếu `--add-modules jdk.incubator.vector` tại `javac`. |
-| `NoClassDefFoundError` hoặc module không tìm thấy lúc chạy | Cần truyền lại `--add-modules` cho `java`; xác minh module có trong runtime bằng `java --list-modules`. |
-| Cảnh báo `Using incubator modules` | Bình thường; API còn ở giai đoạn incubator. |
-| Truyền `--enable-preview` mà không biên dịch được | Preview và incubator khác nhau; cần `--add-modules`. |
-| `IndexOutOfBoundsException` ở block cuối | Đang load/store đủ số lane khi mảng chỉ còn vài phần tử; dùng `loopBound` + tail hoặc mask. |
-| Chương trình chạy trên máy A nhưng chậm trên máy B | Preferred/max species khác, instruction SIMD/JIT/cache khác; benchmark trên cả hai. |
-| Cố định `SPECIES_512` để tăng tốc nhưng không hiệu quả | Shape rộng không đồng nghĩa CPU hỗ trợ native lệnh đó; thử preferred và profiling. |
-| Kết quả lệch khi thay `float` cho `int` | Sai khác do độ chính xác và thứ tự phép toán; dùng bộ kiểm thử floating point phù hợp. |
-| Trộn nhiều vectors có khác shape | Các phép lane-wise thường đòi cùng species; dùng chung species hoặc chuyển shape đúng API. |
-| Dùng `length()` thay cho byte size | Lấy `vectorByteSize()` hoặc tính `vectorBitSize()/8`. |
-| Code biên dịch trên JDK 24 nhưng lỗi ở JDK khác | Module vẫn incubator, API có thể thay đổi; biên dịch và test theo từng JDK được hỗ trợ. |
+| `package jdk.incubator.vector is not visible` | Missing `--add-modules jdk.incubator.vector` on `javac`. |
+| `NoClassDefFoundError` or module not found at runtime | Must pass `--add-modules` to `java` as well; verify module presence in runtime with `java --list-modules`. |
+| `Using incubator modules` warning | Normal; the API is still in the incubator stage. |
+| Passing `--enable-preview` fails to compile | Preview and incubator are different; `--add-modules` is needed. |
+| `IndexOutOfBoundsException` on the final block | Loading/storing a full lane count when only a few elements remain; use `loopBound` + tail or a mask. |
+| Fast on machine A, slow on machine B | Different preferred/max species, SIMD instructions, JIT, or cache; benchmark on both. |
+| Fixing `SPECIES_512` to speed up has no effect | Wide shape does not guarantee CPU native instruction support; try preferred and profile. |
+| Results diverge when switching `int` to `float` | Differences due to precision and operation ordering; use a proper floating-point test suite. |
+| Mixing vectors with different shapes | Lane-wise ops typically require the same species; share a species or convert shapes with the right API. |
+| Using `length()` instead of byte size | Call `vectorByteSize()` or compute `vectorBitSize()/8`. |
+| Code compiles on JDK 24 but fails on another JDK | Module is still incubating and API can change; compile and test per supported JDK. |
 
-## 12. Bài tập và checklist
+## 12. Exercises and checklist
 
-**Bài tập:**
+**Exercises:**
 
-1. Chạy `SpeciesInspector` trên máy của bạn, so sánh số lane của `SPECIES_PREFERRED` và `SPECIES_MAX`. Có giống nhau không? Điều gì **không** thể suy ra chỉ từ hai số lane ấy?
-2. Với shape 256 bit, tính số lane của `byte`, `int`, `double`.
-3. Với `species.length() = 8` và mảng 25 phần tử, xác định `loopBound` và phần đuôi. Thử lại với 0, 1, 8, 16 và 17 phần tử.
-4. Thay `SPECIES_PREFERRED` thành `SPECIES_128` trong bài demo và kiểm tra kết quả vẫn bằng bản scalar.
-5. Dùng vòng lặp masked thay cho scalar tail, thử độ dài nhỏ hơn số lane để xem `indexInRange` hoạt động thế nào.
-6. Đối chiếu thời gian của ba cách scalar, preferred + scalar tail và preferred + mask bằng JMH. Chỉ kết luận sau khi kiểm tra JIT warm-up và tính đúng.
-7. Biên dịch lại mã trên Java 27, xác minh vẫn cần `--add-modules jdk.incubator.vector`; đối chiếu JEP 489 và JEP 537.
+1. Run `SpeciesInspector` on your machine and compare the lane counts of `SPECIES_PREFERRED` and `SPECIES_MAX`. Are they the same? What **cannot** be inferred solely from those two lane counts?
+2. For a 256-bit shape, calculate the lane counts for `byte`, `int`, and `double`.
+3. Given `species.length() = 8` and a 25-element array, determine `loopBound` and the tail. Repeat for 0, 1, 8, 16, and 17 elements.
+4. Change `SPECIES_PREFERRED` to `SPECIES_128` in the demo and verify results still match scalar.
+5. Use a masked loop instead of a scalar tail, testing lengths shorter than the lane count to see how `indexInRange` behaves.
+6. Compare the timings of scalar, preferred + scalar tail, and preferred + mask using JMH. Draw conclusions only after checking JIT warmup and correctness.
+7. Recompile the code on Java 27 and verify `--add-modules jdk.incubator.vector` is still needed; compare JEP 489 and JEP 537.
 
-**Checklist hoàn thành:**
+**Completion checklist:**
 
-- [ ] Biết species là tổ hợp kiểu lane và shape.
-- [ ] Tính được `length() = vectorBitSize()/elementSize()`.
-- [ ] Phân biệt `SPECIES_PREFERRED`, `SPECIES_MAX` và fixed species.
-- [ ] Viết vòng lặp sử dụng `loopBound` và xử lý tail an toàn.
-- [ ] Biết cách dùng `VectorMask` với `indexInRange`.
-- [ ] Không hardcode số lane trên nhiều máy.
-- [ ] Hiểu SIMD khác multithreading và có thể chạy bằng scalar fallback.
-- [ ] Nhớ **Java 27 vẫn incubator** và cần `--add-modules` thay vì chỉ `--enable-preview`.
-- [ ] Test trên đúng JDK/CPU mục tiêu trước khi khẳng định mức tăng tốc.
+- [ ] Understand that a species combines lane type and shape.
+- [ ] Can compute `length() = vectorBitSize()/elementSize()`.
+- [ ] Distinguish `SPECIES_PREFERRED`, `SPECIES_MAX`, and fixed species.
+- [ ] Write loops using `loopBound` and safe tail handling.
+- [ ] Know how to use `VectorMask` with `indexInRange`.
+- [ ] Never hardcode lane counts across machines.
+- [ ] Understand that SIMD differs from multithreading and can run via scalar fallback.
+- [ ] Remember **Java 27 is still incubating** and requires `--add-modules` rather than just `--enable-preview`.
+- [ ] Test on the exact target JDK/CPU before claiming speedup.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-1. [OpenJDK — JEP 489: Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) — trạng thái JDK 24.
+1. [OpenJDK — JEP 489: Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) — JDK 24 status.
 2. [Oracle Java 24 — VectorSpecies](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — species, length, shape, elementSize, loopBound, indexInRange.
-3. [Oracle Java 24 — Vector package](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — SIMD, ví dụ code và lưu ý hiệu năng.
-4. [Oracle Java 24 — IntVector](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — preferred/max/fixed species và phép toán lane-wise.
-5. [Oracle Java 24 — VectorShape](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) — các shape được định nghĩa.
-6. [Oracle Java 24 — VectorMask](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html) — mask và lane hợp lệ.
-7. [Oracle Java 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — xác nhận Vector API Ninth Incubator.
-8. [OpenJDK — JEP 508](https://openjdk.org/jeps/508), [JEP 529](https://openjdk.org/jeps/529), [JEP 537](https://openjdk.org/jeps/537) — tiếp tục incubator trên Java 25, 26 và 27.
+3. [Oracle Java 24 — Vector package](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — SIMD, code examples, and performance notes.
+4. [Oracle Java 24 — IntVector](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — preferred/max/fixed species and lane-wise operations.
+5. [Oracle Java 24 — VectorShape](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) — defined shapes.
+6. [Oracle Java 24 — VectorMask](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html) — masks and valid lanes.
+7. [Oracle Java 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — confirms Vector API Ninth Incubator.
+8. [OpenJDK — JEP 508](https://openjdk.org/jeps/508), [JEP 529](https://openjdk.org/jeps/529), [JEP 537](https://openjdk.org/jeps/537) — continued incubation in Java 25, 26, and 27.
 9. [Oracle Java 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — JEP 537 Twelfth Incubator.
-10. [Oracle Java 27 — Vector package](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — API ở JDK mới.
+10. [Oracle Java 27 — Vector package](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — API in newer JDKs.

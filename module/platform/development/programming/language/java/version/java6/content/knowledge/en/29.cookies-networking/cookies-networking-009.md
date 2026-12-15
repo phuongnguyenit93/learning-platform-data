@@ -1,34 +1,34 @@
-# Cookie và mạng: Kiểm thử nhiều card mạng, thiếu địa chỉ và nền tảng không hỗ trợ
+# Cookies and Networking: Testing Multiple NICs, Missing Addresses, and Unsupported Platforms
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng Java không nên giả định máy chạy luôn có đúng một card mạng, một địa chỉ IPv4, một MAC address hoặc một đường kết nối Internet sẵn sàng. Cùng một hệ thống có thể có **Ethernet, Wi-Fi, VPN, tunnel, loopback, virtual adapters và nhiều IPv4/IPv6 addresses**. Card có thể UP nhưng chưa nhận IP, chỉ có địa chỉ link-local, bị vô hiệu hóa, bị rút khỏi máy, hoặc hệ điều hành/container không cho phép lấy đầy đủ thông tin.
+A Java application should never assume the host always has exactly one network card, one IPv4 address, one MAC address, or a ready Internet path. A single system can have **Ethernet, Wi-Fi, VPNs, tunnels, loopback, virtual adapters, and multiple IPv4/IPv6 addresses**. A card can be UP without an IP yet, have only link-local addresses, be disabled, be unplugged, or the OS/container may withhold full information.
 
-Java hiện hành cung cấp **`java.net.NetworkInterface`**, `InetAddress`, `Inet4Address`, `Inet6Address` và `InterfaceAddress` để truy vấn những thông tin này. Nhưng cần nhớ: **khám phá card mạng không tương đương xác minh kết nối tới một dịch vụ từ xa**, và **địa chỉ IP mà ứng dụng nhìn thấy chưa chắc là source IP OS dùng cho mọi destination**.
+Current Java provides **`java.net.NetworkInterface`**, `InetAddress`, `Inet4Address`, `Inet6Address`, and `InterfaceAddress` to query these details. Still, remember: **discovering network interfaces is not equivalent to verifying connectivity to a remote service**, and **the IP address seen by the application is not necessarily the source IP the OS picks for every destination**.
 
-Bài này tập trung đúng ba nhóm tình huống trong đề bài: **nhiều card mạng**, **thiếu địa chỉ** và **nền tảng không hỗ trợ/không cung cấp được thông tin**. Sau bài, bạn có thể:
+This lesson focuses on the three scenario groups in the title: **multiple NICs**, **missing addresses**, and **unsupported/unreadable platforms**. After completing it, you will be able to:
 
-1. Duyệt interfaces qua **`NetworkInterface.networkInterfaces()`** (Stream, Java 9+) hoặc `getNetworkInterfaces()` (Enumeration).
-2. Phân biệt interface UP/DOWN, loopback, virtual subinterface, point-to-point, multicast và **zero/multiple assigned IP addresses**.
-3. Xử lý `getHardwareAddress()` có thể **null** và `getInterfaceAddresses().getBroadcast()` có thể **null**.
-4. Không chọn interface đầu tiên của danh sách khi có nhiều candidates; thiết kế **explicit preferred-name policy** hoặc trả **AMBIGUOUS**.
-5. Phân biệt **NO_INTERFACES**, **NO_ELIGIBLE_IPV4**, **INTERFACE_NOT_FOUND**, **DISCOVERY_ERROR** và **UNSUPPORTED**.
-6. Hiểu IPv4 link-local `169.254/16`, IPv6 link-local `fe80::/10`, IPv6 scope ID, và trường hợp **IPv6-only**.
-7. Xử lý `SocketException`/`SecurityException` mà không tự kết luận unsupported hoặc âm thầm chọn loopback.
-8. Tách **OS discovery** và **pure selection logic** bằng một interface có thể tiêm để unit test không cần phần cứng thật.
-9. Chạy chương trình **Java 17+ độc lập** có 16 trường hợp cố định cùng tùy chọn kiểm tra NIC thật qua `--live`.
-10. Thiết kế unit/integration/CI tests trên Windows, macOS, Linux, VM, container, VPN và những môi trường headless.
-11. Phân biệt inventory với OS routing, bind, connect, DNS và TLS; hiểu race khi trạng thái NIC đổi sau khi khám phá.
-12. Quản lý logging và bảo mật thiết bị: không công khai IP/MAC hoặc fallback sai khi bắt buộc dùng mạng nội bộ.
+1. Enumerate interfaces via **`NetworkInterface.networkInterfaces()`** (Stream, Java 9+) or `getNetworkInterfaces()` (Enumeration).
+2. Distinguish UP/DOWN interfaces, loopback, virtual subinterfaces, point-to-point, multicast, and **zero/multiple assigned IP addresses**.
+3. Handle `getHardwareAddress()` returning **null** and `getInterfaceAddresses().getBroadcast()` returning **null**.
+4. Never pick the first interface in the list when multiple candidates exist; design an **explicit preferred-name policy** or return **AMBIGUOUS**.
+5. Distinguish **NO_INTERFACES**, **NO_ELIGIBLE_IPV4**, **INTERFACE_NOT_FOUND**, **DISCOVERY_ERROR**, and **UNSUPPORTED**.
+6. Understand IPv4 link-local `169.254/16`, IPv6 link-local `fe80::/10`, IPv6 scope IDs, and **IPv6-only** setups.
+7. Handle `SocketException`/`SecurityException` without jumping to “unsupported” or silently falling back to loopback.
+8. Separate **OS discovery** from **pure selection logic** via an injectable interface so unit tests need no real hardware.
+9. Run a **standalone Java 17+ program** covering 16 deterministic cases plus an optional real-NIC check via `--live`.
+10. Design unit/integration/CI tests across Windows, macOS, Linux, VMs, containers, VPNs, and headless environments.
+11. Distinguish inventory from OS routing, bind, connect, DNS, and TLS; understand races when NIC state changes after discovery.
+12. Manage logging and device privacy: never expose IPs/MACs or fall back unsafely when an internal network is mandatory.
 
-**Tính hiện hành:** Ví dụ dùng `NetworkInterface.networkInterfaces()` (Java 9+), `record` và `Stream.toList()` (có trong Java 17). Đã biên dịch/chạy thành công trên **OpenJDK 24.0.2 bằng `javac --release 17`**, kiểm thử 16 dòng kết quả xác định và một live probe. Không dùng API không còn áp dụng hoặc thủ thuật cố định vào một hệ điều hành.
+**Currency:** Examples use `NetworkInterface.networkInterfaces()` (Java 9+), `record`, and `Stream.toList()` (in Java 17). Compiled and run successfully on **OpenJDK 24.0.2 using `javac --release 17`**, verifying 16 deterministic output lines and a live probe. No deprecated APIs or OS-hardcoded tricks are used.
 
 ---
 
-## 1. Hiểu đúng ba tầng: interface, IP và route
+## 1. Understanding the Three Layers: Interface, IP, and Route
 
 ~~~text
-               Máy Java đa kết nối
+               Multi-homed Java Machine
                         │
            ┌────────────┼───────────────┐
            │            │               │
@@ -44,190 +44,190 @@ Bài này tập trung đúng ba nhóm tình huống trong đề bài: **nhiều 
                 Destination server
 ~~~
 
-- **Interface:** một bộ điều hợp mạng theo mô hình OS/JVM; có thể là vật lý hoặc ảo.
-- **Address:** một IPv4/IPv6 gắn với interface; một interface có thể có **0, 1 hoặc nhiều IP**.
-- **Route:** quyết định của hệ điều hành về đường đi cho một destination. Không có `NetworkInterface.getDefaultInternetInterface()` bảo đảm đúng cho mọi đích.
+- **Interface:** a network adapter modeled by the OS/JVM; may be physical or virtual.
+- **Address:** an IPv4/IPv6 address bound to an interface; an interface can have **0, 1, or many IPs**.
+- **Route:** the OS decision for the path to a destination. There is no `NetworkInterface.getDefaultInternetInterface()` guaranteed to be right for all destinations.
 
-Ví dụ `eth0` và `wlan0` đều UP, đều có IPv4. OS có thể chọn Wi-Fi cho Internet, VPN cho mạng nội bộ, hoặc Ethernet cho một destination khác. Chỉ đọc danh sách card và `isUp()` không suy được đường đi cuối cùng.
+For example, `eth0` and `wlan0` may both be UP with IPv4 addresses. The OS may choose Wi-Fi for the Internet, VPN for corporate networks, or Ethernet for another destination. Reading the card list and `isUp()` alone cannot determine the final route.
 
-### 1.1. Các kết luận được phép và không được phép
+### 1.1. Valid vs. Invalid Conclusions
 
-| Quan sát | Có thể kết luận | Không thể kết luận |
+| Observation | Valid Conclusion | Invalid Conclusion |
 | --- | --- | --- |
-| Interface tồn tại | JVM quan sát được adapter trong snapshot | Internet đang hoạt động |
-| `isUp()==true` | OS báo interface đang up | Có default route, DNS, kết nối TCP/TLS |
-| `inetAddresses().isEmpty()` | Chưa có IP trong snapshot | Máy không có network vĩnh viễn |
-| Chỉ có IPv6 | Không có IPv4 trong snapshot | Máy hoàn toàn không thể kết nối |
-| `getHardwareAddress()==null` | MAC không có hoặc không truy cập được | Adapter không tồn tại |
-| Nhiều IPv4 | Có nhiều local candidates | Phần tử đầu tiên là tốt nhất |
-| Có IPv6 `fe80::...` | Có địa chỉ link-local IPv6 | Có thể dùng trên Internet công cộng |
-| SocketException khi liệt kê | Khám phá đã lỗi | Chắc chắn nền tảng không hỗ trợ |
-| `isVirtual()==true` | Virtual subinterface theo API | Mọi loại mạng ảo đều không dùng được |
-| `getIndex()==7` | OS báo index hiện tại là 7 | Index 7 là identity vĩnh viễn |
+| Interface exists | JVM observed an adapter in the snapshot | Internet is working |
+| `isUp()==true` | OS reports interface is up | Default route, DNS, TCP/TLS work |
+| `inetAddresses().isEmpty()` | No IP in this snapshot | Machine permanently has no network |
+| IPv6 only | No IPv4 in this snapshot | Machine cannot connect at all |
+| `getHardwareAddress()==null` | MAC is absent or inaccessible | Adapter does not exist |
+| Multiple IPv4s | Multiple local candidates exist | The first element is best |
+| Has IPv6 `fe80::...` | Has an IPv6 link-local address | Usable on the public Internet |
+| `SocketException` when listing | Discovery failed | Platform definitely unsupported |
+| `isVirtual()==true` | Virtual subinterface per API | Every virtual network is unusable |
+| `getIndex()==7` | OS currently reports index 7 | Index 7 is a permanent identity |
 
 ---
 
-## 2. Các API `NetworkInterface` còn được hỗ trợ
+## 2. Currently Supported `NetworkInterface` APIs
 
-### 2.1. Duyệt danh sách interfaces
+### 2.1. Iterating Interfaces
 
 ~~~java
 import java.net.NetworkInterface;
 import java.net.SocketException;
 
-// Mảnh minh họa trong phương thức có thể xử lý SocketException.
+// Illustrative snippet inside a method handling SocketException.
 for (NetworkInterface nic : NetworkInterface.networkInterfaces().toList()) {
     System.out.println(nic.getName());
 }
 ~~~
 
-**`NetworkInterface.networkInterfaces()`** là Java Stream API có từ Java 9; **`getNetworkInterfaces()`** vẫn hỗ trợ Enumeration. Trong Java SE 26, `networkInterfaces()` có thể **ném SocketException** nếu OS I/O lỗi hoặc nền tảng không có ít nhất một configured network interface. Không mặc định chắc chắn có `eth0`, không tự ép trả `List.of()` để che lỗi.
+**`NetworkInterface.networkInterfaces()`** is the Java Stream API added in Java 9; **`getNetworkInterfaces()`** remains supported via `Enumeration`. In Java SE 26, `networkInterfaces()` can **throw `SocketException`** on OS I/O errors or if the platform has no configured network interface. Never assume `eth0` exists, and never swallow the error by returning `List.of()`.
 
 ~~~java
-// Mảnh minh họa cùng ý tưởng, dạng Enumeration:
+// Illustrative snippet with the same idea, using Enumeration:
 java.util.Enumeration<NetworkInterface> entries =
         NetworkInterface.getNetworkInterfaces();
 while (entries.hasMoreElements()) {
     NetworkInterface nic = entries.nextElement();
-    // Xử lý interface.
+    // Process interface.
 }
 ~~~
 
-**Cả hai dạng đều hiện hành**; chọn kiểu phù hợp với codebase. Đừng dựa vào thứ tự enumeration như một ranking priority.
+**Both forms are current**; choose whichever fits the codebase. Never rely on enumeration order as a priority ranking.
 
-### 2.2. Thuộc tính và lỗi có thể xảy ra
+### 2.2. Properties and Potential Errors
 
-| API | Ý nghĩa | Lưu ý |
+| API | Meaning | Notes |
 | --- | --- | --- |
-| `getName()` | Tên interface do OS cung cấp | Không portable/không ổn định |
-| `getDisplayName()` | Tên hiển thị | Có thể null |
-| `getIndex()` | OS index | -1 nếu unknown, có thể thay đổi |
-| `isUp()` | OS báo UP | Có thể SocketException |
-| `isLoopback()` | Có phải loopback interface | Có thể SocketException |
-| `isVirtual()` | Virtual subinterface theo API | Không đại diện tất cả VPN/NIC ảo |
-| `isPointToPoint()` | Interface point-to-point | Có thể SocketException |
-| `supportsMulticast()` | Có hỗ trợ multicast | Không chứng minh join thành công |
-| `getMTU()` | MTU của interface | Không phải path MTU đến mọi remote |
-| `getHardwareAddress()` | Hardware/MAC address | Có thể null hoặc SocketException |
-| `inetAddresses()` | Stream các `InetAddress` được gán | Có thể rỗng |
-| `getInterfaceAddresses()` | IP cùng prefix và broadcast | List có thể rỗng, broadcast null |
-| `getParent()/subInterfaces()` | Quan hệ interface con | Phụ thuộc hệ điều hành |
+| `getName()` | OS-supplied interface name | Non-portable / unstable |
+| `getDisplayName()` | Display name | Can be null |
+| `getIndex()` | OS index | -1 if unknown, can change |
+| `isUp()` | OS reports UP | Can throw `SocketException` |
+| `isLoopback()` | Whether loopback interface | Can throw `SocketException` |
+| `isVirtual()` | Virtual subinterface per API | Does not cover all virtual VPNs/NICs |
+| `isPointToPoint()` | Point-to-point interface | Can throw `SocketException` |
+| `supportsMulticast()` | Supports multicast | Does not prove join succeeds |
+| `getMTU()` | Interface MTU | Not path MTU to every remote |
+| `getHardwareAddress()` | Hardware/MAC address | Can be null or `SocketException` |
+| `inetAddresses()` | Stream of assigned `InetAddress` | May be empty |
+| `getInterfaceAddresses()` | IPs with prefix and broadcast | List may be empty; broadcast null |
+| `getParent()/subInterfaces()` | Child interface relationships | OS-dependent |
 
-Mọi property có thể phản ánh **snapshot tại thời điểm lấy**. Java SE 26 nhấn mạnh interface configuration có thể thay đổi sau khi object được tạo. Với DHCP renew, VPN connect/disconnect hoặc hotplug, **phải khám phá lại** khi cần trạng thái mới.
+Every property can reflect a **snapshot at retrieval time**. Java SE 26 notes that interface configuration can change after the object is created. With DHCP renewal, VPN connect/disconnect, or hotplug, **re-discover** when fresh state is required.
 
-### 2.3. Lookup theo name/index/IP
+### 2.3. Lookup by Name/Index/IP
 
 ~~~java
-// Mảnh minh họa; name/index ở đây chỉ dùng khi chúng có thật.
+// Illustrative snippet; name/index here apply only when they actually exist.
 NetworkInterface byName = NetworkInterface.getByName("eth0");
 NetworkInterface byIndex = NetworkInterface.getByIndex(2);
 NetworkInterface byIp = NetworkInterface.getByInetAddress(
         java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
 ~~~
 
-- `getByName()` trả **null** nếu không tìm thấy; `"eth0"` không tồn tại trên mọi OS.
-- `getByIndex()` trả null nếu index không tồn tại; **index âm ném IllegalArgumentException**.
-- `getByInetAddress()` trả null khi không tìm thấy IP; nếu nhiều interfaces có cùng address, **không được bảo đảm trả interface nào**.
-- Không dùng name/index/MAC làm identity thiết bị xuyên suốt các lần khởi động mà không revalidate.
+- `getByName()` returns **null** if not found; `"eth0"` does not exist on all OSes.
+- `getByIndex()` returns null if the index does not exist; **negative index throws `IllegalArgumentException`**.
+- `getByInetAddress()` returns null when the IP is not found; if multiple interfaces share that address, **no specific interface is guaranteed**.
+- Never treat name/index/MAC as a permanent device identity across restarts without re-validating.
 
-### 2.4. `getInterfaceAddresses()` chứa prefix, broadcast
+### 2.4. `getInterfaceAddresses()` Holds Prefix and Broadcast
 
 ~~~java
-// Mảnh minh họa: nic đã tồn tại trong phương thức.
+// Illustrative snippet: nic is already available in the method.
 for (java.net.InterfaceAddress info : nic.getInterfaceAddresses()) {
     java.net.InetAddress ip = info.getAddress();
     short prefix = info.getNetworkPrefixLength();
     java.net.InetAddress broadcast = info.getBroadcast();
     if (broadcast != null) {
-        // Chỉ một số IPv4 networks có broadcast.
+        // Only certain IPv4 networks have broadcast.
     }
 }
 ~~~
 
-**IPv6 không có broadcast address**; ngay cả IPv4 trên point-to-point interfaces cũng có thể trả broadcast null. Prefix/broadcast không thay thế OS routing table hoặc “default gateway”.
+**IPv6 has no broadcast address**; even IPv4 on point-to-point interfaces can return null broadcast. Prefix/broadcast do not replace the OS routing table or “default gateway”.
 
 ---
 
-## 3. Xử lý máy nhiều card mạng và nhiều địa chỉ
+## 3. Handling Machines with Multiple NICs and Multiple Addresses
 
-### 3.1. Vì sao `findFirst()` dễ sai?
+### 3.1. Why Is `findFirst()` Error-Prone?
 
 ~~~java
-// PHẢN VÍ DỤ: không phải chính sách chọn "primary" interface.
+// COUNTEREXAMPLE: not a policy for choosing a "primary" interface.
 NetworkInterface chosen = NetworkInterface.networkInterfaces()
         .findFirst()
         .orElseThrow();
 ~~~
 
-Enumeration order có thể đổi theo máy, OS, container network namespace, VPN, phiên bản JVM, hotplug. Phần tử đầu tiên thậm chí có thể là **loopback**, interface DOWN hoặc không có IP. Việc `isUp()==true` cũng **không tự chứng minh Internet connectivity**.
+Enumeration order can vary by machine, OS, container network namespace, VPN, JVM version, and hotplugging. The first element can even be **loopback**, a DOWN interface, or one with no IP. Even `isUp()==true` **does not prove Internet connectivity**.
 
-### 3.2. Chính sách lựa chọn đúng phụ thuộc mục đích
+### 3.2. Proper Selection Policy Depends on Purpose
 
-- **Diagnostic inventory:** nên trả **tất cả** interfaces/addresses với trạng thái, không chọn một card.
-- **Ứng dụng phải dùng VPN:** yêu cầu explicit interface/policy, **fail closed** khi không xác minh được VPN.
-- **Tự tìm một IPv4 local duy nhất:** có thể chọn nếu **sau filtering chỉ còn một candidate**.
-- **Ứng dụng TCP/HTTP bình thường:** nhiều khi không cần tự chọn NIC; để **OS routing** chọn local address theo destination.
-- **Multicast:** lựa chọn interface còn cần multicast capability, group scope và socket behavior.
-- **Listener bind:** cấu hình loopback/wildcard/specific local address theo security exposure, không chọn theo MAC đầu tiên.
+- **Diagnostic inventory:** return **all** interfaces/addresses with their status rather than picking one card.
+- **App requiring a VPN:** require an explicit interface/policy and **fail closed** when the VPN cannot be verified.
+- **Auto-discovering a unique local IPv4:** select only if **after filtering exactly one candidate remains**.
+- **Normal TCP/HTTP applications:** often do not need manual NIC selection; let **OS routing** pick the local address per destination.
+- **Multicast:** interface choice also depends on multicast capability, group scope, and socket behavior.
+- **Listener bind:** configure loopback/wildcard/specific local address per security exposure, never picking by first MAC.
 
-Nếu sau filtering có **hai** interfaces phù hợp, trả **AMBIGUOUS** thay vì lấy tùy ý. Kể cả một interface có hai IPv4 addresses cũng có thể tạo hai candidates.
+If **two** interfaces pass filtering, return **AMBIGUOUS** instead of picking arbitrarily. Even one interface with two IPv4 addresses can produce two candidates.
 
-### 3.3. `isVirtual` không phải cờ loại trừ tuyệt đối
+### 3.3. `isVirtual` Is Not an Absolute Exclusion Flag
 
-Virtual subinterface có thể là đường mạng đúng với ứng dụng. Một số VPN/VM adapters lại không được OS/JDK đánh dấu đúng theo ý nghĩa “virtual” mà application nghĩ. Vì vậy **không tự bỏ tất cả `isVirtual()==true`** nếu chưa có policy riêng.
+A virtual subinterface can be the right network path for an application. Meanwhile, some VPN/VM adapters are not marked “virtual” in the exact way an application expects from OS/JDK flags. Therefore, **do not blindly reject all `isVirtual()==true`** without an explicit policy.
 
-### 3.4. Không dựa vào MAC để xếp hạng
+### 3.4. Do Not Rank by MAC Presence
 
-MAC có thể null vì interface không có hardware address, vì quyền truy cập hoặc đặc điểm tunnel. Một card không có MAC vẫn có thể có IP và là candidate hợp lệ. MAC cũng có thể bị randomize/spoof, không phải identity thiết bị tuyệt đối.
+MAC can be null because an interface lacks a hardware address, lacks permissions, or is a tunnel. A NIC without a MAC can still hold an IP and be a valid candidate. MACs can also be randomized/spoofed and are not an absolute device identity.
 
 ---
 
-## 4. Thiếu địa chỉ IPv4 và IPv6-only
+## 4. Missing IPv4 Addresses and IPv6-Only Environments
 
-### 4.1. Interface có thể không có địa chỉ
+### 4.1. An Interface May Have No Addresses
 
-Một interface UP nhưng chưa có DHCP lease, chưa được cấu hình hoặc tunnel mới tạo có thể có `inetAddresses()` rỗng.
+An interface that is UP yet still awaiting a DHCP lease, unconfigured, or a freshly created tunnel can have an empty `inetAddresses()` stream.
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 boolean hasAnyIp = nic.inetAddresses().findAny().isPresent();
 if (!hasAnyIp) {
-    // Không có địa chỉ IP trong snapshot.
+    // No IP address in this snapshot.
 }
 ~~~
 
-Không dùng `.findFirst().get()` trên collection có thể rỗng. Không lấy `0.0.0.0` như một “địa chỉ máy thật”; đó là **wildcard/unspecified** trong các ngữ cảnh socket.
+Never call `.findFirst().get()` on a potentially empty stream/collection. Never use `0.0.0.0` as a “real machine address”; it means **wildcard/unspecified** in socket contexts.
 
-### 4.2. IPv6-only vẫn có thể có mạng
+### 4.2. IPv6-Only Can Still Have Network Access
 
 ~~~java
-// Mảnh minh họa phân loại địa chỉ.
+// Illustrative address classification snippet.
 if (ip instanceof java.net.Inet4Address) {
     // IPv4.
 } else if (ip instanceof java.net.Inet6Address) {
-    // IPv6, có thể cần scope ID khi link-local.
+    // IPv6, may need scope ID if link-local.
 }
 ~~~
 
-Nếu policy yêu cầu **IPv4**, một NIC chỉ có IPv6 nên cho **NO_ELIGIBLE_IPV4**, không được nói “máy không có network”. Với dịch vụ hỗ trợ IPv6, có thể thiết kế selector IPv6 riêng theo domain/multicast/link-local/global scope phù hợp.
+If policy requires **IPv4**, an IPv6-only NIC should yield **NO_ELIGIBLE_IPV4**, never “the machine has no network”. For IPv6-capable services, design an explicit IPv6 selector honoring domain, multicast, link-local, and global scope rules.
 
-### 4.3. IPv4 link-local `169.254/16`
+### 4.3. IPv4 Link-Local `169.254/16`
 
-`InetAddress.isLinkLocalAddress()` cho biết địa chỉ link-local như 169.254.x.x. Địa chỉ này dùng trong phạm vi local link, **không phải lựa chọn mặc định để quảng bá dịch vụ có thể truy cập từ Internet**. Tuy nhiên, với thiết bị trong cùng một local link, ứng dụng có thể chủ động cần link-local; không có một filter universal cho mọi trường hợp.
+`InetAddress.isLinkLocalAddress()` identifies link-local addresses such as `169.254.x.x`. These are scoped to the local link and are **not a default choice for advertising Internet-accessible services**. However, for devices on the same local link, an application might intentionally want link-local; there is no single universal filter for every case.
 
-### 4.4. IPv6 link-local và scope ID
+### 4.4. IPv6 Link-Local and Scope IDs
 
-IPv6 `fe80::/10` dùng cho link-local, có thể cần zone/scope ID để phân biệt interface:
+IPv6 `fe80::/10` is link-local and may need a zone/scope ID to disambiguate the interface:
 
 ~~~text
 fe80::1%7       (numeric scope 7)
 fe80::1%eth0    (interface name scope)
 ~~~
 
-Java hỗ trợ `Inet6Address.getScopeId()` và `getScopedInterface()`. Ví dụ trong bài tạo synthetic `fe80::1%7` bằng bytes; **scope 7 không cần tồn tại trong OS để tạo object**, và không phải một destination dùng được nếu không có interface tương ứng.
+Java supports `Inet6Address.getScopeId()` and `getScopedInterface()`. The example in this lesson constructs a synthetic `fe80::1%7` from bytes; **scope 7 does not need to exist in the OS to build the object**, and is not a usable destination without a matching interface.
 
 ~~~java
-// Mảnh minh họa không mở kết nối.
+// Illustrative snippet opening no connection.
 byte[] raw = new byte[16];
 raw[0] = (byte) 0xfe;
 raw[1] = (byte) 0x80;
@@ -240,62 +240,62 @@ System.out.println(sample.getScopeId());         // 7
 
 ---
 
-## 5. Nền tảng không hỗ trợ, lỗi quyền và SocketException
+## 5. Unsupported Platforms, Permission Errors, and SocketException
 
-### 5.1. Không biết nguyên nhân chỉ từ một exception
+### 5.1. Do Not Infer a Single Root Cause from One Exception
 
-Theo Java SE 26, `NetworkInterface.networkInterfaces()` có thể ném `SocketException` do **I/O error hoặc nền tảng không có ít nhất một configured interface**. Những nguyên nhân thực tế có thể gồm network namespace hạn chế, OS lỗi tạm thời, thiếu interface, hotplug, native API lỗi hoặc permission problems.
+Per Java SE 26, `NetworkInterface.networkInterfaces()` can throw `SocketException` due to **an I/O error or the platform lacking at least one configured interface**. Real causes include restricted network namespaces, transient OS errors, missing interfaces, hotplugging, native API failures, or permission problems.
 
-**Chỉ từ `SocketException` không thể kết luận chắc “OS không hỗ trợ tính năng này”**. Nên dùng một trạng thái chung như **DISCOVERY_ERROR**, giữ exception cause trong logs có kiểm soát và retry chỉ khi hợp lý.
+**From `SocketException` alone, you cannot conclude “the OS does not support this feature”.** Use a general status like **DISCOVERY_ERROR**, preserve the exception cause in controlled logs, and retry only when appropriate.
 
 ~~~java
-// Mảnh minh họa boundary.
+// Illustrative boundary snippet.
 try {
     var observed = NetworkInterface.networkInterfaces().toList();
 } catch (SocketException failure) {
-    // Fail closed hoặc báo unavailable; giữ cause để diagnostic.
+    // Fail closed or report unavailable; retain cause for diagnostics.
 }
 ~~~
 
-### 5.2. `UnsupportedOperationException` chỉ có nghĩa trong abstraction của bạn
+### 5.2. `UnsupportedOperationException` Has Meaning Only Within Your Abstraction
 
-Một optional platform-specific adapter do application tự xây có thể chủ động `throw new UnsupportedOperationException("not supported")`; khi đó status **UNSUPPORTED** có ngữ nghĩa rõ trong contract của adapter. **Đừng giả định NetworkInterface API chuẩn sẽ luôn ném exception này khi môi trường không hỗ trợ**. Với standard discovery, SocketException vẫn là case cần xử lý.
+An optional platform-specific adapter built by the application itself can intentionally `throw new UnsupportedOperationException("not supported")`; then status **UNSUPPORTED** has clear meaning in that adapter's contract. **Never assume the standard `NetworkInterface` API will always throw this exception when unsupported.** For standard discovery, `SocketException` remains the case to handle.
 
-### 5.3. Phân biệt no interfaces và discovery failed
+### 5.3. Distinguishing No Interfaces from Discovery Failure
 
 ~~~text
 NO_INTERFACES:
-    Fake source trả List.of() hoặc custom provider báo rỗng.
+    Fake source returns List.of() or custom provider reports empty.
 
 NO_ELIGIBLE_IPV4:
-    Có inventory nhưng không có IPv4 thỏa mãn policy.
+    Inventory exists, but no IPv4 satisfies the policy.
 
 DISCOVERY_ERROR:
-    OS/protected operation ném SocketException/SecurityException.
+    OS/protected operation throws SocketException/SecurityException.
 
 UNSUPPORTED:
-    Một adapter tùy chọn cụ thể chủ động báo feature không hỗ trợ.
+    A specific optional adapter explicitly reports the feature is unsupported.
 ~~~
 
-Trong API JDK, khi không có một configured interface, việc khám phá **có thể báo SocketException chứ không cần trả empty list**. Trạng thái `NO_INTERFACES` trong unit test là một simulated edge case của abstraction, không phải khẳng định runtime nào cũng làm vậy.
+In the JDK API, when there are no configured interfaces, discovery **can throw `SocketException` rather than returning an empty list**. `NO_INTERFACES` in unit tests represents a simulated edge case of the abstraction, not a guarantee that every runtime behaves that way.
 
-### 5.4. Không biến lỗi thành loopback fallback
+### 5.4. Never Turn Failures into a Loopback Fallback
 
-Một application bắt buộc đi qua corporate VPN sẽ **rò data** nếu thất bại khi tìm VPN rồi âm thầm chuyển sang Wi-Fi công cộng. Các tác vụ nhạy cảm phải **fail closed**, không thay một địa chỉ thiếu bằng 127.0.0.1 hoặc một NIC ngẫu nhiên.
+An application required to route over a corporate VPN will **leak data** if failing to find the VPN silently falls back to public Wi-Fi. Security-sensitive operations must **fail closed**, never substituting `127.0.0.1` or an arbitrary NIC for a missing address.
 
-### 5.5. Retry có giới hạn
+### 5.5. Bounded Retries
 
-Nếu card đang nhận DHCP lease hoặc VPN reconnect, có thể retry với bounded backoff. Sau mỗi lần retry cần **lấy NetworkInterface snapshot mới**, không dùng object cũ vô hạn. Có tổng timeout và cancellation; không ngủ vô hạn trong HTTP request thread.
+If a card is awaiting a DHCP lease or VPN reconnect, retry with bounded backoff. On each retry, **fetch a fresh `NetworkInterface` snapshot**, rather than reusing stale objects indefinitely. Enforce an overall timeout and cancellation; never sleep indefinitely on an HTTP request thread.
 
 ---
 
-## 6. Cấu trúc code dễ kiểm thử
+## 6. Structuring Code for Testability
 
-`NetworkInterface` là **final class**, không thuận tiện mock trực tiếp. Thay vào đó, chuyển dữ liệu OS sang DTO nội bộ **Adapter**, rồi unit test selection trên fake snapshots.
+`NetworkInterface` is a **final class**, awkward to mock directly. Instead, map OS data into an internal DTO **`Adapter`**, then unit test selection logic against fake snapshots.
 
 ~~~text
 Production                    Unit tests
-NetworkInterface              List<Adapter> giả
+NetworkInterface              Fake List<Adapter>
        │                           │
        ▼                           ▼
     readSystem()             () -> fakeList
@@ -311,15 +311,15 @@ NetworkInterface              List<Adapter> giả
     INTERFACE_NOT_FOUND / DISCOVERY_ERROR / UNSUPPORTED
 ~~~
 
-Mẫu này giúp CI pass kể cả khi không có Wi-Fi hoặc không được phép kết nối mạng; không cần tạo/remove NIC thật. Integration test tùy chọn mới gọi NetworkInterface OS.
+This pattern keeps CI green even without Wi-Fi or network access; no real NIC creation/removal is required. Only optional integration tests call the OS `NetworkInterface`.
 
-**Một `record Adapter` chỉ là snapshot:** nó không tự đại diện một DNS resolver, OS route, MAC identity bền vững, socket connection hoặc mạng hiện còn sống. Sử dụng `List.copyOf` để khóa danh sách địa chỉ theo record và giúp unit test ổn định.
+**An `Adapter` record is purely a snapshot:** it does not represent a DNS resolver, OS route, durable MAC identity, socket connection, or a still-live network. Using `List.copyOf` freezes the address list per record and keeps unit tests stable.
 
 ---
 
-## 7. Chương trình Java 17+ đầy đủ: 16 tình huống và live probe
+## 7. Complete Java 17+ Program: 16 Scenarios and Live Probe
 
-Lưu code dưới đây thành **`NetworkInterfaceEdgeCasesDemo.java`**. Không cần Maven, Gradle hay external dependency. Chương trình không mở network connection tới các IP giả; các dải **192.0.2.0/24** và **198.51.100.0/24** dành cho tài liệu theo RFC 5737.
+Save the code below as **`NetworkInterfaceEdgeCasesDemo.java`**. No Maven, Gradle, or external dependencies are needed. The program opens no network connections to fake IPs; the **`192.0.2.0/24`** and **`198.51.100.0/24`** blocks are reserved for documentation per RFC 5737.
 
 ### 7.1. Source: `NetworkInterfaceEdgeCasesDemo.java`
 
@@ -507,28 +507,28 @@ public final class NetworkInterfaceEdgeCasesDemo {
 }
 ~~~
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 --release 17 NetworkInterfaceEdgeCasesDemo.java
 java NetworkInterfaceEdgeCasesDemo
 ~~~
 
-Để thử inventory mạng **thật** (không in IP/MAC):
+To test the **real** network inventory (without printing IPs/MACs):
 
 ~~~bash
 java NetworkInterfaceEdgeCasesDemo --live
 ~~~
 
-Để thử lựa chọn theo tên NIC do operator chỉ định (thay tên bằng name thật trên máy):
+To test selection by an operator-specified NIC name (replace with a real name on your machine):
 
 ~~~bash
 java NetworkInterfaceEdgeCasesDemo --live eth0
 ~~~
 
-Kết quả của `--live` thay đổi theo OS, JDK, quyền, card mạng, VPN và runtime network namespace. Không yêu cầu máy Windows/macOS phải có `eth0`. Live test chỉ là **smoke test**, không phải một unit test có status cố định.
+`--live` results vary by OS, JDK, permissions, NICs, VPN, and runtime network namespace. Windows/macOS machines are not expected to have `eth0`. The live check is purely a **smoke test**, not a unit test with a fixed status.
 
-### 7.3. Stdout đã kiểm chứng (16 dòng)
+### 7.3. Verified Stdout (16 Lines)
 
 ~~~text
 twoInterfaces=AMBIGUOUS
@@ -549,99 +549,99 @@ linkLocalIpv6=true
 ipv6ScopeId=7
 ~~~
 
-**Thực tế kiểm thử:** Đã dùng `javac --release 17` với OpenJDK 24.0.2, chạy và so sánh **chính xác cả 16 dòng** trên. Chạy thêm `--live` cũng thành công; dòng `liveStatus` cuối được kiểm tra là một giá trị thuộc enum hợp lệ, **không bị hardcode**.
+**Actual test run:** Compiled using `javac --release 17` on OpenJDK 24.0.2, executed, and verified **all 16 lines above verbatim**. Running `--live` also succeeded; the trailing `liveStatus` line was checked to be a valid enum value, **never hardcoded**.
 
-Ví dụ một giá trị live có thể thấy, không phải kết quả mọi máy:
+An example live value you might see (not expected on every machine):
 
 ~~~text
 liveStatus=AMBIGUOUS
 ~~~
 
-Địa chỉ mẫu là từ documentation IP ranges; code không mở kết nối tới chúng, chỉ khởi tạo đối tượng `InetAddress` qua bytes.
+Sample addresses come from documentation IP ranges; the code opens no connections to them, constructing `InetAddress` objects purely from bytes.
 
-### 7.4. Diễn giải từng case
+### 7.4. Interpreting Each Case
 
-| Output | Ý nghĩa |
+| Output | Meaning |
 | --- | --- |
-| `twoInterfaces=AMBIGUOUS` | Ethernet và Wi-Fi fake đều có IPv4 phù hợp; không chọn bừa |
-| `preferWifi=SELECTED...` | Explicit name chọn Wi-Fi; còn đúng một IPv4 |
-| `preferMissing=INTERFACE_NOT_FOUND` | Name cấu hình không tồn tại |
-| `emptyInventory=NO_INTERFACES` | Fake source rỗng, không crash |
-| `noAddresses=NO_ELIGIBLE_IPV4` | NIC tồn tại nhưng chưa có IP |
-| `ipv6Only=NO_ELIGIBLE_IPV4` | NIC có IPv6 nhưng selector này chỉ nhận IPv4 |
-| `downOnly=NO_ELIGIBLE_IPV4` | NIC có IP nhưng OS báo DOWN |
-| `loopbackOnly=NO_ELIGIBLE_IPV4` | IPv4 127.0.0.1 không phù hợp rule |
-| `ipv4LinkLocal=NO_ELIGIBLE_IPV4` | IPv4 169.254.x.x bị loại bởi policy ví dụ |
-| `noMacStillSelectable=SELECTED...` | MAC optional, không phải điều kiện chọn |
-| `virtualAllowedByPolicy=SELECTED...` | Virtual subinterface không bị tự loại |
-| `unsupportedProvider=UNSUPPORTED` | Fake provider chủ động báo unsupported |
-| `socketError=DISCOVERY_ERROR` | SocketException không chứng minh riêng platform unsupported |
-| `securityError=DISCOVERY_ERROR` | Không được phép truy cập thông tin |
-| `linkLocalIpv6=true` | Synthetic fe80 là IPv6 link-local |
-| `ipv6ScopeId=7` | Synthetic scope ID 7, không cần có card 7 thật |
+| `twoInterfaces=AMBIGUOUS` | Fake Ethernet and Wi-Fi both have eligible IPv4s; does not pick arbitrarily |
+| `preferWifi=SELECTED...` | Explicit name picks Wi-Fi; exactly one IPv4 remains |
+| `preferMissing=INTERFACE_NOT_FOUND` | Configured name does not exist |
+| `emptyInventory=NO_INTERFACES` | Empty fake source, no crash |
+| `noAddresses=NO_ELIGIBLE_IPV4` | NIC exists yet has no IP assigned |
+| `ipv6Only=NO_ELIGIBLE_IPV4` | NIC has IPv6, yet this selector requires IPv4 |
+| `downOnly=NO_ELIGIBLE_IPV4` | NIC has an IP yet OS reports DOWN |
+| `loopbackOnly=NO_ELIGIBLE_IPV4` | `127.0.0.1` IPv4 does not pass the rule |
+| `ipv4LinkLocal=NO_ELIGIBLE_IPV4` | `169.254.x.x` IPv4 excluded by example policy |
+| `noMacStillSelectable=SELECTED...` | MAC is optional, not a selection condition |
+| `virtualAllowedByPolicy=SELECTED...` | Virtual subinterface is not automatically excluded |
+| `unsupportedProvider=UNSUPPORTED` | Fake provider explicitly signals unsupported |
+| `socketError=DISCOVERY_ERROR` | `SocketException` alone does not prove platform unsupported |
+| `securityError=DISCOVERY_ERROR` | Access to info not permitted |
+| `linkLocalIpv6=true` | Synthetic `fe80` is IPv6 link-local |
+| `ipv6ScopeId=7` | Synthetic scope ID 7, requiring no real interface 7 |
 
-**Chú ý trạng thái NO_INTERFACES:** Trong code fake source trả List rỗng. Standard `NetworkInterface.networkInterfaces()` trong JDK có thể ném SocketException khi không có configured interfaces. Vì vậy đừng viết integration test bắt buộc cả hai phải hành xử giống nhau.
+**Note on `NO_INTERFACES`:** Here the fake source returns an empty list. Standard `NetworkInterface.networkInterfaces()` in the JDK can throw `SocketException` when no interfaces are configured. Therefore, do not write integration tests forcing both to behave identically.
 
-### 7.5. Một số giới hạn code mẫu
+### 7.5. Sample Code Limitations
 
-- Selector chỉ dành cho **local IPv4 inventory** theo rules chủ động; không phải chọn OS route.
-- `macAvailable` là metadata quan sát, không phải điều kiện.
-- `isVirtual` không tự là một lý do loại interface.
-- Không tự kiểm tra DNS, route, Internet hay remote service.
-- Không có IPv6 global selector; `ipv6Only` được xử lý bằng status.
-- Một NIC có nhiều IPv4 cũng sẽ AMBIGUOUS.
-- Không đảm bảo source snapshot vẫn mới khi ứng dụng dùng để bind/connect.
-- Các `Adapter` dùng `List.copyOf`, không có device identity bền vững.
-- `readSystem()` fail closed nếu một NIC không đọc được các trường mà nó cần; một diagnostic-only app có thể lựa chọn trả partial data với warnings thay vì từ chối hoàn toàn.
-- Main không in raw IP/MAC của thiết bị thật; chỉ giả IP synthetic được công khai.
-- `Status.UNSUPPORTED` là hợp đồng của fake/optional provider; không phải exception được hứa bởi mọi OS.
+- The selector covers only **local IPv4 inventory** per explicit rules; it does not choose OS routes.
+- `macAvailable` is observational metadata, not a condition.
+- `isVirtual` by itself is not a reason to reject an interface.
+- Does not test DNS, routes, Internet, or remote services.
+- Has no global IPv6 selector; `ipv6Only` yields a status.
+- A single NIC with multiple IPv4s will also produce `AMBIGUOUS`.
+- Does not guarantee the source snapshot stays fresh when the app binds/connects.
+- `Adapter` records use `List.copyOf` and have no durable device identity.
+- `readSystem()` fails closed if any NIC fails to read required fields; a diagnostic-only app might choose to return partial data with warnings instead of rejecting everything.
+- `main` never prints real device raw IPs/MACs; only synthetic test IPs are shown.
+- `Status.UNSUPPORTED` is the contract of the fake/optional provider, not an exception promised by every OS.
 
 ---
 
-## 8. Production: refresh snapshot, lỗi từng interface và lựa chọn an toàn
+## 8. Production: Snapshot Refresh, Per-Interface Errors, and Safe Selection
 
-### 8.1. Cấu hình mạng thay đổi trong đời JVM
+### 8.1. Network Configuration Changes During the JVM Lifetime
 
 ~~~text
-T0: app thấy VPN UP, local IP A
-T1: người dùng ngắt VPN
-T2: DHCP/vpn reconnect tạo IP B
-T3: app vẫn giữ snapshot IP A
-T4: bind/connect IP A thất bại
+T0: app sees VPN UP, local IP A
+T1: user disconnects VPN
+T2: DHCP/VPN reconnect assigns IP B
+T3: app still holds snapshot IP A
+T4: bind/connect on IP A fails
 ~~~
 
-`NetworkInterface` được thiết kế như snapshot. Khi cần thông tin mới, lookup lại qua `getByName`, `getByIndex` hoặc full enumeration. **Không cache vô thời hạn** và kỳ vọng các properties tự cập nhật khi OS đổi route/IP.
+`NetworkInterface` is designed as a snapshot. When fresh data is needed, re-lookup via `getByName`, `getByIndex`, or full enumeration. **Never cache indefinitely** expecting properties to auto-update when the OS changes routes/IPs.
 
-Đồng thời, dù app vừa lookup snapshot mới, vẫn có race trước khi bind. Khi tạo socket hoặc kết nối remote, phải xử lý `BindException`, `ConnectException`, `NoRouteToHostException`, `SocketTimeoutException` và những I/O errors khác đúng context.
+Furthermore, even right after fetching a fresh snapshot, a race can still occur before binding. When creating sockets or connecting remotely, handle `BindException`, `ConnectException`, `NoRouteToHostException`, `SocketTimeoutException`, and other I/O errors in context.
 
-### 8.2. Interface-level error: fail closed hay partial?
+### 8.2. Interface-Level Errors: Fail Closed or Partial?
 
-Nếu `getHardwareAddress()` trên một adapter ném SocketException, nhưng ứng dụng chỉ cần danh sách IPv4 để hiển thị trong UI, nó có thể ghi **MAC unavailable** và tiếp tục với IP (sau khi đã xử lý các lỗi chính đáng khác).
+If `getHardwareAddress()` on one adapter throws `SocketException`, yet the app only needs IPv4 addresses for UI display, it can record **MAC unavailable** and continue with the IPs (after handling genuine errors).
 
-Ngược lại, nếu application buộc inventory **đầy đủ và nhất quán** để ra security decision, việc tiếp tục một tập dữ liệu thiếu sót có thể nguy hiểm. `readSystem()` trong demo chọn **fail closed**, chuyển về DISCOVERY_ERROR. Đây là **lựa chọn policy**; không phải NetworkInterface bắt buộc mọi ứng dụng phải ngừng khi một getter lỗi.
+Conversely, if an application requires a **complete and consistent** inventory for a security decision, proceeding with partial data can be dangerous. `readSystem()` in the demo chooses to **fail closed**, translating to `DISCOVERY_ERROR`. That is a **policy choice**; `NetworkInterface` does not force every app to abort when one getter fails.
 
-### 8.3. Không che exception bằng một danh sách rỗng
+### 8.3. Do Not Mask Exceptions with an Empty List
 
 ~~~java
-// PHẢN VÍ DỤ: không làm như vậy nếu caller cần biết nguyên nhân.
+// COUNTEREXAMPLE: do not do this if callers need to know the cause.
 List<NetworkInterface> readInterfaces() {
     try {
         return NetworkInterface.networkInterfaces().toList();
     } catch (SocketException ignored) {
-        return List.of(); // Che việc discovery bị lỗi.
+        return List.of(); // Hides that discovery failed.
     }
 }
 ~~~
 
-Nếu cần API trả result thay vì ném exception, thiết kế **sealed result type/enum status với error metadata**, không trộn "thật sự không có NIC" với "không truy cập được" hoặc "provider không hỗ trợ".
+If an API should return a result instead of throwing, design a **sealed result type / enum status with error metadata**, never conflating “genuinely no NICs” with “inaccessible” or “unsupported provider”.
 
-### 8.4. Không catch toàn bộ RuntimeException
+### 8.4. Do Not Catch All `RuntimeException`
 
-Một `NullPointerException`, `ClassCastException` hoặc lỗi programming khác không nhất thiết là “platform unsupported”. Chỉ bắt **những exception mà abstraction của bạn thực sự định nghĩa**. Demo bắt UnsupportedOperationException từ optional source và SocketException/SecurityException từ discovery boundary, không bắt mọi RuntimeException.
+A `NullPointerException`, `ClassCastException`, or other programming bug does not mean “platform unsupported”. Catch only **the specific exceptions defined by your abstraction**. The demo catches `UnsupportedOperationException` from the optional source and `SocketException`/`SecurityException` at the discovery boundary—never every `RuntimeException`.
 
-### 8.5. Logging và quyền riêng tư
+### 8.5. Logging and Privacy
 
-Interface names, IPs, MAC addresses, VPN identifiers và network topology có thể là thông tin nội bộ/thiết bị nhạy cảm. Trong public APIs và CI logs, ưu tiên ghi:
+Interface names, IPs, MAC addresses, VPN identifiers, and network topology can be sensitive internal/device data. In public APIs and CI logs, prefer logging:
 
 ~~~text
 event=network_discovery_failed
@@ -650,241 +650,241 @@ requestedInterface=<redacted>
 correlationId=<redacted>
 ~~~
 
-Đây là mẫu log minh họa, không phải stdout demo. Chỉ ghi danh tính NIC/IP/MAC khi thực sự cần và đã có policy bảo mật/retention. Không dùng “bật admin/root cho toàn app” chỉ để lấy MAC nếu use case chỉ cần IP.
+This is an illustrative log sample, not demo stdout. Record NIC/IP/MAC identities only when genuinely needed under an approved security/retention policy. Never “run the whole app as admin/root” just to read a MAC when the use case only needs an IP.
 
 ---
 
-## 9. Mạng nhiều interface và yêu cầu kết nối thực
+## 9. Multi-Interface Networks and Real Connectivity Requirements
 
-### 9.1. `NetworkInterface` không thay thế kiểm thử kết nối
+### 9.1. `NetworkInterface` Does Not Replace Connectivity Testing
 
-Một interface UP, có IPv4 không đảm bảo:
+An UP interface with an IPv4 address does not guarantee:
 
-- Có default route.
-- DNS phân giải hostname đích.
-- Firewall cho phép TCP/UDP.
-- Destination server chạy.
-- TLS certificate/hostname hợp lệ.
-- Không bị captive portal/proxy.
-- VPN split-tunnel có route tới subnet đích.
+- A default route exists.
+- DNS resolves the target hostname.
+- Firewalls allow TCP/UDP.
+- The destination server is running.
+- TLS certificates/hostnames are valid.
+- No captive portal/proxy interferes.
+- VPN split-tunneling routes to the target subnet.
 
-Khi cần đánh giá service connectivity, sử dụng một **đích kiểm thử đã được phép**, timeout và đúng giao thức (TCP/TLS/HTTP). Tránh dùng `InetAddress.isReachable()` như bằng chứng đủ rằng HTTP service hoạt động; nó có thể phụ thuộc ICMP, firewall và quyền OS.
+When evaluating service connectivity, use an **authorized test target**, timeouts, and the real protocol (TCP/TLS/HTTP). Avoid using `InetAddress.isReachable()` as sufficient proof that an HTTP service works; it can depend on ICMP, firewalls, and OS privileges.
 
-### 9.2. Bind listening address khác chọn interface để egress
+### 9.2. Binding a Listening Address Differs from Choosing an Egress Interface
 
 ~~~java
-// Mảnh minh họa server loopback trong Java 17+.
+// Illustrative loopback server snippet in Java 17+.
 try (java.net.ServerSocket server =
         new java.net.ServerSocket(
                 0, 50, java.net.InetAddress.getLoopbackAddress())) {
     int port = server.getLocalPort();
-    // Chỉ listener local, không cho máy ngoài trực tiếp kết nối.
+    // Local-only listener; remote machines cannot connect directly.
 }
 ~~~
 
-Khi bind `0.0.0.0` hoặc `::`, chương trình có thể nghe trên nhiều local interfaces theo OS policy. Điều này **tăng exposure**, cần network/firewall/TLS/auth. Không suy rằng wildcard là một “primary NIC”.
+Binding `0.0.0.0` or `::` lets the program listen across multiple local interfaces per OS policy. This **increases exposure**, requiring network/firewall/TLS/auth controls. Do not assume wildcard means “primary NIC”.
 
-### 9.3. Routing phụ thuộc destination
+### 9.3. Routing Depends on Destination
 
-Một máy có thể:
+A machine might route:
 
 ~~~text
 Destination corporate.internal → VPN
 Destination public.example     → Ethernet/Wi-Fi
-Destination metadata.local     → bị network policy chặn
+Destination metadata.local     → blocked by network policy
 ~~~
 
-OS routing và source address selection mới quyết định interface cho destination. Nếu app tự chọn NIC từ inventory để thực hiện request tới URL do người dùng cung cấp, vẫn cần **destination allowlist, SSRF protection, HTTPS/hostname verification**, không chỉ chọn đúng card.
+OS routing and source-address selection determine the interface for each destination. If an app selects a NIC from inventory to reach a user-supplied URL, it still needs **destination allowlists, SSRF protection, and HTTPS/hostname verification**, not just card selection.
 
-### 9.4. Không mặc định fallback sang mạng công cộng
+### 9.4. Never Default to Falling Back to Public Networks
 
-Với application phải dùng VPN, nếu VPN không tồn tại hoặc không có IP, **đừng tự fallback sang Ethernet/Wi-Fi**. Cách xử lý hợp lý là từ chối operation, báo trạng thái rõ cho operator và thử lại khi chính sách cho phép.
+For an application required to use a VPN, if the VPN is absent or lacks an IP, **never silently fall back to Ethernet/Wi-Fi**. Proper handling is rejecting the operation, reporting status clearly to the operator, and retrying when policy permits.
 
 ---
 
-## 10. Ma trận kiểm thử đa nền tảng
+## 10. Cross-Platform Test Matrix
 
-### 10.1. Unit tests offline
+### 10.1. Offline Unit Tests
 
-| Case | Input giả | Kết quả |
+| Case | Fake Input | Result |
 | --- | --- | --- |
-| Nhiều card UP | eth0+wlan0 có IPv4 | AMBIGUOUS |
-| Preferred name hợp lệ | wlan0 | SELECTED |
-| Preferred name thiếu | not-here | INTERFACE_NOT_FOUND |
-| List rỗng | `List.of()` | NO_INTERFACES |
-| Card chưa có IP | addresses empty | NO_ELIGIBLE_IPV4 |
-| Chỉ IPv6 | fe80::1%7 | NO_ELIGIBLE_IPV4 theo policy |
-| Card DOWN | IP có nhưng up=false | NO_ELIGIBLE_IPV4 |
-| Chỉ loopback | 127.0.0.1 | NO_ELIGIBLE_IPV4 |
-| IPv4 link-local | 169.254.1.2 | NO_ELIGIBLE_IPV4 |
-| MAC=null | IP hợp lệ | SELECTED |
-| Virtual subinterface | IP hợp lệ | SELECTED |
-| Provider không hỗ trợ | throws UnsupportedOperationException | UNSUPPORTED |
-| Không thể đọc OS | throws SocketException | DISCOVERY_ERROR |
-| Quyền không đủ | throws SecurityException | DISCOVERY_ERROR |
-| IPv6 link-local | synthetic fe80 | true |
-| IPv6 scope | synthetic scope7 | 7 |
+| Multiple UP cards | `eth0`+`wlan0` with IPv4 | `AMBIGUOUS` |
+| Valid preferred name | `wlan0` | `SELECTED` |
+| Missing preferred name | `not-here` | `INTERFACE_NOT_FOUND` |
+| Empty list | `List.of()` | `NO_INTERFACES` |
+| Card with no IP | empty addresses | `NO_ELIGIBLE_IPV4` |
+| IPv6 only | `fe80::1%7` | `NO_ELIGIBLE_IPV4` per policy |
+| Card DOWN | IP present, `up=false` | `NO_ELIGIBLE_IPV4` |
+| Loopback only | `127.0.0.1` | `NO_ELIGIBLE_IPV4` |
+| IPv4 link-local | `169.254.1.2` | `NO_ELIGIBLE_IPV4` |
+| `MAC=null` | Valid IP | `SELECTED` |
+| Virtual subinterface | Valid IP | `SELECTED` |
+| Unsupported provider | throws `UnsupportedOperationException` | `UNSUPPORTED` |
+| Cannot read OS | throws `SocketException` | `DISCOVERY_ERROR` |
+| Insufficient permission | throws `SecurityException` | `DISCOVERY_ERROR` |
+| IPv6 link-local | synthetic `fe80` | `true` |
+| IPv6 scope | synthetic `scope7` | `7` |
 
-**Những test này không cần NIC thật.** Trong CI, nên chạy chúng như unit tests thường xuyên.
+**These tests need no real NICs.** In CI, run them regularly as unit tests.
 
-### 10.2. Integration tests có điều kiện
+### 10.2. Conditional Integration Tests
 
-Với `--live` không assert máy có `eth0`, IPv4/IPv6 cụ thể, MAC khác null, hoặc tổng số interfaces cố định. Chỉ assert:
+With `--live`, do not assert the host has `eth0`, a specific IPv4/IPv6, a non-null MAC, or a fixed interface count. Assert only:
 
-- Chương trình không crash.
-- Nếu discovery thành công, status tuân theo enum đã định nghĩa.
-- Nếu bị hạn chế truy cập, trả DISCOVERY_ERROR thay vì NPE.
-- Không log raw IP/MAC trong môi trường không được phép.
-- Có thể chọn interface được cấu hình nếu test fixture bảo đảm nó tồn tại.
+- The program does not crash.
+- If discovery succeeds, the status belongs to the defined enum.
+- If access is restricted, `DISCOVERY_ERROR` is returned instead of NPE.
+- Raw IPs/MACs are not logged in unauthorized environments.
+- A configured interface can be selected if the test fixture guarantees it exists.
 
-Nếu cần test một NIC DOWN hay chỉ IPv6 trên OS thật, dùng **VM/container/network namespace thử nghiệm được cấu hình trước**, tránh sửa network production.
+To test a DOWN NIC or an IPv6-only setup on a real OS, use a **preconfigured test VM/container/network namespace**, avoiding modifying production networks.
 
-### 10.3. Các platform khác nhau
+### 10.3. Different Platforms
 
-- **Linux:** tên có thể `eth0`, `ens...`, `enp...`, `lo`, `veth...`, `tun...`. Container có network namespace riêng.
-- **Windows:** adapter names/index phụ thuộc cấu hình, Wi-Fi/Hyper-V/VPN có thể xuất hiện hoặc vắng mặt.
-- **macOS:** `en0`, `en1`, `lo0`, `utun...`, bridges và scoped IPv6; không assume `en0` luôn là Wi-Fi.
-- **Headless CI:** có thể chỉ loopback hoặc không có network được phép. Unit tests vẫn phải chạy.
+- **Linux:** names can be `eth0`, `ens...`, `enp...`, `lo`, `veth...`, `tun...`. Containers have their own network namespaces.
+- **Windows:** adapter names/indices depend on config; Wi-Fi/Hyper-V/VPN may be present or absent.
+- **macOS:** `en0`, `en1`, `lo0`, `utun...`, bridges, and scoped IPv6; never assume `en0` is always Wi-Fi.
+- **Headless CI:** may have only loopback or no permitted network. Unit tests must still pass.
 
-### 10.4. Không dùng DNS trong unit test địa chỉ
+### 10.4. Do Not Use DNS in Address Unit Tests
 
 ~~~java
-// PHẢN VÍ DỤ: phụ thuộc DNS và network.
+// COUNTEREXAMPLE: depends on DNS and network.
 java.net.InetAddress ip = java.net.InetAddress.getByName("example.com");
 ~~~
 
-Để tạo fake `InetAddress`, dùng bytes:
+To construct a fake `InetAddress`, use raw bytes:
 
 ~~~java
-// Mảnh minh họa: 192.0.2.10 là IP dành cho tài liệu.
+// Illustrative snippet: 192.0.2.10 is a documentation IP.
 java.net.InetAddress fake =
         java.net.InetAddress.getByAddress(
                 new byte[]{(byte) 192, 0, 2, 10});
 ~~~
 
-Nhờ đó unit test không phụ thuộc DNS cache, hosts file, IPv4/IPv6 preference hoặc availability của remote network.
+This keeps unit tests independent of DNS caches, hosts files, IPv4/IPv6 preferences, and remote network availability.
 
-### 10.5. Trường hợp cần kiểm thử thêm
+### 10.5. Additional Cases to Test
 
-- Một NIC UP có **hai IPv4**, selector trả AMBIGUOUS ngay cả khi preferredName khớp.
-- Same name nhưng nhiều Adapter records; không giả định name unique toàn bộ sources.
-- Invalid name/index; index -1 không truyền vào getByIndex.
-- IPv4 multicast address không được chọn làm local unicast.
-- `InetAddress.isAnyLocalAddress` true với 0.0.0.0.
-- IPv6 global vs unique-local vs link-local.
-- IPv6 link-local scope không được chỉ định.
-- `getHardwareAddress()==null` mà interface vẫn hoạt động.
-- `getInterfaceAddresses()` trả empty hoặc broadcast null.
-- `isUp` thay đổi giữa hai lần đọc.
-- SocketException ở một thuộc tính của một NIC.
-- Preferred interface biến mất sau discovery trước bind.
-- User config bắt buộc VPN nhưng NIC không có, fail closed.
-- Nhiều requests/threads cùng query NIC, không busy polling.
-- Network namespaces/permissions khác nhau trong CI và production.
-- Live case thiếu quyền và status đúng thay vì bật root.
-- Listener bind loopback vs wildcard có exposure đúng.
+- One UP NIC with **two IPv4s**: selector returns `AMBIGUOUS` even if `preferredName` matches.
+- Same name across multiple `Adapter` records; do not assume names are unique across all sources.
+- Invalid name/index; `-1` must not be passed to `getByIndex`.
+- IPv4 multicast address not selected as local unicast.
+- `InetAddress.isAnyLocalAddress` true for `0.0.0.0`.
+- IPv6 global vs. unique-local vs. link-local.
+- IPv6 link-local with unspecified scope.
+- `getHardwareAddress()==null` while the interface remains functional.
+- `getInterfaceAddresses()` returning empty or null broadcast.
+- `isUp` changing between two reads.
+- `SocketException` on one attribute of one NIC.
+- Preferred interface vanishing between discovery and bind.
+- User config requiring VPN when no VPN NIC exists: fail closed.
+- Multiple concurrent requests/threads querying NICs without busy polling.
+- Different network namespaces/permissions between CI and production.
+- Live case with missing permissions yielding proper status instead of elevating to root.
+- Listener bind on loopback vs. wildcard having intended exposure.
 
 ---
 
-## 11. Anti-pattern và cách khắc phục
+## 11. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Chọn `findFirst()` từ networkInterfaces | Lấy sai NIC | Explicit policy/AMBIGUOUS |
-| Hardcode eth0/en0 | Không portable | Config name/lookup runtime |
-| Chỉ chấp nhận một IP mỗi NIC | Bỏ sót multi-address | Duyệt toàn bộ |
-| Không có IPv4 = không có mạng | Sai với IPv6-only | Trả NO_ELIGIBLE_IPV4 |
-| Interface UP = Internet sẵn | Không xét routing/DNS | Destination connectivity test |
-| MAC null = lỗi | Thiếu MAC có thể hợp lệ | Treat as optional |
-| isVirtual true = luôn xấu | VPN/tunnel có thể cần | Policy theo use case |
-| SocketException = unsupported | Không đủ evidence | DISCOVERY_ERROR + cause |
-| getByName null rồi dereference | NullPointerException | Check null |
-| getByIndex(-1) | IllegalArgumentException | Validate index |
-| Dùng broadcast trên IPv6 | Broadcast null | Null-check |
-| Dùng IPv6 fe80 mà không có scope | Mơ hồ interface | Validate scope |
-| Lưu NIC object mãi | Snapshot stale | Refresh |
-| Retry network vô hạn | Hang/excess logs | Bounded backoff |
-| Catch RuntimeException rồi nuốt | Che programming bug | Catch precise exceptions |
-| Discovery failure → fallback public Wi-Fi | Có thể leak qua wrong route | Fail closed |
-| Unit test phụ thuộc NIC thật | CI flaky | Fake AdapterSource |
-| Test gọi DNS Internet | Không deterministic | InetAddress.getByAddress |
-| In raw MAC/IP ở public logs | Lộ network topology | Redaction/status-only |
-| Chọn NIC thay vì hỏi OS route | Không đúng đích | Route/connection policy riêng |
-| Không test bind sau selection | Race khi NIC biến mất | Handle BindException/SocketException |
+| Picking `findFirst()` from `networkInterfaces` | Wrong NIC chosen | Explicit policy / `AMBIGUOUS` |
+| Hardcoding `eth0`/`en0` | Non-portable | Configured name / runtime lookup |
+| Accepting only one IP per NIC | Misses multi-address setups | Iterate all addresses |
+| No IPv4 = no network | Wrong for IPv6-only | Return `NO_ELIGIBLE_IPV4` |
+| Interface UP = Internet ready | Ignores routing/DNS | Destination connectivity test |
+| Null MAC = error | Missing MAC can be valid | Treat as optional |
+| `isVirtual` true = always bad | VPN/tunnels may be needed | Use-case-driven policy |
+| `SocketException` = unsupported | Insufficient evidence | `DISCOVERY_ERROR` + cause |
+| `getByName` null then dereference | `NullPointerException` | Check for null |
+| `getByIndex(-1)` | `IllegalArgumentException` | Validate index |
+| Using broadcast on IPv6 | Broadcast is null | Null-check |
+| Using IPv6 `fe80` without scope | Ambiguous interface | Validate scope |
+| Caching NIC object forever | Stale snapshot | Refresh |
+| Infinite network retries | Hangs / excessive logs | Bounded backoff |
+| Catching `RuntimeException` and swallowing | Masks programming bugs | Catch exact exceptions |
+| Discovery failure → fallback public Wi-Fi | Can leak over wrong route | Fail closed |
+| Unit tests depending on real NICs | Flaky CI | Fake `AdapterSource` |
+| Tests querying Internet DNS | Non-deterministic | `InetAddress.getByAddress` |
+| Printing raw MAC/IP in public logs | Leaks network topology | Redaction / status-only |
+| Picking NIC instead of asking OS route | Wrong destination path | Separate route/connection policy |
+| Not testing bind after selection | Race when NIC vanishes | Handle `BindException`/`SocketException` |
 
 ---
 
-## 12. Bài tập tự luyện
+## 12. Practice Exercises
 
-1. Chạy chương trình và giải thích 16 dòng output.
-2. Thử `java NetworkInterfaceEdgeCasesDemo --live`; ghi lại status, không công khai MAC/IP.
-3. Đổi preferredName từ wlan0 sang not-here, chứng minh INTERFACE_NOT_FOUND.
-4. Thêm một IPv4 thứ hai cho eth0: nếu preferredName=eth0, tại sao vẫn AMBIGUOUS?
-5. Viết `IPv6Selector` để không bỏ qua trường hợp IPv6-only.
-6. Tạo synthetic IPv6 link-local với scope 7; giải thích vì sao scope không chứng minh interface thật có index đó.
-7. Cho phép IPv4 link-local trong một use case chỉ phục vụ thiết bị trên cùng link.
-8. Thử một NIC DOWN nhưng có IPv4; xác nhận không auto chọn.
-9. Thêm adapter loopback và một adapter Ethernet; kiểm tra policy loại loopback.
-10. Tạo 3 NIC UP, chỉ một có IPv4; kiểm tra SELECTED.
-11. Thử MAC missing trên interface còn IPv4; xác nhận không lỗi.
-12. Tạo fake virtual subinterface và giải thích tại sao không loại tuyệt đối.
-13. Inject UnsupportedOperationException; xem UNSUPPORTED chỉ thuộc contract fake source.
-14. Inject SocketException rồi kiểm tra DISCOVERY_ERROR và không đoán lý do.
-15. Inject SecurityException, kiểm tra không lọt sang SELECTED.
-16. Đọc InterfaceAddress trên máy thật và xử lý `getBroadcast()==null`.
-17. So sánh `getByName/getByIndex/getByInetAddress` với input OS thật, null-check.
-18. Tạo một offline test để chứng minh lựa chọn không phụ thuộc order của interfaces.
-19. Thiết kế diagnostics có exception cause mà không log IP/MAC.
-20. Xây retry với deadline cho DHCP chưa gán IP; refresh mỗi lần.
-21. Mô phỏng hot-unplug giữa discovery và bind trong VM thử nghiệm.
-22. Tạo unit test với một NIC có 2 địa chỉ IPv4 và 1 IPv6.
-23. Kiểm tra sự khác biệt giữa `isVirtual` và một VPN/tun interface thực.
-24. Soạn policy bắt buộc VPN: nếu không có/không UP thì fail closed.
-25. Đặt một listener loopback với `ServerSocket`, không cần IP cụ thể của Ethernet.
-26. Tạo integration fixture chỉ IPv6 trong container namespace.
-27. So sánh Mac/Windows/Linux network names/indices ở môi trường test.
-28. Viết báo cáo phân biệt inventory thành công và connectivity thành công tới một HTTPS server do test fixture kiểm soát.
+1. Run the program and explain all 16 output lines.
+2. Run `java NetworkInterfaceEdgeCasesDemo --live`; note the status without publishing MAC/IPs.
+3. Change `preferredName` from `wlan0` to `not-here`, proving `INTERFACE_NOT_FOUND`.
+4. Add a second IPv4 to `eth0`: with `preferredName=eth0`, why is it still `AMBIGUOUS`?
+5. Write an `IPv6Selector` so IPv6-only cases are not overlooked.
+6. Create a synthetic IPv6 link-local with scope 7; explain why the scope does not prove a real interface has that index.
+7. Allow IPv4 link-local in a use case serving only devices on the same link.
+8. Test a DOWN NIC that still has an IPv4; confirm it is not auto-selected.
+9. Add a loopback adapter and an Ethernet adapter; verify the policy excludes loopback.
+10. Create 3 UP NICs with only one having IPv4; verify `SELECTED`.
+11. Test a missing MAC on an interface with IPv4; confirm no error occurs.
+12. Create a fake virtual subinterface and explain why it shouldn't be excluded unconditionally.
+13. Inject `UnsupportedOperationException`; see that `UNSUPPORTED` belongs only to the fake source contract.
+14. Inject `SocketException` and verify `DISCOVERY_ERROR` without guessing the cause.
+15. Inject `SecurityException` and verify it never leaks into `SELECTED`.
+16. Read `InterfaceAddress` on a real machine and handle `getBroadcast()==null`.
+17. Compare `getByName`/`getByIndex`/`getByInetAddress` with real OS inputs and null-checks.
+18. Write an offline test proving selection does not depend on interface ordering.
+19. Design diagnostics carrying exception causes without logging IPs/MACs.
+20. Implement bounded retries with a deadline for DHCP pending IP assignment; refresh on each attempt.
+21. Simulate hot-unplugging between discovery and bind inside a test VM.
+22. Write a unit test for one NIC holding 2 IPv4 addresses and 1 IPv6 address.
+23. Inspect the difference between `isVirtual` and a real VPN/`tun` interface.
+24. Draft a VPN-mandatory policy: if absent or not UP, fail closed.
+25. Bind a loopback listener with `ServerSocket` without needing an Ethernet IP.
+26. Build an IPv6-only integration fixture inside a container namespace.
+27. Compare Mac/Windows/Linux network names/indices in a test environment.
+28. Write a report distinguishing successful inventory from successful connectivity to a test-fixture-controlled HTTPS server.
 
 ---
 
-## 13. Checklist trước production
+## 13. Pre-Production Checklist
 
-- [ ] Dùng API NetworkInterface hiện hành, không assume luôn có Ethernet.
-- [ ] Phân biệt network inventory, local IP, routing và connectivity.
-- [ ] Có policy cho nhiều NIC/multi-IP, không chọn phần tử đầu tiên.
-- [ ] Có explicit preferred name khi nghiệp vụ buộc dùng một interface.
-- [ ] Không dùng MAC hoặc index như identity duy nhất ổn định.
-- [ ] Xử lý UP/DOWN, loopback, virtual, multicast theo use case.
-- [ ] Không bắt buộc `getHardwareAddress()` phải khác null.
-- [ ] Không gọi `getBroadcast()` trên IPv6 rồi dereference null.
-- [ ] Xử lý empty addresses, IPv6-only và link-local có scope.
-- [ ] Không nhầm NO_ELIGIBLE_IPV4 với mất hoàn toàn network.
-- [ ] Không nhầm SocketException với unsupported chắc chắn.
-- [ ] Phân loại được NO_INTERFACES/NO_ELIGIBLE/DISCOVERY_ERROR/UNSUPPORTED.
-- [ ] Security-sensitive binding fail closed, không tự fallback sang Wi-Fi.
-- [ ] Không nuốt IOException/SecurityException để tạo thành danh sách trống.
-- [ ] Refresh snapshot khi DHCP/VPN/hotplug thay đổi.
-- [ ] Xử lý lỗi bind/connect dù vừa chọn được NIC.
-- [ ] Có bounded retry/backoff và deadline khi mạng chưa sẵn sàng.
-- [ ] Unit tests dùng fake AdapterSource, không phụ thuộc phần cứng thật.
-- [ ] Test nhiều NIC, thiếu IP, chỉ IPv6, DOWN, loopback, link-local, MAC null.
-- [ ] Test provider unsupported, discovery I/O và permission denied.
-- [ ] Live smoke test không hardcode NIC/IP/OS-specific status.
-- [ ] Dùng documentation-only addresses cho unit tests.
-- [ ] Không log raw IP/MAC/network topology trong public logs.
-- [ ] Không mở connection ra mạng thật chỉ để test selection logic.
-- [ ] Connectivity tests dùng đích được phép, timeouts và TLS đúng.
-- [ ] Validation/authorization mạng không được dựa duy nhất vào isUp.
+- [ ] Use current `NetworkInterface` APIs; never assume Ethernet always exists.
+- [ ] Distinguish network inventory, local IP, routing, and connectivity.
+- [ ] Define a policy for multi-NIC/multi-IP hosts rather than picking the first element.
+- [ ] Use an explicit preferred name when business logic mandates a specific interface.
+- [ ] Never use MAC or index as a unique durable identity.
+- [ ] Handle UP/DOWN, loopback, virtual, and multicast per use case.
+- [ ] Never require `getHardwareAddress()` to be non-null.
+- [ ] Never call `getBroadcast()` on IPv6 and dereference null.
+- [ ] Handle empty addresses, IPv6-only, and scoped link-local addresses.
+- [ ] Never confuse `NO_ELIGIBLE_IPV4` with total loss of networking.
+- [ ] Never confuse `SocketException` with guaranteed “unsupported”.
+- [ ] Separate `NO_INTERFACES`/`NO_ELIGIBLE`/`DISCOVERY_ERROR`/`UNSUPPORTED`.
+- [ ] Fail closed on security-sensitive bindings; never silently fall back to Wi-Fi.
+- [ ] Never swallow `IOException`/`SecurityException` into an empty list.
+- [ ] Refresh snapshots when DHCP/VPN/hotplug changes occur.
+- [ ] Handle bind/connect errors even immediately after picking a NIC.
+- [ ] Enforce bounded retry/backoff and deadlines when the network is not ready.
+- [ ] Use a fake `AdapterSource` in unit tests instead of depending on real hardware.
+- [ ] Test multiple NICs, missing IPs, IPv6-only, DOWN, loopback, link-local, and null MAC.
+- [ ] Test unsupported provider, discovery I/O errors, and permission denied.
+- [ ] Keep live smoke tests free of hardcoded NIC/IP/OS-specific statuses.
+- [ ] Use documentation-only addresses in unit tests.
+- [ ] Never log raw IPs/MACs/network topology in public logs.
+- [ ] Never open real network connections solely to test selection logic.
+- [ ] Use authorized targets, timeouts, and proper TLS for connectivity tests.
+- [ ] Never base network validation/authorization solely on `isUp`.
 
-## Kết luận
+## Conclusion
 
-**Nhiều card mạng, thiếu địa chỉ và nền tảng không cung cấp được network information là các tình huống cần thiết kế có chủ ý.** `NetworkInterface` cung cấp snapshot hiện hành của adapter và IP, nhưng không biết default route phù hợp mọi destination và không bảo đảm kết nối Internet.
+**Multiple NICs, missing addresses, and platforms withholding network information are cases that require deliberate design.** `NetworkInterface` provides a current snapshot of adapters and IPs, yet knows neither the right default route for all destinations nor whether Internet access works.
 
-Khi một chính sách yêu cầu duy nhất một địa chỉ, hãy **chọn theo cấu hình hoặc trả AMBIGUOUS** nếu nhiều candidates; **NO_ELIGIBLE_IPV4** khi không có IPv4 phù hợp, và **DISCOVERY_ERROR** khi API OS thất bại. MAC null không phải lỗi; IPv6-only không có nghĩa không có mạng; IPv6 link-local cần scope. Đối với VPN hay traffic có ràng buộc bảo mật, **fail closed**, không fallback sai.
+When policy demands a single address, **select by configuration or return `AMBIGUOUS`** if multiple candidates exist; **`NO_ELIGIBLE_IPV4`** when no matching IPv4 exists, and **`DISCOVERY_ERROR`** when the OS API fails. A null MAC is not an error; IPv6-only does not mean no network; IPv6 link-local needs a scope. For VPN or security-constrained traffic, **fail closed** rather than falling back unsafely.
 
-Để test tin cậy, **tách OS discovery khỏi pure selection algorithm** bằng một adapter/source có thể tiêm. Chương trình Java 17+ trong bài đã xác minh 16 scenarios offline và một live probe trên OpenJDK 24.0.2; cùng cách tiếp cận này cho phép CI đa nền tảng không phụ thuộc card mạng thật.
+For reliable testing, **decouple OS discovery from pure selection algorithms** using an injectable adapter/source. The Java 17+ program in this lesson verified 16 offline scenarios and a live probe on OpenJDK 24.0.2; this same approach keeps cross-platform CI independent of physical NICs.
 
-**Tài liệu chính thức và tiêu chuẩn hiện hành:**
+**Current Official Documentation and Standards:**
 
 - [NetworkInterface — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/NetworkInterface.html)
 - [NetworkInterface — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html)

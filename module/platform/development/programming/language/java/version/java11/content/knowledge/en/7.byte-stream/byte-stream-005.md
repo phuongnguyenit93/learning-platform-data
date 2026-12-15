@@ -1,93 +1,93 @@
-# InputStream.nullInputStream và nguồn luôn kết thúc trong Java 11
+# InputStream.nullInputStream and Always-Ended Sources in Java 11
 
-**Chủ đề cha:** Byte stream  
-**Năng lực trọng tâm:** Hiểu và sử dụng `InputStream.nullInputStream()` như một nguồn byte rỗng, hợp lệ, lập tức ở trạng thái end-of-stream (EOF). Phân biệt EOF với tham chiếu `null`, thao tác đọc độ dài 0, nguồn chưa có dữ liệu, lỗi I/O và việc đóng stream.
+**Parent topic:** Byte stream  
+**Core competency:** Understand and use `InputStream.nullInputStream()` as a valid, empty byte source immediately at end-of-stream (EOF). Distinguish EOF from a `null` reference, zero-length reads, sources without ready data yet, I/O errors, and stream closing.
 
-`InputStream.nullInputStream()` là phương thức **static** của `java.io.InputStream`, được thêm trong **Java 11** và vẫn hữu ích trên Java hiện đại. Nó trả về **một đối tượng stream mới, đang mở, không chứa byte nào**. Những lệnh đọc dữ liệu thật sự từ đối tượng này lập tức gặp EOF; không phải chờ dữ liệu xuất hiện sau đó. Đây là lựa chọn rõ nghĩa cho nhánh xử lý được phép có **nguồn đầu vào rỗng**, đặc biệt trong test, pipeline và API vốn nhận `InputStream`.
+`InputStream.nullInputStream()` is a **static** method on `java.io.InputStream`, added in **Java 11** and still useful in modern Java. It returns **a new, open stream object containing no bytes**. Actual data reads from this object immediately hit EOF; there is no waiting for data to appear later. This is an explicit choice for processing paths where an **empty input source** is permitted, especially in tests, pipelines, and APIs accepting `InputStream`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích EOF, `read() == -1` và cách phân biệt stream rỗng với byte có giá trị `0` hoặc một tham chiếu Java `null`.
-2. Dự đoán kết quả của `read`, `readNBytes`, `readAllBytes`, `available`, `skip`, `transferTo`, `mark/reset` trên `nullInputStream`.
-3. Hiểu việc gọi `close()` thay đổi khả năng sử dụng stream; viết mã `try-with-resources` và kiểm thử lỗi sau khi đóng.
-4. Dùng nguồn EOF tức thì trong xử lý tùy chọn và kiểm thử, đồng thời giữ rõ ý nghĩa “không có nguồn”, “nguồn có mặt nhưng rỗng” và “không mở được nguồn”.
-5. Viết vòng lặp đọc byte đúng hợp đồng của `InputStream`, không dùng `available() == 0` như điều kiện xác định EOF.
-6. Chọn giữa `nullInputStream()`, `ByteArrayInputStream`, `Reader.nullReader()` và `OutputStream.nullOutputStream()` theo loại dữ liệu và hướng truyền.
+1. Explain EOF, `read() == -1`, and how to distinguish an empty stream from a byte of value `0` or a Java `null` reference.
+2. Predict the outcomes of `read`, `readNBytes`, `readAllBytes`, `available`, `skip`, `transferTo`, and `mark/reset` on `nullInputStream`.
+3. Understand how calling `close()` changes stream usability; write `try-with-resources` code and test errors after closing.
+4. Use an immediate-EOF source in optional processing and tests while keeping "no source", "source present but empty", and "failed to open source" distinct.
+5. Write byte-reading loops adhering to the `InputStream` contract, without using `available() == 0` as the condition for detecting EOF.
+6. Choose between `nullInputStream()`, `ByteArrayInputStream`, `Reader.nullReader()`, and `OutputStream.nullOutputStream()` according to data type and transfer direction.
 
-## 2. EOF là gì và vì sao stream rỗng vẫn là một stream hợp lệ?
+## 2. What Is EOF and Why Is an Empty Stream Still a Valid Stream?
 
-`InputStream` trừu tượng hóa **nguồn các byte**. Một phép gọi `read()` trả:
+`InputStream` abstracts **a source of bytes**. A `read()` call returns:
 
-- Một số nguyên trong khoảng **0 đến 255**: đó là một byte được đọc (ví dụ byte `0x00` hợp lệ sẽ cho kết quả `0`).
-- **`-1`**: không còn byte nào, tức **end-of-stream** (EOF).
-- Ném `IOException`: thao tác đọc không thể hoàn thành do lỗi I/O hoặc trạng thái stream không cho phép.
+- An integer between **0 and 255**: a byte was read (for instance, a valid `0x00` byte yields `0`).
+- **`-1`**: no bytes remain, i.e., **end-of-stream** (EOF).
+- Throws `IOException`: the read operation could not complete due to an I/O error or disallowed stream state.
 
-Một stream rỗng ngay từ đầu hoàn toàn có thể là **nguồn dữ liệu hợp lệ**, miễn là hợp đồng ứng dụng chấp nhận “không có dữ liệu”. `InputStream.nullInputStream()` trả một đối tượng như vậy. Nó khác các trường hợp:
+A stream that is empty from the very beginning can be a perfectly **valid data source**, provided the application contract accepts "no data". `InputStream.nullInputStream()` returns such an object. It differs from these cases:
 
-| Trường hợp | Ý nghĩa | Ví dụ hành vi |
+| Case | Meaning | Example behavior |
 |---|---|---|
-| `InputStream.nullInputStream()` | Một stream tồn tại, đang mở nhưng không có byte nào | `read()` trả `-1` ngay |
-| `InputStream` tham chiếu `null` | Không có đối tượng để gọi phương thức | `stream.read()` ném `NullPointerException` |
-| `new ByteArrayInputStream(new byte[0])` | Stream từ mảng byte dài 0 | `read()` trả `-1` khi mở; cách hoạt động khi đóng khác |
-| File có dung lượng 0 được mở thành công | Tệp tồn tại, nguồn đọc đã mở, không có nội dung | Đọc sẽ gặp EOF |
-| File không tồn tại hoặc thiếu quyền | Không tạo được nguồn hợp lệ | Mở tệp có thể ném `IOException` hoặc lớp con như `NoSuchFileException` |
-| Stream đang chờ mạng/pipe | Có thể chưa có byte **ngay lúc này**, nhưng nguồn chưa kết thúc | `read()` có thể chặn hoặc hành xử theo hợp đồng nguồn |
-| Stream đã đóng | Vòng đời sử dụng đã kết thúc | Các thao tác đọc thông thường có thể ném `IOException` |
+| `InputStream.nullInputStream()` | An existing, open stream with no bytes | `read()` returns `-1` immediately |
+| `InputStream` `null` reference | No object to invoke methods on | `stream.read()` throws `NullPointerException` |
+| `new ByteArrayInputStream(new byte[0])` | Stream backed by a 0-length byte array | `read()` returns `-1` when open; closing behavior differs |
+| Successfully opened 0-byte file | File exists, read source is open, no content | Reading hits EOF |
+| Non-existent file or missing permission | Cannot construct a valid source | Opening the file may throw `IOException` or a subclass like `NoSuchFileException` |
+| Stream waiting on network/pipe | May have no bytes **right now**, but source has not ended | `read()` may block or behave per source contract |
+| Closed stream | Usage lifecycle has ended | Normal read operations may throw `IOException` |
 
-Tên `nullInputStream` đề cập đến **nguồn không có dữ liệu**, **không có nghĩa là Java `null`**. Đây là điểm quan trọng để tránh lạm dụng `null` trong API. Khi một thành phần nhận `InputStream`, nó có thể tiếp tục xử lý hợp đồng stream bình thường mà không cần thêm nhánh `if (in == null)`, **nếu** đầu vào rỗng là hợp lệ theo nghiệp vụ.
+The name `nullInputStream` refers to **a source with no data**, **not Java `null`**. This is a key point to avoid overusing `null` in APIs. When a component accepts an `InputStream`, it can proceed with normal stream handling without adding an `if (in == null)` branch, **if** empty input is valid under business rules.
 
-Một nguồn EOF tức thì cũng **không phải** nguồn “chưa sẵn sàng”. Khi đã biết không bao giờ có byte nào, lặp đọc mãi để chờ dữ liệu là sai về mô hình.
+An immediate-EOF source is also **not** an "unready" source. When it is known no bytes will ever arrive, looping repeatedly to wait for data is a flawed mental model.
 
-## 3. Hợp đồng của `InputStream.nullInputStream()`
+## 3. Contract of `InputStream.nullInputStream()`
 
-Khai báo API:
+API declaration:
 
 ```java
 public static InputStream nullInputStream()
 ```
 
-Phương thức nằm trên `java.io.InputStream` và dùng được từ Java 11 trở lên. Mỗi lần gọi tạo **một stream mới**, ban đầu ở trạng thái **open**; `close()` đóng nó và gọi `close()` lần nữa không gây tác dụng thêm.
+The method is on `java.io.InputStream` and available from Java 11 onward. Each call creates **a new stream**, initially in the **open** state; `close()` closes it and calling `close()` again has no additional effect.
 
-Trong trạng thái **đang mở**, bảng sau mô tả hành vi tiêu biểu:
+While in the **open** state, the table below describes typical behavior:
 
-| Phép gọi | Giá trị/trạng thái | Giải thích |
+| Call | Value / state | Explanation |
 |---|---|---|
-| `in.read()` | `-1` | Không có byte đầu tiên |
-| `in.read(buffer)`, `buffer.length > 0` | `-1` | EOF với yêu cầu đọc byte |
-| `in.read(buffer, off, len)`, `len > 0` hợp lệ | `-1` | Không có byte nào để cấp |
-| `in.read(new byte[0])` | `0` | Yêu cầu đọc **0 byte**, không phải phát hiện EOF |
-| `in.readAllBytes()` | `new byte[0]` về nội dung | Trả mảng byte rỗng |
-| `in.readNBytes(5)` | Mảng byte độ dài `0` | Yêu cầu tối đa 5 byte nhưng không còn dữ liệu |
-| `in.readNBytes(buffer, off, len)` | `0` | Kiểu kết quả là **số byte thực sự đọc**, không dùng `-1` cho EOF |
-| `in.available()` | `0` | Không có byte sẵn để đọc |
-| `in.skip(10)` | `0L` | Không có byte nào để bỏ qua |
-| `in.transferTo(out)` | `0L` | Không sao chép byte nào; `out` không nhận dữ liệu từ nguồn này |
-| `in.markSupported()` | `false` | Không hỗ trợ đánh dấu/đặt lại vị trí |
-| `in.mark(limit)` | Không tác dụng | Không lưu trạng thái |
-| `in.reset()` | Ném `IOException` | Không hỗ trợ reset |
-| `in.close()` | Đóng stream | Không tạo byte hay EOF event đặc biệt |
+| `in.read()` | `-1` | No first byte |
+| `in.read(buffer)`, `buffer.length > 0` | `-1` | EOF on byte read request |
+| `in.read(buffer, off, len)`, valid `len > 0` | `-1` | No bytes to provide |
+| `in.read(new byte[0])` | `0` | Request to read **0 bytes**, not EOF detection |
+| `in.readAllBytes()` | `new byte[0]` by content | Returns an empty byte array |
+| `in.readNBytes(5)` | Byte array of length `0` | Requested up to 5 bytes, but no data remains |
+| `in.readNBytes(buffer, off, len)` | `0` | Return type is **actual bytes read**, does not use `-1` for EOF |
+| `in.available()` | `0` | No bytes immediately available to read |
+| `in.skip(10)` | `0L` | No bytes to skip |
+| `in.transferTo(out)` | `0L` | No bytes copied; `out` receives no data from this source |
+| `in.markSupported()` | `false` | Marking/resetting position is not supported |
+| `in.mark(limit)` | No-op | Does not save state |
+| `in.reset()` | Throws `IOException` | Reset not supported |
+| `in.close()` | Closes stream | Produces no bytes or special EOF event |
 
-**Đừng trộn các quy tắc trả về:** `read()` và `read(buffer)` (với buffer không rỗng) dùng `-1` để báo EOF; `readNBytes(buffer,off,len)` trả **`0`** ở EOF; `readAllBytes()` và `readNBytes(int)` trả **mảng độ dài 0**. Ba hình thức này thể hiện cùng thực tế “không có byte nào”, nhưng có **kiểu trả về và quy ước khác nhau**.
+**Do not mix up return conventions:** `read()` and `read(buffer)` (with non-empty buffer) use `-1` to signal EOF; `readNBytes(buffer,off,len)` returns **`0`** at EOF; `readAllBytes()` and `readNBytes(int)` return a **0-length array**. These three forms express the same fact ("no bytes"), yet have **different return types and conventions**.
 
-### 3.1 Vì sao `read(new byte[0])` trả 0?
+### 3.1 Why Does `read(new byte[0])` Return 0?
 
-Một lệnh yêu cầu đọc 0 byte không cần nhận dữ liệu, vì thế `read(new byte[0])` có thể trả `0` dù luồng đã ở EOF. Đây là quy tắc quan trọng của `read(byte[])` và `read(byte[],off,len)` cho `len == 0`. Khi viết code kiểm tra EOF, hãy dùng **buffer có dung lượng dương** và điều kiện dừng `-1`.
+A call requesting 0 bytes needs no data, so `read(new byte[0])` can return `0` even if the stream is at EOF. This is an important rule of `read(byte[])` and `read(byte[],off,len)` for `len == 0`. When writing code to check EOF, use a **positive-capacity buffer** and stop on `-1`.
 
-Đặc biệt, không viết `if (in.read(new byte[0]) == 0)` rồi kết luận “stream rỗng” hay “stream đã kết thúc”: giá trị 0 tại đây xuất phát từ **yêu cầu đọc 0 byte**, không phải từ nội dung nguồn.
+Specifically, do not write `if (in.read(new byte[0]) == 0)` and conclude "stream is empty" or "stream ended": the `0` here stems from **requesting 0 bytes**, not from the source's contents.
 
-### 3.2 Sau khi đóng stream
+### 3.2 After Closing the Stream
 
-Với phép đọc dữ liệu thực sự như `read()`, sau `close()`, `nullInputStream` không còn hoạt động như một nguồn mở và sẽ ném `IOException`. `available()` và các thao tác có yêu cầu xử lý dữ liệu cũng được tài liệu API mô tả là lỗi khi nguồn đã đóng. `close()` có thể gọi nhiều lần.
+For actual data reads like `read()`, after `close()`, `nullInputStream` no longer acts as an open source and throws `IOException`. `available()` and operations requiring data access are likewise documented to fail once closed. `close()` may be called multiple times.
 
-Một số overload với độ dài 0 có đường đi kiểm tra đối số trước khi truy cập trạng thái stream và có thể trả 0; **không dùng thao tác 0 byte để thử xem stream đã đóng hay chưa**. Khi cần kiểm thử vòng đời, chọn một lệnh đọc có yêu cầu dữ liệu, ví dụ `read()`.
+Some zero-length overloads have code paths that validate arguments before accessing stream state and may return 0; **do not use a 0-byte operation to probe whether a stream is closed**. When testing lifecycle, pick a read call that requests data, such as `read()`.
 
-`markSupported()` trả `false`; `mark()` không làm gì và `reset()` ném `IOException`. EOF không có nghĩa rằng có thể `reset()` để “đọc lại” nguồn. Một lời gọi **mới** đến `InputStream.nullInputStream()` tạo đối tượng khác, cũng rỗng và ban đầu đang mở.
+`markSupported()` returns `false`; `mark()` does nothing and `reset()` throws `IOException`. EOF does not mean you can `reset()` to "reread" the source. A **new** call to `InputStream.nullInputStream()` creates a separate object, also empty and initially open.
 
-## 4. Ví dụ 1 — quan sát đầy đủ một nguồn EOF tức thì
+## 4. Example 1 — Fully Observing an Immediate-EOF Source
 
-Lưu chương trình sau thành **`NullInputStreamDemo.java`**. Chương trình sử dụng API có trong Java 11 và in rõ kết quả của những cách đọc khác nhau.
+Save the following program as **`NullInputStreamDemo.java`**. It uses APIs from Java 11 and clearly prints the results of different read methods.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -137,14 +137,14 @@ public class NullInputStreamDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 11 hoặc JDK mới hỗ trợ target Java 11:
+Compile and run with JDK 11 or a newer JDK supporting target Java 11:
 
 ```bash
 javac --release 11 -encoding UTF-8 NullInputStreamDemo.java
 java NullInputStreamDemo
 ```
 
-**Đầu ra chính xác đã kiểm tra:**
+**Verified exact output:**
 
 ```text
 read()=-1
@@ -164,31 +164,31 @@ reset(): IOException
 read() after close: IOException
 ```
 
-Từ ví dụ này có năm kết luận:
+Five conclusions from this example:
 
-1. Không có lần đọc nào cung cấp byte. Ba overload `read` có yêu cầu dữ liệu đều gặp EOF `-1`.
-2. `read(new byte[0])` trả 0 do độ dài yêu cầu bằng 0; điều này **không phủ nhận** EOF.
-3. `readNBytes`/`readAllBytes` biểu diễn đầu ra rỗng bằng độ dài hoặc số byte bằng 0. Buffer ban đầu chứa bốn số 7 vẫn giữ nguyên vì chưa ghi dữ liệu nào vào đó.
-4. `transferTo(out)` không ghi byte và trả 0. Nó không tự đóng `out`.
-5. `reset()` không hỗ trợ; sau khi đóng, `read()` ném `IOException` dù trước đó nguồn luôn chỉ có EOF.
+1. No read call supplies any bytes. All three `read` overloads requesting data hit EOF `-1`.
+2. `read(new byte[0])` returns 0 due to the 0-length request; this **does not contradict** EOF.
+3. `readNBytes`/`readAllBytes` represent empty output with length or count 0. The buffer initialized with four 7s stays untouched since nothing was written into it.
+4. `transferTo(out)` writes zero bytes and returns 0. It does not close `out`.
+5. `reset()` is unsupported; after closing, `read()` throws `IOException` even though the source previously only ever had EOF.
 
-Ở ứng dụng thật, hãy dùng `try-with-resources` khi stream thuộc quyền sở hữu của phương thức. Ví dụ dùng `close()` tường minh chỉ để minh họa sự thay đổi vòng đời.
+In real applications, use `try-with-resources` when the stream is owned by the method. The example calls `close()` explicitly only to demonstrate lifecycle state changes.
 
-## 5. Viết vòng lặp đọc byte đúng khi nguồn đã ở EOF
+## 5. Writing Correct Byte-Reading Loops When the Source Is Already at EOF
 
-Mẫu đọc thông dụng của `InputStream`:
+Standard `InputStream` read pattern:
 
 ```java
 byte[] buffer = new byte[8192];
 int count;
 while ((count = input.read(buffer)) != -1) {
-    // Xử lý buffer[0] tới buffer[count - 1].
+    // Process buffer[0] through buffer[count - 1].
 }
 ```
 
-Đây là **trích đoạn** bên trong phương thức khi biến `input` đã là một `InputStream` được mở và xử lý/khai báo `IOException`. Với `InputStream.nullInputStream()`, lần `read(buffer)` đầu tiên trả `-1`, nên thân vòng lặp **không chạy**.
+This is a **snippet** inside a method where `input` is an open `InputStream` and `IOException` is handled/declared. With `InputStream.nullInputStream()`, the first `read(buffer)` returns `-1`, so the loop body **does not execute**.
 
-Một phiên bản tự đóng nguồn:
+A self-closing version:
 
 ```java
 static long countBytes(InputStream source) throws IOException {
@@ -204,22 +204,22 @@ static long countBytes(InputStream source) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa cần đặt trong class, import `java.io.InputStream` và `java.io.IOException`. Hàm sở hữu/đóng `source`: chỉ chọn hợp đồng này nếu người gọi đã chuyển quyền sở hữu stream. `Math.addExact` giúp phát hiện tràn bộ đếm `long` (dù cực hiếm trong một ví dụ nhỏ).
+This illustrative method should be placed inside a class with `java.io.InputStream` and `java.io.IOException` imported. The function owns/closes `source`: choose this contract only if the caller transfers stream ownership. `Math.addExact` catches `long` counter overflow (though extremely rare in a small example).
 
-**Điểm cần chú ý:**
+**Points to note:**
 
-- `read(byte[])` trả số byte mới nhận, **không nhất thiết đọc đầy buffer** cho nguồn bình thường. Khi có dữ liệu, xử lý đúng phạm vi `0..count-1`.
-- `read()` trả `int` 0..255 khi có byte. Giá trị **0** có thể là một byte `0x00` thật, không phải EOF.
-- Dùng buffer độ dài dương. Việc liên tục yêu cầu đọc 0 byte sẽ không giúp nguồn tiến tới EOF.
-- Với stream đặc biệt có thể có hành vi khác, cần tôn trọng hợp đồng cụ thể của nó; đừng tự biến `0` thành `-1` hoặc ném lỗi chỉ vì “chưa đọc được byte nào”.
+- `read(byte[])` returns the number of newly received bytes, **not necessarily filling the buffer** for normal sources. When data arrives, process only the slice `0..count-1`.
+- `read()` returns an `int` `0..255` when a byte exists. Value **0** can be a real `0x00` byte, not EOF.
+- Use a positive-length buffer. Repeatedly requesting 0 bytes will not advance a source toward EOF.
+- For special streams that may have different behaviors, respect their specific contracts; do not turn `0` into `-1` or throw an error simply because "no bytes were read yet".
 
-### 5.1 Không dùng `available()` làm điều kiện kết thúc
+### 5.1 Do Not Use `available()` as the Termination Condition
 
-`available()` ước lượng số byte có thể đọc **mà không chặn**. `available() == 0` không chứng minh tất cả dữ liệu đã hết trên mọi `InputStream`. Một nguồn hợp lệ có thể trả 0 nhưng vẫn có byte khi gọi `read()` sau đó.
+`available()` estimates bytes readable **without blocking**. `available() == 0` does not prove all data is exhausted on every `InputStream`. A valid source may return 0 and still produce bytes on a subsequent `read()`.
 
-Trong `InputStream.nullInputStream()`, `available()` luôn là 0 khi mở, nhưng đó là hành vi đặc biệt của **nguồn rỗng**. Không suy rộng ra `SocketInputStream`, pipe hay các loại stream khác.
+In `InputStream.nullInputStream()`, `available()` is always 0 while open, but that is specific to the **empty source**. Do not generalize this to `SocketInputStream`, pipes, or other stream types.
 
-**Ví dụ sai:**
+**Incorrect example:**
 
 ```java
 while (input.available() > 0) {
@@ -227,11 +227,11 @@ while (input.available() > 0) {
 }
 ```
 
-Đoạn trên chỉ minh họa lỗi, **không phải chương trình chạy độc lập**: nó có thể bỏ sót dữ liệu của một nguồn mà `available() == 0` tại thời điểm kiểm tra. Sử dụng vòng lặp `read() != -1` hoặc cơ chế đọc theo giao thức tương ứng.
+The snippet above only illustrates the bug and is **not a standalone program**: it can miss data from a source whose `available() == 0` at check time. Use a `read() != -1` loop or an appropriate protocol-driven read mechanism.
 
-### 5.2 Demo khác biệt giữa “available bằng 0” và EOF
+### 5.2 Demo: Difference Between "`available` Equals 0" and EOF
 
-Lưu thành **`AvailableDoesNotMeanEof.java`**:
+Save as **`AvailableDoesNotMeanEof.java`**:
 
 ```java
 import java.io.InputStream;
@@ -245,7 +245,7 @@ public class AvailableDoesNotMeanEof {
             public int read() {
                 if (consumed) return -1;
                 consumed = true;
-                return 65; // byte của ký tự ASCII 'A'
+                return 65; // byte for ASCII character 'A'
             }
         }) {
             System.out.println("available=" + source.available());
@@ -267,24 +267,24 @@ first=65
 second=-1
 ```
 
-`InputStream` ẩn danh chỉ override `read()`, còn `available()` dùng implementation mặc định là 0. Tuy vậy, lần đọc đầu thực sự trả byte 65. Đây là minh họa gọn của lý do `available()` không phải API phát hiện EOF tổng quát.
+The anonymous `InputStream` overrides only `read()`, while `available()` uses the default implementation returning 0. Yet the first read actually returns byte 65. This is a concise illustration of why `available()` is not a general EOF-detection API.
 
-## 6. Ứng dụng thực tế: nguồn mặc định không có dữ liệu
+## 6. Practical Use: Default Source When No Data Exists
 
-Một API đã nhận `InputStream` có thể không cần nhánh null nếu việc **không có payload** được quy định là trường hợp hợp lệ. Ví dụ:
+An API that already accepts an `InputStream` can avoid null checks if **having no payload** is defined as a valid state. For example:
 
-- Một bước xử lý tệp **tùy chọn**: khi không có tệp được yêu cầu, phần xử lý phía sau được phép nhận nguồn rỗng và xử lý thành công.
-- Kiểm thử parser hoặc consumer phải xử lý trường hợp nguồn vào 0 byte.
-- Pipeline gửi dữ liệu cho hàm copy, tính dung lượng hoặc parse stream, khi muốn xác minh hành vi EOF tức thì.
-- Sử dụng như đầu vào mặc định cho một thành phần luôn nhận `InputStream`, nhưng chỉ khi mô tả nghiệp vụ **không đòi phân biệt** nguyên nhân thiếu payload.
+- An **optional** file-processing step: when no file is requested, downstream logic is allowed to receive an empty source and succeed.
+- Testing parsers or consumers that must handle a 0-byte input source.
+- Pipelines feeding a copy, size-counting, or stream-parsing function when verifying immediate-EOF behavior.
+- Serving as a default input for a component that always takes an `InputStream`, but only when business rules **do not need to distinguish** the reason a payload is missing.
 
-**Không dùng nguồn rỗng để che lỗi:** nếu người dùng yêu cầu đọc tệp bắt buộc, tệp không tồn tại hoặc quyền truy cập bị từ chối phải được báo lỗi đúng nghĩa. Tự thay mọi `IOException` thành `InputStream.nullInputStream()` sẽ tạo thành công giả và có thể làm mất dữ liệu hoặc khiến kết quả nghiệp vụ sai.
+**Never use an empty source to hide errors:** if a user requests reading a required file, a missing file or denied permission must be reported as a genuine error. Replacing every `IOException` with `InputStream.nullInputStream()` creates false success and can cause data loss or incorrect business outcomes.
 
-### 6.1 Ví dụ 2 — dùng stream rỗng cho payload được phép vắng mặt
+### 6.1 Example 2 — Using an Empty Stream for Permitted Absent Payloads
 
-Ví dụ sau cố ý chọn chính sách “payload vắng mặt có thể được tiêu thụ như 0 byte”. Nó giữ `Optional<byte[]>` ở **biên đầu vào** để diễn đạt rằng payload có thể vắng mặt; trong phương thức tạo stream, trạng thái `Optional.empty()` được chuyển thành nguồn EOF tức thì.
+The following example intentionally chooses the policy "an absent payload can be consumed as 0 bytes". It keeps `Optional<byte[]>` at the **input boundary** to express that the payload may be absent; inside the stream-creation method, `Optional.empty()` is converted to an immediate-EOF source.
 
-Lưu thành **`OptionalSourceDemo.java`**:
+Save as **`OptionalSourceDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -324,7 +324,7 @@ javac --release 11 -encoding UTF-8 OptionalSourceDemo.java
 java OptionalSourceDemo
 ```
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ```text
 missing: bytes=0, text=[]
@@ -332,13 +332,13 @@ present-empty: bytes=0, text=[]
 present-text: bytes=4, text=[Java]
 ```
 
-Vì sao hai dòng đầu giống nhau? Sau khi đã đưa vào tầng tiêu thụ `InputStream` và chỉ đo số byte, **không thể suy lại** payload ban đầu vắng mặt hay có mặt nhưng có mảng độ dài 0. Sự khác biệt vẫn tồn tại trong `Optional<byte[]>` trước khi chuyển đổi; nếu nghiệp vụ cần phân biệt, **giữ trạng thái đó trong kết quả hoặc metadata**, không chỉ trả về stream rỗng.
+Why do the first two lines look identical? Once passed into the `InputStream`-consuming layer and only byte count is measured, you **cannot reconstruct** whether the original payload was absent or present as a 0-length array. That distinction existed in `Optional<byte[]>` before conversion; if business logic needs to tell them apart, **preserve that state in the result or metadata**, rather than returning only an empty stream.
 
-`transferTo(OutputStream)` là API có từ Java 9, vẫn dùng trong Java 11 và các bản sau. Trong ví dụ này, nó đọc hết nguồn rồi ghi sang `ByteArrayOutputStream`; với nguồn rỗng, trả 0 ngay. `ByteArrayOutputStream` phù hợp ví dụ nhỏ; với dữ liệu lớn, nên xử lý bằng streaming thật để không giữ toàn bộ nội dung trong bộ nhớ.
+`transferTo(OutputStream)` is an API available since Java 9, still used in Java 11 and later. Here it reads the whole source and writes to `ByteArrayOutputStream`; with an empty source, it returns 0 immediately. `ByteArrayOutputStream` fits small examples; for large data, use real streaming so all contents are not held in memory.
 
-### 6.2 Phân biệt nguồn rỗng hợp lệ với lỗi mở nguồn
+### 6.2 Distinguishing a Valid Empty Source from a Source-Opening Error
 
-Giả sử người dùng cung cấp đường dẫn bắt buộc, cách xử lý phải để lộ lỗi mở file:
+Suppose a user supplies a required path; handling must expose file-open errors:
 
 ```java
 try (InputStream in = Files.newInputStream(path)) {
@@ -346,9 +346,9 @@ try (InputStream in = Files.newInputStream(path)) {
 }
 ```
 
-Đây là **trích đoạn**, cần import `java.io.InputStream`, `java.nio.file.Files`, khai báo `path` kiểu `Path` và phương thức `consumeRequiredFile`. Nếu `path` không tồn tại, `Files.newInputStream` có thể ném `NoSuchFileException`. Không nên thay lỗi bằng nguồn rỗng nếu hệ thống cần thông báo “không tìm thấy tệp”.
+This is a **snippet**, requiring `java.io.InputStream`, `java.nio.file.Files`, a `path` variable of type `Path`, and `consumeRequiredFile`. If `path` does not exist, `Files.newInputStream` may throw `NoSuchFileException`. Do not replace the error with an empty stream if the system needs to report "file not found".
 
-Nếu luồng nghiệp vụ cho phép đầu vào tùy chọn, hãy chọn fallback tại điểm đã xác định **rằng vắng mặt là hợp lệ**:
+If the business flow permits optional input, select the fallback at the point where **absence is known to be valid**:
 
 ```java
 InputStream input = optionalPath.isPresent()
@@ -356,33 +356,33 @@ InputStream input = optionalPath.isPresent()
         : InputStream.nullInputStream();
 ```
 
-Đây cũng là **trích đoạn**, với `optionalPath` là `Optional<Path>`. Nhánh có path **vẫn giữ lỗi thật** khi mở tệp. Trong code dự án nên ưu tiên cơ chế điều phối/khai báo biến tránh dùng `get()` tùy tiện, hoặc xử lý `Optional` qua `map`/`orElseGet` khi không có checked exception; mục tiêu ở đây là mô tả ranh giới hành vi, không đưa ra một tiện ích API hoàn chỉnh.
+This is also a **snippet**, with `optionalPath` as `Optional<Path>`. The branch with a path **still preserves real errors** when opening the file. In production code, prefer orchestration/variable patterns that avoid casual `get()`, or handle `Optional` with `map`/`orElseGet` when no checked exceptions apply; the goal here is illustrating the behavioral boundary, not providing a complete utility API.
 
-## 7. Kiểm thử các consumer của `InputStream`
+## 7. Testing Consumers of `InputStream`
 
-Nguồn luôn EOF rất hữu ích để chứng minh consumer xử lý được trường hợp không có byte, không gọi parser hoặc xử lý giả định rằng luôn có ít nhất một byte.
+An always-EOF source is great for proving a consumer handles having zero bytes without invoking parsers or assuming at least one byte is always present.
 
-**Một bộ test hợp đồng nên bao gồm:**
+**A contract test suite should include:**
 
-| Ca kiểm thử | Đầu vào | Điều cần xác minh |
+| Test case | Input | What to verify |
 |---|---|---|
-| EOF ngay | `InputStream.nullInputStream()` | Consumer trả kết quả cho dữ liệu rỗng, không lặp vô hạn |
-| Byte 0 thật | `new ByteArrayInputStream(new byte[]{0})` | Không nhầm `0` thành `-1` |
-| Có dữ liệu | `new ByteArrayInputStream(new byte[]{1, 2, 3})` | Đọc đủ ba byte theo hợp đồng |
-| Source rỗng dạng mảng | `new ByteArrayInputStream(new byte[0])` | Dữ liệu rỗng có thể đến từ nguồn khác null stream |
-| EOF sau dữ liệu | Mảng có byte rồi hết | Dừng chính xác ở `-1`, không đọc thêm |
-| Chỉ yêu cầu 0 byte | `read(new byte[0])` | Phân biệt giá trị `0` với EOF `-1` |
-| Đóng stream | `nullInputStream` sau `close()` | Thao tác đọc thực sự ném `IOException` |
-| Lỗi I/O | Fake stream ném `IOException` khi `read` | Không lặng lẽ coi lỗi là EOF |
-| Ngắn hơn mong đợi | Nguồn có ít byte hơn số byte ứng dụng yêu cầu | Tùy hợp đồng: báo thiếu dữ liệu hoặc xử lý phần đã có |
+| Immediate EOF | `InputStream.nullInputStream()` | Consumer returns empty-data result, does not loop infinitely |
+| Real 0 byte | `new ByteArrayInputStream(new byte[]{0})` | Does not confuse `0` with `-1` |
+| Has data | `new ByteArrayInputStream(new byte[]{1, 2, 3})` | Reads all three bytes per contract |
+| Array-backed empty source | `new ByteArrayInputStream(new byte[0])` | Empty data can arrive from sources other than null stream |
+| EOF after data | Array with bytes then end | Stops precisely at `-1`, reads no further |
+| Requesting only 0 bytes | `read(new byte[0])` | Distinguishes `0` from EOF `-1` |
+| Closed stream | `nullInputStream` after `close()` | Actual read throws `IOException` |
+| I/O error | Fake stream throwing `IOException` on `read` | Does not silently treat error as EOF |
+| Shorter than expected | Source has fewer bytes than application requests | Per contract: report missing data or handle partial data |
 
-**Không dùng `nullInputStream()` để test mọi hành vi streaming**: nó không mô phỏng đọc từng phần, byte ngắt quãng, timeout, mạng gián đoạn, buffer nửa đầy hoặc lỗi giữa chừng. Với những trường hợp đó, dùng stream giả lập hành vi cụ thể, `ByteArrayInputStream` có nội dung hoặc nguồn kiểm thử phù hợp.
+**Do not use `nullInputStream()` to test all streaming behaviors**: it does not simulate partial reads, intermittent bytes, timeouts, network interruptions, half-filled buffers, or mid-stream failures. For those, use a mock stream simulating the specific behavior, a populated `ByteArrayInputStream`, or an appropriate test source.
 
-### 7.1 Tự kiểm tra nhanh các kết quả cần nhớ
+### 7.1 Quick Self-Check of Key Results
 
-Đoạn chương trình đầy đủ ở mục 4 đã kiểm tra nhiều phương thức trên cùng một đối tượng. Khi viết test tự động, nên tách từng hành vi thành ca độc lập và **tạo stream mới cho mỗi ca** khi việc đóng/đọc có thể làm thay đổi trạng thái.
+The full program in section 4 tested many methods on the same object. When writing automated tests, separate each behavior into an independent test case and **create a fresh stream for each case** when closing/reading alters state.
 
-Ví dụ JUnit Jupiter (**trích đoạn test**, cần JUnit trên test classpath; không thuộc Java standard library):
+JUnit Jupiter example (**test snippet**, requires JUnit on test classpath; not part of the Java standard library):
 
 ```java
 @Test
@@ -394,37 +394,37 @@ void emptySourceImmediatelyReturnsEof() throws IOException {
 }
 ```
 
-Cần import `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertEquals`, `java.io.InputStream` và `java.io.IOException`. Dùng phiên bản JUnit tương thích với runtime/build của dự án. Nếu không có framework test, ví dụ Java 11 độc lập ở mục 4 vẫn cung cấp kết quả kiểm chứng.
+Requires importing `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertEquals`, `java.io.InputStream`, and `java.io.IOException`. Use a JUnit version compatible with your project's runtime/build. Without a test framework, the standalone Java 11 example in section 4 still provides verification output.
 
-### 7.2 Phân biệt hợp đồng “rỗng” và “thất bại”
+### 7.2 Distinguishing "Empty" vs. "Failed" Contracts
 
-Một parser có thể chọn một trong những cách sau khi gặp EOF ngay:
+A parser may choose one of these upon hitting immediate EOF:
 
-1. Trả collection rỗng hoặc `Optional.empty()` nếu dữ liệu đầu vào là **tùy chọn**.
-2. Trả một giá trị mặc định do nghiệp vụ chỉ định.
-3. Ném lỗi validation/parse có ý nghĩa nếu input **bắt buộc có dữ liệu**.
+1. Return an empty collection or `Optional.empty()` if input data is **optional**.
+2. Return a business-specified default value.
+3. Throw a meaningful validation/parse error if input is **required to contain data**.
 
-`InputStream.nullInputStream()` **không quyết định** cách xử lý nghiệp vụ nào đúng. Nó chỉ làm đầu vào có **0 byte**, để consumer thực thi quy tắc của chính mình. Test nên kiểm tra kết quả đúng theo đặc tả, không mặc định “EOF tức thì nghĩa là xử lý thành công”.
+`InputStream.nullInputStream()` **does not decide** which business behavior is right. It simply provides **0 bytes** of input so the consumer enforces its own rules. Tests should verify the result matches the specification, rather than assuming "immediate EOF means success".
 
-## 8. So sánh với các API gần nghĩa vẫn được sử dụng
+## 8. Comparison with Related Still-Current APIs
 
-| API | Hướng / loại dữ liệu | Khi sử dụng | Khác biệt chính |
+| API | Direction / data type | When to use | Main difference |
 |---|---|---|---|
-| `InputStream.nullInputStream()` | Đầu vào byte | Muốn nguồn luôn EOF | `read()` trả `-1` khi mở |
-| `new ByteArrayInputStream(new byte[0])` | Đầu vào byte từ mảng | Muốn stream từ dữ liệu có sẵn, kể cả mảng rỗng | Có trạng thái vùng đệm; `close()` không có tác dụng như null stream |
-| `new ByteArrayInputStream(bytes)` | Đầu vào byte từ mảng | Test vài byte thật, kể cả byte `0x00` | Đọc được nội dung rồi mới EOF |
-| `Reader.nullReader()` | Đầu vào **ký tự** | API cần `Reader` luôn EOF | Đọc char thay vì byte; cũng có từ Java 11 |
-| `OutputStream.nullOutputStream()` | **Đầu ra** byte | Muốn bỏ dữ liệu được ghi mà không lưu | `write(...)` chấp nhận rồi loại bỏ byte; không thể dùng như nguồn đọc |
-| `Files.newInputStream(path)` | Đầu vào byte từ file | Đọc tệp thực | I/O thật, có thể lỗi mở/đọc và cần đóng |
-| `InputStreamReader(in, charset)` | Cầu nối byte → ký tự | Cần giải mã stream theo charset cụ thể | Bản thân không tạo nguồn dữ liệu |
+| `InputStream.nullInputStream()` | Byte input | Want an always-EOF source | `read()` returns `-1` while open |
+| `new ByteArrayInputStream(new byte[0])` | Byte input from array | Want a stream from an existing array, including empty | Has buffer state; `close()` is a no-op unlike null stream |
+| `new ByteArrayInputStream(bytes)` | Byte input from array | Test specific bytes, including `0x00` | Reads content before hitting EOF |
+| `Reader.nullReader()` | **Character** input | API needs an always-EOF `Reader` | Reads chars instead of bytes; also since Java 11 |
+| `OutputStream.nullOutputStream()` | Byte **output** | Want to discard written data without storing | `write(...)` accepts then drops bytes; cannot be used as a read source |
+| `Files.newInputStream(path)` | Byte input from file | Read a real file | Real I/O, can fail to open/read and must be closed |
+| `InputStreamReader(in, charset)` | Byte → character bridge | Need to decode a stream with a specific charset | Does not create a data source itself |
 
-**Nguồn rỗng và đích bỏ dữ liệu là hai chiều khác nhau.** `InputStream.nullInputStream()` làm consumer **không nhận byte nào**; `OutputStream.nullOutputStream()` cho producer ghi byte nhưng không giữ lại. Có thể dùng cặp này để kiểm thử API chuyển byte, nhưng nó không đo lường nội dung file thực và không chứng minh một kết nối mạng sẽ hoạt động.
+**An empty source and a discard sink are opposite directions.** `InputStream.nullInputStream()` gives the consumer **zero bytes**; `OutputStream.nullOutputStream()` lets the producer write bytes without keeping them. You can pair them to test a byte-transfer API, though it does not measure real file contents or prove a network connection will work.
 
-`ByteArrayInputStream` có thể đủ khi bạn cần test bằng mảng rỗng hoặc dữ liệu cụ thể. Tuy nhiên, `nullInputStream()` diễn đạt ý định rất rõ: “Đây là nguồn byte luôn kết thúc, không cần cấp mảng làm dữ liệu nền”.
+`ByteArrayInputStream` can suffice when you need to test with an empty array or specific data. Still, `nullInputStream()` states intent clearly: "This is an always-ended byte source, with no need to allocate a backing array."
 
-### 8.1 Đọc ký tự từ nguồn byte rỗng
+### 8.1 Reading Characters from an Empty Byte Source
 
-Ví dụ về cơ chế:
+Mechanism example:
 
 ```java
 try (var reader = new InputStreamReader(
@@ -433,68 +433,68 @@ try (var reader = new InputStreamReader(
 }
 ```
 
-Đây là **trích đoạn** trong phương thức có khai báo/xử lý `IOException`, cần import `InputStream`, `InputStreamReader` và `StandardCharsets`. Khi đã biết API nhận `Reader`, `Reader.nullReader()` có thể diễn đạt ý định trực tiếp hơn. Đối với chuỗi rỗng đã có sẵn, `new StringReader("")` cũng là một lựa chọn phù hợp.
+This is a **snippet** inside a method declaring/handling `IOException`, requiring `InputStream`, `InputStreamReader`, and `StandardCharsets`. When an API already accepts `Reader`, `Reader.nullReader()` expresses intent more directly. For an already-available empty string, `new StringReader("")` is also an appropriate choice.
 
-## 9. Các hiểu nhầm và lỗi thường gặp
+## 9. Common Misconceptions and Errors
 
-| Hiểu nhầm | Vì sao sai | Cách đúng |
+| Misconception | Why it is wrong | Correct approach |
 |---|---|---|
-| `nullInputStream()` trả Java `null` | Nó trả đối tượng `InputStream` mới | Có thể gọi phương thức của đối tượng khi đang mở |
-| EOF là byte `0` | Byte `0x00` là dữ liệu hợp lệ | Với `read()`, EOF là **`-1`** |
-| `read(buffer) == 0` lúc nào cũng có nghĩa EOF | Yêu cầu 0 byte có thể trả 0 | Dùng buffer dương, dừng khi `-1` |
-| `readNBytes(buffer,off,len) == -1` khi EOF | API này trả **số byte đã đọc**, 0 ở EOF | Kiểm tra `count == 0` theo ngữ cảnh |
-| `readAllBytes()` của null stream là `null` | Trả mảng byte rỗng | Kiểm tra `bytes.length == 0` |
-| `available() == 0` nghĩa là EOF với mọi stream | Chỉ là ước lượng số byte đọc không chặn | Dựa vào kết quả `read`/giao thức |
-| Stream rỗng chưa có byte thì “chờ thêm” | `nullInputStream()` luôn ở EOF | Dùng nguồn bất đồng bộ/stream thật nếu dữ liệu sẽ đến sau |
-| `reset()` sẽ quay lại đầu | `markSupported() == false` | Không gọi reset; tạo nguồn mới nếu cần |
-| Sau `close()` vẫn có thể đọc `-1` mãi | Nguồn đã đóng; thao tác đọc thật sự ném `IOException` | Quản lý vòng đời qua `try-with-resources` |
-| Đổi mọi lỗi mở file thành null stream | Che mất lỗi tệp/permission, trả kết quả thành công giả | Chỉ fallback khi input vắng mặt được hợp đồng cho phép |
-| Input stream và output stream rỗng tương đương | Một bên đọc EOF, bên kia bỏ dữ liệu ghi | Dùng đúng `nullInputStream`/`nullOutputStream` |
-| Một lần đọc trả `-1` thì có thể dùng lại nguồn cho dữ liệu mới | EOF của null stream là vĩnh viễn | Tạo nguồn khác nếu có nội dung mới |
-| `transferTo` trả 0 là lỗi | Với nguồn rỗng, truyền 0 byte là hợp lệ | Kết hợp hợp đồng và yêu cầu tối thiểu về kích thước nếu có |
+| `nullInputStream()` returns Java `null` | It returns a new `InputStream` object | You can call methods on it while open |
+| EOF is byte `0` | Byte `0x00` is valid data | For `read()`, EOF is **`-1`** |
+| `read(buffer) == 0` always means EOF | A 0-byte request can return 0 | Use a positive buffer, stop at `-1` |
+| `readNBytes(buffer,off,len) == -1` at EOF | This API returns **bytes read**, 0 at EOF | Check `count == 0` in context |
+| `readAllBytes()` on null stream is `null` | Returns an empty byte array | Check `bytes.length == 0` |
+| `available() == 0` means EOF on all streams | Only an estimate of non-blocking readable bytes | Rely on `read` results / protocol |
+| Empty stream just has no bytes yet so "wait more" | `nullInputStream()` is always at EOF | Use an async source / real stream if data arrives later |
+| `reset()` rewinds to start | `markSupported() == false` | Do not call reset; create a new source if needed |
+| After `close()`, you can keep reading `-1` forever | Source is closed; actual read operations throw `IOException` | Manage lifecycle via `try-with-resources` |
+| Turn every file-open error into a null stream | Hides file/permission errors, returns false success | Fall back only when absent input is allowed by contract |
+| Null input stream and null output stream are equivalent | One reads EOF, the other discards writes | Use the right one: `nullInputStream`/`nullOutputStream` |
+| Once read returns `-1`, you can reuse the source for new data | EOF on null stream is permanent | Create another source if new content exists |
+| `transferTo` returning 0 is an error | For an empty source, transferring 0 bytes is valid | Combine with contract and minimum size checks if any |
 
-## 10. Tình huống ra quyết định
+## 10. Decision Scenarios
 
-**Tình huống A — một request HTTP có body tùy chọn.** Nếu thành phần nhận đầu vào byte và **body không có** là trạng thái được phép, có thể chuyển một nguồn EOF tức thì vào tầng xử lý. Nếu body là bắt buộc theo schema, bộ kiểm tra dữ liệu phải báo thiếu input; không được giả sử nguồn rỗng luôn hợp lệ.
+**Scenario A — an HTTP request with an optional body.** If a component accepts byte input and **no body** is a permitted state, an immediate-EOF source can be passed into processing. If the body is required by schema, validation must report missing input; never assume an empty source is always valid.
 
-**Tình huống B — test việc copy stream.** Truyền `InputStream.nullInputStream()` vào hàm copy rồi xác nhận số byte sao chép bằng 0 và output không đổi. Bổ sung test với nguồn có byte để biết hàm không chỉ “trả 0 cho mọi input”.
+**Scenario B — testing stream copying.** Pass `InputStream.nullInputStream()` to a copy function and assert bytes copied is 0 and output is unchanged. Add tests with populated sources to ensure the function does not simply "return 0 for every input".
 
-**Tình huống C — mở đường dẫn cấu hình bắt buộc.** `Files.newInputStream(path)` ném lỗi khi không tìm thấy; fallback thành EOF sẽ làm chương trình trông như có cấu hình rỗng. Cần ưu tiên thông báo lỗi và chính sách mặc định rõ ràng.
+**Scenario C — opening a required config path.** `Files.newInputStream(path)` throws an error when missing; falling back to EOF makes the program behave as if it had an empty config. Prefer explicit error reporting and clear default policies.
 
-**Tình huống D — consumer xử lý byte stream qua mạng.** Khi `available()` trả 0, không kết luận kết nối đã đóng. Đọc theo hợp đồng mạng/timeout và phát hiện EOF qua `read() == -1` hoặc protocol framing; null stream chỉ mô phỏng **EOF tức thì**, không mô phỏng độ trễ hay kết nối mạng.
+**Scenario D — consumer processing a network byte stream.** When `available()` returns 0, do not conclude the connection is closed. Read per the network/timeout contract and detect EOF via `read() == -1` or protocol framing; a null stream simulates only **immediate EOF**, not latency or network connections.
 
-**Tình huống E — cần xử lý văn bản Unicode.** `InputStream` đưa ra byte thô, không phải ký tự; nếu logic cần ký tự, chọn `Reader` hoặc giải mã bằng charset tường minh. Nguồn byte rỗng vẫn có thể được giải mã thành nguồn ký tự rỗng, nhưng không có nghĩa một byte đơn lẻ tương ứng một ký tự Unicode trong mọi encoding.
+**Scenario E — need to process Unicode text.** `InputStream` yields raw bytes, not characters; if logic needs characters, choose `Reader` or decode with an explicit charset. An empty byte source can still be decoded into an empty character source, though a single byte does not map to one Unicode character in every encoding.
 
-## 11. Bài tập có đáp án
+## 11. Exercises with Answers
 
-**Bài 1 — dự đoán giá trị.** Với `InputStream in = InputStream.nullInputStream();`, các lệnh `in.read()`, `in.read(new byte[8])`, `in.read(new byte[0])` và `in.readNBytes(new byte[8],0,8)` trả gì?  
-**Đáp án:** lần lượt `-1`, `-1`, `0`, `0`. Lệnh cuối trả số byte đã đọc, không dùng `-1` làm sentinel.
+**Exercise 1 — predict values.** Given `InputStream in = InputStream.nullInputStream();`, what do `in.read()`, `in.read(new byte[8])`, `in.read(new byte[0])`, and `in.readNBytes(new byte[8],0,8)` return?  
+**Answer:** `-1`, `-1`, `0`, `0`, respectively. The last returns the number of bytes read, not `-1` as a sentinel.
 
-**Bài 2 — byte 0 và EOF.** Với `new ByteArrayInputStream(new byte[]{0})`, hai lần `read()` đầu trả gì?  
-**Đáp án:** `0` rồi `-1`. Đây là lý do không dùng `0` để báo EOF khi đọc từng byte.
+**Exercise 2 — byte 0 and EOF.** With `new ByteArrayInputStream(new byte[]{0})`, what do the first two `read()` calls return?  
+**Answer:** `0` then `-1`. This is why `0` is never used to signal EOF when reading byte by byte.
 
-**Bài 3 — vòng lặp.** Vì sao `while (in.available() > 0)` không phải cách đọc đến EOF?  
-**Đáp án:** `available()` chỉ là ước lượng byte có thể đọc ngay, có thể bằng 0 dù còn dữ liệu; dùng `read() == -1` hoặc protocol framing để xác định kết thúc.
+**Exercise 3 — loop.** Why is `while (in.available() > 0)` not the way to read until EOF?  
+**Answer:** `available()` is only an estimate of immediately readable bytes and can be 0 even while data remains; use `read() == -1` or protocol framing to determine the end.
 
-**Bài 4 — vòng đời.** Sau khi gọi `close()` trên null stream, `in.read()` trả `-1` hay ném lỗi?  
-**Đáp án:** ném `IOException` khi yêu cầu đọc. Trạng thái đóng khác với trạng thái EOF của nguồn đang mở.
+**Exercise 4 — lifecycle.** After calling `close()` on a null stream, does `in.read()` return `-1` or throw an error?  
+**Answer:** Throws `IOException` on a read request. The closed state differs from the EOF state of an open source.
 
-**Bài 5 — điều hướng lỗi.** Ứng dụng phải đọc file cấu hình bắt buộc, nhưng `Files.newInputStream` ném `NoSuchFileException`. Có nên trả `InputStream.nullInputStream()` để chạy tiếp không?  
-**Đáp án:** không nếu thiếu cấu hình là lỗi. Chỉ làm vậy khi yêu cầu sản phẩm định nghĩa rõ “không có tệp” là hợp lệ và các tầng tiếp theo được thiết kế để xử lý nguồn rỗng.
+**Exercise 5 — error routing.** The application must read a mandatory config file, yet `Files.newInputStream` throws `NoSuchFileException`. Should it return `InputStream.nullInputStream()` to keep running?  
+**Answer:** No, if missing config is an error. Do so only when product requirements explicitly define "no file" as valid and downstream layers are designed for an empty source.
 
-**Bài 6 — mất thông tin.** Một hàm dùng `Optional<byte[]>`, trong nhánh vắng mặt tạo null stream. Tầng downstream chỉ đếm byte rồi trả `0`. Có thể kết luận payload “vắng mặt” không?  
-**Đáp án:** không. Payload có mặt nhưng dài 0 cũng cho `0`. Muốn phân biệt phải bảo toàn trạng thái có/vắng mặt riêng trong kết quả hoặc hợp đồng API.
+**Exercise 6 — lost information.** A function takes `Optional<byte[]>`, creating a null stream in the absent branch. A downstream layer only counts bytes and returns `0`. Can we conclude the payload was "absent"?  
+**Answer:** No. A present payload of length 0 also yields `0`. To distinguish them, preserve the present/absent state separately in the result or API contract.
 
-**Bài 7 — chiều dữ liệu.** Dùng phương thức nào để cung cấp “nguồn không có byte”, và phương thức nào để bỏ byte được ghi?  
-**Đáp án:** `InputStream.nullInputStream()` cho nguồn đầu vào và `OutputStream.nullOutputStream()` cho đích đầu ra.
+**Exercise 7 — data direction.** Which method provides a "source with no bytes", and which method discards written bytes?  
+**Answer:** `InputStream.nullInputStream()` for the input source and `OutputStream.nullOutputStream()` for the output sink.
 
-## 12. Tài liệu chính thức còn giá trị tra cứu
+## 12. Official Documentation Still Worth Referencing
 
-- [Java SE 11 — InputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): hợp đồng `nullInputStream`, `read`, `readAllBytes`, `readNBytes`, `available`, `skip`, `transferTo`, `mark/reset` và `close`.
-- [Java SE 11 — ByteArrayInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayInputStream.html): nguồn dữ liệu trong mảng byte, bao gồm mảng rỗng.
-- [Java SE 11 — OutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/OutputStream.html): `nullOutputStream` cho trường hợp bỏ dữ liệu được ghi.
-- [Java SE 11 — Reader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/Reader.html): `nullReader` cho nguồn ký tự rỗng.
-- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): mở nguồn file thực và các lỗi I/O cần xử lý.
-- [Java SE 11 — Optional](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html): biểu diễn dữ liệu có thể vắng mặt mà không trộn với stream rỗng.
+- [Java SE 11 — InputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): contracts for `nullInputStream`, `read`, `readAllBytes`, `readNBytes`, `available`, `skip`, `transferTo`, `mark/reset`, and `close`.
+- [Java SE 11 — ByteArrayInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayInputStream.html): byte-array-backed data source, including empty arrays.
+- [Java SE 11 — OutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/OutputStream.html): `nullOutputStream` for discarding written data.
+- [Java SE 11 — Reader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/Reader.html): `nullReader` for an empty character source.
+- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): opening real file sources and I/O errors to handle.
+- [Java SE 11 — Optional](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html): representing potentially absent data without conflating it with an empty stream.
 
-**Nguyên tắc áp dụng:** `InputStream.nullInputStream()` mô tả một **nguồn byte đang mở nhưng kết thúc ngay**. Hãy dùng nó khi 0 byte là kết quả hợp lệ và mong muốn. Đọc đến EOF bằng quy ước của từng API, giữ riêng trạng thái “vắng mặt” nếu nghiệp vụ cần, và tuyệt đối không dùng nguồn rỗng để che lỗi thật.
+**Principle to apply:** `InputStream.nullInputStream()` represents an **open byte source that ends immediately**. Use it when 0 bytes is a valid and desired input. Read to EOF using each API's convention, keep the "absent" state separate if business logic needs it, and never use an empty stream to mask real errors.

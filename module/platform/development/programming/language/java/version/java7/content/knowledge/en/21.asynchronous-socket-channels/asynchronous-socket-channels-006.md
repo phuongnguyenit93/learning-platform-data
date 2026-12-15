@@ -1,8 +1,8 @@
-# Thời hạn chờ, hủy và đóng kênh mạng bất đồng bộ trong Java NIO.2
+# Wait Deadlines, Cancellation, and Closing Asynchronous Network Channels in Java NIO.2
 
-> **Phạm vi:** Cách quản lý deadline, timeout, `Future.cancel`, đóng `AsynchronousSocketChannel`/`AsynchronousServerSocketChannel` và vòng đời `AsynchronousChannelGroup`. Đây là kiến thức Java 7 NIO.2 **vẫn còn áp dụng trong Java 17+**, không phải API lỗi thời. Ví dụ được viết cho JDK 17 (không phụ thuộc tiện ích Java 11), biên dịch bằng `javac --release 17`, dùng loopback để không cần Internet. Nội dung phân biệt những gì Javadoc bảo đảm với kết quả do provider/thread scheduling quyết định.
+> **Scope:** Managing deadlines, timeouts, `Future.cancel`, closing `AsynchronousSocketChannel`/`AsynchronousServerSocketChannel`, and `AsynchronousChannelGroup` lifecycles. This is Java 7 NIO.2 knowledge **still applicable in Java 17+**, not an obsolete API. Examples are written for JDK 17 (without relying on Java 11 helpers), compiled with `javac --release 17`, and use loopback to require no Internet access. The content distinguishes Javadoc guarantees from outcomes determined by the provider or thread scheduling.
 
-## 1. Phân biệt ba kiểu timeout và việc hủy thực sự
+## 1. Distinguishing Three Types of Timeouts and Actual Cancellation
 
 ```text
 Caller thread                     AsynchronousSocketChannel / provider
@@ -10,90 +10,90 @@ Caller thread                     AsynchronousSocketChannel / provider
    | channel.read(buffer)                    |
    |---------------------------------------->|
    |<------------- Future<Integer> ----------|
-   |                                         | I/O vẫn pending
-   | future.get(100, MILLISECONDS)            |
-   |<------------- TimeoutException ---------| read chưa hẳn dừng
+   |                                         | I/O still pending
+   | future.get(100, MILLISECONDS)           |
+   |<------------- TimeoutException ---------| read not necessarily stopped
    |                                         |
-   | future.cancel(false) hoặc channel.close()| <-- hành động riêng
+   | future.cancel(false) or channel.close() | <-- separate action
 ```
 
-Java có nhiều khái niệm thường bị nhầm:
+Java has several concepts that are frequently confused:
 
-| Hoạt động | API | Khi hết hạn/tác động |
+| Action | API | Effect / Expiration Behavior |
 | --- | --- | --- |
-| **Đợi kết quả Future** | `future.get(timeout, TimeUnit)` | Ném `TimeoutException` nếu chưa có kết quả. **Không tự cancel underlying I/O** |
-| **Timeout của chính thao tác read/write** | `channel.read/write(buffer, timeout, unit, attachment, handler)` | Timed I/O báo `InterruptedByTimeoutException` cho `CompletionHandler.failed` |
-| **Deadline của yêu cầu ứng dụng** | Ngân sách từ `System.nanoTime()` | Ứng dụng tính remaining cho từng bước, quyết định stop/cleanup |
-| **Cancellation** | `future.cancel(false/true)` | Future bị cancel nếu chấp nhận; underlying I/O có dừng hay không **phụ thuộc implementation** |
-| **Đóng resource** | `channel.close()` | Chấm dứt channel; outstanding I/O thất bại với `AsynchronousCloseException` |
-| **Shutdown group** | `group.shutdown()`, `shutdownNow()` | Đóng group có thứ tự hoặc cưỡng bức; không giống timeout một Future |
+| **Waiting for Future result** | `future.get(timeout, TimeUnit)` | Throws `TimeoutException` if no result yet. **Does not automatically cancel underlying I/O** |
+| **Timeout of the read/write operation itself** | `channel.read/write(buffer, timeout, unit, attachment, handler)` | Timed I/O delivers `InterruptedByTimeoutException` to `CompletionHandler.failed` |
+| **Application request deadline** | Budget from `System.nanoTime()` | Application computes remaining time per step and decides when to stop/clean up |
+| **Cancellation** | `future.cancel(false/true)` | Future is cancelled if accepted; whether underlying I/O stops is **implementation-dependent** |
+| **Resource closure** | `channel.close()` | Terminates channel; outstanding I/O fails with `AsynchronousCloseException` |
+| **Group shutdown** | `group.shutdown()`, `shutdownNow()` | Shuts down group orderly or forcefully; not the same as timing out a single Future |
 
-**Kết luận quan trọng:** một `Future.get(timeout)` hết giờ chỉ làm thread gọi **ngừng đợi**, không chứng minh rằng read/connect/accept đã dừng. Nếu caller không còn cần kết quả, phải có policy rõ về Future, buffer, owned channel và late completion.
+**Key conclusion:** an expired `Future.get(timeout)` only makes the calling thread **stop waiting**; it does not prove that read/connect/accept stopped. If the caller no longer needs the result, you need an explicit policy for the Future, buffer, owned channel, and late completions.
 
-### 1.1. Hai cách nhận kết quả trong NIO.2
+### 1.1. Two Ways to Receive Results in NIO.2
 
 ```java
 Future<Integer> pendingRead = channel.read(buffer);
 int received = pendingRead.get(2, TimeUnit.SECONDS);
 ```
 
-Đây là **snippet**, yêu cầu `channel` đã connected và `buffer` do caller chuẩn bị; method phải xử lý checked exceptions. Timeout đặt trên `get` là timeout **của người đợi**.
+This is a **snippet**, requiring a connected `channel` and a caller-prepared `buffer`; the method must handle checked exceptions. The timeout passed to `get` is the **waiter's** timeout.
 
 ```java
 channel.read(buffer, 500, TimeUnit.MILLISECONDS, null,
     new CompletionHandler<Integer, Void>() {
         @Override
         public void completed(Integer count, Void ignored) {
-            // Nhận bytes; -1 nghĩa là EOF.
+            // Bytes received; -1 means EOF.
         }
 
         @Override
         public void failed(Throwable cause, Void ignored) {
-            // Timeout I/O: InterruptedByTimeoutException.
+            // I/O timeout: InterruptedByTimeoutException.
         }
     });
 ```
 
-Đây là **snippet**, sử dụng timed read **trực tiếp**. Trong Java 17, các timed overload của `AsynchronousSocketChannel.read/write` dùng CompletionHandler; không có overload `read(ByteBuffer,long,TimeUnit)` trả Future như một số người lầm tưởng.
+This is a **snippet** using timed read **directly**. In Java 17, the timed overloads of `AsynchronousSocketChannel.read/write` use `CompletionHandler`; there is no `read(ByteBuffer,long,TimeUnit)` overload returning a `Future` as some mistakenly assume.
 
-### 1.2. Timeout <= 0 của timed read/write
+### 1.2. Timeout <= 0 in Timed read/write
 
-Các overload timed read/write quy định giá trị timeout **nhỏ hơn hoặc bằng 0** nghĩa là operation **không bị timeout theo tham số đó**. Vì thế nếu deadline tổng đã về 0, đừng truyền 0 rồi tưởng read/write sẽ lập tức thất bại: ứng dụng cần **dừng khởi tạo I/O**, đánh dấu request hết hạn và cleanup.
+Timed read/write overloads specify that a timeout value **less than or equal to 0** means the operation **has no timeout applied via that parameter**. Therefore, if the overall deadline reaches 0, do not pass 0 expecting read/write to fail immediately: the application must **stop initiating I/O**, mark the request expired, and clean up.
 
-## 2. Những đối tượng cần quản lý
+## 2. Objects That Must Be Managed
 
-- `AsynchronousSocketChannel`: kết nối stream (thường là TCP); mở/kết nối/đọc/ghi bất đồng bộ; có `shutdownInput`, `shutdownOutput`, `close`.
-- `AsynchronousServerSocketChannel`: listener, `bind` và `accept` bất đồng bộ.
-- `AsynchronousChannel`: hợp đồng chung về `Future`, `CompletionHandler`, cancellation và close.
-- `AsynchronousChannelGroup`: chia sẻ I/O resources/thread pool và dispatch CompletionHandlers cho các kênh thuộc group.
-- `Future<V>`: biểu diễn kết quả pending, thành công, thất bại hoặc cancelled.
-- `ByteBuffer`: dữ liệu read/write; không chỉnh sửa đồng thời trước khi I/O kết thúc, không giả định vẫn an toàn sau timeout/cancel.
-- `TimeUnit`: giới hạn thời gian có đơn vị rõ, tránh nhầm milliseconds với nanoseconds.
+- `AsynchronousSocketChannel`: stream connection (usually TCP); opens/connects/reads/writes asynchronously; has `shutdownInput`, `shutdownOutput`, `close`.
+- `AsynchronousServerSocketChannel`: listener, asynchronously `bind`s and `accept`s.
+- `AsynchronousChannel`: common contract for `Future`, `CompletionHandler`, cancellation, and close.
+- `AsynchronousChannelGroup`: shares I/O resources/thread pools and dispatches `CompletionHandler`s for channels in the group.
+- `Future<V>`: represents a pending, succeeded, failed, or cancelled result.
+- `ByteBuffer`: read/write data; never modify concurrently before I/O finishes, and never assume it remains safe after timeout/cancel.
+- `TimeUnit`: explicit time units to prevent confusing milliseconds with nanoseconds.
 
-### 2.1. Giới hạn outstanding operations
+### 2.1. Limits on Outstanding Operations
 
-Một `AsynchronousSocketChannel` có thể vừa đọc vừa ghi nhưng tối đa **một read outstanding** và **một write outstanding**. Nếu read trước chưa kết thúc, read mới có thể ném `ReadPendingException`; write mới gặp `WritePendingException`. Listener chỉ có **một accept outstanding**, accept mới khi cái cũ pending có thể ném `AcceptPendingException`.
+An `AsynchronousSocketChannel` can read and write concurrently, yet at most **one outstanding read** and **one outstanding write**. If the prior read has not finished, a new read can throw `ReadPendingException`; a new write throws `WritePendingException`. A listener has only **one outstanding accept**, and a second accept while pending can throw `AcceptPendingException`.
 
-Cả ba hiện tượng đều thường là hậu quả của việc caller `get(timeout)` xong rồi tưởng operation cũ đã dừng.
+All three commonly occur because the caller finished `get(timeout)` and wrongly assumed the old operation stopped.
 
-## 3. Timeout Future không hủy `accept`
+## 3. Future Timeout Does Not Cancel `accept`
 
-Giả sử server chờ kết nối:
+Suppose a server waits for a connection:
 
 ```java
 Future<AsynchronousSocketChannel> accepting = server.accept();
 try {
     accepting.get(100, TimeUnit.MILLISECONDS);
 } catch (TimeoutException expected) {
-    // Chỉ hết thời gian chờ của caller, accept có thể vẫn pending.
+    // Only caller's wait expired; accept may still be pending.
 }
 ```
 
-Đây là snippet. Sau `get` timeout, nếu server còn phục vụ, nên **tiếp tục quản lý cùng Future**; đừng mở thêm `accept()` khi accept cũ đang outstanding. Nếu ứng dụng muốn dừng listener, code sở hữu listener có thể `server.close()`, khi đó pending accept thất bại với `AsynchronousCloseException`.
+This is a snippet. After `get` times out, if the server keeps serving, **continue managing the same Future**; do not call another `accept()` while the old accept is still outstanding. If the application wants to stop the listener, the code owning the listener can call `server.close()`, causing the pending accept to fail with `AsynchronousCloseException`.
 
-### 3.1. Chương trình 1: timeout waiter, accept vẫn hoàn tất sau đó
+### 3.1. Program 1: Waiter Times Out, Yet Accept Completes Afterward
 
-Lưu thành `FutureWaitDeadlineDemo.java`:
+Save as `FutureWaitDeadlineDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -136,7 +136,7 @@ javac -encoding UTF-8 --release 17 FutureWaitDeadlineDemo.java
 java FutureWaitDeadlineDemo
 ```
 
-Stdout đã kiểm chứng trên JDK 17:
+Verified stdout on JDK 17:
 
 ```text
 waitTimedOut=true
@@ -144,19 +144,19 @@ acceptStillPending=true
 acceptedLater=true
 ```
 
-Server bind loopback và port 0 để OS cấp port trống. Trong 100 ms đầu không có client, nên `get` timeout nhưng `accepting` vẫn pending. Khi client kết nối sau đó, **Future cũ** trả accepted socket thành công. Ví dụ không gọi một `accept` thứ hai; kênh accepted và client đều đóng qua try-with-resources.
+The server binds loopback and port 0 so the OS assigns an available port. During the first 100 ms no client connects, so `get` times out while `accepting` stays pending. When the client connects afterward, **the same original Future** returns the accepted socket successfully. The example does not call a second `accept`; both the accepted channel and client close via try-with-resources.
 
-**Không suy rộng kết quả timing 100% cho mọi CI**: trên máy cực tải hoặc chính sách cấm loopback, scheduling/test environment có thể ảnh hưởng; chương trình minh họa contract, không đo latencies tuyệt đối.
+**Do not generalize timing 100% across every CI runner**: on heavily overloaded machines or under policies blocking loopback, scheduling/test environments can interfere; the program demonstrates the contract rather than measuring absolute latencies.
 
-## 4. Timed I/O có thể để lại trạng thái không nhất quán
+## 4. Timed I/O Can Leave an Inconsistent State
 
-Timeout thực của `AsynchronousSocketChannel.read/write` có một hậu quả quan trọng mà `Future.get(timeout)` không có: Javadoc nêu nếu implementation không bảo đảm bytes chưa được read/written thì channel có thể ở **implementation-specific error state**, khiến read hoặc write cùng chiều tiếp theo báo một runtime exception không xác định.
+An actual timeout of `AsynchronousSocketChannel.read/write` has a major consequence absent from `Future.get(timeout)`: the Javadoc states that if the implementation cannot guarantee no bytes were read/written, the channel may enter an **implementation-specific error state**, causing subsequent reads or writes in the same direction to throw an unspecified runtime exception.
 
-Khi timed read/write timeout, trạng thái `ByteBuffer` hoặc danh sách buffers được sử dụng **không được định nghĩa**. Không đọc `buffer.position()` để khẳng định chính xác bao nhiêu bytes đã qua đường mạng, không gọi `buffer.clear()` rồi tưởng đã phục hồi I/O và không tái sử dụng buffer đó tùy tiện khi channel còn mở.
+When a timed read/write times out, the state of the `ByteBuffer` or buffer list used is **undefined**. Do not read `buffer.position()` to assert how many bytes traversed the wire, do not call `buffer.clear()` assuming I/O recovered, and do not arbitrarily reuse that buffer while the channel remains open.
 
-### 4.1. Chương trình 2: `InterruptedByTimeoutException` qua CompletionHandler
+### 4.1. Program 2: `InterruptedByTimeoutException` via CompletionHandler
 
-Lưu thành `TimedReadHandlerDemo.java`:
+Save as `TimedReadHandlerDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -217,34 +217,34 @@ javac -encoding UTF-8 --release 17 TimedReadHandlerDemo.java
 java TimedReadHandlerDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 ioTimeout=InterruptedByTimeoutException
 ```
 
-Peer kết nối nhưng không gửi bytes và không đóng trong lúc read chờ. Timed read hết 150 ms và callback `failed` nhận `InterruptedByTimeoutException`. `CountDownLatch.await(3s)` chỉ giới hạn thời gian **chương trình test chờ callback**, không tạo ra exception I/O. Ví dụ không dùng lại buffer sau timeout.
+The peer connects yet neither sends bytes nor closes while the read waits. The timed read expires after 150 ms and the `failed` callback receives `InterruptedByTimeoutException`. `CountDownLatch.await(3s)` only bounds how long **the test program waits for the callback**, rather than generating the I/O exception. The example does not reuse the buffer after timeout.
 
-### 4.2. Retry sau timed write đòi hỏi thiết kế giao thức
+### 4.2. Retrying After a Timed Write Requires Protocol Design
 
-Một write timed out **không đồng nghĩa** bên kia chưa nhận bytes. Gửi lại cùng request có side effect (như tạo đơn hàng/ghi tiền) có thể gây trùng. Nên dùng request IDs, idempotency keys, protocol ACK và có cơ chế reconciliation, thay vì retry ngay một ByteBuffer cũ.
+A timed-out write **does not mean** the peer received no bytes. Resending a side-effecting request (like creating an order or debiting money) can cause duplicates. Use request IDs, idempotency keys, protocol ACKs, and reconciliation instead of immediately retrying the old `ByteBuffer`.
 
-## 5. `Future.cancel(false)` và `cancel(true)`
+## 5. `Future.cancel(false)` and `cancel(true)`
 
-`Future.cancel` quản lý trạng thái Future: nếu cancel thành công, những thread đang `get` nhận `CancellationException`. Nhưng underlying I/O **có hủy được hay không phụ thuộc provider/implementation**, vì có thể bytes đã đi vào/ra socket.
+`Future.cancel` manages Future state: if cancellation succeeds, threads calling `get` receive `CancellationException`. Yet whether underlying I/O **is actually cancelled depends on the provider/implementation**, as bytes may already have entered or left the socket.
 
-| Lệnh | Kết quả nên hiểu | Rủi ro không được bỏ qua |
+| Call | How to interpret the result | Risk that cannot be ignored |
 | --- | --- | --- |
-| `cancel(false)` | Yêu cầu hủy, không yêu cầu ngắt theo tham số | Future cancelled không chứng minh I/O vật lý đã dừng |
-| `cancel(true)` | Có thể cho phép provider **đóng channel** để chấm dứt I/O | Có thể làm pending operations khác thất bại với AsynchronousCloseException |
-| `future.isCancelled()` | Future đã nhận cancellation | Không đủ chứng minh buffer/stream không bị thay đổi |
-| `future.isDone()` | Future ở một trạng thái hoàn tất, kể cả cancelled | Không phải phép đo kernel I/O đã rollback |
+| `cancel(false)` | Requests cancellation without requesting interruption via parameter | Cancelled Future does not prove physical I/O stopped |
+| `cancel(true)` | May permit the provider to **close the channel** to stop I/O | May cause other pending operations to fail with `AsynchronousCloseException` |
+| `future.isCancelled()` | Future accepted cancellation | Insufficient proof that buffer/stream was untouched |
+| `future.isDone()` | Future reached a terminal state, including cancelled | Not a measurement that kernel I/O rolled back |
 
-Sau khi cancel read/write, tài liệu khuyến nghị bỏ buffers hoặc bảo đảm không truy cập chúng khi channel còn mở nếu provider chưa bảo đảm trạng thái. Chính sách dễ kiểm toán là đóng **owned channel** khi request không còn dùng được.
+After cancelling a read/write, the documentation recommends discarding the buffers or ensuring they are not accessed while the channel stays open if the provider has not guaranteed their state. An easily auditable policy is closing the **owned channel** when the request is no longer usable.
 
-### 5.1. Chương trình 3: Future cancelled và get báo `CancellationException`
+### 5.1. Program 3: Cancelled Future and `get` Reporting `CancellationException`
 
-Lưu thành `CancelReadFutureDemo.java`:
+Save as `CancelReadFutureDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -289,7 +289,7 @@ javac -encoding UTF-8 --release 17 CancelReadFutureDemo.java
 java CancelReadFutureDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 cancelAccepted=true
@@ -297,21 +297,21 @@ futureCancelled=true
 get=CancellationException
 ```
 
-Peer vẫn mở nhưng không gửi data, vì thế read đang pending trước cancel. `cancel(false)` trong thử nghiệm báo true và Future chuyển cancelled. Không có bước tiếp tục read hoặc inspect buffer; try-with-resources đóng connection. Thử nghiệm **không** khẳng định I/O nền đã dừng chính xác lúc `cancel` được gọi.
+The peer stays open without sending data, so the read is pending before cancellation. `cancel(false)` returns true in the test and the Future transitions to cancelled. No further reads or buffer inspections occur; try-with-resources closes the connection. The test **does not** assert that underlying I/O stopped at the exact instant `cancel` was called.
 
-## 6. Đóng channel làm pending I/O thất bại
+## 6. Closing a Channel Causes Pending I/O to Fail
 
-`AsynchronousChannel.close()` có contract: outstanding operations thất bại với `AsynchronousCloseException`. Sau khi đóng, I/O mới thất bại với `ClosedChannelException`. Với Future của operation thất bại, `get` ném `ExecutionException` chứa cause.
+`AsynchronousChannel.close()` has the contract: outstanding operations fail with `AsynchronousCloseException`. After closing, new I/O fails with `ClosedChannelException`. With a failed operation's Future, `get` throws `ExecutionException` wrapping the cause.
 
-Cần phân biệt:
-- `CancellationException` khi Future đã cancelled;
-- `ExecutionException` với `AsynchronousCloseException` khi kênh đóng trong lúc I/O pending;
-- Completion thành công nếu I/O kết thúc **trước** khi close thắng race;
-- `ClosedChannelException` khi khởi tạo I/O lúc channel đã đóng.
+Distinguish:
+- `CancellationException` when the Future was cancelled;
+- `ExecutionException` with `AsynchronousCloseException` when the channel closed while I/O was pending;
+- Successful completion if I/O finished **before** close won the race;
+- `ClosedChannelException` when initiating I/O on an already-closed channel.
 
-### 6.1. Chương trình 4: đóng socket có pending read
+### 6.1. Program 4: Closing a Socket with a Pending Read
 
-Lưu thành `ClosePendingReadDemo.java`:
+Save as `ClosePendingReadDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -356,22 +356,22 @@ javac -encoding UTF-8 --release 17 ClosePendingReadDemo.java
 java ClosePendingReadDemo
 ```
 
-Stdout đã chạy:
+Run stdout:
 
 ```text
 pendingRead=AsynchronousCloseException
 clientOpen=false
 ```
 
-Read đang chờ bytes, `client.close()` làm nó thất bại; `Future.get` bọc AsynchronousCloseException trong ExecutionException. Channel được đóng hai lần qua lệnh close và try-with-resources mà không mở lại. Không xem việc close thành công là bằng chứng remote peer đã xử lý mọi message.
+The read is awaiting bytes, and `client.close()` causes it to fail; `Future.get` wraps `AsynchronousCloseException` inside `ExecutionException`. The channel is closed twice—by `close()` and try-with-resources—without reopening. Never take a clean `close` as proof the remote peer processed every message.
 
-## 7. Đóng listener có `accept` đang pending
+## 7. Closing a Listener With a Pending `accept`
 
-`AsynchronousServerSocketChannel.accept()` trả `Future<AsynchronousSocketChannel>` hoặc dùng CompletionHandler, **không có** timed accept overload nhận `timeout` như read/write ở Java 17. Vì vậy `acceptFuture.get(timeout)` chỉ giới hạn waiter. Để kết thúc một listener thuộc quyền sở hữu ứng dụng, đóng `server.close()`.
+`AsynchronousServerSocketChannel.accept()` returns `Future<AsynchronousSocketChannel>` or uses a `CompletionHandler`; it has **no** timed accept overload taking a `timeout` like read/write in Java 17. Hence `acceptFuture.get(timeout)` only bounds the waiter. To stop an application-owned listener, call `server.close()`.
 
-### 7.1. Chương trình 5: pending accept bị channel close
+### 7.1. Program 5: Pending Accept Terminated by Channel Close
 
-Lưu thành `ServerAcceptCloseDemo.java`:
+Save as `ServerAcceptCloseDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -410,22 +410,22 @@ javac -encoding UTF-8 --release 17 ServerAcceptCloseDemo.java
 java ServerAcceptCloseDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 pendingAccept=AsynchronousCloseException
 serverOpen=false
 ```
 
-Server không có kết nối client khi close, nên outstanding accept thất bại. Trong service thật, một lỗi close chủ đích khi shutdown cần phân biệt với lỗi network bất thường.
+No client connected when closing, so the outstanding accept failed. In a real service, an intentional close error during shutdown must be distinguished from an unexpected network error.
 
-## 8. Không có hai outstanding reads/writes/accepts
+## 8. No Two Outstanding Reads/Writes/Accepts
 
-Sau `Future.get(timeout)`, operation có thể còn pending. Một read mới trên cùng channel khi read cũ chưa xong ném `ReadPendingException`; write mới có thể `WritePendingException`. Listener chỉ nhận một pending accept, còn accept thứ hai có thể `AcceptPendingException`.
+After `Future.get(timeout)`, an operation may still be pending. A new read on the same channel while the prior read has not finished throws `ReadPendingException`; a new write throws `WritePendingException`. A listener permits only one pending accept, and a second accept throws `AcceptPendingException`.
 
-### 8.1. Chương trình 6: hai reads trùng nhau
+### 8.1. Program 6: Two Overlapping Reads
 
-Lưu thành `ReadPendingDemo.java`:
+Save as `ReadPendingDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -476,22 +476,22 @@ javac -encoding UTF-8 --release 17 ReadPendingDemo.java
 java ReadPendingDemo
 ```
 
-Stdout đã chạy:
+Run stdout:
 
 ```text
 secondRead=ReadPendingException
 firstRead=AsynchronousCloseException
 ```
 
-**Thiết kế thực tế:** một read loop đảm nhiệm chiều đọc của mỗi TCP connection, parse frame rồi phân phối dữ liệu cho logical requests. Một write queue xử lý từng write, kể cả partial writes. Cho phép một read và một write cùng outstanding nhưng không cho hai reads hoặc hai writes cạnh tranh cùng chiều.
+**Production design:** one read loop handles the read direction of each TCP connection, parses frames, and dispatches data to logical requests. One write queue handles writes sequentially, including partial writes. One read and one write may be outstanding simultaneously, yet never two competing reads or two competing writes in the same direction.
 
-## 9. `InterruptedException` ở waiter không tương đương hủy kênh
+## 9. `InterruptedException` on a Waiter Is Not Equivalent to Closing the Channel
 
-Thread chờ `Future.get()` bị `interrupt()` có thể ném `InterruptedException`. Đây là chuyện của **thread đợi**, không phải kết luận underlying I/O đã bị cancel. Khi catch mà không propagate exception, thường cần gọi `Thread.currentThread().interrupt()` để giữ tín hiệu.
+A thread waiting in `Future.get()` that receives `interrupt()` may throw `InterruptedException`. This pertains to **the waiting thread**, not a guarantee that underlying I/O was cancelled. When catching without propagating, you typically call `Thread.currentThread().interrupt()` to preserve the interrupt status.
 
-### 9.1. Chương trình 7: waiter bị interrupt, accept vẫn chờ
+### 9.1. Program 7: Waiter Interrupted, Accept Keeps Waiting
 
-Lưu thành `InterruptedWaitDemo.java`:
+Save as `InterruptedWaitDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -549,7 +549,7 @@ javac -encoding UTF-8 --release 17 InterruptedWaitDemo.java
 java InterruptedWaitDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 waitInterrupted=true
@@ -557,29 +557,29 @@ acceptStillPending=true
 acceptedAfterInterrupt=true
 ```
 
-Waiter bị interrupt và khôi phục cờ interrupt của chính nó; không ai gọi cancel hoặc close listener. Future accept vẫn pending và sau đó nhận được kết nối từ client. Không sử dụng interrupt của caller làm biện pháp duy nhất để cleanup socket do mình sở hữu.
+The waiter is interrupted and restores its own interrupt flag; nothing cancelled the Future or closed the listener. The accept Future remains pending and later receives the client connection. Never rely solely on interrupting a caller to clean up a socket you own.
 
-## 10. `AsynchronousChannelGroup`: shutdown không giống close channel
+## 10. `AsynchronousChannelGroup`: Shutdown Is Not Closing a Channel
 
-Group gom channels để chia sẻ thread pool và completion callbacks. Một group ứng dụng tự tạo có thể dùng `withFixedThreadPool`, `withCachedThreadPool` hoặc `withThreadPool`; channels được bind qua `AsynchronousSocketChannel.open(group)`/`AsynchronousServerSocketChannel.open(group)`.
+A group pools channels to share thread pools and completion callbacks. An application-created group can use `withFixedThreadPool`, `withCachedThreadPool`, or `withThreadPool`; channels bind via `AsynchronousSocketChannel.open(group)`/`AsynchronousServerSocketChannel.open(group)`.
 
-Kênh `open()` không chỉ định group thì gắn với **default group** do JVM quản lý; không tự shutdown default group vì một request.
+Channels opened without specifying a group attach to the JVM-managed **default group**; never shut down the default group for a single request.
 
-### 10.1. Orderly shutdown: `group.shutdown()`
+### 10.1. Orderly Shutdown: `group.shutdown()`
 
-`shutdown()` đánh dấu group không nhận thêm channels. Khi group đã shutdown, cố tạo channel mới bound vào group có thể ném `ShutdownChannelGroupException`. Nhưng channels **đã mở** không bị tự động đóng; group chỉ terminated khi channels đóng, active completion handlers xong và resources giải phóng.
+`shutdown()` marks the group to reject new channels. Once shut down, attempting to open a new channel bound to the group throws `ShutdownChannelGroupException`. However, **already-open channels are not automatically closed**; the group terminates only once its channels close, active completion handlers finish, and resources are released.
 
-### 10.2. Forceful shutdown: `group.shutdownNow()`
+### 10.2. Forceful Shutdown: `group.shutdownNow()`
 
-`shutdownNow()` đóng các channels đang mở trong group. Outstanding I/O trên chúng bị ảnh hưởng bởi close. Nhưng Javadoc nêu nó **không cố interrupt các completion handlers đã đang chạy**. Cần `awaitTermination` để chờ group thực sự kết thúc.
+`shutdownNow()` closes open channels in the group. Outstanding I/O on them is affected by closure. Yet the Javadoc states it **does not attempt to interrupt completion handlers already running**. Call `awaitTermination` to wait for the group to finish terminating.
 
 ### 10.3. `group.awaitTermination`
 
-`awaitTermination(t,unit)` trả true nếu terminated, false nếu hết t trước khi terminated; có thể bị `InterruptedException`. Nó chỉ **chờ**, không tự đổi từ orderly sang forceful shutdown.
+`awaitTermination(t,unit)` returns `true` if terminated, `false` if time `t` elapses before termination; it can throw `InterruptedException`. It only **waits**; it does not escalate from orderly to forceful shutdown on its own.
 
-## 11. Chương trình 8: orderly shutdown và đóng listener sau đó
+## 11. Program 8: Orderly Shutdown and Closing the Listener Afterward
 
-Lưu thành `ChannelGroupLifecycleDemo.java`:
+Save as `ChannelGroupLifecycleDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -626,7 +626,7 @@ javac -encoding UTF-8 --release 17 ChannelGroupLifecycleDemo.java
 java ChannelGroupLifecycleDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 shutdown=true
@@ -636,15 +636,15 @@ newChannel=ShutdownChannelGroupException
 terminatedAfterClose=true
 ```
 
-Group đánh dấu shutdown nhưng listener vẫn mở, nên awaitTermination tạm thời false. Sau try-with-resources đóng listener, group mới có thể terminate. `finally` bảo đảm tiếp tục dọn group khi lỗi.
+The group is marked shut down while the listener stays open, so `awaitTermination` temporarily returns false. After try-with-resources closes the listener, the group can terminate. `finally` ensures group cleanup continues on errors.
 
-### 11.1. Ownership của executor/thread pool
+### 11.1. Ownership of the Executor/Thread Pool
 
-Nếu ứng dụng tạo group bằng `withThreadPool(ExecutorService)` hoặc `withCachedThreadPool`, executor nên dùng **riêng cho group** theo contract. Javadoc cảnh báo code khác shutdown executor khi group còn hoạt động có thể gây behavior không xác định. Completion handlers nên ngắn để pool không bị starvation và group có thể terminate.
+If the application creates a group via `withThreadPool(ExecutorService)` or `withCachedThreadPool`, the executor should be **dedicated exclusively to the group** per contract. The Javadoc warns that external code shutting down the executor while the group is active causes unspecified behavior. Completion handlers must stay short so the pool does not starve and the group can terminate.
 
-## 12. Chương trình 9: forceful shutdown đóng pending accept
+## 12. Program 9: Forceful Shutdown Closes Pending Accept
 
-Lưu thành `ChannelGroupForceShutdownDemo.java`:
+Save as `ChannelGroupForceShutdownDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -694,7 +694,7 @@ javac -encoding UTF-8 --release 17 ChannelGroupForceShutdownDemo.java
 java ChannelGroupForceShutdownDemo
 ```
 
-Stdout đã chạy:
+Run stdout:
 
 ```text
 accept=AsynchronousCloseException
@@ -702,19 +702,19 @@ channelOpen=false
 terminated=true
 ```
 
-`shutdownNow` đóng listener bound vào group, khiến accept outstanding thất bại. Completion handlers đang chạy ở group khác/tác vụ khác có thể làm termination chậm hơn; vì vậy không được khẳng định `shutdownNow` luôn lập tức trả trạng thái terminated.
+`shutdownNow` closes the listener bound to the group, causing the outstanding accept to fail. Running completion handlers on other tasks may delay termination; therefore never claim `shutdownNow` always terminates instantaneously.
 
-## 13. `shutdownInput`/`shutdownOutput` là half-close, không phải close
+## 13. `shutdownInput`/`shutdownOutput` Are Half-Close, Not Close
 
-TCP kết nối stream có hai chiều. `shutdownOutput()` báo rằng phía local không gửi thêm bytes, peer có thể đọc hết dữ liệu đã nhận rồi thấy EOF. Kênh local có thể **vẫn mở** để đọc chiều ngược. `shutdownInput()` dừng chiều đọc local. `close()` khác: đóng toàn bộ channel.
+TCP stream connections are bidirectional. `shutdownOutput()` signals that the local side will send no more bytes, allowing the peer to read all received data and then observe EOF. The local channel can **stay open** for reading the reverse direction. `shutdownInput()` stops local reading. `close()` is different: it closes the entire channel.
 
-### 13.1. TCP là byte stream, không có ranh giới messages
+### 13.1. TCP Is a Byte Stream With No Message Boundaries
 
-Một write 2 bytes không bắt một read tương ứng trả đúng 2 bytes; một read có thể nhận 1 byte, 2 bytes hoặc nhiều hơn tùy networking/provider. Với giao thức thực cần framing/length-prefix hoặc đọc đến EOF theo hợp đồng protocol.
+A 2-byte write does not force a corresponding read to return exactly 2 bytes; a read may receive 1 byte, 2 bytes, or more depending on networking/provider. Real protocols require framing/length-prefixes or reading to EOF per protocol contract.
 
-### 13.2. Chương trình 10: half-close sau khi gửi "OK"
+### 13.2. Program 10: Half-Close After Sending "OK"
 
-Lưu thành `HalfCloseDemo.java`:
+Save as `HalfCloseDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -761,7 +761,7 @@ javac -encoding UTF-8 --release 17 HalfCloseDemo.java
 java HalfCloseDemo
 ```
 
-Stdout **đã quan sát** trên JDK 17 tại máy thử:
+**Observed** stdout on JDK 17 on the test machine:
 
 ```text
 payload=OK
@@ -770,36 +770,36 @@ eofAfterShutdownOutput=-1
 channelStillOpen=true
 ```
 
-**Không coi firstRead=2 là hợp đồng TCP.** Đó là kết quả trên loopback trong thử nghiệm; trong mạng thật read có thể chỉ nhận một phần. Sửa thành vòng read cho đến khi đủ frame/EOF trong sản phẩm. `client.isOpen=true` sau half-close chỉ cho thấy channel vẫn mở cho chiều khác, không cho phép write thêm sau `shutdownOutput()`.
+**Do not treat `firstRead=2` as a TCP contract.** That was the result on loopback during the test; on real networks a read may receive only a partial chunk. Replace it with a read loop until the full frame/EOF arrives in production. `client.isOpen=true` after half-close only indicates the channel remains open for the other direction; it does not permit writing further after `shutdownOutput()`.
 
-## 14. `connect` không có timed overload tương tự read/write
+## 14. `connect` Has No Timed Overload Like read/write
 
-`AsynchronousSocketChannel.connect(SocketAddress)` trả `Future<Void>` hoặc nhận CompletionHandler, không có overload `connect(remote, 500, MILLISECONDS)` trực tiếp trên Java 17. Muốn giới hạn chờ connect có thể dùng Future.get:
+`AsynchronousSocketChannel.connect(SocketAddress)` returns `Future<Void>` or accepts a `CompletionHandler`, with no direct `connect(remote, 500, MILLISECONDS)` overload in Java 17. To bound waiting on connect, use `Future.get`:
 
 ```java
 try (AsynchronousSocketChannel client = AsynchronousSocketChannel.open()) {
     Future<Void> connecting = client.connect(remote);
     connecting.get(connectTimeout, TimeUnit.MILLISECONDS);
-    // Chỉ read/write sau khi connect thành công.
+    // Only read/write after connect succeeds.
 } catch (TimeoutException expected) {
     // Future wait timed out; connect may still be pending.
     // try-with-resources closes this owned client.
 }
 ```
 
-Đây là **snippet** với `SocketAddress remote` và `long connectTimeout` đã khai báo, method xử lý IOException, InterruptedException, ExecutionException. Không suy connect timeout đồng nghĩa remote chắc chắn không nhận connection attempt; close owned client nếu không dùng nữa.
+This is a **snippet** with `SocketAddress remote` and `long connectTimeout` already declared; the method handles `IOException`, `InterruptedException`, and `ExecutionException`. Do not assume a connect timeout means the remote never received the connection attempt; close the owned client if no longer needed.
 
-Connect TCP thành công chưa có nghĩa handshake TLS hoặc yêu cầu nghiệp vụ đã hoàn thành. Cần deadline cho toàn bộ session/request.
+A successful TCP connect does not mean the TLS handshake or business request has completed. An overall deadline is needed for the entire session/request.
 
-## 15. Deadline tổng dùng `System.nanoTime()`
+## 15. Overall Deadline Using `System.nanoTime()`
 
-Để tránh nhiều operation kéo dài quá SLA, hãy lấy mốc thời gian monotonic một lần:
+To prevent multiple operations from exceeding the SLA, capture a monotonic timestamp once:
 
 ```java
 long started = System.nanoTime();
 long budgetNanos = TimeUnit.SECONDS.toNanos(2);
 
-// Sau mỗi bước:
+// Before each step:
 long remaining = budgetNanos - (System.nanoTime() - started);
 if (remaining <= 0) {
     throw new TimeoutException("overall deadline exceeded");
@@ -807,27 +807,27 @@ if (remaining <= 0) {
 future.get(remaining, TimeUnit.NANOSECONDS);
 ```
 
-Đây là snippet trong method có xử lý checked exceptions và `Future<?> future` đã khai báo. Không dùng wall-clock `System.currentTimeMillis` để đo elapsed: giờ hệ thống có thể điều chỉnh. Với duration cực lớn cần xử lý overflow; còn budget ngắn vài giây dùng hiệu nanoTime là cách tiếp cận hiện hành.
+This is an in-method snippet with checked exception handling and `Future<?> future` declared. Never use wall-clock `System.currentTimeMillis` to measure elapsed time: the system clock can be adjusted. For huge durations handle overflow; for short budgets of a few seconds, subtracting `nanoTime` is the standard modern approach.
 
-**Điểm quan trọng:** ngay cả khi Future.get ở đây ném TimeoutException, underlying I/O **chưa tự hủy**. Trên deadline tổng, owner phải chọn close channel, quản lý future/callback và bảo toàn trạng thái request.
+**Important point:** even when `Future.get` throws `TimeoutException` here, the underlying I/O **has not cancelled itself**. Upon reaching the overall deadline, the owner must close the channel, manage Futures/callbacks, and preserve request state.
 
-### 15.1. Timeout và retry có thể nhân tổng thời gian
+### 15.1. Timeouts and Retries Can Multiply Total Time
 
-Nếu một client cho connect 2 giây, write 2 giây, read 2 giây rồi retry ba lần, tổng có thể rất lớn so với SLA. Deadline tổng phải giảm sau mỗi bước và mỗi retry, có giới hạn attempts/backoff, không reset ngân sách sau lỗi.
+If a client grants 2 seconds to connect, 2 seconds to write, 2 seconds to read, and then retries three times, the total time can greatly exceed the SLA. The overall deadline must decrease across every step and every retry, with capped attempts/backoff and without resetting the budget after errors.
 
-### 15.2. Nếu read/write trả một phần
+### 15.2. When Read/Write Returns Partially
 
-TCP không bảo toàn message boundaries. Một `write` có thể trả count nhỏ hơn số bytes buffer còn lại; dùng `buffer.hasRemaining()` để tiếp tục **sau khi operation cũ hoàn thành**. Một `read` có thể nhận một phần payload; cần parse framing và kiểm tra size. Mỗi bước sử dụng remaining deadline; `read=-1` mới biểu thị EOF, không phải `read=0`.
+TCP does not preserve message boundaries. A `write` may return a count smaller than remaining buffer bytes; check `buffer.hasRemaining()` to continue **after the previous operation completes**. A `read` may receive a partial payload; parse framing and validate sizes. Each step uses the remaining deadline; `read=-1` signals EOF, not `read=0`.
 
-## 16. CompletionHandler và các cuộc đua
+## 16. CompletionHandler and Races
 
-`CompletionHandler.completed`/`failed` có thể được chạy bởi thread trong `AsynchronousChannelGroup`. Không block callback quá lâu bằng `Future.get` vô hạn, Thread.sleep hoặc lock nặng; việc này có thể gây starvation/deadlock và làm group shutdown chậm.
+`CompletionHandler.completed`/`failed` may run on a thread in `AsynchronousChannelGroup`. Do not block callbacks for long with infinite `Future.get`, `Thread.sleep`, or heavy locks; doing so can cause starvation/deadlock and slow group shutdown.
 
-**Timeout race:** timer ở tầng app vừa tuyên bố request TIMED_OUT, I/O callback lại vừa nhận success. Có thể dùng một `AtomicBoolean.compareAndSet(false,true)` để chỉ có **một** bên công bố kết quả. Dù callback thua, nó vẫn có trách nhiệm cleanup socket/accepted channel do nó tạo ra.
+**Timeout race:** an application-layer timer declares the request `TIMED_OUT` right as the I/O callback receives success. Use an `AtomicBoolean.compareAndSet(false,true)` so **only one** side publishes the outcome. Even if the callback loses the race, it remains responsible for cleaning up the socket/accepted channel it created.
 
-**Buffer ownership:** không dùng cùng ByteBuffer cho hai I/O outstanding; sau cancel/timed timeout không tái sử dụng tùy tiện. Cần một read owner và một write owner cho mỗi session; chỉ phát read mới khi callback read cũ hoàn tất và trạng thái cho phép.
+**Buffer ownership:** never use the same `ByteBuffer` for two outstanding I/O operations; after cancel/timed timeout, never reuse it arbitrarily. Have one read owner and one write owner per session; issue a new read only after the old read callback finishes and state permits.
 
-### 16.1. State machine minh họa
+### 16.1. Illustrative State Machine
 
 ```text
 NEW -> CONNECTING -> OPEN -> HALF_CLOSED -> CLOSING -> CLOSED
@@ -837,27 +837,27 @@ NEW -> CONNECTING -> OPEN -> HALF_CLOSED -> CLOSING -> CLOSED
          CLOSING    CLOSING       CLOSING
 ```
 
-Đây là model tầng ứng dụng, không phải enum có sẵn trong API Java. Các race có thể xảy ra giữa completion, timeout, cancel và close; code phải bảo đảm single outcome, dọn resources và không vô tình đóng shared listener.
+This is an application-layer model, not a built-in enum in the Java API. Races can occur among completion, timeout, cancellation, and close; the code must ensure a single outcome, release resources, and avoid accidentally closing a shared listener.
 
-## 17. Bảng lỗi quan trọng
+## 17. Key Exceptions Table
 
-| Exception/trạng thái | Ở đâu | Cách hiểu đúng |
+| Exception / State | Where | Proper Interpretation |
 | --- | --- | --- |
-| `TimeoutException` | `Future.get(timeout,unit)` | Caller ngừng chờ; I/O có thể còn pending |
-| `InterruptedByTimeoutException` | Timed read/write callback failure | I/O timeout; buffer/channel có thể bất định |
-| `CancellationException` | `Future.get` sau cancel thành công | Future cancelled, không bảo đảm rollback |
-| `InterruptedException` | Thread chờ Future/group bị interrupt | Waiter bị ngắt, I/O không tự cancel |
-| `ExecutionException` | Future completion lỗi | Xem `getCause()` |
-| `AsynchronousCloseException` | Channel close khi I/O pending | Outstanding operation thất bại |
-| `ClosedChannelException` | I/O sau channel close | Channel đã đóng |
-| `ReadPendingException` | Read thứ hai đang có read outstanding | Chỉ một read cùng lúc |
-| `WritePendingException` | Write thứ hai đang có write outstanding | Chỉ một write cùng lúc |
-| `AcceptPendingException` | Accept thứ hai trên listener | Chỉ một accept cùng lúc |
-| `NotYetConnectedException` | Read/write trước connect | Connect chưa xong |
-| `ConnectionPendingException` | Connect khi connect đang pending | Không connect trùng |
-| `ShutdownChannelGroupException` | Mở channel trên group đã shutdown | Group không nhận channel mới |
+| `TimeoutException` | `Future.get(timeout,unit)` | Caller stopped waiting; I/O may still be pending |
+| `InterruptedByTimeoutException` | Timed read/write callback failure | I/O timeout; buffer/channel may be indeterminate |
+| `CancellationException` | `Future.get` after successful cancel | Future cancelled; no rollback guaranteed |
+| `InterruptedException` | Thread waiting on Future/group interrupted | Waiter interrupted; I/O not auto-cancelled |
+| `ExecutionException` | Future completed with error | Inspect `getCause()` |
+| `AsynchronousCloseException` | Channel closed while I/O pending | Outstanding operation failed |
+| `ClosedChannelException` | I/O after channel closed | Channel already closed |
+| `ReadPendingException` | Second read while read outstanding | Only one read at a time |
+| `WritePendingException` | Second write while write outstanding | Only one write at a time |
+| `AcceptPendingException` | Second accept on listener | Only one accept at a time |
+| `NotYetConnectedException` | Read/write before connect | Connect not finished |
+| `ConnectionPendingException` | Connect while connect pending | Do not duplicate connects |
+| `ShutdownChannelGroupException` | Opening channel on shut-down group | Group rejects new channels |
 
-Ví dụ phân loại `ExecutionException`:
+Example of classifying `ExecutionException`:
 
 ```java
 try {
@@ -872,171 +872,171 @@ try {
 }
 ```
 
-Đây là snippet với `Future<?> pending` và imports phù hợp, caller xử lý các checked exceptions khác. **Không** coi mọi ExecutionException đều là timeout/close.
+This is a snippet with `Future<?> pending` and appropriate imports, where the caller handles other checked exceptions. **Never** assume every `ExecutionException` is a timeout/close.
 
-### 17.1. `SO_TIMEOUT` không phải cấu hình deadline chung cho NIO.2 async sockets
+### 17.1. `SO_TIMEOUT` Is Not a General Deadline Setting for NIO.2 Async Sockets
 
-`AsynchronousSocketChannel` định nghĩa timed read/write overload riêng, không có socket option `SO_TIMEOUT` kiểu blocking Socket để áp tự động cho mọi I/O. Dùng timed operations, Future wait deadline và deadline tổng đúng tầng.
+`AsynchronousSocketChannel` defines its own timed read/write overloads rather than a blocking `Socket`-style `SO_TIMEOUT` socket option applying automatically to all I/O. Use timed operations, Future wait deadlines, and overall deadlines at the right layers.
 
-## 18. Quy trình shutdown service
+## 18. Service Shutdown Sequence
 
-Nếu ứng dụng sở hữu listener, accepted channels và một custom group:
-1. Chuyển trạng thái server sang STOPPING, ngừng nhận công việc mới.
-2. Đóng listener để ngừng accept và đánh dấu các accept outstanding.
-3. Có thể cho các kết nối đang làm việc một grace period theo deadline tổng.
-4. Hết grace: đóng các owned sockets còn mở.
-5. Gọi `group.shutdown()` để orderly shutdown, rồi bounded `awaitTermination`.
-6. Nếu group chưa terminated khi hết hạn, gọi `group.shutdownNow()` và lại bounded await.
-7. Đừng tự shutdown executor mà group đang sử dụng theo một lifecycle khác.
-8. Log shutdown errors, callback jobs còn đang thực thi và mọi resources chưa giải phóng; không tuyên bố force-stop đã interrupt handlers.
-9. Không tự đóng default group JVM hoặc group dùng chung khi method không sở hữu.
+If the application owns the listener, accepted channels, and a custom group:
+1. Transition server state to `STOPPING`, stop accepting new work.
+2. Close the listener to stop accepting and fail outstanding accepts.
+3. Optionally grant active connections a grace period bounded by the overall deadline.
+4. Once grace expires: close remaining open owned sockets.
+5. Call `group.shutdown()` for orderly shutdown, then bounded `awaitTermination`.
+6. If the group has not terminated upon expiration, call `group.shutdownNow()` and await boundedly again.
+7. Never shut down an executor used by the group under a separate lifecycle.
+8. Log shutdown errors, still-running callback jobs, and unreleased resources; do not claim force-stop interrupted handlers.
+9. Never close the JVM default group or a shared group when the method does not own it.
 
-### 18.1. Ownership của kênh và group
+### 18.1. Ownership of Channels and Groups
 
-Method nhận một `AsynchronousSocketChannel` từ caller **không mặc nhiên** được close channel khi một request ngắn timeout. Contract phải nói rõ ai có quyền close và có multiplex nhiều requests không. Với socket riêng chỉ dành cho một request, try-with-resources và close on deadline thường hợp lý hơn.
+A method receiving an `AsynchronousSocketChannel` from a caller **does not automatically** have permission to close that channel when a single short request times out. The contract must state clearly who owns closure and whether multiple requests are multiplexed. For a dedicated socket created for one request, try-with-resources and close-on-deadline are usually appropriate.
 
-## 19. Các hiểu nhầm phổ biến
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách đúng |
+| Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| `get(timeout)` là timeout I/O | Chỉ hạn chế waiter | Timed read/write hoặc close owned channel |
-| Timeout get tự cancel `accept` | Accept vẫn pending | Giữ Future hoặc close listener |
-| Future cancelled là bytes rollback | Underlying I/O không bảo đảm hủy | Protocol ACK/idempotency |
-| `cancel(true)` không ảnh hưởng channel | Có thể close channel | Tính tới các I/O khác |
-| Timed read timeout là buffer còn nguyên | Buffer state không xác định | Discard/close, không retry mù |
-| Interrupt waiter tự đóng socket | Không tự cancel underlying I/O | Ownership cleanup |
-| Hai reads trên một socket được phép | ReadPendingException | Một read loop |
-| Group.shutdown đóng mọi channel | Không | Close channels, await |
-| shutdownNow interrupt mọi callback | Không bảo đảm | Không block callback, bounded await |
-| `shutdownOutput` giống `close` | Half-close một chiều | Chọn theo protocol |
-| TCP write là message boundary | TCP là stream | Framing và read loop |
-| SO_TIMEOUT là giải pháp cho async | Không phải API đúng | Timed overload/deadline |
-| Mỗi retry có timeout mới | Tổng vượt SLA | Remaining budget từ một mốc |
-| Close là peer ACK | Không có nghĩa peer đã xử lý | Application ACK/idempotency |
+| `get(timeout)` is an I/O timeout | Only limits the waiter | Timed read/write or close owned channel |
+| `get` timeout auto-cancels `accept` | Accept remains pending | Retain Future or close listener |
+| Cancelled Future means bytes rolled back | Underlying I/O not guaranteed cancelled | Protocol ACK/idempotency |
+| `cancel(true)` never affects the channel | Can close the channel | Account for other I/O |
+| Timed read timeout leaves buffer intact | Buffer state undefined | Discard/close, do not retry blindly |
+| Interrupting waiter closes socket | Does not cancel underlying I/O | Ownership cleanup |
+| Two reads on one socket are allowed | `ReadPendingException` | Single read loop |
+| `group.shutdown` closes all channels | Does not | Close channels, await |
+| `shutdownNow` interrupts all callbacks | Not guaranteed | Non-blocking callbacks, bounded await |
+| `shutdownOutput` equals `close` | One-way half-close | Choose per protocol |
+| TCP write is a message boundary | TCP is a stream | Framing and read loop |
+| `SO_TIMEOUT` is the solution for async | Wrong API | Timed overloads/deadlines |
+| Every retry gets a fresh full timeout | Total exceeds SLA | Remaining budget from one start timestamp |
+| Close is a peer ACK | Does not mean peer processed | Application ACK/idempotency |
 
-## 20. Checklist code review
+## 20. Code Review Checklist
 
-1. Đang sử dụng đúng `AsynchronousSocketChannel`/`AsynchronousServerSocketChannel`?
-2. `Future.get` timeout có bị nhầm là cancel I/O?
-3. Có code xử lý Future còn pending sau wait timeout?
-4. Có gọi accept/read/write thứ hai khi operation cũ chưa hoàn tất?
-5. Có dùng deadline tổng cho connect, read, write, frame parsing và retry?
-6. Deadline dùng `System.nanoTime` thay vì wall-clock?
-7. Timed read/write xử lý `InterruptedByTimeoutException` ở callback?
-8. Sau timeout/cancel có tránh reuse ByteBuffer/channel thiếu căn cứ?
-9. Có biết `cancel(true)` có thể làm channel đóng?
-10. Có phân biệt `CancellationException` và `TimeoutException`?
-11. `InterruptedException` của waiter có được propagate/restore flag?
-12. I/O failure qua Future có xem `ExecutionException.getCause()`?
-13. Resource ownership của socket và listener có rõ?
-14. Accepted socket không còn owner sau race có được close?
-15. Có serialize writes và xử lý partial progress?
-16. Có một read loop và framing phù hợp?
-17. Callback có tránh blocking operations kéo dài?
-18. Có single-completion guard khi timer và callback đua nhau?
-19. Có dùng `shutdown()` đúng (không tự đóng channels)?
-20. Có xử lý `shutdownNow` và bounded `awaitTermination`?
-21. Có tránh đóng group/executor do người khác sở hữu?
-22. Có phân biệt `shutdownOutput` với close?
-23. Retry side-effect request có idempotency/ACK?
-24. Test dùng loopback và port 0, không phụ thuộc DNS/Internet?
-25. Có đóng mọi channel/group để JVM không treo?
-26. Có log lỗi phân loại và không lộ thông tin nhạy cảm?
+1. Are `AsynchronousSocketChannel`/`AsynchronousServerSocketChannel` used appropriately?
+2. Is `Future.get` timeout mistaken for I/O cancellation?
+3. Does code handle Futures remaining pending after a wait timeout?
+4. Is a second accept/read/write called while the previous operation is incomplete?
+5. Is an overall deadline used across connect, read, write, frame parsing, and retries?
+6. Do deadlines use `System.nanoTime` instead of wall-clock time?
+7. Do timed reads/writes handle `InterruptedByTimeoutException` in callbacks?
+8. After timeout/cancel, is unfounded reuse of `ByteBuffer`/channel avoided?
+9. Is the team aware `cancel(true)` may close the channel?
+10. Are `CancellationException` and `TimeoutException` distinguished?
+11. Is `InterruptedException` on waiters propagated or its interrupt flag restored?
+12. Are Future I/O failures inspected via `ExecutionException.getCause()`?
+13. Is resource ownership of sockets and listeners explicit?
+14. Are accepted sockets left ownerless after a race closed?
+15. Are writes serialized and partial progress handled?
+16. Is there a single read loop and appropriate framing?
+17. Do callbacks avoid long blocking operations?
+18. Is there a single-completion guard when timers and callbacks race?
+19. Is `shutdown()` used correctly (knowing it does not close channels)?
+20. Are `shutdownNow` and bounded `awaitTermination` handled?
+21. Is closing groups/executors owned by others avoided?
+22. Is `shutdownOutput` distinguished from `close`?
+23. Do retries of side-effecting requests use idempotency/ACKs?
+24. Do tests use loopback and port 0 without depending on DNS/Internet?
+25. Are all channels/groups closed so the JVM does not hang?
+26. Are errors logged by category without exposing sensitive information?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1.** `Future.get(100,MILLISECONDS)` timeout có stop read? — **Không**, chỉ waiter ngừng chờ.
+**1.** Does `Future.get(100,MILLISECONDS)` timing out stop a read? — **No**, only the waiter stops waiting.
 
-**2.** Timed read báo gì? — `InterruptedByTimeoutException` trong failure callback.
+**2.** What does a timed read report? — `InterruptedByTimeoutException` in the failure callback.
 
-**3.** Timed read/write có Future overload nhận timeout trực tiếp? — **Không**, các overload timed dùng CompletionHandler.
+**3.** Do timed read/write have a `Future` overload taking a timeout directly? — **No**, timed overloads use `CompletionHandler`.
 
-**4.** Buffer sau timed timeout có đáng tin? — Không nhất thiết; state có thể không xác định.
+**4.** Is a buffer trustworthy after a timed operation timeout? — Not necessarily; its state may be undefined.
 
-**5.** `cancel(false)` thành công là I/O đã rollback? — **Không**.
+**5.** Does `cancel(false)` succeeding mean I/O rolled back? — **No**.
 
-**6.** `cancel(true)` có thể làm gì? — Có thể **đóng channel**.
+**6.** What can `cancel(true)` do? — It may **close the channel**.
 
-**7.** `Future.get` sau cancel thành công ném gì? — `CancellationException`.
+**7.** What does `Future.get` throw after successful cancellation? — `CancellationException`.
 
-**8.** Channel close khi read pending làm Future lỗi gì? — `ExecutionException` với cause `AsynchronousCloseException`.
+**8.** What error does a Future report if the channel closes while a read is pending? — `ExecutionException` with cause `AsynchronousCloseException`.
 
-**9.** Có thể khởi tạo read mới khi read cũ chưa kết thúc? — Không, `ReadPendingException`.
+**9.** Can you start a new read before the previous read ends? — No, `ReadPendingException`.
 
-**10.** Thread chờ `Future.get` bị interrupt có tự cancel Future? — **Không**.
+**10.** Does interrupting a thread waiting on `Future.get` automatically cancel the Future? — **No**.
 
-**11.** `group.shutdown()` có tự đóng listener? — **Không**.
+**11.** Does `group.shutdown()` automatically close the listener? — **No**.
 
-**12.** `group.shutdownNow()` có interrupt callback đang chạy? — Không bảo đảm.
+**12.** Does `group.shutdownNow()` interrupt running callbacks? — Not guaranteed.
 
-**13.** `group.awaitTermination` hết hạn trả gì? — `false`.
+**13.** What does `group.awaitTermination` return upon expiration? — `false`.
 
-**14.** `shutdownOutput()` đóng cả kênh? — Không, half-close chiều gửi.
+**14.** Does `shutdownOutput()` close the whole channel? — No, it half-closes the sending direction.
 
-**15.** Một `write` 2 bytes có buộc một `read` trả 2 bytes? — Không; TCP là byte stream.
+**15.** Does a 2-byte `write` force a `read` to return 2 bytes? — No; TCP is a byte stream.
 
-**16.** Vì sao cần deadline tổng? — Các timeout lẻ/retries có thể cộng dồn vượt SLA.
+**16.** Why is an overall deadline needed? — Individual timeouts/retries can accumulate beyond the SLA.
 
-**17.** Retry một request đã write timeout cần gì? — Protocol ACK, idempotency/reconciliation.
+**17.** What is required to retry a request whose write timed out? — Protocol ACK, idempotency/reconciliation.
 
-**18.** Khi nào `InterruptedByTimeoutException` khác `TimeoutException`? — Đầu tiên do **timed I/O**, thứ hai do **caller wait**.
+**18.** How does `InterruptedByTimeoutException` differ from `TimeoutException`? — The first comes from **timed I/O**, the second from **caller wait**.
 
-**19.** Vì sao `acceptStillPending` có thể true sau get timeout? — Vì get không cancel accept.
+**19.** Why can `acceptStillPending` be true after a `get` timeout? — Because `get` does not cancel accept.
 
-**20.** Vì sao không đóng shared listener trong helper timeout? — Resource không thuộc quyền sở hữu của helper.
+**20.** Why shouldn't a timeout helper close a shared listener? — The resource is not owned by that helper.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### A. Timeout chờ Future
+### A. Future Wait Timeout
 
-Chạy `FutureWaitDeadlineDemo`, giảm 100 ms thành 50 ms. Giải thích vì sao accept vẫn có thể nhận kết nối.
+Run `FutureWaitDeadlineDemo`, lowering 100 ms to 50 ms. Explain why accept can still receive the connection.
 
-### B. Timed read thật
+### B. Real Timed Read
 
-Chạy `TimedReadHandlerDemo`, tăng timeout lên 300 ms; phân biệt CountDownLatch timeout và `InterruptedByTimeoutException`.
+Run `TimedReadHandlerDemo`, increasing the timeout to 300 ms; distinguish the `CountDownLatch` timeout from `InterruptedByTimeoutException`.
 
 ### C. Cancel Future
 
-Chạy `CancelReadFutureDemo`, kiểm tra isCancelled. Trình bày vì sao không khẳng định bytes đã được rollback.
+Run `CancelReadFutureDemo` and check `isCancelled`. Explain why you cannot assert bytes were rolled back.
 
-### D. Channel close
+### D. Channel Close
 
-Chạy `ClosePendingReadDemo` và `ServerAcceptCloseDemo`. Phân loại `ExecutionException.getCause()`.
+Run `ClosePendingReadDemo` and `ServerAcceptCloseDemo`. Classify `ExecutionException.getCause()`.
 
-### E. Outstanding limit
+### E. Outstanding Limit
 
-Chạy `ReadPendingDemo`, thiết kế read loop chỉ gửi read mới khi callback cũ hoàn tất.
+Run `ReadPendingDemo`; design a read loop that submits a new read only after the previous callback completes.
 
-### F. Waiter interrupt
+### F. Waiter Interrupt
 
-Chạy `InterruptedWaitDemo`. Vì sao restore interrupt flag không tự đóng listener?
+Run `InterruptedWaitDemo`. Why does restoring the interrupt flag not close the listener?
 
-### G. Group shutdown
+### G. Group Shutdown
 
-Chạy `ChannelGroupLifecycleDemo` và `ChannelGroupForceShutdownDemo`. Đối chiếu shutdown, shutdownNow, awaitTermination.
+Run `ChannelGroupLifecycleDemo` and `ChannelGroupForceShutdownDemo`. Compare `shutdown`, `shutdownNow`, and `awaitTermination`.
 
-### H. Half-close
+### H. Half-Close
 
-Chạy `HalfCloseDemo` và sửa thành vòng lặp read đến EOF để không phụ thuộc firstRead=2.
+Run `HalfCloseDemo` and rewrite it as a read-until-EOF loop so it does not depend on `firstRead=2`.
 
-### I. Deadline tổng
+### I. Overall Deadline
 
-Thiết kế connect → write → read response với một budget 2 giây, giảm theo `System.nanoTime()` và đóng socket do request sở hữu khi hết hạn.
+Design connect → write → read response with a single 2-second budget, decrementing via `System.nanoTime()` and closing the request-owned socket upon expiration.
 
-### J. Callback race
+### J. Callback Race
 
-Dùng `AtomicBoolean.compareAndSet(false,true)` để timer và I/O callback không cùng hoàn tất một request hai lần.
+Use `AtomicBoolean.compareAndSet(false,true)` so a timer and an I/O callback cannot both complete the same request twice.
 
-## 23. Tài liệu chính thức Java SE 17
+## 23. Official Java SE 17 Documentation
 
-- [AsynchronousChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): cancellation và close semantics.
-- [AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): timed read/write, error state, shutdown input/output.
-- [AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): accept pending.
-- [AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): shutdown, shutdownNow, awaitTermination.
-- [CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed.
-- [Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get/cancel/isDone/isCancelled.
-- [TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): đơn vị thời gian.
-- [InterruptedByTimeoutException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/InterruptedByTimeoutException.html): timeout của I/O.
-- [AsynchronousCloseException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): close khi I/O outstanding.
+- [AsynchronousChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): cancellation and close semantics.
+- [AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): timed read/write, error states, shutdown input/output.
+- [AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): pending accept.
+- [AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): `shutdown`, `shutdownNow`, `awaitTermination`.
+- [CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed`.
+- [Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): `get`/`cancel`/`isDone`/`isCancelled`.
+- [TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): time units.
+- [InterruptedByTimeoutException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/InterruptedByTimeoutException.html): I/O timeout.
+- [AsynchronousCloseException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): close while I/O is outstanding.
 
-**Ghi nhớ:** `Future.get(timeout)` chỉ chặn **thời gian chờ của caller**; timed read/write có semantics riêng và nguy cơ buffer/channel state không xác định; `cancel` không bảo đảm kernel I/O dừng ngay; `close` là hành động kết thúc resource theo ownership; `shutdown`/`shutdownNow` của group có phạm vi khác nhau. Kết hợp deadline tổng, một read/write pending mỗi chiều, quản lý CompletionHandlers, đóng tài nguyên đúng owner và retry idempotent để xây ứng dụng mạng bất đồng bộ Java an toàn.
+**Key takeaway:** `Future.get(timeout)` only bounds **the caller's wait time**; timed read/write has separate semantics and risks indeterminate buffer/channel state; `cancel` does not guarantee immediate kernel I/O termination; `close` terminates resources per ownership; group `shutdown`/`shutdownNow` have distinct scopes. Combine overall deadlines, one pending read/write per direction, `CompletionHandler` management, owner-based resource cleanup, and idempotent retries to build safe asynchronous Java network applications.

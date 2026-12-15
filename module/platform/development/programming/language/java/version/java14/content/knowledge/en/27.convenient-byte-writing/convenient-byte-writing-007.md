@@ -1,189 +1,189 @@
-# Quyền đóng `PrintStream` khi bọc một luồng dùng chung — viết byte và quản lý vòng đời tài nguyên
+# Closing Rights for `PrintStream` When Wrapping a Shared Stream — Byte Writing and Resource Lifecycle Management
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Từ Java 14, `java.io.PrintStream` có phương thức tiện dụng:
+Starting in Java 14, `java.io.PrintStream` provides a convenient method:
 
 ```java
 void writeBytes(byte[] buf)
 ```
 
-Phương thức này ghi **toàn bộ mảng byte** vào `PrintStream` mà không yêu cầu caller bắt checked `IOException`. Đây là API **vẫn còn được hỗ trợ** trên các JDK hiện hành. Nhưng tính tiện dụng của thao tác ghi **không thay đổi quyền sở hữu tài nguyên**: một `PrintStream` thường **bọc một `OutputStream` bên dưới**, và gọi `PrintStream.close()` sẽ **flush rồi đóng luôn OutputStream đó**.
+This method writes **an entire byte array** to `PrintStream` without requiring the caller to catch checked `IOException`. This API **is still supported** in current JDKs. Yet the convenience of the write operation **does not change resource ownership**: a `PrintStream` typically **wraps an underlying `OutputStream`**, and calling `PrintStream.close()` will **flush and close that `OutputStream` as well**.
 
-Nếu `OutputStream` được **dùng chung** bởi nhiều thành phần — chẳng hạn `System.out`, luồng ghi của socket, output của server hoặc một luồng do caller truyền vào — việc đóng wrapper có thể làm **những thành phần khác mất khả năng ghi**.
+If the `OutputStream` is **shared** across multiple components — such as `System.out`, a socket output stream, server output, or a stream passed in by a caller — closing the wrapper can **deprive other components of the ability to write**.
 
-Ví dụ ngắn về lỗi cần tránh:
+A brief example of the mistake to avoid:
 
 ```java
-// Không làm điều này nếu code của bạn KHÔNG sở hữu System.out:
+// Do NOT do this if your code does NOT own System.out:
 try (PrintStream temporary = new PrintStream(
         System.out, true, StandardCharsets.UTF_8)) {
     temporary.writeBytes("Hello".getBytes(StandardCharsets.UTF_8));
 }
-// temporary.close() đã được gọi tự động,
-// và close() đóng cả System.out mà nó bọc.
+// temporary.close() has been called automatically,
+// and close() closes the System.out it wraps as well.
 ```
 
-Đoạn trên minh họa nguy cơ; không nên thực thi trực tiếp trong chương trình cần tiếp tục dùng console. Bài sẽ giải thích **ai có quyền đóng gì**, chỉ ra cách quản lý tài nguyên an toàn và đưa ra một chương trình Java 17+ đã biên dịch/chạy được để kiểm chứng.
+The snippet above illustrates the hazard; it should not be executed directly in a program that needs to keep using the console. This lesson explains **who has the right to close what**, shows safe resource management patterns, and provides a compiled/runnable Java 17+ program for verification.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Phân biệt luồng **owned** (do mình tạo và sở hữu) và **borrowed/shared** (được cho mượn hoặc dùng chung).
-- Hiểu chính xác quan hệ giữa `PrintStream.close()`, `flush()` và `OutputStream.close()`.
-- Sử dụng `writeBytes(byte[])` (từ Java 14) mà không vô tình đóng luồng của caller.
-- Áp dụng `try-with-resources` cho tài nguyên thực sự sở hữu và dùng **non-closing adapter** khi cần tạo wrapper tạm quanh luồng mượn.
-- Nhận biết giới hạn của `checkError()`, `autoFlush`, byte encoding và việc ghi đồng thời.
-- Thiết kế API Java với hợp đồng sở hữu tài nguyên rõ ràng, có test chứng minh dữ liệu vẫn ghi được sau khi wrapper kết thúc.
+- Distinguish **owned** streams (created and owned by your code) from **borrowed/shared** streams (lent or shared).
+- Precisely understand the relationship between `PrintStream.close()`, `flush()`, and `OutputStream.close()`.
+- Use `writeBytes(byte[])` (since Java 14) without accidentally closing the caller's stream.
+- Apply `try-with-resources` to genuinely owned resources and use a **non-closing adapter** when a temporary wrapper is needed around a borrowed stream.
+- Recognize the limitations of `checkError()`, `autoFlush`, byte encoding, and concurrent writes.
+- Design Java APIs with clear resource ownership contracts, backed by tests proving data can still be written after the wrapper finishes.
 
-## 2. Cốt lõi: sở hữu luồng khác với có tham chiếu tới luồng
+## 2. Core Principle: Owning a Stream Differs from Having a Reference to It
 
-Một method nhận `OutputStream` làm tham số không mặc nhiên là chủ sở hữu của nó:
+A method receiving an `OutputStream` parameter is not by default its owner:
 
 ```java
 void renderReport(OutputStream destination) {
-    // destination có thể do caller, server hoặc framework sở hữu.
+    // destination may be owned by the caller, server, or framework.
 }
 ```
 
-Hợp đồng API cần nói rõ: method **chỉ ghi/flush** hay method **chịu trách nhiệm close**? Đây là một lựa chọn thiết kế của ứng dụng, **không được suy ra từ việc tham số có kiểu `OutputStream`**.
+The API contract must state clearly: does the method **only write/flush**, or is the method **responsible for closing**? This is an application design choice, **not something inferred from the parameter having type `OutputStream`**.
 
-### 2.1. Bốn tình huống sở hữu thường gặp
+### 2.1. Four Common Ownership Scenarios
 
-| Nguồn luồng | Ai thường sở hữu? | Caller có nên đóng sau khi ghi? |
+| Stream Source | Who Usually Owns It? | Should the Caller Close After Writing? |
 | --- | --- | --- |
-| `Files.newOutputStream(path)` do chính method mở | Method tạo ra nó | **Có**, thường bằng `try-with-resources` |
-| `OutputStream` được truyền vào method dưới dạng borrowed | Caller / thành phần bên ngoài | **Không**, trừ khi hợp đồng chuyển quyền sở hữu |
-| `System.out` hoặc `System.err` | Môi trường ứng dụng/JVM, dùng chung | **Không** trong thư viện/helper thông thường |
-| Socket output stream hoặc servlet response output do framework quản lý | Chủ socket/response hoặc framework | **Tuân theo lifecycle chính thức**; helper không tự ý đóng |
+| `Files.newOutputStream(path)` opened by the method itself | The method that created it | **Yes**, typically via `try-with-resources` |
+| `OutputStream` passed into a method as borrowed | Caller / external component | **No**, unless the contract transfers ownership |
+| `System.out` or `System.err` | Application/JVM environment, shared | **No** in ordinary libraries/helpers |
+| Socket output stream or servlet response output managed by a framework | Socket/response owner or framework | **Follow the official lifecycle**; helpers do not close arbitrarily |
 
-**Nguyên tắc thực tế:** bên **tạo hoặc được chuyển giao quyền sở hữu** tài nguyên có trách nhiệm đóng nó. Bên chỉ **mượn** luồng nên ghi và (nếu được phép) flush, nhưng không kết thúc tài nguyên của người khác.
+**Practical principle:** the party that **creates or receives transferred ownership** of a resource is responsible for closing it. A party that merely **borrows** the stream should write and (if permitted) flush, without terminating someone else's resource.
 
-Quy tắc này là **hợp đồng ứng dụng**, không phải một thuộc tính runtime của Java: `PrintStream` không có một flag “borrowed” để tự biết phải giữ luồng bên dưới mở.
+This rule is an **application contract**, not a Java runtime property: `PrintStream` has no "borrowed" flag to automatically keep the underlying stream open.
 
-### 2.2. Sơ đồ một wrapper và một luồng dùng chung
+### 2.2. Diagram of One Wrapper and One Shared Stream
 
 ```text
-                        ┌── Component A ── ghi bằng PrintStream A
+                        ┌── Component A ── writes via PrintStream A
 Shared OutputStream ────┤
-                        └── Component B ── ghi trực tiếp / PrintStream B
+                        └── Component B ── writes directly / PrintStream B
 
-Nếu A gọi close():
+If A calls close():
     PrintStream A.close()
         ├── flush()
         └── sharedOutputStream.close()
 
-Hậu quả: B có thể không thể ghi tiếp dù B không yêu cầu close.
+Consequence: B may become unable to write further even though B did not request close.
 ```
 
-Khi có nhiều wrappers, **đóng wrapper A không chỉ đóng A**, mà theo hợp đồng `PrintStream.close()` còn đóng **luồng nằm dưới**. Một luồng đã đóng có thể ném `IOException` khi B ghi, hoặc một wrapper kiểu `PrintStream` khác có thể chỉ đánh dấu lỗi nội bộ.
+When multiple wrappers exist, **closing wrapper A does not close only A**, because by `PrintStream.close()`'s contract it also closes **the underlying stream**. A closed stream may throw `IOException` when B writes, or another `PrintStream`-like wrapper may silently set an internal error flag.
 
-**Ngoại lệ cần nhớ:** một số implementation như `ByteArrayOutputStream.close()` không làm mất khả năng tiếp tục ghi. Chính vì thế việc chỉ thử với `ByteArrayOutputStream` có thể **che giấu bug sở hữu**; bài kiểm thử nên dùng một `OutputStream` thực sự từ chối ghi sau `close()`.
+**Exception to remember:** some implementations like `ByteArrayOutputStream.close()` do not disable subsequent writes. Because of this, testing solely with `ByteArrayOutputStream` can **mask ownership bugs**; tests should use an `OutputStream` that genuinely rejects writes after `close()`.
 
-## 3. Ngữ nghĩa hiện hành của `PrintStream.close()`
+## 3. Current Semantics of `PrintStream.close()`
 
-Theo Javadoc, `PrintStream.close()` có hợp đồng:
+Per Javadoc, `PrintStream.close()` has the contract:
 
-1. Flush output còn được đệm của print stream.
-2. Gọi `close()` trên **underlying output stream**.
-3. Kết thúc vòng đời wrapper; các thao tác ghi tiếp theo không còn đáng tin và có thể khiến trạng thái lỗi được thiết lập.
+1. Flushes any buffered output of the print stream.
+2. Invokes `close()` on the **underlying output stream**.
+3. Ends the wrapper's lifecycle; subsequent write operations are no longer reliable and may cause the error state to be set.
 
 ```java
 PrintStream view = new PrintStream(shared);
-view.close(); // KHÔNG chỉ đóng "view"; cũng đóng shared.
+view.close(); // Does NOT close only "view"; also closes shared.
 ```
 
-Đoạn là ví dụ trừu tượng, với biến `shared` kiểu `OutputStream`. Để sử dụng `new PrintStream(shared)` cần `import java.io.PrintStream;`. Đây là hành vi documented, **không** phải chi tiết implementation tùy JDK.
+The snippet is an abstract example with a `shared` variable of type `OutputStream`. Using `new PrintStream(shared)` requires `import java.io.PrintStream;`. This is documented behavior, **not** an arbitrary JDK implementation detail.
 
-### 3.1. `close()` khác `flush()`
+### 3.1. `close()` Differs from `flush()`
 
-| Thao tác | Ảnh hưởng wrapper | Ảnh hưởng underlying stream | Có nghĩa “hoàn tất quyền sở hữu” không? |
+| Operation | Effect on Wrapper | Effect on Underlying Stream | Means "End Ownership"? |
 | --- | --- | --- | --- |
-| `print/println/writeBytes` | Ghi nội dung | Chuyển byte xuống tầng dưới | Không |
-| `flush()` | Đẩy dữ liệu còn chờ | Gọi `flush()` trên luồng bên dưới | **Không đóng** |
-| `close()` | Đóng wrapper | Flush **và đóng underlying stream** | **Có**, kể cả khi caller không sở hữu |
-| `checkError()` | Xem lỗi I/O đã ghi nhận | Có thể flush nếu chưa đóng | Không phải thao tác đóng |
+| `print`/`println`/`writeBytes` | Writes content | Passes bytes down to lower layer | No |
+| `flush()` | Pushes pending data | Calls `flush()` on underlying stream | **Does not close** |
+| `close()` | Closes wrapper | Flushes **and closes underlying stream** | **Yes**, even if caller is not owner |
+| `checkError()` | Reads recorded I/O error | May flush if not closed | Not a close operation |
 
-Nếu chỉ cần đảm bảo dữ liệu đã được đẩy qua bộ đệm, `flush()` **không tương đương** `close()`. Ngược lại, `flush()` không bảo đảm dữ liệu đã được ghi bền vững tới thiết bị/lưu trữ; điều này phụ thuộc stream và OS.
+If you only need to ensure data has been pushed past buffers, `flush()` **is not equivalent to** `close()`. Conversely, `flush()` does not guarantee data has been durably written to storage/devices; that depends on the stream and OS.
 
-### 3.2. `autoFlush=true` không bảo vệ luồng dùng chung khỏi `close()`
+### 3.2. `autoFlush=true` Does Not Protect a Shared Stream from `close()`
 
 ```java
 new PrintStream(shared, true, StandardCharsets.UTF_8)
 ```
 
-Tham số `autoFlush=true` yêu cầu tự flush trong những trường hợp Javadoc quy định: sau khi ghi **mảng byte**, gọi `println` hoặc ghi ký tự/byte newline tương ứng. Nó **không** có nghĩa wrapper sẽ tự tránh đóng luồng bên dưới, và **không** có nghĩa mọi lệnh `print` đều flush ngay lập tức trong mọi trường hợp.
+The `autoFlush=true` parameter requests automatic flushing in Javadoc-specified cases: after writing a **byte array**, calling `println`, or writing the corresponding newline character/byte. It **does not** mean the wrapper avoids closing the underlying stream, and **does not** mean every `print` call flushes immediately in all cases.
 
-Với `writeBytes(buf)`, `autoFlush=true` cũng kích hoạt flush sau khi ghi mảng byte. Dùng `flush()` một cách có chủ đích khi cần, thay vì nhầm autoFlush với quyền ownership.
+With `writeBytes(buf)`, `autoFlush=true` also triggers a flush after writing the byte array. Use `flush()` deliberately when needed, rather than confusing `autoFlush` with ownership.
 
-### 3.3. Các method của `PrintStream` và checked `IOException`
+### 3.3. `PrintStream` Methods and Checked `IOException`
 
-`PrintStream` được thiết kế để các hoạt động ghi thường **không ném checked `IOException`**; lỗi I/O thường được lưu ở trạng thái bên trong để xem bằng `checkError()`.
+`PrintStream` is designed so write operations typically **do not throw checked `IOException`**; I/O errors are usually stored in internal state to be checked via `checkError()`.
 
-Đặc biệt:
+Specifically:
 
-- `writeBytes(byte[])`: không khai báo `throws IOException`, có từ **Java 14**.
-- `write(byte[], int, int)`: cũng không buộc caller bắt `IOException`.
-- `write(byte[])`: do chữ ký override vẫn **khai báo `throws IOException`**, mặc dù Javadoc của `PrintStream` giải thích implementation không thực sự ném `IOException` khi ghi mà đặt error flag; nếu muốn không phải catch checked exception, dùng `writeBytes(buf)` hoặc `write(buf, 0, buf.length)`.
-- `close()` của `PrintStream` không bắt caller khai báo `IOException`; nếu underlying stream thất bại khi đóng, tình trạng I/O có thể được biểu diễn bằng trạng thái lỗi.
+- `writeBytes(byte[])`: does not declare `throws IOException`, available since **Java 14**.
+- `write(byte[], int, int)`: also does not force the caller to catch `IOException`.
+- `write(byte[])`: due to its overridden signature, still **declares `throws IOException`**, even though `PrintStream` Javadoc explains the implementation does not actually throw `IOException` on write and instead sets the error flag; to avoid catching checked exceptions, use `writeBytes(buf)` or `write(buf, 0, buf.length)`.
+- `PrintStream.close()` does not force callers to declare `IOException`; if the underlying stream fails on close, the I/O condition may be reflected via the error state.
 
-**Hệ quả:** thao tác ghi bị lỗi trên `PrintStream` không nhất thiết làm chương trình ném exception ngay. Với ghi dữ liệu có yêu cầu nghiêm ngặt về độ tin cậy, phải kiểm tra `checkError()` hoặc dùng trực tiếp `OutputStream`/API có cơ chế báo lỗi tường minh phù hợp.
+**Consequence:** a failed write on `PrintStream` does not necessarily cause the program to throw an exception immediately. For writes with strict reliability requirements, check `checkError()` or use `OutputStream`/APIs with explicit error reporting directly.
 
-## 4. `writeBytes(byte[])` trong bối cảnh chia sẻ output
+## 4. `writeBytes(byte[])` in a Shared Output Context
 
-`PrintStream.writeBytes(byte[] buf)` ghi **toàn bộ các byte nguyên trạng**. Theo Javadoc, nó tương đương:
+`PrintStream.writeBytes(byte[] buf)` writes **all bytes verbatim**. Per Javadoc, it is equivalent to:
 
 ```java
 printStream.write(buf, 0, buf.length);
 ```
 
-Chữ ký của `writeBytes`:
+Signature of `writeBytes`:
 
 ```java
 public void writeBytes(byte[] buf)
 ```
 
-Mặc dù API bổ sung ở Java 14, vấn đề đóng underlying stream **không phải tính năng mới**: `PrintStream.close()` từ trước đã đóng stream bên dưới. Việc có thêm phương thức ghi byte tiện dụng **không thay đổi vòng đời wrapper**.
+Although the API was added in Java 14, the issue of closing the underlying stream **is not a new feature**: `PrintStream.close()` has always closed the underlying stream. Having a convenient byte-writing method **does not change the wrapper's lifecycle**.
 
-Ví dụ ghi ba byte ASCII:
+Example writing three ASCII bytes:
 
 ```java
 byte[] bytes = {65, 66, 67};
-printStream.writeBytes(bytes); // Các byte 0x41 0x42 0x43: "ABC" theo ASCII.
+printStream.writeBytes(bytes); // Bytes 0x41 0x42 0x43: "ABC" in ASCII.
 ```
 
-Đây là **trích đoạn** với biến `printStream` đã có. Phương thức **không tự thêm dấu xuống dòng**, khác `println("ABC")`. Nội dung byte được giữ nguyên; không tự mã hóa lại theo charset của `PrintStream`.
+This is an **excerpt** with an existing `printStream` variable. The method **does not append a newline**, unlike `println("ABC")`. Byte content is preserved verbatim; it is not re-encoded according to `PrintStream`'s charset.
 
-### 4.1. Phân biệt `writeBytes` với `print(String)`
+### 4.1. Distinguishing `writeBytes` from `print(String)`
 
 ```java
 byte[] utf8 = "Xin chào".getBytes(StandardCharsets.UTF_8);
 
-stream.writeBytes(utf8); // Ghi đúng byte UTF-8 đã mã hóa.
-stream.print("Xin chào"); // Mã hóa text bằng charset của PrintStream.
+stream.writeBytes(utf8); // Writes the already-encoded UTF-8 bytes verbatim.
+stream.print("Xin chào"); // Encodes text using PrintStream's charset.
 ```
 
-Đoạn minh họa yêu cầu `stream` kiểu `PrintStream` và import `StandardCharsets`. Kết quả trên raw bytes có thể khác ý nghĩa của text tuỳ charset/protocol của luồng đích.
+The illustrative snippet requires `stream` of type `PrintStream` and importing `StandardCharsets`. Raw byte outcomes can differ in text meaning depending on the destination stream's charset/protocol.
 
-Nếu ghi **giao thức binary**, `writeBytes` thường thích hợp với byte array đã được tạo chính xác. Nếu ghi **text**, hãy chọn charset tường minh, ví dụ `StandardCharsets.UTF_8`, để tránh kết quả phụ thuộc môi trường. Không nên trộn binary và text tùy tiện trên cùng shared stream nếu các component có giả định định dạng khác nhau.
+If writing a **binary protocol**, `writeBytes` is typically suited for a properly constructed byte array. If writing **text**, choose an explicit charset, such as `StandardCharsets.UTF_8`, to avoid environment-dependent results. Avoid arbitrarily mixing binary and text on the same shared stream if components have different format assumptions.
 
-**Lưu ý:** `PrintStream.writeBytes` không tự cấp quyền đóng, mở/đóng socket, giữ lock hay đồng bộ vòng đời. Quyền sở hữu phải được quyết định **bên ngoài thao tác ghi**.
+**Note:** `PrintStream.writeBytes` does not grant closing rights, open/close sockets, hold locks, or synchronize lifecycles. Ownership must be decided **outside the write operation**.
 
-## 5. Sai lầm với `try-with-resources` trên luồng mượn
+## 5. The `try-with-resources` Mistake on a Borrowed Stream
 
-`PrintStream` là `AutoCloseable`. Vì vậy:
+`PrintStream` is `AutoCloseable`. Therefore:
 
 ```java
 try (PrintStream view = new PrintStream(
         shared, true, StandardCharsets.UTF_8)) {
     view.writeBytes(bytes);
-} // Tự gọi view.close() → đóng shared.
+} // Automatically calls view.close() → closes shared.
 ```
 
-`try-with-resources` hoạt động **đúng theo đặc tả Java**: nó gọi `close()` khi rời block. **Bug không nằm ở try-with-resources**, mà nằm ở việc bạn đặt **wrapper đang đóng một borrowed resource** vào một scope quản lý vòng đời như thể nó sở hữu resource.
+`try-with-resources` behaves **strictly per the Java specification**: it calls `close()` upon exiting the block. **The bug is not in `try-with-resources`**, but in placing **a wrapper that closes a borrowed resource** inside a lifecycle-managing scope as if it owned the resource.
 
-### 5.1. Trường hợp owned: dùng try-with-resources là đúng
+### 5.1. Owned Case: Using `try-with-resources` Is Right
 
-Nếu method **tự mở file** và có toàn quyền đóng:
+If a method **opens a file itself** and has full ownership to close it:
 
 ```java
 Path path = Path.of("report.bin");
@@ -194,12 +194,12 @@ try (PrintStream out = new PrintStream(
     if (out.checkError()) {
         throw new IllegalStateException("Failed to write report bytes");
     }
-} // Đóng PrintStream và cả file OutputStream do method tạo.
+} // Closes PrintStream and the file OutputStream created by the method.
 ```
 
-Đây là **trích đoạn** cần được đặt trong method có `throws IOException` hoặc xử lý IOException ở bước `Files.newOutputStream`, đồng thời import `Path`, `Files`, `PrintStream`, `StandardCharsets`. Dòng `new PrintStream(Files.newOutputStream(...))` chuyển quyền đóng của file stream vừa tạo cho wrapper.
+This is an **excerpt** that must be placed in a method declaring `throws IOException` or handling `IOException` at the `Files.newOutputStream` step, while importing `Path`, `Files`, `PrintStream`, and `StandardCharsets`. The line `new PrintStream(Files.newOutputStream(...))` transfers closing responsibility of the newly created file stream to the wrapper.
 
-**Nhận xét thiết kế:** nếu đang ghi binary file và muốn `IOException` trực tiếp, cách đơn giản hơn là:
+**Design remark:** if writing a binary file and wanting `IOException` directly, a simpler way is:
 
 ```java
 try (OutputStream out = Files.newOutputStream(path)) {
@@ -207,63 +207,63 @@ try (OutputStream out = Files.newOutputStream(path)) {
 }
 ```
 
-Dùng `OutputStream` trực tiếp rất phù hợp khi không cần `print/printf` hoặc `PrintStream.writeBytes`. Tùy mục tiêu, `Files.write(path, bytes)` còn ngắn gọn hơn. `PrintStream` có tiện ích formatting, nhưng cách báo lỗi khác nên cần hiểu rõ.
+Using `OutputStream` directly is very fitting when `print`/`printf` or `PrintStream.writeBytes` are unnecessary. Depending on the goal, `Files.write(path, bytes)` is even shorter. `PrintStream` has formatting conveniences, yet its error reporting differs and must be understood.
 
-### 5.2. Trường hợp borrowed: không tự ý close
+### 5.2. Borrowed Case: Do Not Arbitrarily Close
 
-Ví dụ một API được truyền luồng từ caller:
+Example of an API passed a stream from the caller:
 
 ```java
 static void writeHeader(OutputStream borrowed) throws IOException {
     borrowed.write(new byte[] {0x48, 0x44, 0x52});
-    borrowed.flush(); // Chỉ flush nếu hợp đồng cho phép.
-    // Không gọi borrowed.close().
+    borrowed.flush(); // Flush only if the contract permits.
+    // Do not call borrowed.close().
 }
 ```
 
-Đây là method độc lập trong một class phù hợp, với imports `OutputStream` và `IOException`. Khi không cần PrintStream, **trực tiếp dùng OutputStream là thiết kế đơn giản nhất**: không tạo wrapper cần quản lý thêm.
+This is a standalone method in an appropriate class, with `OutputStream` and `IOException` imports. When `PrintStream` is not needed, **using `OutputStream` directly is the cleanest design**: no extra wrapper is created to manage.
 
-Nếu method **bắt buộc phải dùng PrintStream** để in giá trị, có các lựa chọn an toàn được trình bày tiếp.
+If a method **must use `PrintStream`** to print values, safe options are presented next.
 
-## 6. Giải pháp đơn giản nhất: tái sử dụng `PrintStream` có sẵn
+## 6. Simplest Solution: Reuse an Existing `PrintStream`
 
-Nếu caller đã cung cấp `PrintStream`, **không tạo thêm wrapper** khi không cần:
+If the caller already provides a `PrintStream`, **do not create another wrapper** unnecessarily:
 
 ```java
 static void writeStatus(PrintStream borrowed, byte[] bytes) {
     borrowed.writeBytes(bytes);
     borrowed.flush();
-    // Caller vẫn sở hữu PrintStream; method này không close().
+    // Caller retains ownership of PrintStream; this method does not close().
 }
 ```
 
-Caller có thể gọi:
+The caller can invoke:
 
 ```java
 writeStatus(System.out, "Ready".getBytes(StandardCharsets.UTF_8));
 ```
 
-Không có `new PrintStream(System.out)`, không có `try-with-resources` cho borrowed stream, và quyền đóng vẫn ở nơi sở hữu `System.out`.
+No `new PrintStream(System.out)`, no `try-with-resources` on a borrowed stream, and closing rights stay with the owner of `System.out`.
 
-**Với thư viện tiện ích:** nhận trực tiếp kiểu `PrintStream` nếu ứng dụng luôn dùng `PrintStream`, hoặc nhận `OutputStream` và ghi bytes bằng OutputStream API. Việc chỉ tạo thêm wrapper để gọi `writeBytes` thường không đem lại lợi ích tương xứng với rủi ro.
+**For utility libraries:** accept `PrintStream` directly if the application always uses `PrintStream`, or accept `OutputStream` and write bytes via the `OutputStream` API. Wrapping solely to call `writeBytes` rarely offers benefits commensurate with the risk.
 
-## 7. Giải pháp khi phải đóng wrapper nhưng giữ shared stream: non-closing adapter
+## 7. Solution When a Wrapper Must Close While Keeping the Shared Stream Open: Non-Closing Adapter
 
-Nếu API cần một `PrintStream` **tạm thời** vì phải sử dụng `print`/`printf`/`writeBytes`, ta có thể bọc borrowed stream bằng một adapter **không chuyển tiếp `close()`**.
+If an API needs a **temporary** `PrintStream` because it must use `print`/`printf`/`writeBytes`, we can wrap the borrowed stream with an adapter that **does not forward `close()`**.
 
-Ý tưởng:
+Idea:
 
 ```text
-PrintStream (do helper tạo, được phép close)
+PrintStream (created by helper, permitted to close)
     |
     v
-NonClosingOutputStream (close() chỉ flush)
+NonClosingOutputStream (close() only flushes)
     |
     v
-Shared OutputStream (caller sở hữu, vẫn mở)
+Shared OutputStream (owned by caller, stays open)
 ```
 
-Một adapter gọn:
+A concise adapter:
 
 ```java
 import java.io.FilterOutputStream;
@@ -277,14 +277,14 @@ final class NonClosingOutputStream extends FilterOutputStream {
 
     @Override
     public void close() throws IOException {
-        flush(); // KHÔNG gọi super.close() hoặc out.close().
+        flush(); // Do NOT call super.close() or out.close().
     }
 }
 ```
 
-Vì `FilterOutputStream` thông thường có `close()` đóng underlying stream, **phải override** `close()` như trên. Adapter vẫn cho phép `flush()` truyền xuống luồng dùng chung nhưng **không chuyển tiếp close**.
+Because `FilterOutputStream`'s default `close()` closes the underlying stream, **you must override** `close()` as above. The adapter still lets `flush()` pass down to the shared stream, while **not propagating close**.
 
-Dùng adapter:
+Using the adapter:
 
 ```java
 static void writeWithTemporaryPrintStream(OutputStream shared) {
@@ -296,51 +296,51 @@ static void writeWithTemporaryPrintStream(OutputStream shared) {
             throw new IllegalStateException("Could not write payload");
         }
     }
-    // view đã đóng; shared do caller sở hữu vẫn mở.
+    // view is closed; caller-owned shared remains open.
 }
 ```
 
-Đây là ví dụ có thể đặt trong class có định nghĩa `NonClosingOutputStream` cùng các imports phù hợp. `PrintStream.close()` vẫn đóng **đối tượng adapter** theo contract của nó; adapter giữ việc close không đi xuống **shared**. Điều đó làm hợp đồng sở hữu của helper rõ ràng.
+This example can live in a class defining `NonClosingOutputStream` with appropriate imports. `PrintStream.close()` still closes **the adapter object** per its contract; the adapter keeps close from reaching **shared**. That makes the helper's ownership contract unambiguous.
 
-### 7.1. Adapter không chuyển giao ownership
+### 7.1. The Adapter Does Not Transfer Ownership
 
-**Phải có chủ sở hữu thực sự** đóng `shared` khi vòng đời kết thúc. Non-closing adapter chỉ ngăn **bên mượn đóng quá sớm**, không thay thế nhiệm vụ cleanup cuối cùng.
+**A real owner must** close `shared` when the lifecycle ends. The non-closing adapter only prevents **the borrower from closing prematurely**; it does not replace final cleanup duties.
 
-- Trong handler nhận socket, owner của socket/connection quản lý lúc kết thúc.
-- Trong web response, framework quản lý lifecycle output.
-- Với `System.out`, application/JVM quản lý trong vòng đời tiến trình.
-- Với file stream được tạo ở caller, caller dùng `try-with-resources` để đóng sau khi các helper đã ghi xong.
+- In a socket handler, the socket/connection owner manages closing at the end.
+- In a web response, the framework manages the output lifecycle.
+- For `System.out`, the application/JVM manages it over the process lifetime.
+- For a file stream created by the caller, the caller uses `try-with-resources` to close it after all helpers finish writing.
 
-### 7.2. Không gọi nhầm `super.close()`
+### 7.2. Do Not Accidentally Call `super.close()`
 
-Đoạn sau **không** phải close shield:
+The following is **not** a close shield:
 
 ```java
 @Override
 public void close() throws IOException {
-    super.close(); // FilterOutputStream.close() đóng underlying.
+    super.close(); // FilterOutputStream.close() closes underlying.
 }
 ```
 
-Muốn giữ shared stream mở thì implementation `close()` **không** được gọi `super.close()` hoặc `out.close()`. Trong adapter ở bài này, `flush()` là hành vi có chủ đích.
+To keep the shared stream open, the `close()` implementation **must not** call `super.close()` or `out.close()`. In this lesson's adapter, `flush()` is intentional behavior.
 
-### 7.3. Tránh tạo API “close không làm gì” trên tài nguyên thật
+### 7.3. Avoid Creating "No-Op Close" APIs on Real Resources
 
-Non-closing adapter nên được dùng **ở ranh giới borrowed resource**, không dùng để biến mọi stream thành “không bao giờ đóng”. Nếu chủ sở hữu đóng adapter thay vì đóng underlying stream, bạn có nguy cơ **rò rỉ file descriptor hoặc socket**.
+A non-closing adapter should be used **at the borrowed-resource boundary**, not to turn every stream into "never close." If the owner closes the adapter instead of closing the underlying stream, you risk **leaking file descriptors or sockets**.
 
-Tên `NonClosingOutputStream` có ý nghĩa: nó chỉ là **view/adapter**, không phải output resource chính. Chủ sở hữu cần giữ tham chiếu tới stream thật để gọi `close()` đúng thời điểm.
+The name `NonClosingOutputStream` is meaningful: it is strictly a **view/adapter**, not the primary output resource. The owner must keep a reference to the real stream to call `close()` at the proper time.
 
-## 8. Chương trình Java 17+ chạy được: chứng minh ownership, close shield và lỗi ghi
+## 8. Runnable Java 17+ Program: Demonstrating Ownership, Close Shield, and Write Errors
 
-Ví dụ dưới đây chủ động tạo một `TrackedOutputStream` **từ chối mọi ghi sau khi đóng**. Cách này tránh một test sai lệch thường gặp: `ByteArrayOutputStream.close()` không vô hiệu hóa stream nên nếu chỉ kiểm thử trực tiếp bằng nó, ta có thể hiểu nhầm rằng `PrintStream.close()` không đóng underlying resource.
+The example below intentionally builds a `TrackedOutputStream` that **rejects all writes after closing**. This avoids a common misleading test: `ByteArrayOutputStream.close()` does not disable the stream, so testing directly with it alone can create the false impression that `PrintStream.close()` does not close the underlying resource.
 
-Chương trình thử ba trường hợp:
+The program tests three cases:
 
-1. Bọc trực tiếp luồng dùng chung, sau đó đóng `PrintStream` → underlying bị đóng; ghi tiếp bị từ chối.
-2. Bọc qua `NonClosingOutputStream`, đóng `PrintStream` → underlying vẫn mở; owner ghi tiếp và cuối cùng tự đóng.
-3. Underlying stream mô phỏng lỗi `IOException` khi ghi → `PrintStream.writeBytes` không ném checked exception mà `checkError()` báo `true`.
+1. Directly wrapping a shared stream, then closing `PrintStream` → underlying is closed; further writes are rejected.
+2. Wrapping via `NonClosingOutputStream`, closing `PrintStream` → underlying stays open; the owner writes more and finally closes it itself.
+3. Underlying stream simulates an `IOException` on write → `PrintStream.writeBytes` does not throw a checked exception, while `checkError()` reports `true`.
 
-Lưu toàn bộ mã thành **`PrintStreamOwnershipDemo.java`**:
+Save all code as **`PrintStreamOwnershipDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -456,16 +456,16 @@ public class PrintStreamOwnershipDemo {
 }
 ```
 
-### 8.1. Biên dịch/chạy
+### 8.1. Compile/Run
 
-Từ thư mục chứa file, dùng JDK 17+:
+From the directory containing the file, using JDK 17+:
 
 ```bash
 javac --release 17 PrintStreamOwnershipDemo.java
 java PrintStreamOwnershipDemo
 ```
 
-**Output đã kiểm chứng**:
+**Verified output**:
 
 ```text
 directClosed=true
@@ -477,69 +477,69 @@ ownerClosed=true
 writeErrorFlag=true
 ```
 
-### 8.2. Giải thích bảy dòng kết quả
+### 8.2. Explaining the Seven Output Lines
 
-| Dòng | Ý nghĩa |
+| Line | Meaning |
 | --- | --- |
-| `directClosed=true` | Đóng `PrintStream` trực tiếp đã đóng `TrackedOutputStream` bên dưới |
-| `directBytes=A` | Byte `A` đã ghi trước lúc đóng vẫn còn trong buffer quan sát |
-| `directWriteRejected=true` | Gọi `shared.write('X')` sau khi bị đóng ném `IOException` |
-| `shieldClosed=false` | Adapter `NonClosingOutputStream.close()` không chuyển tiếp close xuống shared |
-| `shieldBytes=BC` | Wrapper ghi `B`, đóng wrapper; owner vẫn ghi tiếp `C` thành công |
-| `ownerClosed=true` | Chính owner cuối cùng đóng luồng thật |
-| `writeErrorFlag=true` | Lỗi `IOException` của underlying write được `PrintStream` phản ánh qua `checkError()` |
+| `directClosed=true` | Closing `PrintStream` directly closed the underlying `TrackedOutputStream` |
+| `directBytes=A` | Byte `A` written before closing remained in the observable buffer |
+| `directWriteRejected=true` | Calling `shared.write('X')` after being closed threw `IOException` |
+| `shieldClosed=false` | `NonClosingOutputStream.close()` adapter did not forward close to `shared` |
+| `shieldBytes=BC` | Wrapper wrote `B`, closed wrapper; owner still wrote `C` successfully |
+| `ownerClosed=true` | The owner itself finally closed the real stream |
+| `writeErrorFlag=true` | Underlying write `IOException` was reflected by `PrintStream` via `checkError()` |
 
-**Điểm cốt lõi:** chỉ khác việc bọc thêm adapter **không đóng underlying** mà `PrintStream` có thể dùng `try-with-resources` an toàn cho wrapper tạm thời, trong khi chủ sở hữu vẫn quản lý vòng đời resource thật.
+**Key point:** differing solely by wrapping with an adapter **that does not close the underlying stream**, `PrintStream` can safely use `try-with-resources` for a temporary wrapper while the owner continues managing the real resource's lifecycle.
 
-### 8.3. Vì sao phải dùng `TrackedOutputStream`?
+### 8.3. Why Must We Use `TrackedOutputStream`?
 
-`ByteArrayOutputStream` là một trường hợp đặc biệt: theo hợp đồng hiện hành, `ByteArrayOutputStream.close()` **không có tác dụng**, có thể tiếp tục gọi các method sau khi close. Do đó ví dụ chỉ dựa trên `ByteArrayOutputStream` không tái hiện việc socket/file bị đóng và không chứng minh một wrapper đang giữ ownership đúng.
+`ByteArrayOutputStream` is a special case: under its current contract, `ByteArrayOutputStream.close()` **has no effect**, and methods can continue being called after close. Hence an example relying solely on `ByteArrayOutputStream` does not reproduce a closed socket/file and fails to prove a wrapper preserves ownership properly.
 
-`TrackedOutputStream` dùng `ByteArrayOutputStream` **chỉ làm nơi giữ bytes**, đồng thời thêm biến `closed` và `ensureOpen()` để mô phỏng semantics “đã close thì từ chối ghi” của một stream thật. Khi test code nhiều wrappers, cách kiểm thử bằng một stream có thể theo dõi close giúp nhìn đúng nguy cơ.
+`TrackedOutputStream` uses `ByteArrayOutputStream` **only as byte storage**, while adding a `closed` flag and `ensureOpen()` to simulate the "reject writes once closed" semantics of a real stream. When testing multi-wrapper code, testing with a close-tracking stream exposes the real risk accurately.
 
-### 8.4. Vì sao không đóng `System.out` trong demo?
+### 8.4. Why Not Close `System.out` in the Demo?
 
-Đóng `System.out` ngay trong phép thử có thể làm chính những dòng in trạng thái ở cuối chương trình **không còn hiển thị**. Do đó demo dùng stream giả lập. Trong ứng dụng thật, không bọc `System.out` bằng một `PrintStream` tạm rồi auto-close; sử dụng trực tiếp `System.out` hoặc non-closing adapter nếu thật sự cần.
+Closing `System.out` mid-test could prevent the status lines printed at the end of the program **from appearing**. Therefore, the demo uses a simulated stream. In real applications, do not wrap `System.out` with a temporary `PrintStream` and auto-close it; use `System.out` directly or a non-closing adapter if genuinely needed.
 
-## 9. Tình huống thực tế: `System.out` và `System.err`
+## 9. Real-World Scenario: `System.out` and `System.err`
 
-### 9.1. Không đóng console stream trong helper
+### 9.1. Do Not Close Console Streams in Helpers
 
-**Cách dễ gây lỗi**:
+**Error-prone approach**:
 
 ```java
 static void printMessage(String text) {
     try (PrintStream out = new PrintStream(System.out)) {
         out.println(text);
-    } // out.close() cũng đóng System.out.
+    } // out.close() also closes System.out.
 }
 ```
 
-Sau khi gọi, các phần khác của chương trình có thể không còn in console được. `System.setOut(...)` chỉ thay tham chiếu chuẩn, không hồi sinh một underlying stream đã bị đóng.
+After calling this, other parts of the program may no longer be able to print to the console. `System.setOut(...)` only swaps the standard reference; it does not revive an underlying stream that was closed.
 
-**Cách đúng, đơn giản**:
+**Correct, simple approach**:
 
 ```java
 static void printMessage(String text) {
-    System.out.println(text); // Không đóng System.out.
+    System.out.println(text); // Does not close System.out.
 }
 ```
 
-Nếu method nhận `PrintStream` từ caller:
+If a method receives a `PrintStream` from the caller:
 
 ```java
 static void report(PrintStream out, String message) {
     out.println(message);
     out.flush();
-    // Không gọi out.close().
+    // Do not call out.close().
 }
 ```
 
-`report(System.out, "READY")` không chiếm ownership của `System.out`.
+`report(System.out, "READY")` does not take ownership of `System.out`.
 
-### 9.2. Cân nhắc khi bọc luồng chuẩn để đổi charset
+### 9.2. Considerations When Wrapping Standard Streams to Change Charset
 
-Nếu thật sự cần một `PrintStream` với charset xác định quanh `System.out`, có thể dùng non-closing adapter:
+If you genuinely need a `PrintStream` with an explicit charset around `System.out`, you can use a non-closing adapter:
 
 ```java
 try (PrintStream utf8View = new PrintStream(
@@ -549,59 +549,59 @@ try (PrintStream utf8View = new PrintStream(
 }
 ```
 
-Đoạn cần class `NonClosingOutputStream` trong mục 7 và imports tương ứng. Việc ghi UTF-8 **không bảo đảm terminal sẽ hiển thị đúng ký tự** nếu môi trường console đang dùng một cách diễn giải encoding khác. Cần thống nhất charset giữa ứng dụng và consumer.
+The snippet requires `NonClosingOutputStream` from section 7 and appropriate imports. Writing UTF-8 **does not guarantee the terminal will display characters properly** if the console environment interprets encodings differently. Align the charset between application and consumer.
 
-Không nên tạo nhiều wrappers đồng thời với charset khác nhau cùng ghi vào một output text stream; dữ liệu có thể khó đọc hoặc bị xen kẽ.
+Do not create multiple concurrent wrappers with different charsets writing to the same text output stream; output may become unreadable or interleaved.
 
-## 10. Tình huống thực tế: socket và response output
+## 10. Real-World Scenario: Sockets and Response Output
 
-### 10.1. Socket thuộc về owner của connection
+### 10.1. Sockets Belong to the Connection Owner
 
-Giả sử một hàm nhận `OutputStream` từ socket do tầng transport quản lý:
+Suppose a function receives an `OutputStream` from a socket managed by the transport layer:
 
 ```java
 static void sendHeader(OutputStream socketOut) throws IOException {
     byte[] header = "HDR".getBytes(StandardCharsets.US_ASCII);
     socketOut.write(header);
     socketOut.flush();
-    // Không đóng socketOut vì caller quản lý connection.
+    // Do not close socketOut because the caller manages the connection.
 }
 ```
 
-Đây là một method standalone trong class có imports phù hợp. Nếu dùng `PrintStream` đóng trực tiếp trên `socketOut`, việc `close()` có thể kết thúc đầu ra của kết nối khi protocol vẫn cần gửi thêm dữ liệu.
+This is a standalone method in a class with appropriate imports. If a `PrintStream` wraps `socketOut` directly and closes, calling `close()` may terminate the connection's output while the protocol still needs to send further data.
 
-**Cẩn trọng:** một socket output stream có thể gắn với lifetime của socket. Gọi `close()` lên stream ấy có thể đóng connection theo hợp đồng socket cụ thể. Không coi thao tác này chỉ là “đóng một view”. Hãy để chủ kết nối quyết định khi nào đóng hoặc half-close theo API protocol/transport.
+**Caution:** a socket output stream may be tied to the socket's lifetime. Calling `close()` on that stream can close the connection per the specific socket contract. Do not treat this operation as merely "closing a view." Let the connection owner decide when to close or half-close per the protocol/transport API.
 
-### 10.2. Response output do framework quản lý
+### 10.2. Framework-Managed Response Output
 
-Với output stream của servlet hoặc framework web, owner thường là **container/framework**. Helper serialize nên ghi và return; **không tự ý close** trừ khi contract framework cho phép. Một hàm đóng output giữa chừng có thể ngăn middleware hoặc code phía sau tiếp tục gửi response.
+For servlet or web framework output streams, the owner is typically **the container/framework**. Serialization helpers should write and return; **do not arbitrarily close** unless the framework contract allows it. A function closing output mid-flight can prevent middleware or downstream code from continuing to send the response.
 
-Trường hợp này liên quan trực tiếp đến **quyền sở hữu**, chứ không chỉ đến `PrintStream`; quy tắc tương tự còn áp dụng khi dùng `Writer`, `BufferedOutputStream`, `OutputStreamWriter` hoặc các stream wrappers có close chain.
+This situation relates directly to **ownership**, not just `PrintStream`; the same rule applies when using `Writer`, `BufferedOutputStream`, `OutputStreamWriter`, or stream wrappers with close chains.
 
-## 11. Rủi ro riêng khi nhiều wrappers chia sẻ một luồng
+## 11. Distinct Risks When Multiple Wrappers Share One Stream
 
-Giả sử A và B cùng bọc một stream:
+Suppose A and B both wrap the same stream:
 
 ```java
 PrintStream a = new PrintStream(shared, true, StandardCharsets.UTF_8);
 PrintStream b = new PrintStream(shared, true, StandardCharsets.UTF_8);
 ```
 
-Đây là **trích đoạn** với `shared` kiểu `OutputStream`. Các nguy cơ:
+This is an **excerpt** with `shared` of type `OutputStream`. The risks:
 
-1. **Close propagation**: `a.close()` đóng shared, khiến `b` có thể không ghi tiếp được.
-2. **Buffering**: mỗi wrapper có trạng thái buffering riêng; flush một wrapper chưa chắc đã flush nội dung chờ của wrapper khác.
-3. **Concurrency**: việc đồng bộ hóa trên từng đối tượng wrapper **không có nghĩa** các wrappers dùng chung một lock, nên output từ nhiều thread/print streams có thể xen kẽ.
-4. **Encoding**: hai wrappers có charset khác nhau có thể làm output text không còn nhất quán.
-5. **Error detection**: lỗi underlying stream có thể bị một wrapper biểu diễn bằng `checkError()`, trong khi caller chỉ nhìn thấy “không có exception”.
+1. **Close propagation**: `a.close()` closes `shared`, potentially preventing `b` from writing further.
+2. **Buffering**: each wrapper has its own buffering state; flushing one wrapper may not flush pending content in another wrapper.
+3. **Concurrency**: synchronization on each wrapper object **does not mean** wrappers share a single lock, so output from multiple threads/`PrintStream`s can interleave.
+4. **Encoding**: two wrappers with different charsets can make text output inconsistent.
+5. **Error detection**: an underlying stream error may be represented by one wrapper via `checkError()`, while callers see only "no exception."
 
-**Thiết kế bền vững hơn:** tạo **một chủ sở hữu luồng**, cung cấp một API xuất dữ liệu hoặc một writer được điều phối duy nhất, và quy định rõ khi nào flush/close. Nếu cần chia sẻ giữa threads, dùng cơ chế đồng bộ/queue phù hợp với protocol, đừng mặc định mỗi `PrintStream` riêng tự đảm bảo tính nguyên tử của toàn bộ message.
+**More resilient design:** establish **a single stream owner**, expose a single data-output API or coordinated writer, and clearly specify when to flush/close. If sharing across threads is needed, use synchronization/queuing appropriate for the protocol rather than assuming individual `PrintStream` instances guarantee whole-message atomicity.
 
-Non-closing adapter **giải quyết vấn đề close propagation**, nhưng **không tự giải quyết** concurrency, encoding hay memory/backpressure.
+A non-closing adapter **solves close propagation**, yet **does not by itself solve** concurrency, encoding, or memory/backpressure.
 
-## 12. `checkError()` và báo cáo lỗi khi ghi
+## 12. `checkError()` and Error Reporting on Write
 
-Theo Javadoc, `PrintStream` thường **không ném checked `IOException`** từ các phương thức ghi; thay vào đó nó đặt trạng thái lỗi. Ví dụ test:
+Per Javadoc, `PrintStream` typically **does not throw checked `IOException`** from write methods; instead it sets an error state. Test example:
 
 ```java
 static final class FailingOutputStream extends OutputStream {
@@ -618,19 +618,19 @@ try (PrintStream ps = new PrintStream(
 }
 ```
 
-Đoạn minh họa cũng có trong chương trình hoàn chỉnh, ở đó output là `writeErrorFlag=true`.
+This illustrative snippet also appears in the complete program, where its output is `writeErrorFlag=true`.
 
-**Vì sao kiểm tra này quan trọng?** Nếu ghi log hoặc response nhưng PrintStream giấu checked IOException vào error flag, chương trình không nhất thiết nhận exception ngay tại lệnh `writeBytes`. Với dữ liệu quan trọng, hãy kiểm tra `checkError()` và quyết định retry/fail/rollback ở lớp ứng dụng thích hợp.
+**Why does this check matter?** If writing logs or responses while `PrintStream` hides checked `IOException` in an error flag, the program will not necessarily throw an exception right at `writeBytes`. For critical data, inspect `checkError()` and decide retry/fail/rollback at the proper application layer.
 
-`checkError()` có thể flush stream nếu nó chưa đóng; đây là một hành vi quan sát kèm tác động I/O, không hoàn toàn là phép đọc biến không tác dụng phụ. Nó chỉ cho biết **trạng thái lỗi mà PrintStream biết**, không thay thế xác nhận end-to-end rằng peer đã nhận/ghi bền vững dữ liệu.
+`checkError()` may flush the stream if it is not closed; this is an observational action with an I/O side effect, not a completely side-effect-free variable read. It reports only **the error state known to `PrintStream`**, not replacing end-to-end confirmation that the peer received/durably persisted the data.
 
-**Không dùng `checkError()` để suy ra ownership:** một stream chưa báo lỗi vẫn có thể bị đóng bởi component khác ngay sau đó; ngược lại lỗi I/O không nhất thiết do bị close, có thể do disk full, network hoặc underlying writer.
+**Do not use `checkError()` to infer ownership:** a stream not yet reporting an error can still be closed by another component moments later; conversely, an I/O error need not stem from closing, as it could be due to disk full, network issues, or an underlying writer.
 
-## 13. Thiết kế API để ownership không bị hiểu nhầm
+## 13. Designing APIs So Ownership Is Never Misunderstood
 
-### 13.1. Ghi hợp đồng rõ trong method docs
+### 13.1. Document the Contract Clearly in Method Docs
 
-Ví dụ JavaDoc cho API mượn:
+Example Javadoc for a borrowing API:
 
 ```java
 /**
@@ -644,9 +644,9 @@ static void writeRecord(OutputStream destination, byte[] record)
 }
 ```
 
-**Tốt ở chỗ:** caller biết method **không đóng** stream. Nếu muốn flush, ghi rõ hợp đồng flush vì việc flush shared stream có thể tác động đến dữ liệu của caller khác.
+**Why this is good:** the caller knows the method **does not close** the stream. If flushing is desired, document the flush contract clearly because flushing a shared stream can affect another caller's data.
 
-API chuyển quyền sở hữu nên đặt tên/documentation tường minh:
+Ownership-transferring APIs should be named/documented explicitly:
 
 ```java
 /**
@@ -661,74 +661,74 @@ static void writeAndCloseOwned(OutputStream owned, byte[] record)
 }
 ```
 
-Đây là API minh họa **thực sự close tham số**. Không dùng kiểu này nếu `owned` là `System.out` hoặc một stream do caller vẫn cần dùng.
+This is an illustrative API that **actually closes the parameter**. Do not use this pattern if `owned` is `System.out` or a stream the caller still needs.
 
-### 13.2. Chọn trách nhiệm của helper theo tầng
+### 13.2. Assign Helper Responsibilities by Layer
 
-Một helper để **định dạng bytes** không cần quyết định đóng kết nối. Một tầng quản lý **connection/file lifetime** mới nên sở hữu close. Cách tách trách nhiệm:
+A helper that **formats bytes** need not decide to close connections. A layer managing **connection/file lifetime** should own closing. Separation of duties:
 
 ```text
 Owner:
-  - Tạo OutputStream
-  - Quy định vòng đời
-  - Đóng OutputStream ở cuối
+  - Creates OutputStream
+  - Defines lifecycle
+  - Closes OutputStream at the end
 
 Helper:
-  - Nhận borrowed OutputStream hoặc PrintStream
-  - Ghi phần được giao
-  - Flush khi contract cho phép
-  - Không close underlying resource
+  - Receives borrowed OutputStream or PrintStream
+  - Writes assigned portion
+  - Flushes when contract permits
+  - Does not close underlying resource
 
 Optional adapter:
-  - Ngăn helper/wrapper đóng shared quá sớm
-  - Owner vẫn giữ tham chiếu đến resource thật
+  - Prevents helper/wrapper from closing shared prematurely
+  - Owner keeps reference to real resource
 ```
 
-Cấu trúc này giảm lỗi khi thay transport (file, socket, HTTP response, console) mà không cần sửa mọi helper.
+This structure reduces bugs when swapping transports (file, socket, HTTP response, console) without rewriting every helper.
 
-## 14. Các lỗi phổ biến và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Tại sao sai? | Cách sửa |
+| Mistake | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| `try (PrintStream ps = new PrintStream(System.out))` | Đóng wrapper sẽ đóng output dùng chung | Dùng `System.out` trực tiếp; không tự close |
-| Helper nhận `OutputStream` rồi tự ý tạo/đóng `PrintStream` | Helper chiếm ownership không có hợp đồng | Tránh wrapper; hoặc dùng non-closing adapter |
-| Adapter gọi `super.close()` | `FilterOutputStream.close()` đóng underlying | Override `close()` chỉ flush theo thiết kế |
-| Chỉ test với `ByteArrayOutputStream` | `close()` của nó không vô hiệu hóa ghi | Dùng tracked stream thật sự reject after close |
-| Bỏ `checkError()` cho luồng quan trọng | PrintStream có thể chỉ đặt error flag | Kiểm tra lỗi; cân nhắc OutputStream API |
-| Hiểu `autoFlush=true` là “không cần quản lý close” | AutoFlush chỉ điều khiển flush | Ownership vẫn phải được định nghĩa |
-| Dùng `print(String)` cho binary payload | Charset biến đổi text thành bytes | Dùng `writeBytes` với byte[] đúng |
-| Dùng `writeBytes` cho text không xét charset | Raw bytes có thể không khớp consumer | Thống nhất encoding/protocol |
-| Nhiều wrappers ghi đồng thời và đóng tùy ý | Close propagation, interleaving và buffering riêng | Một owner, phối hợp ghi và close |
-| Không đóng shared stream bao giờ vì sợ đóng sớm | Có nguy cơ rò rỉ file/socket | Owner đóng cuối vòng đời hợp lệ |
-| Catch `IOException` quanh `writeBytes` như thể nó ném checked | API không khai báo checked IOException | Dùng `checkError()` hoặc API báo lỗi khác |
-| Xem `close()` là cách flush vô hại | Nó còn đóng underlying | Gọi `flush()` nếu chỉ muốn đẩy buffer |
+| `try (PrintStream ps = new PrintStream(System.out))` | Closing wrapper closes shared output | Use `System.out` directly; do not close |
+| Helper receives `OutputStream` and arbitrarily creates/closes `PrintStream` | Helper seizes ownership without contract | Avoid wrapper; or use non-closing adapter |
+| Adapter calls `super.close()` | `FilterOutputStream.close()` closes underlying | Override `close()` to flush only per design |
+| Testing only with `ByteArrayOutputStream` | Its `close()` does not disable writes | Use a tracked stream that actually rejects after close |
+| Skipping `checkError()` for critical streams | `PrintStream` may only set error flag | Check errors; consider `OutputStream` API |
+| Interpreting `autoFlush=true` as "no need to manage close" | `autoFlush` only controls flushing | Ownership must still be defined |
+| Using `print(String)` for binary payloads | Charset transforms text into bytes | Use `writeBytes` with proper `byte[]` |
+| Using `writeBytes` for text without considering charset | Raw bytes may mismatch consumer | Align on encoding/protocol |
+| Multiple wrappers writing concurrently and closing arbitrarily | Close propagation, interleaving, and separate buffering | Single owner, coordinate writes and close |
+| Never closing shared streams out of fear of closing early | Risk of file/socket leaks | Owner closes at end of valid lifecycle |
+| Catching `IOException` around `writeBytes` as if it throws checked | API does not declare checked `IOException` | Use `checkError()` or another error-reporting API |
+| Treating `close()` as a harmless flush | It also closes underlying | Call `flush()` if you only want to push buffers |
 
-### 14.1. Một bug dễ bị che bởi môi trường test
+### 14.1. A Bug Easily Masked by the Test Environment
 
-Nếu bạn viết:
+If you write:
 
 ```java
 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 PrintStream ps = new PrintStream(bytes);
 ps.close();
-bytes.write(42); // ByteArrayOutputStream vẫn cho phép ghi.
+bytes.write(42); // ByteArrayOutputStream still allows writes.
 ```
 
-Điều này **không chứng minh `ps.close()` không gọi `bytes.close()`**. `ByteArrayOutputStream` được thiết kế cho phép hoạt động sau `close()`. Đừng lấy tình huống đặc biệt này làm contract chung cho file, socket và các luồng khác.
+This **does not prove `ps.close()` did not call `bytes.close()`**. `ByteArrayOutputStream` is designed to keep functioning after `close()`. Do not take this special case as a general contract for files, sockets, and other streams.
 
-### 14.2. Một bug dễ bị che bởi kiểu `PrintStream`
+### 14.2. A Bug Easily Masked by the `PrintStream` Type
 
-Nếu method trên một `PrintStream` đã đóng được gọi:
+If a method is called on a closed `PrintStream`:
 
 ```java
 ps.writeBytes(new byte[] {1, 2, 3});
 ```
 
-Không nhìn thấy checked exception **không chứng minh bytes đã ghi thành công**. Khi cần điều tra, kiểm tra `ps.checkError()` và trạng thái underlying stream. Tuy nhiên không nên thử tiếp tục dùng wrapper đã đóng như một workflow bình thường.
+Seeing no checked exception **does not prove the bytes were written successfully**. When investigating, inspect `ps.checkError()` and the underlying stream state. However, you should not try to keep using a closed wrapper as normal workflow.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-**Bài 1.** Một thư viện nhận `System.out` rồi làm:
+**Exercise 1.** A library receives `System.out` and runs:
 
 ```java
 try (PrintStream p = new PrintStream(System.out)) {
@@ -736,70 +736,70 @@ try (PrintStream p = new PrintStream(System.out)) {
 }
 ```
 
-**Hỏi:** Vì sao lời gọi `System.out.println("next")` trong phần khác có thể không còn hoạt động?
+**Question:** Why might `System.out.println("next")` elsewhere stop working?
 
-**Đáp án:** `PrintStream.close()` được gọi khi rời try, và nó đóng underlying stream — chính là `System.out` đã được wrapper bọc.
+**Answer:** `PrintStream.close()` is called upon leaving `try`, and it closes the underlying stream — which is `System.out` wrapped by the wrapper.
 
-**Bài 2.** Caller mở file bằng `Files.newOutputStream` và chuyển stream đó cho helper. Helper có nên close không?
+**Exercise 2.** A caller opens a file with `Files.newOutputStream` and passes that stream to a helper. Should the helper close it?
 
-**Đáp án:** Nếu helper chỉ được **mượn**, không. Caller đóng file ở cuối lifecycle. Nếu contract có quy định **chuyển quyền sở hữu**, helper mới có trách nhiệm close.
+**Answer:** If the helper only **borrows** it, no. The caller closes the file at the end of its lifecycle. Only if the contract specifies **ownership transfer** is the helper responsible for closing.
 
-**Bài 3.** `autoFlush=true` có ngăn `PrintStream.close()` đóng shared stream không?
+**Exercise 3.** Does `autoFlush=true` prevent `PrintStream.close()` from closing a shared stream?
 
-**Đáp án:** Không. AutoFlush điều khiển flush khi ghi mảng byte/newline/println; không can thiệp close propagation.
+**Answer:** No. `autoFlush` controls flushing when writing byte arrays/newlines/`println`; it does not interfere with close propagation.
 
-**Bài 4.** Vì sao `new PrintStream(new NonClosingOutputStream(shared))` có thể dùng try-with-resources mà vẫn giữ shared mở?
+**Exercise 4.** Why can `new PrintStream(new NonClosingOutputStream(shared))` use `try-with-resources` while keeping `shared` open?
 
-**Đáp án:** `PrintStream.close()` gọi `close()` của adapter, nhưng adapter override chỉ flush và **không gọi `shared.close()`**. Owner vẫn giữ quyền đóng shared.
+**Answer:** `PrintStream.close()` invokes the adapter's `close()`, but the adapter overrides it to only flush and **does not call `shared.close()`**. The owner retains closing rights over `shared`.
 
-**Bài 5.** Nếu wrapper ghi thất bại do underlying ném `IOException`, `writeBytes` có buộc caller catch `IOException` không?
+**Exercise 5.** If the wrapper fails to write because the underlying throws `IOException`, does `writeBytes` force the caller to catch `IOException`?
 
-**Đáp án:** Không. Phương thức `writeBytes(byte[])` không khai báo checked IOException. Kiểm tra lỗi bằng `checkError()` hoặc dùng trực tiếp OutputStream API thích hợp.
+**Answer:** No. The `writeBytes(byte[])` method does not declare checked `IOException`. Check errors via `checkError()` or use an `OutputStream` API directly as appropriate.
 
-**Bài 6.** Vì sao test ownership bằng `ByteArrayOutputStream` có thể cho cảm giác “mọi thứ vẫn ổn”?
+**Exercise 6.** Why can testing ownership with `ByteArrayOutputStream` give the impression that "everything is fine"?
 
-**Đáp án:** `ByteArrayOutputStream.close()` không có tác dụng; test nên dùng tracked stream có flag close và từ chối ghi sau khi đóng.
+**Answer:** `ByteArrayOutputStream.close()` is a no-op; tests should use a tracked stream with a close flag that rejects writes after closing.
 
-**Bài 7.** Hai `PrintStream` cùng bọc một socket output, có thể mỗi stream đóng độc lập mà socket vẫn sống không?
+**Exercise 7.** Two `PrintStream`s wrap the same socket output; can each stream close independently while keeping the socket alive?
 
-**Đáp án:** Không theo mặc định. Đóng một wrapper sẽ đóng underlying stream, có thể làm connection không ghi tiếp được. Cần owner và quy tắc đóng rõ ràng, hoặc non-closing adapter phù hợp.
+**Answer:** Not by default. Closing one wrapper closes the underlying stream, which may prevent the connection from writing further. A clear owner and closing rules, or an appropriate non-closing adapter, are needed.
 
-**Bài 8.** Muốn ghi một bản tin text UTF-8, nên dùng byte array đã encode hay `print(String)`?
+**Exercise 8.** When writing a UTF-8 text message, should you use an encoded byte array or `print(String)`?
 
-**Đáp án:** Cả hai có thể phù hợp nếu **charset/protocol thống nhất**. `writeBytes` ghi raw bytes UTF-8 đã chuẩn bị, còn `print` mã hóa theo charset cấu hình của PrintStream. Không trộn hai cách không kiểm soát encoding.
+**Answer:** Both can work if **charset/protocol agree**. `writeBytes` writes pre-prepared UTF-8 raw bytes, while `print` encodes using `PrintStream`'s configured charset. Do not mix the two without encoding control.
 
-**Bài 9.** Một API owned stream đã close wrapper nhưng method kế tiếp chỉ có `checkError() == false`. Điều đó chứng minh gì?
+**Exercise 9.** An owned-stream API closed a wrapper, yet the next method sees only `checkError() == false`. What does that prove?
 
-**Đáp án:** Không chứng minh caller còn được phép ghi; ownership/lifecycle vẫn kết thúc. `checkError` phản ánh error state, không thay thế contract vòng đời.
+**Answer:** It does not prove the caller is still allowed to write; ownership/lifecycle has still ended. `checkError` reflects error state, not replacing lifecycle contracts.
 
-**Bài 10.** Khi nào nên bỏ `PrintStream` và dùng `OutputStream` trực tiếp?
+**Exercise 10.** When should you skip `PrintStream` and use `OutputStream` directly?
 
-**Đáp án:** Khi công việc chỉ là ghi raw bytes và bạn muốn `IOException` được báo trực tiếp, hoặc khi không cần tiện ích `print/println/printf`.
+**Answer:** When the job is solely writing raw bytes and you want `IOException` reported directly, or when `print`/`println`/`printf` conveniences are not needed.
 
-## 16. Checklist trước khi bọc một stream dùng chung
+## 16. Checklist Before Wrapping a Shared Stream
 
-- [ ] Xác định tài nguyên **owned** hay **borrowed** và ghi rõ trong API docs.
-- [ ] Tránh `try-with-resources` trực tiếp trên wrapper đóng một borrowed/shared stream.
-- [ ] Biết `PrintStream.close()` sẽ flush **và** đóng underlying output stream.
-- [ ] Với `System.out`/`System.err`, dùng trực tiếp nếu có thể; không đóng trong helper.
-- [ ] Nếu buộc tạo PrintStream tạm, dùng **non-closing adapter** và thử nghiệm cơ chế `close()`.
-- [ ] Không quên **owner thực sự** phải đóng resource thật ở cuối lifecycle.
-- [ ] Dùng `PrintStream.writeBytes(byte[])` cho raw bytes; nhớ API có từ Java 14 và vẫn dùng được.
-- [ ] Với text, chọn charset phù hợp; với binary, không tự động encode lại.
-- [ ] Phân biệt `flush()`, `autoFlush` và `close()`; cái đầu không thay thế quyền đóng.
-- [ ] Nếu cần báo lỗi đáng tin, xem `checkError()` và cân nhắc OutputStream/Files API.
-- [ ] Test với stream theo dõi `close()` và từ chối ghi sau close, không chỉ `ByteArrayOutputStream`.
-- [ ] Nếu có nhiều wrapper/thread, điều phối thứ tự ghi và close; adapter không tự đảm bảo concurrency.
-- [ ] Không gọi `super.close()` trong close-shield adapter nếu muốn giữ shared mở.
-- [ ] Với socket/framework output, tuân theo ownership/lifecycle của connection/container.
-- [ ] Đảm bảo không giữ một wrapper đã đóng rồi dùng lại ở các nhánh xử lý khác.
+- [ ] Identify whether the resource is **owned** or **borrowed** and state it clearly in API docs.
+- [ ] Avoid `try-with-resources` directly on a wrapper that closes a borrowed/shared stream.
+- [ ] Know that `PrintStream.close()` will flush **and** close the underlying output stream.
+- [ ] For `System.out`/`System.err`, use directly if possible; do not close in helpers.
+- [ ] If forced to create a temporary `PrintStream`, use a **non-closing adapter** and test `close()` behavior.
+- [ ] Do not forget **the real owner** must close the real resource at the end of its lifecycle.
+- [ ] Use `PrintStream.writeBytes(byte[])` for raw bytes; remember the API exists since Java 14 and remains usable.
+- [ ] For text, pick an appropriate charset; for binary, do not re-encode automatically.
+- [ ] Distinguish `flush()`, `autoFlush`, and `close()`; the first does not substitute for closing ownership.
+- [ ] If reliable error reporting is required, check `checkError()` and consider `OutputStream`/`Files` APIs.
+- [ ] Test with a stream that tracks `close()` and rejects writes after close, not solely `ByteArrayOutputStream`.
+- [ ] If multiple wrappers/threads exist, coordinate write and close ordering; an adapter does not guarantee concurrency by itself.
+- [ ] Do not call `super.close()` in a close-shield adapter if you want to keep `shared` open.
+- [ ] For socket/framework output, follow the connection/container ownership/lifecycle.
+- [ ] Ensure you do not keep a closed wrapper and reuse it in other execution branches.
 
-## 17. Tài liệu chính thức và phạm vi phiên bản
+## 17. Official Documentation and Version Scope
 
-1. [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): `writeBytes(byte[])` (since Java 14), `close()` đóng underlying, `flush()`, `autoFlush` và `checkError()`.
-2. [Oracle Java SE 21 — PrintStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html): xác nhận hành vi trên JDK LTS và việc `writeBytes` được giữ lại.
-3. [Oracle Java SE 17 — FilterOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterOutputStream.html): `close()` mặc định đóng underlying, lý do non-closing adapter cần override.
-4. [Oracle Java SE 17 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ByteArrayOutputStream.html): `close()` không ảnh hưởng tới các method, tránh dùng làm bằng chứng cho close propagation.
-5. [Oracle Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): vòng đời và quy tắc tự gọi `close()`.
-6. [Oracle Java SE 17 — OutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStream.html): `write`, `flush`, `close` và hành vi IOException.
-7. [Oracle Java SE 17 — ProcessBuilder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ProcessBuilder.html): lập danh sách arguments thay vì ghép lệnh shell khi cần khởi chạy công cụ ngoài.
+1. [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): `writeBytes(byte[])` (since Java 14), `close()` closes underlying, `flush()`, `autoFlush`, and `checkError()`.
+2. [Oracle Java SE 21 — PrintStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html): confirms behavior on LTS JDK and retention of `writeBytes`.
+3. [Oracle Java SE 17 — FilterOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterOutputStream.html): default `close()` closes underlying, why non-closing adapters must override.
+4. [Oracle Java SE 17 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ByteArrayOutputStream.html): `close()` has no effect on methods, avoid using as proof for close propagation.
+5. [Oracle Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): lifecycle and automatic `close()` rules.
+6. [Oracle Java SE 17 — OutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStream.html): `write`, `flush`, `close`, and `IOException` behavior.
+7. [Oracle Java SE 17 — ProcessBuilder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ProcessBuilder.html): building argument lists instead of concatenating shell commands when launching external tools.

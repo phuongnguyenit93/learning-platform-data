@@ -1,77 +1,77 @@
-# JFR API — Metadata đơn vị, nội dung và stack trace (Java 11+)
+# JFR API — Unit, Content Type, and Stack Trace Metadata (Java 11+)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Java Flight Recorder (JFR)** thu thập các sự kiện (*events*) để quan sát và chẩn đoán JVM. Khi tự định nghĩa event, việc ghi lại `long bytes = 2048` hay `long elapsed = 12` **chưa đủ** để một người đọc recording biết ý nghĩa con số: 2048 là byte hay bit? 12 là mili-giây hay nano-giây? Một giá trị 0.75 là tỉ lệ 75% hay số đo độc lập? Stack trace có được thu thập hay không?
+**Java Flight Recorder (JFR)** collects events to observe and diagnose the JVM. When defining custom events, recording `long bytes = 2048` or `long elapsed = 12` **is not enough** for someone reading a recording to know what the numbers mean: is 2048 bytes or bits? Is 12 milliseconds or nanoseconds? Is 0.75 a 75% ratio or an independent measurement? Was a stack trace captured or not?
 
-Từ **Java 11**, module chuẩn `jdk.jfr` cung cấp các annotation và API metadata để giải thích **tên sự kiện, nhãn, mô tả, loại nội dung, đơn vị đo, danh mục và stack trace**. Module `jdk.jfr.consumer` cho phép đọc lại event và metadata trong file `.jfr`. Các API này vẫn còn hiện hành trên JDK mới; bài không phụ thuộc flag thương mại cũ hoặc API chỉ có từ các bản Java về sau.
+Since **Java 11**, the standard `jdk.jfr` module provides annotations and metadata APIs to describe **event names, labels, descriptions, content types, measurement units, categories, and stack traces**. The `jdk.jfr.consumer` module lets you read back events and metadata from `.jfr` files. These APIs remain current on modern JDKs; this lesson does not rely on legacy commercial flags or APIs introduced only in later Java versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị raw**, **metadata mô tả ý nghĩa/đơn vị**, **settings điều khiển recording** và **stack trace thực sự được ghi**.
-2. Dùng `@Name`, `@Label`, `@Description`, `@Category` để định nghĩa sự kiện có schema rõ ràng.
-3. Dùng `@DataAmount`, `@Timespan`, `@Timestamp`, `@Percentage` và hiểu cách `@ContentType` giúp công cụ phân tích định dạng.
-4. Dùng `EventType` và `ValueDescriptor` để đọc tên, nhãn, mô tả, loại nội dung và đơn vị từ metadata.
-5. Bật hoặc tắt stack trace bằng `@StackTrace` và `Recording.enable(...).withStackTrace()/withoutStackTrace()`; kiểm tra `RecordedEvent.getStackTrace()`, kể cả trường hợp `null`.
-6. Viết chương trình **Java 11 hoàn chỉnh**, ghi file `.jfr` bằng `Recording.dump`, đọc bằng `RecordingFile.readAllEvents` và xác nhận **stdout chính xác**.
-7. Thiết kế custom event hữu ích, giới hạn overhead/stack depth và tránh làm lộ dữ liệu nhạy cảm khi xuất recording.
+1. Distinguish **raw values**, **metadata describing meaning/units**, **recording control settings**, and **the actually recorded stack trace**.
+2. Use `@Name`, `@Label`, `@Description`, and `@Category` to define events with clear schemas.
+3. Use `@DataAmount`, `@Timespan`, `@Timestamp`, and `@Percentage` and understand how `@ContentType` helps analysis tools format values.
+4. Use `EventType` and `ValueDescriptor` to read names, labels, descriptions, content types, and units from metadata.
+5. Enable or disable stack traces with `@StackTrace` and `Recording.enable(...).withStackTrace()/withoutStackTrace()`; inspect `RecordedEvent.getStackTrace()`, including the `null` case.
+6. Write a **complete Java 11 program** that writes a `.jfr` file via `Recording.dump`, reads it with `RecordingFile.readAllEvents`, and verifies **exact stdout**.
+7. Design useful custom events, bound overhead/stack depth, and avoid exposing sensitive data when exporting recordings.
 
-**Phạm vi:** đây là bài về **JFR API metadata, units/content types và stack traces**, không phải hướng dẫn thay thế profiler tổng quát. Các lệnh `jfr metadata/print` chỉ là công cụ kiểm chứng thêm. Những chú ý an toàn áp dụng cả cho Java 11 và JDK mới.
+**Scope:** this lesson covers **JFR API metadata, units/content types, and stack traces**, not a general profiler replacement guide. Commands like `jfr metadata/print` are only supplementary verification tools. Safety considerations apply to both Java 11 and modern JDKs.
 
 ---
 
-## 1. Bốn tầng ý nghĩa của một sự kiện JFR
+## 1. Four Layers of Meaning in a JFR Event
 
-Xét ví dụ ghi sự kiện truyền dữ liệu:
+Consider an example recording a data transfer event:
 
 ```text
-Sự kiện: demo.Transfer
-  Nhãn: "Demo transfer"
+Event: demo.Transfer
+  Label: "Demo transfer"
   Category: Learning / Network
 
   bytes = 2048                     [@DataAmount(BYTES)]
   latencyMs = 12                   [@Timespan(MILLISECONDS)]
-  observedEpochMs = 1700000000000 [@Timestamp(MILLISECONDS_SINCE_EPOCH)]
+  observedEpochMs = 1700000000000  [@Timestamp(MILLISECONDS_SINCE_EPOCH)]
   successFraction = 0.75           [@Percentage]
   operation = "copy"               [String]
-  stackTrace = ...                 [phụ thuộc event settings]
+  stackTrace = ...                 [depends on event settings]
 ```
 
-Một event có các tầng khác nhau:
+An event has distinct layers:
 
-| Tầng | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| **Giá trị payload** | `bytes=2048L`, `successFraction=0.75` | Con số/chuỗi thực được ghi |
-| **Metadata của type/field** | `@Label`, `@Description`, `@DataAmount(BYTES)` | Giúp công cụ phân tích hiểu và trình bày |
-| **Recording settings** | `enabled`, `threshold`, `stackTrace` | Quyết định event có được thu và stack có được lưu |
-| **Runtime context** | timestamp/duration, event thread, recorded stack frames | Được JFR lấy lúc thu event khi cấu hình cho phép |
+| **Payload values** | `bytes=2048L`, `successFraction=0.75` | The actual recorded numbers/strings |
+| **Type/field metadata** | `@Label`, `@Description`, `@DataAmount(BYTES)` | Helps analysis tools interpret and present data |
+| **Recording settings** | `enabled`, `threshold`, `stackTrace` | Determines whether the event is captured and stack saved |
+| **Runtime context** | timestamp/duration, event thread, recorded stack frames | Captured by JFR at collection time when settings allow |
 
-**Metadata không thay đổi nội dung tính toán của chương trình.** `@Timespan(MILLISECONDS)` không tự biến `latencyMs=12` thành 12 nanosecond; nó mô tả rằng trường đó **mang đơn vị mili-giây** để consumer/formatter hiểu đúng. Tương tự `@Percentage` không nhân trường raw `0.75` thành `75.0` trong Java object; một công cụ hiển thị có thể định dạng thành **75%**.
+**Metadata does not alter program calculations.** `@Timespan(MILLISECONDS)` does not turn `latencyMs=12` into 12 nanoseconds; it describes that the field **carries milliseconds** so consumers/formatters interpret it properly. Similarly, `@Percentage` does not multiply the raw `0.75` into `75.0` inside the Java object; a display tool can format it as **75%**.
 
-**Stack trace không phải một field `String` thông thường.** JFR lưu nó dưới dạng cấu trúc có các Java frames khi event được thu cùng setting tương ứng. Một event vẫn có thể được ghi mà **không** có stack trace; consumer trả `null` trong trường hợp đó.
+**Stack trace is not an ordinary `String` field.** JFR stores it as a structured record of Java frames when the event is captured with the corresponding setting. An event can still be recorded **without** a stack trace; the consumer returns `null` in that case.
 
-### Metadata là schema, không phải quyền truy cập hoặc mã hóa
+### Metadata Is Schema, Not Access Control or Encryption
 
-Việc gắn `@Label("Customer ID")` lên một field không có nghĩa JFR sẽ mã hóa hoặc che ID đó. JFR metadata giúp mô tả, còn chính code và chính sách thu thập phải bảo vệ **token, password, email, dữ liệu người dùng và internal identifiers**.
+Adding `@Label("Customer ID")` to a field does not mean JFR encrypts or masks that ID. JFR metadata describes fields, while your code and collection policies must protect **tokens, passwords, emails, user data, and internal identifiers**.
 
-## 2. Metadata ở mức event type
+## 2. Event-Type Level Metadata
 
-Các annotation cơ bản từ `jdk.jfr`:
+Core annotations from `jdk.jfr`:
 
-| Annotation | Ví dụ | Ý nghĩa |
+| Annotation | Example | Meaning |
 | --- | --- | --- |
-| `@Name` | `@Name("demo.Transfer")` | Tên type ổn định để enable/filter |
-| `@Label` | `@Label("Demo transfer")` | Nhãn dễ đọc trong JMC/JFR tools |
-| `@Description` | `@Description("Tracks a sample transfer")` | Giải thích event được phát khi nào/để làm gì |
-| `@Category` | `@Category({"Learning","Network"})` | Đường dẫn nhóm event trong UI/phân loại |
-| `@StackTrace` | `@StackTrace(true)` | Đặt **mặc định** có stack trace hay không cho event type |
-| `@Threshold` | `@Threshold("10 ms")` | Đặt mặc định ngưỡng duration để ghi event |
-| `@Enabled` | `@Enabled(false)` | Đặt mặc định event có được enable không |
-| `@Registered` | `@Registered(false)` | Điều khiển đăng ký event type khi cần thiết, không phải công cụ lọc business logic |
+| `@Name` | `@Name("demo.Transfer")` | Stable type name for enabling/filtering |
+| `@Label` | `@Label("Demo transfer")` | Human-readable label in JMC/JFR tools |
+| `@Description` | `@Description("Tracks a sample transfer")` | Explains when/why the event is emitted |
+| `@Category` | `@Category({"Learning","Network"})` | Group path for UI/categorization |
+| `@StackTrace` | `@StackTrace(true)` | Sets **default** whether the event type captures a stack trace |
+| `@Threshold` | `@Threshold("10 ms")` | Sets default duration threshold for recording the event |
+| `@Enabled` | `@Enabled(false)` | Sets whether the event is enabled by default |
+| `@Registered` | `@Registered(false)` | Controls event type registration when needed, not a business-logic filter |
 
-Ở bài này, ta cần rõ nhất **Name, Label, Description, Category và StackTrace**.
+In this lesson, the most important ones are **Name, Label, Description, Category, and StackTrace**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Name("demo.Transfer")
@@ -80,28 +80,28 @@ Ví dụ minh họa:
 @Category({"Learning", "Network"})
 @StackTrace(true)
 static final class Transfer extends Event {
-    // Các field được khai báo bên dưới.
+    // Fields declared below.
 }
 ```
 
-Đây là **đoạn minh họa bên trong lớp có chứa nested class**, chưa phải chương trình độc lập. Ví dụ hoàn chỉnh ở phần 7 sẽ có toàn bộ imports/methods.
+This is an **illustrative snippet inside an enclosing class with a nested class**, not a standalone program. The complete example in Section 7 includes all imports and methods.
 
-### Tên có cấu trúc khác nhãn hiển thị
+### Structured Names vs Display Labels
 
-- `@Name("demo.Transfer")`: tên nhận diện event dùng trong `Recording.enable("demo.Transfer")` hoặc bộ lọc `jfr print --events demo.Transfer`.
-- `@Label("Demo transfer")`: tên người đọc thấy trên giao diện; có thể thay đổi cách diễn đạt cho dễ hiểu.
-- `@Description`: câu mô tả, nên nói rõ **đơn vị, lúc ghi và ý nghĩa trường**.
-- `@Category`: các chuỗi tạo danh mục phân cấp, không tạo package/class Java mới.
+- `@Name("demo.Transfer")`: identifier used in `Recording.enable("demo.Transfer")` or filters like `jfr print --events demo.Transfer`.
+- `@Label("Demo transfer")`: human-facing name in UIs; wording can be adjusted for clarity.
+- `@Description`: descriptive sentence; should state **units, emission timing, and field meaning**.
+- `@Category`: hierarchical category strings; does not create new Java packages or classes.
 
-Không nên đổi tùy tiện tên event trong các pipeline phân tích đang lọc theo string. Nếu schema là contract monitoring/analytics, hãy quản lý thay đổi tên/field tương tự versioning của một API.
+Do not arbitrarily rename events in analytics pipelines filtering by string. If a schema serves as a monitoring/analytics contract, manage name/field changes like API versioning.
 
-### Những nội dung nên tránh trong metadata
+### What to Avoid in Metadata
 
-Không nhúng secret, tên khách hàng hoặc dữ liệu request thật vào nhãn và mô tả của type. Thông tin đó có thể được ghi vào metadata recording và xuất hiện khi file được chia sẻ. Nhãn, category và description nên là **tĩnh, rõ ràng, ít nhạy cảm**.
+Never embed secrets, customer names, or real request data into type labels and descriptions. That text can be written into recording metadata and exposed when files are shared. Labels, categories, and descriptions should be **static, clear, and non-sensitive**.
 
-## 3. Field metadata: nhãn, mô tả và kiểu dữ liệu
+## 3. Field Metadata: Labels, Descriptions, and Data Types
 
-Event payload được viết bằng fields:
+Event payloads are declared as fields:
 
 ```java
 @Label("Payload")
@@ -113,32 +113,32 @@ long bytes;
 String operation;
 ```
 
-Đây là các đoạn field khai báo bên trong class con của `Event`. Trong Java 11, các field có thể được ghi dưới dạng kiểu nguyên thủy như `boolean`, `int`, `long`, `double` và kiểu tham chiếu hỗ trợ gồm `String`, `Thread`, `Class`. **Array, enum hay object tùy ý không được ghi như payload JFR đơn giản chỉ vì field khai báo trong Event**; theo Javadoc, các loại reference không được hỗ trợ có thể bị bỏ qua.
+These are field declarations inside an `Event` subclass. In Java 11, fields can be recorded as primitive types such as `boolean`, `int`, `long`, `double`, plus supported reference types `String`, `Thread`, and `Class`. **Arrays, enums, and arbitrary objects are not recorded as JFR payloads merely by declaring them on an Event**; per the Javadoc, unsupported reference types may be ignored.
 
-Một số lưu ý:
+Notes:
 
-- `static` fields không phải payload riêng của mỗi event.
-- `transient` fields có thể được dùng để **loại khỏi event schema**.
-- Đừng đưa `byte[]` chứa payload request rồi trông chờ JFR tự tuần tự hóa nó thành nội dung an toàn; thiết kế các field đo lường tổng hợp thay vì payload lớn.
-- `@Label` trên field giúp người đọc hiểu nó, còn **tên Java field** vẫn dùng khi đọc bằng `RecordedObject.getLong("bytes")`.
-- `@Description` nên giải thích ý nghĩa đo lường, ví dụ “số byte payload thực đã truyền, chưa gồm transport overhead” thay vì “data”.
+- `static` fields are not per-event payload.
+- `transient` fields can be used to **exclude fields from the event schema**.
+- Do not add a `byte[]` holding a request payload expecting JFR to auto-serialize it safely; design aggregate metric fields instead of large payloads.
+- `@Label` on a field helps human readers, while the **Java field name** is still used when reading via `RecordedObject.getLong("bytes")`.
+- `@Description` should explain the measurement semantics, e.g., "actual payload bytes transferred excluding transport overhead" rather than just "data".
 
-### Các kiểu annotation không giống kiểu Java
+### Annotation Types Are Not Java Types
 
-Một trường `long bytes` vẫn có type `long`; `@DataAmount` là **metadata bổ sung**. Consumer có thể lấy:
+A `long bytes` field still has type `long`; `@DataAmount` is **supplementary metadata**. Consumers can retrieve:
 
-- `ValueDescriptor.getTypeName()` → kiểu dữ liệu Java được JFR ghi.
-- `ValueDescriptor.getName()` → tên field, ví dụ `bytes`.
-- `ValueDescriptor.getLabel()` → nhãn người đọc.
-- `ValueDescriptor.getDescription()` → mô tả.
-- `ValueDescriptor.getContentType()` → định danh loại nội dung, ví dụ `jdk.jfr.DataAmount`.
-- `ValueDescriptor.getAnnotation(DataAmount.class)` → annotation cụ thể có `value()` như `BYTES`.
+- `ValueDescriptor.getTypeName()` → Java data type recorded by JFR.
+- `ValueDescriptor.getName()` → field name, e.g., `bytes`.
+- `ValueDescriptor.getLabel()` → human-readable label.
+- `ValueDescriptor.getDescription()` → description.
+- `ValueDescriptor.getContentType()` → content type identifier, e.g., `jdk.jfr.DataAmount`.
+- `ValueDescriptor.getAnnotation(DataAmount.class)` → the annotation instance with `value()` such as `BYTES`.
 
-**Content type và unit có liên hệ nhưng không giống nhau.** `getContentType()` cho biết trường là loại “lượng dữ liệu”; giá trị `@DataAmount.value()` cho biết đo bằng **BYTES** hay **BITS**.
+**Content type and unit are related but not identical.** `getContentType()` states the field is a "data amount"; `@DataAmount.value()` states whether it is measured in **BYTES** or **BITS**.
 
-## 4. Units và content types vẫn còn áp dụng trên Java hiện đại
+## 4. Units and Content Types Still Applicable on Modern Java
 
-### 4.1. `@DataAmount` — lượng dữ liệu
+### 4.1. `@DataAmount` — Data Quantity
 
 ```java
 @Label("Transferred bytes")
@@ -150,11 +150,11 @@ long bytesTransferred;
 long bitsTransferred;
 ```
 
-Cả hai field là `long`, nhưng chúng biểu diễn **đơn vị khác nhau**. `@DataAmount` có các hằng `BYTES` và `BITS`.
+Both fields are `long`, yet represent **different units**. `@DataAmount` provides constants `BYTES` and `BITS`.
 
-**Sai lầm:** truyền 1024 *bits* vào field có `@DataAmount(BYTES)` rồi nghĩ JFR tự chia 8. Nó **không sửa số**. Nếu field gắn BYTES, code phải ghi giá trị đã được tính theo bytes.
+**Mistake:** passing 1024 *bits* into a field annotated with `@DataAmount(BYTES)` expecting JFR to divide by 8. JFR **does not convert numbers**. If a field is marked BYTES, code must record a value already computed in bytes.
 
-### 4.2. `@Timespan` — khoảng thời gian
+### 4.2. `@Timespan` — Time Interval
 
 ```java
 @Label("Latency")
@@ -162,13 +162,13 @@ Cả hai field là `long`, nhưng chúng biểu diễn **đơn vị khác nhau**
 long latencyMs;
 ```
 
-Các unit có từ Java 11 gồm `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS` và `TICKS`. Trong demo, `latencyMs=12` có nghĩa **12 mili-giây**, không phải “12 lần gọi” hoặc “12 nanosecond”.
+Units available since Java 11 include `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS`, and `TICKS`. In the demo, `latencyMs=12` means **12 milliseconds**, not "12 calls" or "12 nanoseconds".
 
-**Điểm dễ nhầm:** duration **tự động** của Event khi dùng `event.begin()` và `event.end()` là đặc tính của bản ghi JFR. Field tùy chỉnh `latencyMs` là một **business metric khác**, có thể do code tính riêng. Hai giá trị không nhất thiết bằng nhau.
+**Common confusion:** the **automatic** event duration measured with `event.begin()` and `event.end()` is a property of the JFR record. A custom `latencyMs` field is a **separate business metric** that code can compute independently. The two values need not be equal.
 
-Nếu sử dụng `TICKS`, cần hiểu đó là đơn vị nội bộ với cơ chế timestamp của JVM/JFR, không phải số mili-giây epoch hoặc tick 100 ns được đảm bảo trên mọi nền tảng. Khi muốn một số mili-giây mà code có thể giải thích qua các JVM, dùng `Timespan.MILLISECONDS` với payload đúng unit.
+If using `TICKS`, understand that it is an internal unit tied to JVM/JFR timestamp mechanics, not epoch milliseconds or guaranteed 100 ns ticks across all platforms. When you want a millisecond value interpretable across JVMs, use `Timespan.MILLISECONDS` with matching payload units.
 
-### 4.3. `@Timestamp` — một thời điểm
+### 4.3. `@Timestamp` — A Point in Time
 
 ```java
 @Label("Observed at")
@@ -176,17 +176,17 @@ Nếu sử dụng `TICKS`, cần hiểu đó là đơn vị nội bộ với cơ
 long observedEpochMs;
 ```
 
-Đây là **thời điểm tuyệt đối** tính từ Unix epoch theo milli-second, không phải duration. Java 11 hỗ trợ `Timestamp.MILLISECONDS_SINCE_EPOCH` và `Timestamp.TICKS`.
+This is an **absolute instant** in milliseconds since the Unix epoch, not a duration. Java 11 supports `Timestamp.MILLISECONDS_SINCE_EPOCH` and `Timestamp.TICKS`.
 
-Ví dụ:
+For example:
 
-- `System.currentTimeMillis()` phù hợp khi muốn ghi timestamp epoch milliseconds.
-- `System.nanoTime()` là nguồn đo thời gian **tương đối/monotonic**, **không** đại diện cho epoch timestamp; đừng gắn `MILLISECONDS_SINCE_EPOCH` cho raw `nanoTime()`.
-- `event.getInstant("observedEpochMs")` bên consumer có thể diễn giải field theo annotation timestamp đã chọn.
+- `System.currentTimeMillis()` is appropriate for epoch milliseconds timestamps.
+- `System.nanoTime()` is a **relative/monotonic** clock, **not** an epoch timestamp; never apply `MILLISECONDS_SINCE_EPOCH` to raw `nanoTime()`.
+- `event.getInstant("observedEpochMs")` on the consumer side can interpret the field according to the chosen timestamp annotation.
 
-**Phân biệt với `RecordedEvent.getStartTime()`:** getStartTime là timestamp JFR cho chính event; field `observedEpochMs` là một timestamp **do ứng dụng chủ động gán**. Hai giá trị không bắt buộc giống nhau.
+**Distinguish from `RecordedEvent.getStartTime()`:** `getStartTime()` is JFR's timestamp for the event itself; `observedEpochMs` is an **application-assigned** timestamp. The two values do not have to match.
 
-### 4.4. `@Percentage` — tỉ lệ
+### 4.4. `@Percentage` — Ratio
 
 ```java
 @Label("Success fraction")
@@ -194,37 +194,37 @@ Ví dụ:
 double successFraction;
 ```
 
-Thông thường giá trị raw là **phân số**, ví dụ `0.75` nghĩa **75%**, không phải `75.0`. Công cụ biểu diễn có thể hiển thị 75% khi nhận được content type `jdk.jfr.Percentage`. **Không tự động ép** giá trị vào khoảng 0..1; code của bạn vẫn phải xác định ý nghĩa và kiểm tra dữ liệu.
+Typically the raw value is a **fraction**, e.g. `0.75` means **75%**, not `75.0`. Presentation tools can render 75% upon seeing content type `jdk.jfr.Percentage`. **It does not clamp** values into 0..1 automatically; your code must define semantics and validate inputs.
 
-Ví dụ nếu gửi `75.0` vào `successFraction`, một formatter coi đó là phân số sẽ có thể hiển thị **7500%**. Đây là lỗi dữ liệu, không phải lỗi JFR.
+For instance, passing `75.0` into `successFraction` can cause a formatter expecting a fraction to display **7500%**. That is a data bug, not a JFR bug.
 
-### 4.5. Các content type khác
+### 4.5. Other Content Types
 
-JFR còn có annotations như:
+JFR also includes annotations such as:
 
-| Annotation | Ý nghĩa | Lưu ý |
+| Annotation | Meaning | Notes |
 | --- | --- | --- |
-| `@Frequency` | Tần số đo theo Hz | Dùng khi payload thật sự là frequency |
-| `@MemoryAddress` | Địa chỉ bộ nhớ | Có thể nhạy cảm và có ý nghĩa rất phụ thuộc runtime |
-| `@Unsigned` | Giá trị được hiểu theo kiểu không dấu | Không có nghĩa Java tự đổi `long` thành `BigInteger` |
-| `@TransitionFrom` / `@TransitionTo` | Quan hệ chuyển trạng thái liên quan thread | Dùng theo ngữ nghĩa của JFR |
-| `@ContentType` | Meta-annotation nhận diện annotation biểu thị content type | Dùng khi tự định nghĩa content type phù hợp hệ thống |
+| `@Frequency` | Frequency measured in Hz | Use when the payload truly is a frequency |
+| `@MemoryAddress` | Memory address | Can be sensitive and highly runtime-dependent |
+| `@Unsigned` | Value interpreted as unsigned | Does not make Java convert `long` to `BigInteger` |
+| `@TransitionFrom` / `@TransitionTo` | Thread state transition relationship | Use per JFR semantics |
+| `@ContentType` | Meta-annotation marking an annotation as a content type | Use when defining custom system content types |
 
-**Không áp cùng lúc nhiều content type xung đột** lên một field mà không có hợp đồng rõ ràng. Mục đích là giúp consumer hiển thị đúng ý nghĩa, không phải trang trí annotation càng nhiều càng tốt.
+**Do not apply conflicting content types simultaneously** to a single field without a clear contract. The goal is helping consumers display the right meaning, not piling on annotations.
 
-### 4.6. Tự định nghĩa content type
+### 4.6. Defining Custom Content Types
 
-Với metadata phức tạp, JFR cho phép định nghĩa **annotation của riêng bạn**, và các meta-annotations như `@ContentType`/`@MetadataDefinition` giúp runtime nhận diện và giữ thông tin có ý nghĩa. Đây là API hiện hành nhưng đòi hỏi kiểm tra retention/target và tương thích tool/phân tích.
+For specialized metadata, JFR lets you define **your own annotation**, with meta-annotations like `@ContentType`/`@MetadataDefinition` helping the runtime recognize and preserve meaningful metadata. This is a current API, though it requires checking retention/targets and tool/analytics compatibility.
 
-Trước khi tạo một content type mới, hãy cân nhắc có dùng được các loại chuẩn `DataAmount`, `Timespan`, `Timestamp`, `Percentage` không. Một đơn vị riêng khó được JMC hoặc mọi consumer hiểu ngay như những content type chuẩn.
+Before creating a new content type, check whether standard `DataAmount`, `Timespan`, `Timestamp`, or `Percentage` suffices. Custom units are unlikely to be understood out of the box by JMC or generic consumers as cleanly as standard content types.
 
-**Không nhầm `@ContentType` với việc serializing field.** Nó mô tả cách **diễn giải** một giá trị đã được JFR lưu, chứ không biến object tùy ý thành dữ liệu ghi được.
+**Do not confuse `@ContentType` with field serialization.** It describes how to **interpret** a value JFR already stores, rather than making arbitrary objects serializable.
 
-## 5. Metadata và API phản chiếu của JFR
+## 5. Metadata and JFR Reflection APIs
 
-Có hai nơi đọc metadata:
+There are two places to read metadata:
 
-**A. Trong JVM khi event type đã được khai báo**
+**A. Inside the JVM when the event type is declared**
 
 ```java
 EventType type = EventType.getEventType(Transfer.class);
@@ -238,36 +238,36 @@ for (ValueDescriptor field : type.getFields()) {
 }
 ```
 
-**Đây chỉ là đoạn minh họa**: cần event class `Transfer` được khai báo như ví dụ đầy đủ bên dưới, import `EventType`/`ValueDescriptor` và chạy trong một method.
+**This is only an illustrative snippet**: requires the `Transfer` event class declared as in the complete example below, `EventType`/`ValueDescriptor` imports, and execution inside a method.
 
-**B. Trong file recording đã được xuất**
+**B. Inside an exported recording file**
 
 ```java
 for (RecordedEvent event : RecordingFile.readAllEvents(path)) {
     EventType eventType = event.getEventType();
-    // Metadata vẫn có thể dùng qua eventType.getFields().
+    // Metadata remains accessible via eventType.getFields().
 }
 ```
 
-Đoạn này cần `Path path` trỏ tới một file `.jfr` hợp lệ, imports và xử lý `IOException`. Khi phân tích recording trong JVM khác với JVM tạo recording, metadata trong file giúp consumer hiểu tên và loại field **mà không cần load lại mã application event class**.
+This snippet requires `Path path` pointing to a valid `.jfr` file, imports, and `IOException` handling. When analyzing a recording in a different JVM than the one that created it, file metadata lets consumers understand field names and types **without loading the application's event classes**.
 
-### `EventType`: thông tin mức event
+### `EventType`: Event-Level Information
 
-| API | Ví dụ ý nghĩa |
+| API | Example Meaning |
 | --- | --- |
 | `getName()` | `demo.Transfer` |
 | `getLabel()` | `Demo transfer` |
-| `getDescription()` | Mô tả ứng dụng đã định nghĩa |
+| `getDescription()` | Application-defined description |
 | `getCategoryNames()` | `["Learning", "Network"]` |
-| `getFields()` | Các `ValueDescriptor` của payload và field hệ thống |
-| `getSettings()` | Descriptors cho các setting của event type |
-| `getAnnotationElements()` | Các metadata annotations để tool phân tích |
+| `getFields()` | `ValueDescriptor`s for payload and system fields |
+| `getSettings()` | Descriptors for the event type's settings |
+| `getAnnotationElements()` | Metadata annotations for analysis tools |
 
-**Đừng dựa vào event type ID** làm định danh ổn định giữa các JVM/recordings. Nếu xây pipeline phân tích, ưu tiên tên event có namespace và schema do bạn quản lý; ID là chi tiết runtime và có thể thay đổi.
+**Do not rely on event type IDs** as stable identifiers across JVMs/recordings. When building analytics pipelines, prefer namespaced event names and managed schemas; IDs are runtime details and can change.
 
-### `ValueDescriptor`: thông tin mức field
+### `ValueDescriptor`: Field-Level Information
 
-Các method tiêu biểu:
+Typical methods:
 
 ```java
 ValueDescriptor bytes = requireField(type, "bytes");
@@ -276,24 +276,24 @@ String description = bytes.getDescription();
 String contentType = bytes.getContentType();
 
 DataAmount amount = bytes.getAnnotation(DataAmount.class);
-String unit = amount.value(); // "BYTES" trong ví dụ này
+String unit = amount.value(); // "BYTES" in this example
 ```
 
-Đây là đoạn minh họa sử dụng helper `requireField` ở chương trình hoàn chỉnh. `getAnnotation(...)` có thể trả **null** nếu annotation không có; code production nên kiểm tra trước khi gọi `value()`.
+This illustrative snippet uses the `requireField` helper from the complete program. `getAnnotation(...)` can return **null** if the annotation is absent; production code should check for null before calling `value()`.
 
-**Phân biệt `null` một cách chính xác:**
+**Distinguish `null` properly:**
 
-- Field không có content type: `getContentType()` có thể là `null`.
-- Field không có annotation mong đợi: `getAnnotation(...)` có thể là `null`.
-- Event không được ghi stack: `RecordedEvent.getStackTrace()` là `null`.
+- Field has no content type: `getContentType()` can be `null`.
+- Field lacks the queried annotation: `getAnnotation(...)` can be `null`.
+- Event captured without a stack: `RecordedEvent.getStackTrace()` is `null`.
 
-Không coi các giá trị `null` này đương nhiên là lỗi file. Có khi đó là lựa chọn schema/recording hoàn toàn hợp lệ.
+Do not treat these `null` values as automatic file errors. They can be completely valid schema or recording choices.
 
-## 6. Stack trace: annotation mặc định và setting thực tế
+## 6. Stack Trace: Default Annotation vs Actual Setting
 
-Stack trace cho biết **chuỗi phương thức Java** ở thời điểm JFR ghi event. Nó giúp trả lời “ai đã phát event?” hoặc “mã đang chạy ở đường gọi nào?”, nhưng không phải toàn bộ lịch sử xử lý của request và không tự bao gồm tất cả các thread liên quan.
+A stack trace captures the **Java method call chain** when JFR records the event. It helps answer "who emitted the event?" or "which call path was running?", though it is not the entire request history and does not automatically span all involved threads.
 
-### 6.1. `@StackTrace` đặt mặc định của event
+### 6.1. `@StackTrace` Sets the Event Default
 
 ```java
 @Name("demo.Transfer")
@@ -303,9 +303,9 @@ static final class Transfer extends Event {
 }
 ```
 
-Annotation `@StackTrace(true)` xác định **default event setting**. Nó không bảo đảm mọi recording đều giữ stack: cấu hình của một recording cụ thể có thể **ghi đè** mặc định.
+`@StackTrace(true)` sets the **default event setting**. It does not guarantee every recording retains stacks: a specific recording's configuration can **override** the default.
 
-### 6.2. Điều khiển bằng Recording/EventSettings
+### 6.2. Controlling via `Recording`/`EventSettings`
 
 ```java
 try (Recording recording = new Recording()) {
@@ -317,46 +317,46 @@ try (Recording recording = new Recording()) {
             .withoutStackTrace();
 
     recording.start();
-    // Sinh các events...
+    // Emit events...
     recording.stop();
 }
 ```
 
-Đây là **đoạn minh họa**, thiếu định nghĩa Transfer/NoStack và sinh event. Trong ví dụ hoàn chỉnh, cả hai type đều có `@StackTrace(true)` nhưng recording **tắt** stack đối với `NoStack` bằng `withoutStackTrace()`. Điều này làm rõ **cấu hình recording có thể ghi đè default annotation**.
+This is an **illustrative snippet** missing the Transfer/NoStack definitions and event emission. In the full example, both types have `@StackTrace(true)`, yet the recording **disables** stacks for `NoStack` with `withoutStackTrace()`. This proves **recording settings override annotation defaults**.
 
-Những APIs vẫn hiện hành trên Java 11+:
+APIs current on Java 11+:
 
-| API | Kết quả |
+| API | Result |
 | --- | --- |
-| `@StackTrace(true/false)` | Default stack trace của event type |
-| `EventSettings.withStackTrace()` | Bật thu stack cho type trong recording |
-| `EventSettings.withoutStackTrace()` | Tắt thu stack cho type trong recording |
-| `EventSettings.withThreshold(Duration)` | Chỉ ghi event đáp ứng ngưỡng duration |
-| `RecordedEvent.getStackTrace()` | `RecordedStackTrace` hoặc `null` |
-| `RecordedStackTrace.getFrames()` | Danh sách `RecordedFrame` |
-| `RecordedStackTrace.isTruncated()` | Cho biết stack có bị cắt ngắn do giới hạn không |
+| `@StackTrace(true/false)` | Default stack trace setting of the event type |
+| `EventSettings.withStackTrace()` | Enables stack collection for the type in this recording |
+| `EventSettings.withoutStackTrace()` | Disables stack collection for the type in this recording |
+| `EventSettings.withThreshold(Duration)` | Records events only meeting the duration threshold |
+| `RecordedEvent.getStackTrace()` | `RecordedStackTrace` or `null` |
+| `RecordedStackTrace.getFrames()` | List of `RecordedFrame` |
+| `RecordedStackTrace.isTruncated()` | Whether the stack was truncated due to depth limits |
 
-**Chi phí:** stack collection có overhead (CPU, memory, tệp JFR) và có thể làm file lớn. Với event rất dày, không bật stack cho mọi occurrence nếu không cần. Điều chỉnh thresholds/sampling/duration theo mục tiêu đo và chính sách vận hành.
+**Cost:** stack collection has overhead (CPU, memory, JFR file size) and can inflate files. For very high-frequency events, avoid enabling stacks on every occurrence unless needed. Tune thresholds/sampling/durations per measurement goals and operational policies.
 
-### 6.3. Stack trace của event được ghi khi nào?
+### 6.3. When Is an Event's Stack Trace Captured?
 
-Theo mô tả API, JFR chụp stack trace khi event được **commit** (nếu bật). Vì vậy đừng nhầm stack này với stack ở thời điểm `begin()`, cũng đừng suy rằng nó bao quát tất cả phương thức đã chạy **trong suốt duration** của event.
+Per API docs, JFR captures the stack trace when the event is **committed** (if enabled). Therefore, do not confuse this stack with the stack at `begin()`, nor assume it spans every method executed **throughout the duration** of the event.
 
-Nếu event được tạo trong wrapper/helper, các frames trên cùng có thể là helper ấy. Khi một công cụ lọc stack, việc bỏ các frames không cần thiết là công đoạn phân tích, **không phải thay đổi bản chất event**.
+If an event is committed inside a wrapper/helper, the top frames may be that helper. When an analysis tool filters stack frames, stripping unwanted frames happens during analysis, **without altering the underlying event**.
 
-### 6.4. Vì sao stack có thể `null` hoặc không đầy đủ?
+### 6.4. Why Can a Stack Be `null` or Incomplete?
 
-- Recording đã cấu hình `withoutStackTrace()`.
-- Event mặc định không ghi stack hoặc bị settings override.
-- Event không được enable hoặc không được ghi do threshold → thậm chí không có `RecordedEvent` để đọc.
-- JFR bị giới hạn depth, stack có thể **truncated**.
-- Consumer/JVM/runtime khác có thể cung cấp frames khác nhau (compiler optimization, inlining, async processing).
+- The recording configured `withoutStackTrace()`.
+- The event defaults to no stack or was overridden by settings.
+- The event was disabled or filtered by threshold → there isn't even a `RecordedEvent` to read.
+- JFR depth limits caused the stack to be **truncated**.
+- Different consumers/JVMs/runtimes may present differing frames (compiler optimizations, inlining, async processing).
 
-**Không assert số lượng frames chính xác** trên mọi JDK. Test nên xác minh **stack tồn tại và có ít nhất một frame** khi bật, hoặc `getStackTrace()==null` khi tắt trên fixture kiểm soát.
+**Do not assert an exact frame count** across all JDKs. Tests should verify **stack is non-null and has at least one frame** when enabled, or `getStackTrace()==null` when disabled on a controlled fixture.
 
-### 6.5. `RecordedFrame` và độ sâu
+### 6.5. `RecordedFrame` and Depth
 
-Khi cần phân tích:
+When inspecting frames:
 
 ```java
 RecordedStackTrace trace = event.getStackTrace();
@@ -365,28 +365,28 @@ if (trace != null) {
     boolean truncated = trace.isTruncated();
     for (RecordedFrame frame : trace.getFrames()) {
         String method = frame.getMethod().getName();
-        // Phân tích method, không mặc định mọi frame đều giống nhau.
+        // Inspect method; do not assume all frames look identical.
     }
 }
 ```
 
-Đây là đoạn minh họa cần `RecordedEvent event` và imports `RecordedStackTrace`/`RecordedFrame`. Stack frames có thể trỏ tới method/class metadata, line number hoặc thông tin khác. Đừng log nguyên stack trace cho các request nhạy cảm nếu không được phép; class/method names và đường dẫn gọi có thể là dữ liệu nội bộ.
+This is an illustrative snippet requiring `RecordedEvent event` and `RecordedStackTrace`/`RecordedFrame` imports. Stack frames can point to method/class metadata, line numbers, and other info. Avoid dumping raw stack traces for sensitive requests without authorization; class/method names and call paths can expose internal design.
 
-**Stack depth khác việc bật/tắt stack.** Tăng giới hạn depth (qua JFR options/config tùy JDK) có thể giúp điều tra call path sâu hơn nhưng cũng tăng chi phí/tệp. Dù depth lớn, không có bảo đảm mọi ngăn xếp được tái dựng chính xác khi runtime tối ưu hóa.
+**Stack depth is distinct from enabling/disabling stacks.** Increasing depth limits (via JDK-dependent JFR options/configs) helps inspect deeper call paths but increases cost/file size. Even with large depths, runtime optimizations prevent guaranteeing every frame is reconstructed identically.
 
-## 7. Chương trình hoàn chỉnh Java 11: metadata + units + stack on/off
+## 7. Complete Java 11 Program: Metadata + Units + Stack On/Off
 
-Chương trình dưới đây dùng **Java SE** và module `jdk.jfr`, không cần HTTP server, database hoặc thư viện ngoài. Nó:
+The program below uses **Java SE** and the `jdk.jfr` module, with no HTTP server, database, or external libraries. It:
 
-1. Định nghĩa hai event types `demo.Transfer` và `demo.NoStack`.
-2. Dùng `@Label/@Description/@Category` trên event; `@DataAmount/@Timespan/@Timestamp/@Percentage` trên fields.
-3. Lấy metadata ngay trong JVM qua `EventType.getEventType` và `ValueDescriptor`.
-4. Tạo recording, bật cả hai event; ghi stack cho Transfer, **tắt stack cho NoStack**.
-5. Ghi transfer event với values ổn định, có duration và một event NoStack.
-6. `Recording.dump` ra file tạm, đọc lại bằng `RecordingFile.readAllEvents`.
-7. Kiểm tra unit conversion của `getDuration(field)` và `getInstant(field)`, cùng stack presence/absence.
+1. Defines two event types `demo.Transfer` and `demo.NoStack`.
+2. Uses `@Label/@Description/@Category` on events and `@DataAmount/@Timespan/@Timestamp/@Percentage` on fields.
+3. Inspects metadata directly in the JVM via `EventType.getEventType` and `ValueDescriptor`.
+4. Creates a recording enabling both events; enables stack for Transfer and **disables stack for NoStack**.
+5. Records a transfer event with deterministic values and duration, plus a NoStack event.
+6. Calls `Recording.dump` to a temp file and reads back with `RecordingFile.readAllEvents`.
+7. Verifies unit conversions of `getDuration(field)` and `getInstant(field)`, along with stack presence/absence.
 
-### 7.1. Tệp `JfrMetadataDemo.java`
+### 7.1. File `JfrMetadataDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -547,16 +547,16 @@ public final class JfrMetadataDemo {
 }
 ```
 
-### 7.2. Biên dịch/chạy
+### 7.2. Compile/Run
 
-Lưu đúng tên `JfrMetadataDemo.java` vào một thư mục thử nghiệm. Trên JDK 11 hoặc JDK mới hơn:
+Save as `JfrMetadataDemo.java` in a test directory. On JDK 11 or newer:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrMetadataDemo.java
 java JfrMetadataDemo
 ```
 
-**Stdout chính xác đã được kiểm tra với `javac --release 11` và chạy trên một JDK hiện đại:**
+**Exact stdout verified with `javac --release 11` and run on a modern JDK:**
 
 ```text
 type=demo.Transfer
@@ -576,52 +576,52 @@ stackEnabled=true
 stackDisabled=true
 ```
 
-**Đây là output đã chạy thực tế**, không phải dự đoán. Mã dùng đúng API Java 11 để compile, tạo/đọc recording bằng chính JVM, kiểm chứng **cả metadata và các sự kiện trong file**. Giá trị timestamp cố định `1700000000000L` được dùng làm fixture kiểm thử, **không được hiểu là thời điểm máy thực sự chạy**.
+**This is actual observed output**, not a prediction. The code uses Java 11 APIs to compile, create/read the recording via the JVM itself, and verify **both metadata and recorded events in the file**. The fixed timestamp `1700000000000L` is a test fixture value and **must not be mistaken for the machine's actual run time**.
 
-### 7.3. Giải thích dòng kết quả
+### 7.3. Explaining the Output Lines
 
-- `type=demo.Transfer` lấy từ `@Name`, không suy từ class simple name.
-- `label=Demo transfer` lấy từ `@Label` trên event.
-- `category=Learning/Network` là `String.join("/", type.getCategoryNames())`; API thực trả về một danh sách, không phải chuỗi đường dẫn duy nhất.
-- `bytesContentType=jdk.jfr.DataAmount` chỉ ra field `bytes` được xem là content type **data amount**.
-- `bytesUnit=BYTES` đọc từ `@DataAmount.value()`. Nếu đổi annotation sang BITS, code phải đổi cách tính giá trị cho đúng.
-- `latencyUnit=MILLISECONDS` được gắn với `@Timespan(MILLISECONDS)`.
-- `timestampUnit=MILLISECONDS_SINCE_EPOCH` xác nhận cách diễn giải field thời điểm.
-- `ratioContentType=jdk.jfr.Percentage` là gợi ý để formatter hiểu `0.75` tương đương **75%**.
-- `recordedBytes=2048` là **giá trị raw**, không phải text “2 KiB” do formatter tạo.
-- `recordedLatencyMs=12` được đọc bằng `RecordedObject.getDuration("latencyMs")` rồi `toMillis()`.
-- `timestampCorrect=true` được tính khi `RecordedObject.getInstant("observedEpochMs")` khớp fixture `Instant.ofEpochMilli(...)`.
-- `fraction=0.75` chứng minh người đọc nhận giá trị raw, dù content type hướng dẫn format tỉ lệ.
-- `eventDurationPositive=true` kiểm chứng JFR `begin/end` có duration, **độc lập với field `latencyMs`**.
-- `stackEnabled=true`: event Transfer có stack trace **không rỗng**.
-- `stackDisabled=true`: NoStack event vẫn được ghi nhưng `getStackTrace() == null`. Nó chứng minh recording setting `withoutStackTrace()` thực sự ghi đè mặc định `@StackTrace(true)` trong fixture.
+- `type=demo.Transfer` comes from `@Name`, not inferred from the simple class name.
+- `label=Demo transfer` comes from `@Label` on the event.
+- `category=Learning/Network` is `String.join("/", type.getCategoryNames())`; the API actually returns a list, not a single path string.
+- `bytesContentType=jdk.jfr.DataAmount` marks `bytes` as content type **data amount**.
+- `bytesUnit=BYTES` is read from `@DataAmount.value()`. If the annotation changes to BITS, the value calculation in code must change accordingly.
+- `latencyUnit=MILLISECONDS` corresponds to `@Timespan(MILLISECONDS)`.
+- `timestampUnit=MILLISECONDS_SINCE_EPOCH` confirms how the timestamp field is interpreted.
+- `ratioContentType=jdk.jfr.Percentage` hints to formatters that `0.75` means **75%**.
+- `recordedBytes=2048` is the **raw value**, not formatted text like "2 KiB".
+- `recordedLatencyMs=12` is read via `RecordedObject.getDuration("latencyMs")` followed by `toMillis()`.
+- `timestampCorrect=true` holds when `RecordedObject.getInstant("observedEpochMs")` matches the fixture `Instant.ofEpochMilli(...)`.
+- `fraction=0.75` proves the reader obtains the raw value even though the content type guides percentage formatting.
+- `eventDurationPositive=true` verifies JFR `begin/end` captured a duration **independent of `latencyMs`**.
+- `stackEnabled=true`: the Transfer event has a **non-empty** stack trace.
+- `stackDisabled=true`: the NoStack event was still recorded, yet `getStackTrace() == null`. This proves the recording setting `withoutStackTrace()` overrode the `@StackTrace(true)` default in the fixture.
 
-### 7.4. Vì sao có thể đọc metadata trước khi recording?
+### 7.4. Why Can Metadata Be Read Before Recording?
 
-`EventType.getEventType(Transfer.class)` trả metadata về **loại sự kiện đã đăng ký**; không cần chờ một file `.jfr` được dump mới đọc được tên field. Khi consumer mở file, `RecordedEvent.getEventType()` cho biết metadata được ghi kèm recording.
+`EventType.getEventType(Transfer.class)` returns metadata about a **registered event type**; you do not need to wait for a `.jfr` dump to inspect field names. When a consumer opens a file, `RecordedEvent.getEventType()` provides the metadata embedded in the recording.
 
-Đây là lý do metadata phải **ổn định về tên và kiểu** nếu nhiều phiên bản ứng dụng ghi file mà một dashboard phân tích chung. Đổi từ bytes sang bits nhưng vẫn dùng cùng tên field sẽ tạo một thay đổi ngữ nghĩa khó phát hiện.
+This is why metadata must be **stable in name and type** when multiple application versions produce files analyzed by a shared dashboard. Switching from bytes to bits while keeping the same field name creates a silent semantic break.
 
-### 7.5. Vì sao `@StackTrace(true)` không đồng nghĩa luôn có stack?
+### 7.5. Why `@StackTrace(true)` Does Not Guarantee Stacks Are Always Present
 
-Chương trình cố ý khai báo cả hai type có `@StackTrace(true)`, nhưng:
+The program deliberately annotates both types with `@StackTrace(true)`, yet:
 
 ```java
 recording.enable(Transfer.class).withStackTrace();
 recording.enable(NoStack.class).withoutStackTrace();
 ```
 
-Nên chỉ Transfer có stack trong recording đang kiểm thử. Tương tự, một recording có thể dùng `withThreshold(Duration.ofMillis(10))` để không ghi những event ngắn hơn ngưỡng — khi event không được ghi, consumer **không có RecordedEvent** để gọi `getStackTrace()`.
+So only Transfer includes stacks in the tested recording. Similarly, a recording can use `withThreshold(Duration.ofMillis(10))` to skip events shorter than the threshold — when an event is not recorded, consumers **have no `RecordedEvent`** on which to call `getStackTrace()`.
 
-### 7.6. Vì sao ví dụ không cố định số stack frames?
+### 7.6. Why Doesn't the Example Hardcode Stack Frame Counts?
 
-Số frames phụ thuộc runtime, inlining, helper call, stack depth configuration và cách event được commit. Chúng có thể khác nhau giữa Java 11 và JDK mới. Ví dụ chỉ kiểm tra **non-null và non-empty** cho một event được bật stack, và **null** cho event bị tắt, tránh assert một danh sách method cụ thể có thể không ổn định.
+Frame counts depend on runtime, inlining, helper calls, stack depth configuration, and how the event is committed. They can differ between Java 11 and newer JDKs. The example only asserts **non-null and non-empty** when enabled, and **null** when disabled, avoiding brittle assertions on specific method frame lists.
 
-## 8. Công cụ ngoài chương trình: jfr metadata và jfr print
+## 8. External Tools: `jfr metadata` and `jfr print`
 
-Nếu muốn kiểm tra bằng dòng lệnh thay vì consumer API, bạn có thể xuất recording ra tệp có tên dễ nhớ rồi dùng JDK `jfr`. Trong chương trình chính, file tạm được xóa ở `finally` để không để lại artifact; muốn quan sát thủ công, có thể **đổi file tạm thành một file cố định phục vụ test** trước khi xóa.
+To inspect via CLI instead of the consumer API, export a recording to a recognizable filename and use the JDK `jfr` tool. In the main program, the temp file is deleted in `finally` to leave no artifacts; to inspect manually, **use a fixed test filename** before cleanup.
 
-Ví dụ khi đã có file `demo.jfr`:
+Example once `demo.jfr` exists:
 
 ```bash
 jfr summary demo.jfr
@@ -630,26 +630,26 @@ jfr print --events demo.Transfer demo.jfr
 jfr print --events demo.Transfer --stack-depth 10 demo.jfr
 ```
 
-Các lệnh thuộc JDK có hỗ trợ công cụ `jfr`; khi dùng runtime Java 11 hoặc JDK mới, tra cứu `jfr help`/`jfr help metadata` để xác nhận cú pháp phiên bản thực tế.
+These commands come from JDKs shipping the `jfr` tool; on Java 11 or newer JDKs, consult `jfr help`/`jfr help metadata` to verify exact version syntax.
 
-| Lệnh | Dùng để làm gì |
+| Command | Purpose |
 | --- | --- |
-| `jfr summary` | Thống kê event types và số bản ghi |
-| `jfr metadata` | Xem event schema, fields, annotations, categories |
-| `jfr print --events ...` | In những events thuộc type cần điều tra |
-| `--stack-depth N` | Giới hạn số frames **hiển thị trong output công cụ** |
+| `jfr summary` | Summarizes event types and record counts |
+| `jfr metadata` | Views event schemas, fields, annotations, categories |
+| `jfr print --events ...` | Prints events of the type under investigation |
+| `--stack-depth N` | Limits the number of frames **displayed in tool output** |
 
-**Phân biệt:** `--stack-depth 10` trong công cụ print **không làm JVM quay ngược thời gian thu thêm frames đã không được ghi**. Việc thu stack xảy ra khi event commit và phải được enable từ recording. Nếu file vốn không có stack, tăng số frame hiển thị không thể tái tạo stack bị thiếu.
+**Distinction:** `--stack-depth 10` in the print tool **does not make the JVM go back in time to capture unrecorded frames**. Stack collection happens at commit time and must be enabled in the recording. If the file lacks stacks, raising the display frame limit cannot reconstruct missing frames.
 
 ### JDK Mission Control
 
-[JDK Mission Control (JMC)](https://openjdk.org/projects/jmc/) có thể trình bày event types, metadata, durations, histogram, flame graph/stack theo chức năng của bản JMC. Các nhãn và content types giúp hiển thị dễ hiểu hơn, nhưng **mức hỗ trợ custom annotations và đơn vị phụ thuộc bản tool**. Không dựa vào giao diện mà quên kiểm tra raw values khi cần tính toán chính xác.
+[JDK Mission Control (JMC)](https://openjdk.org/projects/jmc/) presents event types, metadata, durations, histograms, and flame graphs/stacks depending on the JMC version. Labels and content types improve visualization, though **support for custom annotations and units depends on the tool version**. Never rely on UI formatting alone without verifying raw values when exact calculations matter.
 
-## 9. Những tính năng có liên quan nhưng không thay thế metadata
+## 9. Related Features That Do Not Replace Metadata
 
-### `Event.begin()` và `Event.end()`
+### `Event.begin()` and `Event.end()`
 
-Sử dụng khi cần đo một thao tác kéo dài:
+Use when measuring an extended operation:
 
 ```java
 Transfer event = new Transfer();
@@ -657,28 +657,28 @@ event.bytes = 2048L;
 
 event.begin();
 try {
-    // Thực hiện tác vụ thực.
+    // Perform real work.
 } finally {
     event.end();
     event.commit();
 }
 ```
 
-Đây là đoạn minh họa cần event class và imports từ ví dụ trên. Nếu bạn muốn ghi **chỉ khi duration đạt threshold**, có thể kiểm tra `event.shouldCommit()` trước khi thực hiện thao tác **thu thập payload đắt tiền**. Trong ví dụ, `bytes` được gán trước; với production phải tính giá trị sau khi thực sự biết số bytes.
+This is an illustrative snippet needing the event class and imports from above. If you want to record **only when duration meets a threshold**, check `event.shouldCommit()` before performing **expensive payload collection**. In the snippet, `bytes` was assigned beforehand; in production compute the value once actual byte counts are known.
 
-**Duration JFR** từ begin/end khác với `@Timespan latencyMs` mà bạn tự ghi. Không gắn nhãn mili-giây cho duration của JFR chỉ vì ứng dụng có một field tên vậy; JFR có metadata/timebase riêng.
+**JFR duration** from begin/end differs from your custom `@Timespan latencyMs`. Do not label JFR's duration as milliseconds just because the app defines a field with that name; JFR maintains its own metadata/timebase.
 
-### `Event.isEnabled()` và `Event.shouldCommit()`
+### `Event.isEnabled()` and `Event.shouldCommit()`
 
-- `event.isEnabled()` cho biết event type có được enable trong ít nhất một recording đang chạy.
-- `event.shouldCommit()` xét cả các yếu tố như threshold để quyết định có thể ghi event không.
+- `event.isEnabled()` reports whether the event type is enabled in at least one active recording.
+- `event.shouldCommit()` also evaluates factors like threshold to decide whether the event may be recorded.
 
-Khi payload đắt tiền, một pattern thường dùng là:
+When payloads are expensive, a common pattern is:
 
 ```java
 Transfer event = new Transfer();
 event.begin();
-// Làm công việc cần quan sát ...
+// Do work to observe ...
 event.end();
 
 if (event.shouldCommit()) {
@@ -687,204 +687,204 @@ if (event.shouldCommit()) {
 }
 ```
 
-Đây là **mã minh họa**: `computeBytesForRecording()` là hàm ứng dụng tự định nghĩa, không phải Java SE API. Không gọi việc tính payload nhạy cảm/đắt tiền khi chưa cần. Với nhiều recording và settings khác nhau, semantics enable/threshold có thể thay đổi; tránh coi `isEnabled()` và `shouldCommit()` là những cache bất biến cho suốt đời JVM.
+This is an **illustrative snippet**: `computeBytesForRecording()` is application-defined, not a Java SE API. Avoid computing sensitive/expensive payloads unnecessarily. With multiple recordings and varied settings, enable/threshold semantics can change; avoid caching `isEnabled()` and `shouldCommit()` as immutable constants for the lifetime of the JVM.
 
-### Event thread và stack trace
+### Event Thread and Stack Trace
 
-`RecordedEvent.getThread()` và `getStackTrace()` là hai trường khác nhau. Có thể có thread metadata nhưng **không có stack**. Ngược lại, một stack được chụp trong thread commit event không đại diện tự động cho **toàn bộ chuỗi xử lý async** của một yêu cầu đã đi qua nhiều thread.
+`RecordedEvent.getThread()` and `getStackTrace()` are separate properties. Thread metadata can exist **without a stack**. Conversely, a stack captured on the thread committing the event does not automatically represent the **entire async execution chain** of a request crossing multiple threads.
 
-Nếu cần correlation giữa các tác vụ async, có thể thiết kế một **correlation ID không nhạy cảm** trong event payload và quản lý nó theo context; không suy ra rằng stack sẽ tự chứa request ID. Cân nhắc hashing/aggregation nếu ID có thể được dùng để liên kết tới một cá nhân.
+To correlate async tasks, design a **non-sensitive correlation ID** in the event payload and propagate it via context; do not assume the stack automatically contains the request ID. Consider hashing/aggregation if an ID could identify an individual.
 
-## 10. Thiết kế schema JFR có chất lượng
+## 10. Designing Quality JFR Schemas
 
-Một custom event hữu ích nên có:
+A useful custom event should have:
 
-| Thành phần | Tiêu chí |
+| Component | Criteria |
 | --- | --- |
-| Name | Có namespace, dễ lọc và ổn định, ví dụ `com.example.CacheMiss` |
-| Label | Ngắn và đủ diễn giải |
-| Description | Nói khi nào event được commit và đo điều gì |
-| Category | Nhóm hợp lý, không quá nhiều cấp |
-| Field name | Thống nhất convention, ví dụ `bytesWritten`, `durationMs` |
-| Field type | Java primitive/String/Thread/Class được JFR hỗ trợ |
-| Unit | Chính xác với raw payload, ví dụ `BYTES` hay `MILLISECONDS` |
-| Content type | Có annotation giúp formatter/consumer hiểu số liệu |
-| Stack trace | Chỉ thu nếu cần nguồn gốc call path |
-| Threshold | Không ghi vô tội vạ mọi thao tác có duration rất ngắn |
-| Sensitivity | Không ghi secret, token, payload hoặc PII không cần thiết |
-| Versioning | Có kế hoạch khi đổi field/semantics/danh mục |
+| Name | Namespaced, easy to filter, and stable, e.g. `com.example.CacheMiss` |
+| Label | Short and descriptive |
+| Description | States when the event is committed and what it measures |
+| Category | Logical grouping, not overly deep |
+| Field name | Consistent convention, e.g. `bytesWritten`, `durationMs` |
+| Field type | JFR-supported Java primitive/String/Thread/Class |
+| Unit | Matches raw payload accurately, e.g. `BYTES` or `MILLISECONDS` |
+| Content type | Annotated so formatters/consumers interpret numbers properly |
+| Stack trace | Captured only when call path origin is needed |
+| Threshold | Avoid recording every ultra-short operation indiscriminately |
+| Sensitivity | No secrets, tokens, raw payloads, or unnecessary PII |
+| Versioning | Plan for field/semantics/category changes |
 
-### Quy tắc không đổi đơn vị ngầm
+### Rule Against Silently Changing Units
 
-Nếu phiên bản A ghi `latencyMs=12` với `@Timespan(MILLISECONDS)`, phiên bản B không nên đột ngột ghi `12` nano-giây nhưng vẫn giữ tên/annotation cũ. Nếu thay đổi thật sự, hãy đổi tên field hoặc version schema theo một contract rõ ràng để không làm sai dashboard phân tích dữ liệu lịch sử.
+If version A writes `latencyMs=12` with `@Timespan(MILLISECONDS)`, version B must not suddenly write `12` nanoseconds while keeping the old field name/annotation. When units truly change, rename the field or version the schema under an explicit contract so dashboards analyzing historical data are not corrupted.
 
-### Quy tắc phần trăm
+### Percentage Rule
 
-Nếu bạn dùng `@Percentage`, hãy quyết định contract là **fraction**, ví dụ 0.75 ↔ 75%; tài liệu hóa và test biên như 0, 1, values ngoài phạm vi nếu nghiệp vụ không cho phép. Chỉ annotation **không phải validation**.
+If using `@Percentage`, standardize on the **fraction** contract, e.g., 0.75 ↔ 75%; document and test boundary values like 0, 1, and out-of-range inputs if disallowed by business rules. An annotation alone **is not validation**.
 
-### Content types tự định nghĩa
+### Custom Content Types
 
-Chỉ tạo custom `@ContentType` khi formatter/analytics của bạn **thực sự hiểu** kiểu đó. Với dữ liệu quen thuộc, dùng annotation tiêu chuẩn để tăng khả năng tương tác giữa các công cụ, recording và JDK.
+Create a custom `@ContentType` only when your formatters/analytics **actually understand** it. For common quantities, use standard annotations to maximize interoperability across tools, recordings, and JDKs.
 
-## 11. Bảo mật, chi phí và giới hạn của stack trace
+## 11. Security, Cost, and Limits of Stack Traces
 
-Một stack trace có thể tiết lộ:
+A stack trace can reveal:
 
-- Tên package/class/method nội bộ.
-- Đường đi thực thi qua framework, tên method nghiệp vụ.
-- Thông tin về thư viện, kiến trúc và những điểm xử lý nhạy cảm.
-- Kết hợp với metadata khác có thể giúp suy luận về request/tenant.
+- internal package/class/method names;
+- execution paths through frameworks and business method names;
+- library versions, architecture, and sensitive processing points;
+- combined with other metadata, hints about requests/tenants.
 
-JFR không tự xóa những thông tin này theo một quy tắc bảo mật của ứng dụng. Trong production:
+JFR does not scrub this information according to application security rules. In production:
 
-1. Chỉ bật stack cho **event types cần điều tra**; ghi lại lý do sử dụng.
-2. Đặt `threshold` cho events có duration và volume cao để giảm noise.
-3. Dùng recording settings `default`/`profile` phù hợp, theo dõi overhead thực tế.
-4. Hạn chế stack depth/retention và dung lượng repository/file, không thu dữ liệu vô hạn.
-5. Không ghi credentials, auth headers, secret tokens, payload JSON, SQL chứa PII hoặc private identifiers.
-6. Bảo vệ file `.jfr` bằng quyền truy cập, mã hóa lưu trữ/chuyển file và chính sách retention.
-7. Khi cần chia sẻ recording với bên thứ ba, kiểm tra schema/payload và stack trước khi cung cấp.
-8. Không coi `@Label` hay `@Description` là cơ chế che dữ liệu; chúng chỉ là metadata.
-9. Với event rất dày, đo cả CPU allocation của producer và chi phí xử lý của JFR.
-10. Tránh ghi ra logging đầy đủ của mỗi JFR event một cách vô điều kiện: việc tạo log có thể đắt hơn việc thu event.
+1. Enable stacks only for **event types needing investigation**; document the rationale.
+2. Set `threshold` on high-volume duration events to cut noise.
+3. Choose appropriate `default`/`profile` recording settings and monitor real overhead.
+4. Cap stack depth/retention and repository/file sizes; never collect unbounded data.
+5. Never record credentials, auth headers, secret tokens, JSON payloads, SQL with PII, or private identifiers.
+6. Protect `.jfr` files with access controls, encryption at rest/in transit, and retention policies.
+7. When sharing recordings with third parties, inspect schemas/payloads and stacks beforehand.
+8. Never treat `@Label` or `@Description` as data-masking mechanisms; they are purely metadata.
+9. For high-rate events, measure both producer CPU/allocation and JFR processing costs.
+10. Avoid unconditionally logging every JFR event in full: generating logs can cost more than capturing events.
 
-**Stack trace có thể bị cắt:** API `RecordedStackTrace.isTruncated()` giúp nhận biết giới hạn độ sâu, nhưng không thể tái tạo frames đã bị thiếu sau khi recording hoàn tất. Khác biệt JDK/vendor/provider, JIT và tối ưu hóa có thể khiến những stack frames chi tiết không hoàn toàn giống nhau.
+**Stack traces can be truncated:** `RecordedStackTrace.isTruncated()` detects depth truncation, though missing frames cannot be restored after the recording completes. Differences in JDK/vendor/provider, JIT, and optimizations can cause detailed stack frames to vary slightly.
 
-### Xử lý multi-thread/async
+### Multi-Thread/Async Handling
 
-Nếu một tác vụ được tạo ở thread A, chuyển qua queue và commit event ở thread B, JFR stack tại commit **thường phản ánh thread B**. Muốn hiểu toàn bộ hành trình, cần correlation/tracing nghiệp vụ, không mặc định JFR stack chứa đầy đủ call chain qua ranh giới async.
+If a task is created on thread A, queued, and committed on thread B, JFR's commit-time stack **usually reflects thread B**. To trace the full journey, use application-level correlation/tracing rather than expecting JFR stacks to span async boundaries.
 
-## 12. Lỗi phổ biến và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Hướng sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Ghi `2048` nhưng không có unit | Người đọc không biết bytes/bits | `@DataAmount(BYTES)` và description rõ |
-| Gắn `@DataAmount(BYTES)` lên giá trị thực đo bằng bits | Metadata nói sai, JFR không tự chia 8 | Chuyển số hoặc sửa annotation |
-| Gắn `@Timespan(MILLISECONDS)` cho một số nano-giây | Consumer giải thích sai duration | Đảm bảo đúng time unit |
-| Dùng `System.nanoTime()` làm epoch milliseconds | nanoTime là mốc tương đối | Dùng epoch millis khi khai báo `@Timestamp(MILLISECONDS_SINCE_EPOCH)` |
-| Dùng `@Percentage` nhưng gán 75 thay vì 0.75 | Formatter có thể hiển thị 7500% | Contract fraction và validation |
-| Tưởng `getContentType()` luôn có chuỗi | Field thường có thể không có content type | Xử lý `null` |
-| Tưởng `getAnnotation(...)` luôn non-null | Annotation có thể không tồn tại | Kiểm tra null |
-| Cho rằng `@StackTrace(true)` bắt buộc lưu stack | Recording settings có thể override | Xem `withStackTrace/withoutStackTrace` |
-| Tưởng event không có stack đồng nghĩa event không được ghi | Event vẫn có thể tồn tại với stack null | Kiểm tra `RecordedEvent` và settings riêng |
-| Tưởng `getStackTrace()` luôn non-null | Stack có thể bị tắt hoặc không có | Kiểm tra null trước `getFrames()` |
-| Assert chính xác N stack frames trên mọi JDK | Optimizations và cấu hình khác nhau | Kiểm tra các bất biến phù hợp |
-| Tưởng `--stack-depth 100` bổ sung frames không được lưu | Chỉ thay cách **in** dữ liệu đã có | Bật ghi stack trước khi commit |
-| Ghi field kiểu `List`, `Map` hay `byte[]` và nghĩ JFR tự serialize | Event payload JFR chỉ hỗ trợ một số kiểu field | Dùng numeric/String/Thread/Class fields hoặc aggregate |
-| Ghi static field mong xuất thành payload từng event | Static không là field bản ghi | Dùng instance field được hỗ trợ |
-| Coi metadata là cơ chế xác thực/mã hóa | Nhãn/mô tả không bảo vệ dữ liệu | Thiết kế privacy trước khi commit |
-| Không test nội dung file sau dump | Compile không đảm bảo runtime JFR ghi đúng | Dùng RecordingFile/jfr print kiểm chứng |
-| Dùng EventType ID làm khóa ổn định giữa JVM | ID có thể thay đổi | Dùng event name + schema/version |
-| Bật stack cho event 100k lần/giây không đo overhead | CPU/disk tăng và nhiều noise | Threshold, sampling, chọn event cần stack |
-| Nhầm event duration với field latencyMs | Hai đồng hồ/ngữ nghĩa có thể khác | Đặt tên, annotation và test riêng |
-| Chỉ test raw values, bỏ qua units/metadata | Dashboard có thể trình bày sai | Kiểm tra ValueDescriptor và content types |
+| Recording `2048` without a unit | Readers don't know bytes vs bits | `@DataAmount(BYTES)` and clear description |
+| Annotating bit values with `@DataAmount(BYTES)` | Metadata lies; JFR won't divide by 8 | Convert values or fix annotation |
+| Annotating nanoseconds with `@Timespan(MILLISECONDS)` | Consumers misread duration | Ensure units match |
+| Putting `System.nanoTime()` into epoch milliseconds | `nanoTime` is relative | Use epoch millis with `@Timestamp(MILLISECONDS_SINCE_EPOCH)` |
+| Using `@Percentage` with 75 instead of 0.75 | Formatters may show 7500% | Enforce fraction contract and validation |
+| Assuming `getContentType()` is always non-null | Plain fields may lack a content type | Handle `null` |
+| Assuming `getAnnotation(...)` is always non-null | Annotation may be absent | Check for null |
+| Thinking `@StackTrace(true)` forces stack capture | Recording settings can override | Check `withStackTrace/withoutStackTrace` |
+| Thinking missing stack means event wasn't recorded | Event can exist with null stack | Inspect `RecordedEvent` and separate settings |
+| Assuming `getStackTrace()` is always non-null | Stack can be disabled or absent | Null-check before `getFrames()` |
+| Asserting exact N stack frames across all JDKs | Optimizations and configs vary | Assert appropriate invariants |
+| Thinking `--stack-depth 100` recovers unrecorded frames | Only changes **print** depth of saved data | Enable stack capture before commit |
+| Recording `List`, `Map`, or `byte[]` expecting auto-serialization | JFR event payloads support only specific types | Use numeric/String/Thread/Class fields or aggregates |
+| Expecting static fields in each event's payload | Static fields are not per-record data | Use supported instance fields |
+| Treating metadata as auth/encryption | Labels/descriptions don't protect data | Design privacy before committing |
+| Skipping post-dump file content tests | Compiling doesn't prove runtime JFR writes | Verify with `RecordingFile`/`jfr print` |
+| Using EventType ID as a stable cross-JVM key | IDs can change | Use event name + schema/version |
+| Enabling stacks at 100k events/sec without measuring | CPU/disk spike and noise | Use thresholds, sampling, selective stacks |
+| Confusing event duration with `latencyMs` field | Two clocks/semantics can differ | Name, annotate, and test separately |
+| Testing only raw values while ignoring units/metadata | Dashboards may render wrong units | Test ValueDescriptor and content types |
 
-## 13. Test tự động cho metadata và stack trace
+## 13. Automated Tests for Metadata and Stack Traces
 
-Một bộ kiểm thử tốt cần cả **metadata QA** lẫn **recording QA**:
+A strong test suite covers both **metadata QA** and **recording QA**:
 
-### A. Metadata schema test
+### A. Metadata Schema Tests
 
-- `EventType.getName()` khớp tên contract.
-- `getLabel()`/`getDescription()`/`getCategoryNames()` rõ ràng.
-- `getFields()` có các field mong đợi, type names đúng.
-- `getContentType()` khớp những field có ý nghĩa đơn vị.
-- `getAnnotation(DataAmount.class).value()` là `BYTES` hoặc `BITS` được thiết kế.
-- `@Timespan/@Timestamp` khớp unit mà code thực sự ghi.
-- `@Percentage` được dùng cho fraction 0..1 khi đó là contract.
-- Không có fields nhạy cảm trong schema nếu chính sách cấm.
+- `EventType.getName()` matches the contract name.
+- `getLabel()`/`getDescription()`/`getCategoryNames()` are clear.
+- `getFields()` contains expected fields with exact type names.
+- `getContentType()` matches fields with unit semantics.
+- `getAnnotation(DataAmount.class).value()` is `BYTES` or `BITS` as designed.
+- `@Timespan/@Timestamp` matches the unit code actually writes.
+- `@Percentage` is used for 0..1 fractions when that is the contract.
+- No disallowed sensitive fields appear in the schema.
 
-### B. Recording round-trip test
+### B. Recording Round-Trip Tests
 
-- Tạo recording chỉ enable các custom types cần test.
-- Ghi event với fixture values ổn định.
-- Dump ra file và đọc qua `RecordingFile.readAllEvents`.
-- Lọc theo event name, không assert thứ tự xuất hiện nếu không cần.
-- Đối chiếu raw bytes, duration unit, timestamp unit và fraction.
-- Đối chiếu `getDuration()` của event > 0 nếu test có thời gian chạy cụ thể.
-- Xác nhận khi stack on thì `getStackTrace()!=null`/frames nonempty theo fixture.
-- Xác nhận khi stack off thì `getStackTrace()==null`.
-- Đóng `Recording` và dọn tệp tạm trong finally/teardown.
+- Create a recording enabling only the custom types under test.
+- Emit events with deterministic fixture values.
+- Dump to file and read via `RecordingFile.readAllEvents`.
+- Filter by event name; do not assert arrival order unnecessarily.
+- Verify raw bytes, duration unit, timestamp unit, and fraction.
+- Verify event `getDuration()` > 0 when the test performs timed work.
+- Verify when stack is on, `getStackTrace()!=null`/frames non-empty per fixture.
+- Verify when stack is off, `getStackTrace()==null`.
+- Close `Recording` and clean up temp files in `finally`/teardown.
 
-### C. Kiểm thử cross-JDK
+### C. Cross-JDK Testing
 
-- Biên dịch với `javac --release 11` khi ứng dụng yêu cầu API Java 11.
-- Nếu **cam kết chạy runtime Java 11**, cần thực sự chạy test trên JDK 11; chỉ compile với `--release 11` trên JDK mới là chưa đủ.
-- Chạy thêm trên phiên bản JDK production hiện tại để phát hiện khác biệt provider/settings/stack frames.
-- Không dựa vào thứ tự toàn bộ event trong file JFR hoặc ID nội bộ.
-- Kiểm tra phân tích file trên công cụ JFR/JMC mục tiêu, đặc biệt custom metadata.
-- Nếu API/tool mới chỉ tồn tại từ JDK mới hơn, đặt một test tách riêng và nâng baseline có chủ đích, không trộn vào bài Java 11.
+- Compile with `javac --release 11` when the application targets Java 11 APIs.
+- If **committed to running on Java 11**, actually run tests on JDK 11; compiling with `--release 11` on a newer JDK is insufficient.
+- Also run on the current production JDK version to catch provider/settings/stack-frame differences.
+- Never rely on global event order inside `.jfr` files or internal IDs.
+- Test file parsing in target JFR/JMC tools, especially custom metadata.
+- If newer APIs/tools exist only in newer JDKs, keep those tests separate and raise the baseline deliberately rather than mixing them into Java 11 lessons.
 
-### Kết quả ổn định và không ổn định
+### Stable vs Unstable Test Outcomes
 
-| Có thể dùng làm assertion | Không nên hardcode |
+| Safe to Assert | Do Not Hardcode |
 | --- | --- |
-| Event name = `demo.Transfer` | JFR type ID dạng số qua mọi JVM |
-| DataAmount unit = `BYTES` | Byte-size của file .jfr |
-| Latency unit = `MILLISECONDS` | Số event hệ thống do JVM tự phát |
-| Raw bytes = 2048 | Thời điểm timestamp hiện tại của máy |
-| Recorded timestamp matches fixed fixture | PID, process path và runtime hostname |
-| Transfer stack present; NoStack absent | Số stack frames và absolute method line numbers |
-| Recording read succeeds | Thứ tự các event types ngoài logic fixture |
+| Event name = `demo.Transfer` | Numeric JFR type ID across JVMs |
+| DataAmount unit = `BYTES` | `.jfr` file byte size |
+| Latency unit = `MILLISECONDS` | Count of JVM-emitted system events |
+| Raw bytes = 2048 | Current wall-clock machine timestamp |
+| Recorded timestamp matches fixed fixture | PID, process path, and runtime hostname |
+| Transfer stack present; NoStack absent | Stack frame count and absolute method line numbers |
+| Recording read succeeds | Ordering of unrelated event types outside fixture logic |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-**Bài 1 — Content type.** Field `bytes` có `@DataAmount(BYTES)`, `ValueDescriptor.getContentType()` có thể trả gì? **`jdk.jfr.DataAmount`**; `getAnnotation(DataAmount.class).value()` là **`BYTES`**.
+**Exercise 1 — Content type.** A `bytes` field has `@DataAmount(BYTES)`. What can `ValueDescriptor.getContentType()` return? **`jdk.jfr.DataAmount`**; `getAnnotation(DataAmount.class).value()` is **`BYTES`**.
 
-**Bài 2 — Duration.** `latencyMs=12` và `@Timespan(MILLISECONDS)` có nghĩa bao nhiêu giây? **0,012 giây**. Điều đó không ép `RecordedEvent.getDuration()` bằng 12ms.
+**Exercise 2 — Duration.** `latencyMs=12` with `@Timespan(MILLISECONDS)` means how many seconds? **0.012 seconds**. This does not force `RecordedEvent.getDuration()` to equal 12 ms.
 
-**Bài 3 — Timestamp.** Gắn `@Timestamp(MILLISECONDS_SINCE_EPOCH)` nhưng ghi raw `System.nanoTime()` có đúng không? **Không**. Dùng dữ liệu epoch milliseconds thật.
+**Exercise 3 — Timestamp.** Annotating with `@Timestamp(MILLISECONDS_SINCE_EPOCH)` while storing raw `System.nanoTime()` — is that valid? **No**. Supply true epoch millisecond timestamps.
 
-**Bài 4 — Percentage.** `successFraction=0.75` với `@Percentage` có thể được formatter hiển thị thế nào? **75%**, trong khi raw value vẫn là `0.75`.
+**Exercise 4 — Percentage.** How might a formatter display `successFraction=0.75` with `@Percentage`? **75%**, while the raw value stays `0.75`.
 
-**Bài 5 — Annotation vs settings.** Event có `@StackTrace(true)` nhưng recording gọi `withoutStackTrace()`. Khi đọc event đã ghi, `getStackTrace()` thế nào? **Có thể là null; trong fixture của bài là null**.
+**Exercise 5 — Annotation vs settings.** An event has `@StackTrace(true)`, yet the recording calls `withoutStackTrace()`. When reading the recorded event, what is `getStackTrace()`? **It can be null; in this lesson's fixture it is null**.
 
-**Bài 6 — Duration vs stack.** `event.begin()`/`end()` đo duration; `getStackTrace()` thu stack tại điểm nào? **Khi commit** theo cách thu của JFR, không phải toàn bộ mọi hàm đã chạy giữa begin/end.
+**Exercise 6 — Duration vs stack.** `event.begin()`/`end()` measures duration; at what point does `getStackTrace()` capture the stack? **At commit time** per JFR capture mechanics, not every method run between begin and end.
 
-**Bài 7 — Field annotation.** Field không có `@Timespan`, `getAnnotation(Timespan.class)` trả gì? **null**, không tự quy định một đơn vị do tên field gợi ý.
+**Exercise 7 — Field annotation.** A field lacks `@Timespan`. What does `getAnnotation(Timespan.class)` return? **null**; JFR does not invent a unit from the field name.
 
-**Bài 8 — Data unit.** Có thể ghi 8.000 bits vào `@DataAmount(BYTES)` và mong JFR tự đổi thành 1.000 bytes? **Không**; code phải tự chuyển đúng unit.
+**Exercise 8 — Data unit.** Can you write 8,000 bits into `@DataAmount(BYTES)` and expect JFR to convert it to 1,000 bytes? **No**; code must convert to the matching unit itself.
 
-**Bài 9 — Stack depth.** `jfr print --stack-depth 100` có khôi phục frames chưa từng được ghi không? **Không**; nó chỉ thay số frames công cụ hiển thị từ dữ liệu có sẵn.
+**Exercise 9 — Stack depth.** Does `jfr print --stack-depth 100` recover frames that were never recorded? **No**; it only changes how many recorded frames the tool prints from existing data.
 
-**Bài 10 — Type metadata.** Có thể đọc metadata trước khi start recording không? **Có**, qua `EventType.getEventType(YourEvent.class)` cho type đã đăng ký.
+**Exercise 10 — Type metadata.** Can you read metadata before starting a recording? **Yes**, via `EventType.getEventType(YourEvent.class)` for a registered type.
 
-**Bài 11 — Serialization.** Nếu thêm `List<String> payload` trong Event, JFR có tự ghi toàn bộ list không? **Không** theo event field types được hỗ trợ. Nên ghi aggregate numeric hoặc chuỗi đã chọn lọc phù hợp privacy.
+**Exercise 11 — Serialization.** If you add `List<String> payload` to an Event, does JFR automatically record the full list? **No**, per supported event field types. Record numeric aggregates or privacy-safe selected strings instead.
 
-**Bài 12 — Async.** A tạo event, B commit sau khi xử lý qua thread pool. Stack trace có chứa đầy đủ call chain từ thread A không? **Không mặc định**. Cần correlation/tracing ở tầng ứng dụng.
+**Exercise 12 — Async.** Thread A creates an event, and thread B commits it after thread-pool processing. Does the stack trace automatically contain the full call chain from thread A? **Not by default**. Use application-level correlation/tracing.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-1. Tên event có namespace và schema ổn định?
-2. Label/Description/Category mô tả đúng semantics?
-3. Unit của raw values chính xác: bytes/bits, millis/nanos, epoch timestamp?
-4. Percentage là fraction hay số đã nhân 100, có contract/test?
-5. Có kiểm tra metadata qua EventType/ValueDescriptor?
-6. Có phân biệt event duration, user field duration và timestamp?
-7. Stack trace được bật/tắt theo đúng recording settings?
-8. Có kiểm tra null/truncated stack và không hardcode frame count?
-9. Event payload không chứa token/PII/secret không cần thiết?
-10. Có đo overhead và đặt threshold/retention/file permissions?
-11. Có test roundtrip Recording → .jfr → RecordingFile?
-12. Có xác minh trên JDK 11 thật khi cam kết runtime Java 11?
+1. Are event namespaced and schemas stable?
+2. Do Label/Description/Category accurately describe semantics?
+3. Are raw value units accurate: bytes/bits, millis/nanos, epoch timestamps?
+4. Is Percentage a fraction or scaled by 100, with contract and tests?
+5. Is metadata verified via EventType/ValueDescriptor?
+6. Are event duration, user field duration, and timestamps clearly distinguished?
+7. Are stack traces enabled/disabled via the proper recording settings?
+8. Are null/truncated stacks handled without hardcoding frame counts?
+9. Are event payloads free of unnecessary tokens/PII/secrets?
+10. Have overhead, thresholds, retention, and file permissions been configured?
+11. Is there a Recording → .jfr → RecordingFile round-trip test?
+12. If targeting Java 11 runtime, was it verified on an actual JDK 11?
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom events, annotations, types và event settings.
-- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): begin/end/commit/shouldCommit và types được hỗ trợ.
-- [Oracle Java SE 11 — DataAmount](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/DataAmount.html): BITS/BYTES và annotation metadata.
-- [Oracle Java SE 11 — Timespan](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timespan.html): time units cho field thời lượng.
-- [Oracle Java SE 11 — Timestamp](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timestamp.html): epoch-millis và ticks cho timestamp fields.
-- [Oracle Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): tên, category, fields và settings metadata.
-- [Oracle Java SE 11 — ValueDescriptor](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html): content type/label/annotations của field.
+- [Oracle Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom events, annotations, types, and event settings.
+- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): begin/end/commit/shouldCommit and supported types.
+- [Oracle Java SE 11 — DataAmount](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/DataAmount.html): BITS/BYTES and annotation metadata.
+- [Oracle Java SE 11 — Timespan](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timespan.html): time units for duration fields.
+- [Oracle Java SE 11 — Timestamp](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timestamp.html): epoch-millis and ticks for timestamp fields.
+- [Oracle Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): name, category, fields, and settings metadata.
+- [Oracle Java SE 11 — ValueDescriptor](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html): field content type/label/annotations.
 - [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): withStackTrace/withoutStackTrace/threshold.
 - [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): enable/start/stop/dump/close.
 - [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): getEventType/getDuration/getStackTrace.
 - [Oracle Java SE 11 — RecordedStackTrace](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedStackTrace.html): getFrames/isTruncated.
-- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc và lọc sự kiện từ file JFR.
-- [Oracle Java SE 25 — jdk.jfr package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): xác nhận hệ API JFR vẫn hiện hành.
-- [Oracle Java SE 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): jfr metadata/summary/print và stack-depth.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR được tích hợp trong OpenJDK từ Java 11.
-- [JDK Mission Control](https://openjdk.org/projects/jmc/): giao diện phân tích, xem event metadata và stack.
+- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading and filtering events from JFR files.
+- [Oracle Java SE 25 — jdk.jfr package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): confirms the JFR API remains current.
+- [Oracle Java SE 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): jfr metadata/summary/print and stack-depth.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR integrated into OpenJDK since Java 11.
+- [JDK Mission Control](https://openjdk.org/projects/jmc/): GUI for inspecting event metadata and stacks.
 
-**Kết luận:** metadata JFR **không chỉ là tên field**: `@DataAmount`, `@Timespan`, `@Timestamp` và `@Percentage` xác định **ý nghĩa/đơn vị của raw values**, giúp consumer và công cụ phân tích hiển thị đúng. `@StackTrace` chỉ đặt mặc định; `EventSettings.withStackTrace()/withoutStackTrace()` mới kiểm soát việc thu stack trong recording. Muốn kiểm chứng đúng, hãy đọc cả **EventType/ValueDescriptor metadata** và **RecordedEvent payload/stack** từ file `.jfr`, đồng thời quản lý overhead và quyền riêng tư.
+**Conclusion:** JFR metadata is **more than field names**: `@DataAmount`, `@Timespan`, `@Timestamp`, and `@Percentage` specify the **meaning/units of raw values**, helping consumers and analysis tools display them accurately. `@StackTrace` only sets the default; `EventSettings.withStackTrace()/withoutStackTrace()` controls stack collection in recordings. To verify properly, inspect both **EventType/ValueDescriptor metadata** and **RecordedEvent payload/stacks** from `.jfr` files, while managing overhead and privacy.

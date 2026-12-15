@@ -1,27 +1,27 @@
-# Biểu diễn mặt nạ và tổ hợp cờ bit trong Java
+# Representing Bit Masks and Flag Combinations in Java
 
-## 1. Mặt nạ bit là gì, dùng để làm gì?
+## 1. What Is a Bit Mask, and What Is It Used For?
 
-Một số nguyên có nhiều vị trí bit, mỗi vị trí có thể mang giá trị `0` hoặc `1`. **Cờ bit (bit flag)** dùng một vị trí bit để biểu diễn một lựa chọn độc lập, còn **mặt nạ bit (bit mask)** là mẫu bit dùng để chọn, kiểm tra hoặc thay đổi một hay nhiều vị trí đó. **Tổ hợp cờ** là kết quả gộp nhiều cờ thành cùng một giá trị nguyên.
+An integer has multiple bit positions, each of which can hold `0` or `1`. A **bit flag** uses a single bit position to represent an independent option, while a **bit mask** is a bit pattern used to select, check, or modify one or more of those positions. A **flag combination** is the result of merging multiple flags into the same integer value.
 
-Ví dụ, ứng dụng có bốn tính năng độc lập:
+For example, an application has four independent features:
 
-| Cờ | Vị trí bit | Mặt nạ nhị phân | Giá trị thập phân |
+| Flag | Bit Position | Binary Mask | Decimal Value |
 | --- | ---: | --- | ---: |
 | `READ` | 0 | `0b0001` | 1 |
 | `WRITE` | 1 | `0b0010` | 2 |
 | `EXECUTE` | 2 | `0b0100` | 4 |
 | `ARCHIVE` | 3 | `0b1000` | 8 |
 
-Khi một bản ghi có `READ` và `WRITE`, giá trị của nó là `0b0011` (3). Nếu có thêm `EXECUTE`, giá trị trở thành `0b0111` (7). Mỗi bit lưu trạng thái bật/tắt của **một cờ riêng**, nhờ đó tổ hợp có thể được xử lý bằng toán tử bit.
+When a record has `READ` and `WRITE`, its value is `0b0011` (3). If `EXECUTE` is also added, the value becomes `0b0111` (7). Each bit stores the on/off state of **a separate flag**, allowing combinations to be manipulated using bitwise operators.
 
-Từ Java 7, Java cho phép viết trực tiếp literal nhị phân bằng `0b` hoặc `0B`. Cú pháp này **vẫn hợp lệ trong Java hiện nay** và rất phù hợp khi đọc mặt nạ ngắn. Với nhiều bit, literal thập lục phân (`0x...`) hoặc biểu thức dịch bit cũng có thể rõ ràng hơn. Đây chỉ là cách biểu diễn giá trị trong mã nguồn; `0b0100`, `4` và `0x4` đều biểu diễn cùng một số.
+Since Java 7, Java allows writing binary literals directly with `0b` or `0B`. This syntax **is still valid in modern Java** and is well suited for reading short masks. For many bits, hexadecimal literals (`0x...`) or bit-shift expressions can also be clearer. These are simply ways of representing values in source code; `0b0100`, `4`, and `0x4` all represent the same number.
 
-Các trường hợp sử dụng điển hình: trạng thái on/off độc lập, cờ tùy chọn cấu hình, mặt nạ sự kiện, thao tác bit trong giao thức nhị phân, và đóng gói một số trường nhỏ vào một từ số nguyên. Với quyền truy cập thực tế, các cờ chỉ là cách lưu/biểu diễn; việc cho phép thao tác phải được kiểm tra ở phía hệ thống đáng tin cậy.
+Typical use cases include independent on/off states, configuration option flags, event masks, bit manipulation in binary protocols, and packing several small fields into a single integer word. For actual access control, flags are only a way of storing/representing state; authorization to perform an action must be enforced by a trusted system layer.
 
-## 2. Tạo cờ đúng: mỗi cờ là một lũy thừa của hai
+## 2. Creating Proper Flags: Each Flag Is a Power of Two
 
-Một cờ độc lập phải có **chính xác một bit bằng 1**, nghĩa là có giá trị `2^n` với vị trí `n` tính từ 0. Có thể định nghĩa theo hai cách tương đương:
+An independent flag must have **exactly one bit set to 1**, meaning it has value `2^n` for position `n` starting from 0. It can be defined in two equivalent ways:
 
 ```java
 static final int READ    = 0b0001;  // 1
@@ -30,7 +30,7 @@ static final int EXECUTE = 0b0100;  // 4
 static final int ARCHIVE = 0b1000;  // 8
 ```
 
-Hoặc biểu diễn tường minh vị trí bit:
+Or by expressing the bit position explicitly:
 
 ```java
 static final int READ    = 1 << 0;
@@ -39,31 +39,31 @@ static final int EXECUTE = 1 << 2;
 static final int ARCHIVE = 1 << 3;
 ```
 
-Toán tử `<<` dịch trái, nên `1 << 3` tạo giá trị `0b1000`. Cách này hữu ích khi có nhiều cờ hoặc vị trí bit được quy định rõ trong giao thức. `static final` giúp đặt tên cho ý nghĩa của từng cờ và tránh rải các số nguyên khó hiểu trong chương trình.
+The `<<` operator shifts left, so `1 << 3` produces `0b1000`. This style is useful when there are many flags or when bit positions are fixed by a protocol specification. `static final` gives a meaningful name to each flag and avoids scattering cryptic integers throughout the program.
 
-Không dùng giá trị `3` làm một **cờ độc lập**: `3 = 0b0011` đã là **tổ hợp** của hai cờ `1` và `2`. Nếu hai cờ sử dụng chồng cùng một bit thì không thể phân biệt chúng khi kiểm tra. Giá trị `0` thường có nghĩa **không bật cờ nào**, không phải một cờ bật được. Tổ hợp `READ | WRITE` có giá trị 3, nhưng bản thân 3 không nên được cấp một tên cờ đơn như `THIRD_FLAG`.
+Do not use the value `3` as an **independent flag**: `3 = 0b0011` is already a **combination** of the two flags `1` and `2`. If two flags share overlapping bits, you cannot distinguish them when checking. The value `0` typically means **no flags set**, not an active flag. The combination `READ | WRITE` has value 3, but 3 itself should not be given a single-flag name like `THIRD_FLAG`.
 
-## 3. Sáu thao tác cốt lõi với cờ bit
+## 3. Six Core Operations with Bit Flags
 
-Giả sử:
+Suppose:
 
 ```java
 int flags = READ | WRITE;  // 0b0011
 ```
 
-| Ý định | Biểu thức Java | Ý nghĩa |
+| Intent | Java Expression | Meaning |
 | --- | --- | --- |
-| Gộp nhiều cờ | `READ | WRITE` | `|` (OR) bật các bit xuất hiện trong ít nhất một toán hạng |
-| Bật cờ | `flags |= EXECUTE` | Bật bit `EXECUTE`, giữ nguyên những bit khác |
-| Kiểm tra một cờ | `(flags & READ) != 0` | `&` (AND) giữ những bit chung; khác 0 tức cờ đang bật |
-| Kiểm tra **mọi** cờ trong nhóm | `(flags & required) == required` | Tất cả bit trong `required` đều phải bật |
-| Kiểm tra **bất kỳ** cờ nào trong nhóm | `(flags & required) != 0` | Ít nhất một bit trong `required` phải bật |
-| Tắt cờ | `flags &= ~WRITE` | `~` đảo tất cả bit của mặt nạ; `&` giữ các bit còn lại |
-| Đảo trạng thái | `flags ^= EXECUTE` | `^` (XOR) đảo bit được chỉ định: 0 thành 1, 1 thành 0 |
+| Combine flags | `READ \| WRITE` | `\|` (OR) sets bits present in at least one operand |
+| Set a flag | `flags \|= EXECUTE` | Sets the `EXECUTE` bit, leaving other bits unchanged |
+| Check a single flag | `(flags & READ) != 0` | `&` (AND) keeps shared bits; non-zero means the flag is set |
+| Check **all** flags in a group | `(flags & required) == required` | All bits in `required` must be set |
+| Check **any** flag in a group | `(flags & required) != 0` | At least one bit in `required` must be set |
+| Clear a flag | `flags &= ~WRITE` | `~` inverts all bits of the mask; `&` retains the remaining bits |
+| Toggle state | `flags ^= EXECUTE` | `^` (XOR) flips the specified bit: 0 becomes 1, 1 becomes 0 |
 
-Bảng có bảy thao tác vì **kiểm tra đủ tất cả** và **kiểm tra có ít nhất một** là hai yêu cầu khác nhau, không được gộp nhầm.
+The table lists seven operations because **checking all required flags** and **checking at least one flag** are two distinct requirements and must not be confused.
 
-### Gộp và bật cờ bằng OR (`|`)
+### Combining and Setting Flags with OR (`|`)
 
 ```text
 READ      0001
@@ -75,9 +75,9 @@ EXECUTE   0100
           0111
 ```
 
-`flags |= EXECUTE` tương đương `flags = flags | EXECUTE`. Bật cùng một cờ hai lần không tạo hiệu ứng phụ: bit vẫn là 1. Do đó OR phù hợp khi yêu cầu chắc chắn **bật** cờ.
+`flags |= EXECUTE` is equivalent to `flags = flags | EXECUTE`. Setting the same flag twice has no side effect: the bit remains 1. Thus OR is appropriate when you want to ensure a flag is **on**.
 
-### Kiểm tra cờ bằng AND (`&`)
+### Checking Flags with AND (`&`)
 
 ```java
 boolean hasRead = (flags & READ) != 0;
@@ -86,32 +86,32 @@ boolean hasEither = (flags & (WRITE | EXECUTE)) != 0;
 boolean hasNone = (flags & (WRITE | EXECUTE)) == 0;
 ```
 
-Lưu ý: `hasBoth` yêu cầu cả hai bit đều bật, còn `hasEither` chỉ yêu cầu ít nhất một bit. Với `flags = 0b0001` thì `hasBoth` là `false` và `hasEither` cũng là `false`.
+Note: `hasBoth` requires both bits to be set, whereas `hasEither` only requires at least one bit. With `flags = 0b0001`, `hasBoth` is `false` and `hasEither` is also `false`.
 
-**Đối với nhóm nhiều cờ, `(flags & required) != 0` không có nghĩa là tất cả đã bật.** Nếu muốn yêu cầu cả `READ` và `WRITE` thì cần so sánh với chính `required`. Khi `required == 0`, biểu thức kiểm tra tất cả `(flags & required) == required` luôn đúng theo quy tắc tập rỗng; nếu ứng dụng không chấp nhận yêu cầu rỗng, cần kiểm tra điều đó riêng.
+**For a group of multiple flags, `(flags & required) != 0` does not mean all of them are set.** If you want to require both `READ` and `WRITE`, you must compare against `required` itself. When `required == 0`, the check-all expression `(flags & required) == required` is always true by empty-set semantics; if the application does not allow an empty requirement, check for that separately.
 
-### Tắt cờ bằng AND với NOT (`& ~`)
+### Clearing Flags with AND and NOT (`& ~`)
 
 ```text
 flags         0111  (READ | WRITE | EXECUTE)
 WRITE         0010
-~WRITE       ...1101  (đảo tất cả 32 bit của int)
+~WRITE       ...1101  (inverts all 32 bits of the int)
 AND           0101  (READ | EXECUTE)
 ```
 
-`flags &= ~WRITE` **chỉ xóa bit WRITE**, vẫn bảo toàn các cờ còn lại. Toán tử `~` có thể tạo số `int` âm vì đảo cả 32 bit; đó là hành vi bình thường, không phải lỗi của kỹ thuật xóa bit. Tắt một bit đã tắt sẽ không thay đổi kết quả.
+`flags &= ~WRITE` **clears only the WRITE bit** while preserving all remaining flags. The `~` operator can produce a negative `int` because it inverts all 32 bits; that is normal behavior, not a flaw in the bit-clearing technique. Clearing a bit that is already off leaves the result unchanged.
 
-### Đảo bit bằng XOR (`^`)
+### Toggling Bits with XOR (`^`)
 
-`flags ^= EXECUTE` đổi trạng thái hiện tại của `EXECUTE`; thực hiện lần nữa sẽ khôi phục trạng thái cũ. XOR phù hợp khi chủ ý **đảo**, chẳng hạn bật/tắt hiển thị bằng một thao tác chuyển đổi. Khi yêu cầu chắc chắn bật hoặc chắc chắn tắt, nên dùng `|=` hoặc `&= ~` để kết quả không phụ thuộc trạng thái ban đầu.
+`flags ^= EXECUTE` flips the current state of `EXECUTE`; executing it again restores the previous state. XOR is suitable when you intentionally want to **toggle**, such as toggling visibility in a single switch action. When you need to guarantee a flag is on or guaranteed off, use `|=` or `&= ~` so the outcome does not depend on the initial state.
 
-`^` là XOR theo bit trong Java, **không phải phép lũy thừa**. Để tính lũy thừa hai theo bit cho vị trí hợp lệ, dùng `1 << n`; không viết `2 ^ n` với ý nghĩa `2^n`.
+`^` is bitwise XOR in Java, **not exponentiation**. To compute powers of two bitwise for valid positions, use `1 << n`; do not write `2 ^ n` intending `2^n`.
 
-## 4. Chương trình Java 17+ chạy độc lập
+## 4. Standalone Java 17+ Program
 
-Ví dụ dưới đây kết hợp cả các thao tác cờ và một trường hai bit riêng, đồng thời in kết quả nhị phân đủ tám vị trí để dễ kiểm tra. Bốn bit thấp dùng cho các cờ; bit 4 và 5 dùng cho trường `mode`. Cần phân biệt rõ hai vùng bit này để không ghi đè lẫn nhau.
+The example below combines flag operations with a separate two-bit field, while printing binary output padded to eight places for easy inspection. The low four bits are used for flags; bits 4 and 5 are used for the `mode` field. These two bit regions must be kept clearly separate so they do not overwrite each other.
 
-Tạo tệp **`BitMaskDemo.java`**:
+Create **`BitMaskDemo.java`**:
 
 ```java
 public class BitMaskDemo {
@@ -167,14 +167,14 @@ public class BitMaskDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BitMaskDemo.java
 java BitMaskDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 ban dau: 00000011
@@ -192,28 +192,28 @@ mode sau cap nhat: 1
 packed sau cap nhat: 00010001
 ```
 
-Diễn giải theo thứ tự:
+Step-by-step walkthrough:
 
-1. `READ | WRITE` tạo `00000011`; bit 0 và bit 1 cùng bật.
-2. `|= EXECUTE` bật bit 2, thành `00000111`.
-3. `&= ~WRITE` xóa bit 1, thành `00000101`.
-4. `^= EXECUTE` đảo bit 2 từ 1 xuống 0, chỉ còn `READ`: `00000001`. Vì không có `WRITE` hoặc `EXECUTE`, phép kiểm tra `!= 0` trả `false` và `Integer.bitCount` trả 1.
-5. `mode = 2` được đưa vào bit 4–5, nên giá trị ghép là `00100001`. Mặt nạ `MODE_MASK` lấy đúng hai bit rồi `>>> 4` đưa chúng về vị trí thấp nhất, trả 2.
-6. Cập nhật `mode` từ 2 thành 1 bằng cách xóa vùng bit 4–5 cũ rồi ghi vùng mới, tạo `00010001`; cờ `READ` vẫn được giữ.
+1. `READ | WRITE` produces `00000011`; bit 0 and bit 1 are both set.
+2. `|= EXECUTE` sets bit 2, becoming `00000111`.
+3. `&= ~WRITE` clears bit 1, becoming `00000101`.
+4. `^= EXECUTE` flips bit 2 from 1 to 0, leaving only `READ`: `00000001`. Since neither `WRITE` nor `EXECUTE` is set, the `!= 0` check returns `false` and `Integer.bitCount` returns 1.
+5. `mode = 2` is placed into bits 4–5, so the combined value is `00100001`. The `MODE_MASK` isolates those two bits and `>>> 4` shifts them to the lowest positions, returning 2.
+6. Updating `mode` from 2 to 1 clears the old bits 4–5 and writes the new value, producing `00010001`; the `READ` flag remains preserved.
 
-Hàm `bits8` chỉ dùng để **định dạng in minh họa**: `Integer.toBinaryString` tự nó không thêm số 0 ở đầu. `value & 0xFF` lấy tám bit thấp, nên không dùng hàm này để kiểm tra toàn bộ 32 bit của một `int` lớn.
+The `bits8` helper is only for **formatting illustrative output**: `Integer.toBinaryString` does not pad leading zeros on its own. `value & 0xFF` extracts the low eight bits, so do not use this helper to inspect all 32 bits of a large `int`.
 
-## 5. Đóng gói nhiều trường bit trong một số nguyên
+## 5. Packing Multiple Bit Fields into a Single Integer
 
-Đóng gói trường bit (bit field) khác với tập cờ độc lập ở chỗ **một nhóm nhiều bit cùng biểu diễn một giá trị**. Ví dụ:
+Packing bit fields differs from independent flags in that **a group of multiple bits together represents a single value**. For example:
 
 ```text
 Bit:        7 6 | 5 4 | 3 2 1 0
-Ý nghĩa:   dự phòng | mode | các cờ
-                    (2 bit) (4 bit)
+Meaning:  reserved | mode | flags
+                   (2 bits) (4 bits)
 ```
 
-Với `mode` dùng hai bit ở vị trí 4–5, giá trị hợp lệ là 0–3. Đặt:
+With `mode` occupying two bits at positions 4–5, valid values are 0–3. Define:
 
 ```java
 int modeShift = 4;
@@ -221,12 +221,12 @@ int modeMask  = 0b0011_0000;
 int flagsMask = 0b0000_1111;
 ```
 
-Các thao tác chính:
+Core operations:
 
 ```java
-// Giả sử đã định nghĩa READ = 0b0001, WRITE = 0b0010.
+// Assume READ = 0b0001, WRITE = 0b0010 are already defined.
 int flags = READ | WRITE;               // 00000011
-int mode = 2;                            // 10 (hai bit)
+int mode = 2;                            // 10 (two bits)
 int packed = flags | (mode << 4);        // 00100011
 
 int decodedFlags = packed & flagsMask;   // 00000011
@@ -237,9 +237,9 @@ packed = (packed & ~modeMask)
         | ((newMode << modeShift) & modeMask); // 00010011
 ```
 
-**Quy trình đúng:** (1) xác định mỗi trường chiếm những vị trí bit nào, (2) tạo mặt nạ đúng độ rộng, (3) trước khi ghi một trường thì xóa các bit cũ của trường, (4) dịch và giới hạn giá trị mới về mặt nạ, (5) khi đọc thì dùng AND + dịch ngược. Các mặt nạ của những trường **không được chồng lấn**.
+**Correct workflow:** (1) determine which bit positions each field occupies, (2) create masks of the exact width, (3) before writing a field, clear the field's old bits, (4) shift and mask the new value to the field's mask, and (5) when reading, apply AND + right shift. Field masks **must not overlap**.
 
-Khi nhận `newMode` từ dữ liệu đầu vào, **kiểm tra miền giá trị trước khi ghi**:
+When receiving `newMode` from external input, **validate the value range before writing**:
 
 ```java
 if (newMode < 0 || newMode > 3) {
@@ -247,119 +247,119 @@ if (newMode < 0 || newMode > 3) {
 }
 ```
 
-Biểu thức `(newMode << 4) & modeMask` sẽ cắt mất bit nằm ngoài vùng của `mode`; nếu không kiểm tra giới hạn, dữ liệu không hợp lệ có thể bị biến thành một giá trị khác mà chương trình không phát hiện. Thao tác đóng gói cần có hợp đồng rõ ràng về vị trí bit, độ rộng, giá trị hợp lệ và phiên bản định dạng khi trao đổi dữ liệu.
+The expression `(newMode << 4) & modeMask` truncates bits outside `mode`'s region; without range checking, invalid data could silently turn into a different value without the program detecting it. Packing operations require a clear contract on bit positions, widths, valid values, and format version when exchanging data.
 
-## 6. Độ rộng kiểu, bit dấu và phép dịch: những giới hạn cần biết
+## 6. Type Width, Sign Bit, and Shifts: Limits to Know
 
-Các toán tử `&`, `|`, `^`, `~`, `<<`, `>>`, `>>>` hoạt động trên kiểu số nguyên. Với `byte`, `short` và `char`, các toán hạng thường được **nâng lên `int`** khi tính toán. Mặt nạ viết bằng `int` có 32 bit; mặt nạ `long` có 64 bit.
+The operators `&`, `|`, `^`, `~`, `<<`, `>>`, and `>>>` operate on integer types. For `byte`, `short`, and `char`, operands are normally **promoted to `int`** during computation. A mask written as `int` has 32 bits; a `long` mask has 64 bits.
 
-### Khi cần nhiều hơn 32 cờ
+### When You Need More Than 32 Flags
 
 ```java
 int lowFlag = 1 << 5;
 long highFlag = 1L << 40;
 ```
 
-Với `long`, phải bắt đầu từ `1L`. Viết `1 << 40` **không** tạo bit 40, vì khoảng dịch của `int` chỉ sử dụng năm bit thấp của số bước dịch: `40` được xử lý tương đương `8`. Với `long`, khoảng dịch dùng sáu bit thấp; `1L << 40` mới là bit 40 đúng ý định.
+With `long`, you must start from `1L`. Writing `1 << 40` does **not** create bit 40, because an `int` shift uses only the low five bits of the shift count: `40` is treated identically to `8`. With `long`, the shift uses the low six bits; `1L << 40` creates the intended bit 40.
 
-Có thể dùng cả bit cao nhất của `int` (`1 << 31`) hay `long` (`1L << 63`) làm cờ, nhưng kết quả số học sẽ âm vì đây là các kiểu **có dấu**. Điều đó không ngăn chúng biểu diễn mặt nạ; chỉ cần tránh kiểm tra bằng `> 0` và ưu tiên `(flags & mask) != 0`. Đối với vị trí bit do người dùng cung cấp, kiểm tra giới hạn `0..31` cho `int` hoặc `0..63` cho `long` trước khi dịch.
+You can also use the highest bit of `int` (`1 << 31`) or `long` (`1L << 63`) as a flag, though the arithmetic value will be negative because these are **signed** types. That does not stop them from serving as masks; just avoid checking with `> 0` and prefer `(flags & mask) != 0`. For user-supplied bit positions, validate the range `0..31` for `int` or `0..63` for `long` before shifting.
 
-### Vì sao phải phân biệt `>>` với `>>>`?
+### Why Must You Distinguish `>>` from `>>>`?
 
-- `>>` dịch phải **giữ bit dấu**: khi số âm, các bit mới bên trái được điền bằng 1.
-- `>>>` dịch phải **điền 0 bên trái**: phù hợp khi muốn trích giá trị bit không dấu, đặc biệt nếu trường nằm gần bit dấu.
+- `>>` shifts right **preserving the sign bit**: when the number is negative, new bits on the left are filled with 1.
+- `>>>` shifts right **filling with 0 on the left**: suitable when you want to extract an unsigned bit value, especially if the field sits near the sign bit.
 
-Ví dụ:
+For example:
 
 ```java
-int high = 1 << 31;            // Integer.MIN_VALUE, bit 31 bằng 1
+int high = 1 << 31;            // Integer.MIN_VALUE, bit 31 is 1
 int arithmetic = high >> 31;  // -1
 int logical = high >>> 31;    // 1
 ```
 
-Trước khi trích một trường, tốt nhất áp dụng mặt nạ rồi dịch về bên phải theo đúng sơ đồ bit.
+Before extracting a field, it is best to apply the mask and then shift right according to the bit layout.
 
-### Với `byte` phải chú ý mở rộng dấu
+### With `byte`, Watch Out for Sign Extension
 
 ```java
-byte b = (byte) 0b1111_0000;    // -16 dưới dạng byte có dấu
-int promoted = b;               // -16, mở rộng dấu khi chuyển sang int
-int eightBits = b & 0xFF;       // 240, lấy tám bit thấp theo cách nhìn không dấu
+byte b = (byte) 0b1111_0000;    // -16 as a signed byte
+int promoted = b;               // -16, sign-extended when converted to int
+int eightBits = b & 0xFF;       // 240, takes the low eight bits as an unsigned view
 ```
 
-Không thể gán trực tiếp `byte b = 0b1111_0000;` vì literal `int` có giá trị 240, nằm ngoài miền `byte` (-128 đến 127). Nếu muốn giữ và xem tám bit như giá trị 0–255, dùng `b & 0xFF` hoặc `Byte.toUnsignedInt(b)`. Cả hai cách đều còn được sử dụng trong Java hiện đại.
+You cannot directly assign `byte b = 0b1111_0000;` because the `int` literal has value 240, outside the `byte` range (-128 to 127). If you want to keep and inspect those eight bits as a value 0–255, use `b & 0xFF` or `Byte.toUnsignedInt(b)`. Both approaches remain in use in modern Java.
 
-## 7. Chọn bit mask hay cấu trúc dữ liệu khác?
+## 7. Choosing a Bit Mask vs. Other Data Structures
 
-Mặt nạ `int`/`long` rất phù hợp khi phải giữ tương thích với **định dạng số nguyên đã được quy định**, lưu cấu hình gọn, hoặc xử lý giao thức và các bit có vị trí xác định. Tuy nhiên, không phải tập tùy chọn nào cũng nên được biến thành cờ số nguyên.
+`int`/`long` masks are well suited when you must maintain compatibility with a **defined integer format**, store configuration compactly, or work with protocols and fixed bit positions. However, not every set of options should be turned into integer flags.
 
-**`EnumSet`** thường dễ bảo trì hơn khi các trạng thái là **một tập những giá trị enum có tên**:
+**`EnumSet`** is usually easier to maintain when states are **a set of named enum values**:
 
 ```java
 import java.util.EnumSet;
 
 enum Permission { READ, WRITE, EXECUTE, ARCHIVE }
 
-// Đoạn này nằm trong phương thức, sau khi enum đã được khai báo.
+// This snippet sits inside a method, after the enum is declared.
 EnumSet<Permission> enabled = EnumSet.of(Permission.READ, Permission.WRITE);
 enabled.add(Permission.EXECUTE);
 boolean hasWrite = enabled.contains(Permission.WRITE); // true
 enabled.remove(Permission.WRITE);
 ```
 
-Lợi ích: trình biên dịch kiểm tra kiểu, IDE hỗ trợ tên enum, không cần tự cấp số bit hoặc viết phép AND/OR. Khi cần lưu ra giao thức có định dạng bit cụ thể, vẫn phải định nghĩa việc chuyển đổi giữa các giá trị enum và vị trí bit; không tự coi ordinal của enum là hợp đồng lưu trữ ổn định.
+Benefits: the compiler checks types, IDEs assist with enum names, and there is no need to assign bit numbers manually or write AND/OR operations. When persisting to a protocol with a specific bit format, you still need to define the mapping between enum values and bit positions; do not rely on enum ordinals as a stable storage contract.
 
-**`BitSet`** phù hợp khi số lượng vị trí bit thay đổi hoặc có thể lớn hơn 64:
+**`BitSet`** is appropriate when the number of bit positions varies or may exceed 64:
 
 ```java
 import java.util.BitSet;
 
 BitSet enabled = new BitSet();
-enabled.set(2);               // Bật bit 2
-enabled.set(100);             // Bật bit 100
+enabled.set(2);               // Set bit 2
+enabled.set(100);             // Set bit 100
 boolean bit100 = enabled.get(100); // true
-enabled.clear(2);             // Tắt bit 2
-enabled.flip(100);            // Đảo bit 100
+enabled.clear(2);             // Clear bit 2
+enabled.flip(100);            // Toggle bit 100
 ```
 
-`BitSet` có các phép giao/hợp `and`, `or`, `xor` và truy vấn `cardinality`, nhưng là đối tượng **có thể thay đổi**; nếu nhiều luồng cùng thay đổi, cần một cơ chế đồng bộ thích hợp. `EnumSet` cũng có thể thay đổi; không coi hai loại tập này là an toàn để sửa đồng thời mà không phối hợp.
+`BitSet` provides `and`, `or`, `xor` set operations and `cardinality` queries, but it is a **mutable** object; if multiple threads mutate it concurrently, proper synchronization is required. `EnumSet` is also mutable; do not treat either collection as safe for concurrent modification without coordination.
 
-**Quy tắc chọn:** sử dụng cờ nguyên khi cần thao tác bit và vị trí bit có ý nghĩa; sử dụng `EnumSet` khi tập trạng thái là những hằng enum nghiệp vụ; dùng `BitSet` khi cần nhiều chỉ số bit và thao tác tập hợp linh hoạt. Với trạng thái có thể loại trừ nhau như `DRAFT`/`PUBLISHED`/`ARCHIVED`, nên cân nhắc **một enum duy nhất**, thay vì ba cờ độc lập cho phép tổ hợp vô lý.
+**Selection guideline:** use integer flags when you need bitwise operations and bit positions carry meaning; use `EnumSet` when states are business enum constants; use `BitSet` when you need many bit indices and flexible set operations. For mutually exclusive states like `DRAFT`/`PUBLISHED`/`ARCHIVED`, consider **a single enum**, rather than three independent flags that allow nonsensical combinations.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Đặt hai cờ cùng giá trị `0b0010` | Không thể phân biệt hai cờ | Mỗi cờ đơn là một bit riêng: `1 << n` |
-| Dùng `flags + mask` để bật cờ | Bật lặp có thể gây nhớ sang bit khác | Dùng `flags | mask` |
-| Kiểm tra nhóm bằng `(flags & mask) != 0` nhưng yêu cầu **mọi** cờ | Chấp nhận nhầm trường hợp chỉ một cờ bật | So sánh `(flags & mask) == mask` |
-| Viết `flags & mask == mask` không có ngoặc | Sai kiểu/cú pháp vì độ ưu tiên toán tử | Viết `(flags & mask) == mask` |
-| Dùng XOR để bảo đảm bật cờ | Cờ đã bật bị tắt | Dùng OR `|=` |
-| Dùng `1 << 40` để tạo cờ ở bit 40 | `int` chỉ dùng năm bit thấp của bước dịch | Dùng `1L << 40`, kiểm tra vị trí |
-| Dùng `> 0` để phát hiện cờ ở bit dấu | Mặt nạ có thể là số âm | Dùng `(flags & mask) != 0` |
-| Ghi trường nhiều bit bằng OR mà không xóa giá trị cũ | Bit cũ có thể giữ nguyên và làm sai kết quả | Xóa vùng bằng `& ~mask` rồi mới OR giá trị mới |
-| Dùng `Integer.toBinaryString` để kiểm tra đúng số chữ số mà không đệm | Chuỗi thường thiếu số 0 đầu | Tự đệm khi trình bày hoặc dùng định dạng cố định |
-| Nhiều luồng cùng `flags |= MASK` trên một biến chia sẻ | Thao tác đọc–sửa–ghi có thể mất cập nhật | Đồng bộ hoặc dùng `AtomicInteger.getAndUpdate(current -> current | MASK)` |
+| Giving two flags the same value `0b0010` | Cannot distinguish the two flags | Each single flag is a distinct bit: `1 << n` |
+| Using `flags + mask` to set a flag | Setting repeatedly can carry into other bits | Use `flags \| mask` |
+| Checking a group with `(flags & mask) != 0` when **all** flags are required | Mistakenly accepts cases where only one flag is set | Compare `(flags & mask) == mask` |
+| Writing `flags & mask == mask` without parentheses | Wrong type/syntax due to operator precedence | Write `(flags & mask) == mask` |
+| Using XOR to ensure a flag is set | An already-set flag gets cleared | Use OR `\|=` |
+| Using `1 << 40` to create a flag at bit 40 | `int` uses only the low five bits of the shift count | Use `1L << 40`, and validate position |
+| Using `> 0` to detect a flag at the sign bit | The mask can be negative | Use `(flags & mask) != 0` |
+| Writing a multi-bit field with OR without clearing the old value | Old bits can remain set and corrupt the result | Clear the field with `& ~mask` before ORing the new value |
+| Using `Integer.toBinaryString` to inspect exact digit count without padding | Output often omits leading zeros | Pad manually when displaying or use fixed formatting |
+| Multiple threads running `flags \|= MASK` on a shared variable | Read-modify-write can lose updates | Synchronize or use `AtomicInteger.getAndUpdate(current -> current \| MASK)` |
 
-Ở dòng cuối, toán tử bit vẫn đúng nhưng `flags |= MASK` **không phải một thao tác nguyên tử** khi nhiều luồng cùng sửa biến. Việc dùng `volatile` đơn độc cũng không biến phép đọc–sửa–ghi thành nguyên tử.
+In the last row, the bitwise operator itself is correct, but `flags |= MASK` **is not an atomic operation** when multiple threads modify the variable concurrently. Using `volatile` alone also does not make read-modify-write atomic.
 
-Đối với dữ liệu từ mạng/tệp, còn cần quy định **thứ tự byte** (byte order), **vị trí bit** và **độ rộng số**. Mặt nạ Java mô tả cách xử lý một giá trị số học; cách các byte được truyền hoặc lưu phải được thống nhất riêng giữa các bên.
+For data from networks or files, you also need to specify **byte order**, **bit positions**, and **numeric width**. Java masks describe how to process a numeric value; how bytes are transmitted or stored must be agreed upon separately between parties.
 
-## 9. Bài tập thực hành và đáp án
+## 9. Practice Exercises and Answers
 
-**Bài 1.** Với `READ=0b0001`, `WRITE=0b0010`, `EXECUTE=0b0100`, giá trị `READ | EXECUTE` bằng bao nhiêu? Biểu thức `(flags & (READ | WRITE)) == (READ | WRITE)` với `flags` đó là đúng hay sai?
+**Exercise 1.** Given `READ=0b0001`, `WRITE=0b0010`, and `EXECUTE=0b0100`, what is `READ | EXECUTE`? Is `(flags & (READ | WRITE)) == (READ | WRITE)` true or false for that `flags` value?
 
-**Bài 2.** Ban đầu `flags = 0b1110`. Hãy viết biểu thức **bật** `READ` và **tắt** `EXECUTE`, rồi tính kết quả.
+**Exercise 2.** Initially `flags = 0b1110`. Write expressions to **set** `READ` and **clear** `EXECUTE`, then compute the result.
 
-**Bài 3.** Một trường `priority` hai bit nằm tại bit 6–7 của số nguyên. Viết mặt nạ, cách ghi giá trị 3 sau khi xóa giá trị cũ, và cách đọc lại.
+**Exercise 3.** A two-bit `priority` field sits at bits 6–7 of an integer. Write the mask, how to write the value 3 after clearing the old value, and how to read it back.
 
-**Bài 4.** Tại sao `1 << 32` không tạo cờ mới ở bit 32? Cần dùng biểu thức nào?
+**Exercise 4.** Why does `1 << 32` fail to create a new flag at bit 32? Which expression must be used?
 
-**Đáp án và giải thích:**
+**Answers and explanations:**
 
-1. `READ | EXECUTE = 0b0101 = 5`. Kiểm tra *cả READ và WRITE* trả `false` vì `WRITE` (bit 1) bằng 0.
-2. `flags |= READ;` tạo `0b1111`; tiếp theo `flags &= ~EXECUTE;` tạo `0b1011` (11). Mọi bit khác vẫn nguyên.
-3. `int mask = 0b1100_0000;`, `int shift = 6;`, `word = (word & ~mask) | ((3 << shift) & mask);`, `int priority = (word & mask) >>> shift;`, kết quả `priority = 3`. Trước khi ghi, kiểm tra giá trị 0–3.
-4. Phép dịch `int` chỉ dùng năm bit thấp của lượng dịch nên `1 << 32` bằng `1 << 0`. Để biểu diễn bit 32, dùng `1L << 32`.
+1. `READ | EXECUTE = 0b0101 = 5`. Checking *both READ and WRITE* returns `false` because `WRITE` (bit 1) is 0.
+2. `flags |= READ;` yields `0b1111`; next, `flags &= ~EXECUTE;` yields `0b1011` (11). All other bits remain unchanged.
+3. `int mask = 0b1100_0000;`, `int shift = 6;`, `word = (word & ~mask) | ((3 << shift) & mask);`, `int priority = (word & mask) >>> shift;`, yielding `priority = 3`. Validate the value is 0–3 before writing.
+4. An `int` shift uses only the low five bits of the shift amount, so `1 << 32` equals `1 << 0`. To represent bit 32, use `1L << 32`.
 
-**Điểm cần nhớ:** Một cờ độc lập tương ứng một bit khác biệt; `|` dùng để gộp/bật, `&` để chọn/kiểm tra, `& ~` để xóa, `^` để đảo, còn `<<`/`>>>` hỗ trợ đặt và trích vị trí bit. Khi tạo nhiều trường bit, cần quy định mặt nạ không chồng lấn, kiểm tra độ rộng kiểu và miền giá trị; chỉ dùng các cú pháp và API vẫn được Java hiện đại hỗ trợ.
+**Key Points to Remember:** An independent flag corresponds to a distinct bit; `|` is used to combine/set, `&` to select/check, `& ~` to clear, `^` to toggle, and `<<`/`>>>` to place and extract bit positions. When creating multiple bit fields, define non-overlapping masks and validate type widths and value ranges; use only syntax and APIs still supported in modern Java.

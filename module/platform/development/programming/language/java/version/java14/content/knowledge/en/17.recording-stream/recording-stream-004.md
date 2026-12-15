@@ -1,25 +1,25 @@
-# Đăng ký `onEvent` cho một loại hoặc mọi sự kiện bằng `RecordingStream`
+# Registering `onEvent` for a Single Type or All Events with `RecordingStream`
 
-## 1. Bối cảnh: nhận sự kiện JFR của JVM đang chạy
+## 1. Context: Receiving JFR Events from the Running JVM
 
-**Java Flight Recorder (JFR)** là cơ chế thu thập các sự kiện của JVM và ứng dụng để quan sát hoạt động runtime. `jdk.jfr.consumer.RecordingStream` cung cấp một luồng sự kiện được ghi từ **JVM hiện tại**, cho phép đăng ký hàm xử lý (callback) rồi nhận sự kiện khi stream chạy.
+**Java Flight Recorder (JFR)** is a mechanism for collecting JVM and application events to observe runtime behavior. `jdk.jfr.consumer.RecordingStream` provides a stream of events recorded from the **current JVM**, allowing you to register handler functions (callbacks) and receive events while the stream runs.
 
-Hai overload cần nắm vững:
+Two overloads to master:
 
 ~~~java
 void onEvent(String eventName, Consumer<RecordedEvent> action);
 void onEvent(Consumer<RecordedEvent> action);
 ~~~
 
-Cả hai thuộc giao diện `jdk.jfr.consumer.EventStream` và được `RecordingStream` triển khai.
+Both belong to the `jdk.jfr.consumer.EventStream` interface and are implemented by `RecordingStream`.
 
-- **Theo tên loại sự kiện:** `stream.onEvent("jdk.GarbageCollection", event -> { ... })` chỉ gọi callback đó đối với các `RecordedEvent` có **tên loại sự kiện** phù hợp với `"jdk.GarbageCollection"`.
-- **Cho mọi sự kiện trong stream:** `stream.onEvent(event -> { ... })` gọi callback cho **mọi sự kiện được stream phân phối**. “Mọi” ở đây nghĩa là mọi **sự kiện đã được ghi, khả dụng và tới luồng này**, **không phải** mọi loại sự kiện có thể tồn tại trong JVM hay mọi thao tác của ứng dụng.
-- Có thể đăng ký **cả hai overload trên cùng stream**. Một event trùng tên có thể được chuyển tới **cả callback theo tên và callback tổng quát**. Hai callback là hai đăng ký độc lập.
+- **By event type name:** `stream.onEvent("jdk.GarbageCollection", event -> { ... })` invokes that callback only for `RecordedEvent` instances whose **event type name** matches `"jdk.GarbageCollection"`.
+- **For all events in the stream:** `stream.onEvent(event -> { ... })` invokes the callback for **every event dispatched by the stream**. “All” here means every **event recorded, available, and reaching this stream**—**not** every event type that could exist in the JVM or every application action.
+- You can register **both overloads on the same stream**. An event matching the name can be delivered to **both the named callback and the general callback**. The two callbacks are two independent registrations.
 
-Để nhận được sự kiện, **đăng ký callback chưa đủ**. Sự kiện cần được **bật ghi** hoặc được bật bởi cấu hình, phải thực sự xảy ra và được ghi, và stream phải được khởi động.
+To receive events, **registering a callback is not enough**. The event must be **enabled for recording** (or enabled by configuration), must actually occur and be recorded, and the stream must be started.
 
-Ví dụ cấu trúc tiêu chuẩn:
+Standard structural example:
 
 ~~~java
 try (var stream = new RecordingStream()) {
@@ -28,24 +28,24 @@ try (var stream = new RecordingStream()) {
         System.out.println(event.getEventType().getName());
     });
     stream.startAsync();
-    // Các thao tác ứng dụng diễn ra trong khi stream còn hoạt động.
+    // Application operations run while the stream remains active.
 }
 ~~~
 
-Đoạn này **minh họa cấu trúc**, không bảo đảm phát sinh một GC trong khoảng sống của stream; nếu ứng dụng không có GC được ghi thì callback có thể không chạy. Trong hai chương trình đầy đủ bên dưới, bài dùng **sự kiện JFR tự định nghĩa** và đồng bộ bằng `CountDownLatch` để kiểm tra kết quả một cách rõ ràng.
+This snippet **illustrates structure** and does not guarantee a GC occurs during the stream's lifetime; if the application has no recorded GC, the callback may not run. In the two complete programs below, this lesson uses **custom-defined JFR events** and synchronizes with `CountDownLatch` to verify results clearly.
 
-**Phiên bản:** `RecordingStream` và `EventStream.onEvent(...)` có từ **Java 14** và vẫn được hỗ trợ ở Java 17, 21, 26 và các bản JDK hiện đại. Ví dụ biên dịch bằng **`javac --release 17`**; không sử dụng API đã lỗi thời hoặc cú pháp preview.
+**Versions:** `RecordingStream` and `EventStream.onEvent(...)` have existed since **Java 14** and remain supported in Java 17, 21, 26, and modern JDKs. Examples compile with **`javac --release 17`**; no deprecated APIs or preview syntax are used.
 
-## 2. Phân biệt hai overload `onEvent`
+## 2. Distinguishing the Two `onEvent` Overloads
 
-| Mục tiêu | Cú pháp | Khi nào callback chạy? |
+| Goal | Syntax | When does the callback run? |
 | --- | --- | --- |
-| Theo dõi một tên loại JFR | `onEvent("lesson.Payment", handler)` | Khi sự kiện được phân phối có tên loại **`lesson.Payment`** |
-| Nhận tất cả các sự kiện đã được stream phân phối | `onEvent(handler)` | Mỗi sự kiện mà stream cung cấp, thuộc bất kỳ tên loại nào được ghi |
-| Theo dõi vài loại đã biết | Gọi `onEvent(name, handler)` nhiều lần với từng tên | Mỗi callback chỉ nhận loại đã đăng ký |
-| Quan sát tổng quát và tự phân loại | `onEvent(event -> { String n = event.getEventType().getName(); ... })` | Callback nhận tất cả, tự chọn xử lý theo tên |
+| Track one JFR type name | `onEvent("lesson.Payment", handler)` | When a dispatched event has type name **`lesson.Payment`** |
+| Receive all events dispatched by the stream | `onEvent(handler)` | Every event the stream provides, of any recorded type name |
+| Track several known types | Call `onEvent(name, handler)` multiple times for each name | Each callback receives only its registered type |
+| Broad observation and custom routing | `onEvent(event -> { String n = event.getEventType().getName(); ... })` | Callback receives all, chooses handling by name |
 
-**Tên sự kiện** là `event.getEventType().getName()`, không nhất thiết trùng với tên class đơn giản `Payment`. Với class sự kiện có annotation:
+The **event name** is `event.getEventType().getName()`, which does not necessarily match the simple class name `Payment`. With an annotated event class:
 
 ~~~java
 @jdk.jfr.Name("lesson.Payment")
@@ -54,7 +54,7 @@ static class Payment extends jdk.jfr.Event {
 }
 ~~~
 
-tên loại JFR là **`lesson.Payment`**; do đó đăng ký:
+the JFR type name is **`lesson.Payment`**; therefore register:
 
 ~~~java
 stream.onEvent("lesson.Payment", event -> {
@@ -63,51 +63,51 @@ stream.onEvent("lesson.Payment", event -> {
 });
 ~~~
 
-Hai đoạn là **mã minh họa đặt trong class/phương thức thích hợp**, không phải file chạy độc lập. Nếu viết `onEvent("Payment", ...)` thì không khớp với tên sự kiện đã công bố trong `@Name`. Với các sự kiện built-in của JDK, tên thường có dạng `jdk.CPULoad`, `jdk.GarbageCollection` hoặc `jdk.ThreadSleep`.
+Both snippets are **illustrative code placed inside an appropriate class/method**, not standalone runnable files. Writing `onEvent("Payment", ...)` does not match the event name published in `@Name`. For built-in JDK events, names typically take forms like `jdk.CPULoad`, `jdk.GarbageCollection`, or `jdk.ThreadSleep`.
 
-Nếu muốn **chỉ nhận một hoặc vài loại**, Javadoc khuyến nghị cân nhắc overload theo tên thay vì cho callback tổng quát nhận mọi sự kiện rồi tự lọc, vì lọc theo tên của stream thường hiệu quả hơn khi khối lượng sự kiện lớn.
+If you want to **receive only one or a few types**, the Javadoc recommends considering the name-based overload instead of letting a general callback receive every event and filtering manually, because stream-side filtering by name is generally more efficient when event volume is high.
 
-## 3. `enable(...)` khác hoàn toàn `onEvent(...)`
+## 3. `enable(...)` Is Completely Different from `onEvent(...)`
 
-Đây là điểm quan trọng nhất khi không thấy callback được gọi:
+This is the most important point when you do not see callbacks being invoked:
 
-- **`stream.enable("lesson.Payment")`** hoặc **`stream.enable(Payment.class)`**: cấu hình cho **loại sự kiện được phép ghi**. Nó không gắn một handler và không tự làm phát sinh event.
-- **`stream.onEvent("lesson.Payment", handler)`**: đăng ký hành động chỉ cho **event cùng tên** mà stream nhận. Nó **không tự bật** việc ghi loại event đó.
-- **`stream.onEvent(handler)`**: đăng ký hành động chung cho các event đã tới stream; không mặc nhiên bật toàn bộ danh sách các loại JFR trong JVM.
-- **`stream.start()`** hoặc **`stream.startAsync()`**: bắt đầu việc ghi/tiêu thụ và phân phối sự kiện tới các callback đã đăng ký.
-- **Event thực sự được ghi**: một JFR custom event cần được tạo và gọi `commit()` (hoặc sự kiện built-in thực sự xảy ra); các cài đặt threshold, period và enabled có thể khiến một số event không có trong luồng.
+- **`stream.enable("lesson.Payment")`** or **`stream.enable(Payment.class)`**: configures **the event type to be allowed for recording**. It does not attach a handler and does not itself emit an event.
+- **`stream.onEvent("lesson.Payment", handler)`**: registers an action only for **events with that name** received by the stream. It **does not automatically enable** recording that event type.
+- **`stream.onEvent(handler)`**: registers a general action for events arriving at the stream; it does not implicitly enable the entire list of JFR event types in the JVM.
+- **`stream.start()`** or **`stream.startAsync()`**: starts recording/consuming and dispatching events to registered callbacks.
+- **Event actually recorded**: a custom JFR event must be instantiated and have `commit()` called (or a built-in event must actually occur); threshold, period, and enabled settings can prevent certain events from entering the stream.
 
-Ví dụ về chuỗi thao tác:
+Example operation sequence:
 
 ~~~text
-1. Khởi tạo RecordingStream
-2. Bật loại event cần theo dõi bằng enable(...)
-3. Đăng ký onEvent("tên", handler) hoặc onEvent(handler)
-4. Gọi startAsync() / start()
-5. JVM hoặc ứng dụng ghi event có loại đang được bật
-6. Stream đọc event và chạy callback phù hợp
-7. Đóng stream bằng close() / try-with-resources
+1. Instantiate RecordingStream
+2. Enable event types to monitor with enable(...)
+3. Register onEvent("name", handler) or onEvent(handler)
+4. Call startAsync() / start()
+5. JVM or application records events of enabled types
+6. Stream reads events and runs matching callbacks
+7. Close stream with close() / try-with-resources
 ~~~
 
-Đừng nhầm hai bộ lọc:
+Do not confuse the two filters:
 
-| Cơ chế | Ảnh hưởng |
+| Mechanism | Effect |
 | --- | --- |
-| `enable/disable` và các `EventSettings` | Loại event nào có thể được **ghi** trong recording |
-| `onEvent("name", ...)` | Callback nào được **gọi** đối với event đã xuất hiện |
-| `onEvent(event -> if (...) ...)` | Nhận mọi event rồi **tự lọc trong callback** |
+| `enable/disable` and `EventSettings` | Which event types can be **recorded** in the recording |
+| `onEvent("name", ...)` | Which callback is **invoked** for events that appeared |
+| `onEvent(event -> if (...) ...)` | Receives every event and **filters manually in the callback** |
 
-Nếu một sự kiện đã bị vô hiệu hóa hoặc không được ghi do threshold, việc thêm `onEvent("name", ...)` không “cứu” được sự kiện đó. Ngược lại, một event có thể vẫn được ghi trong stream khi bạn chỉ đăng ký callback theo tên của một event khác.
+If an event is disabled or not recorded due to a threshold, adding `onEvent("name", ...)` cannot “rescue” that event. Conversely, an event may still be recorded in the stream even when you only registered a callback by name for a different event.
 
-### Bật theo class hoặc theo chuỗi tên?
+### Enable by Class or by String Name?
 
-`stream.enable(Payment.class)` thuận tiện khi code có class `Payment extends Event`. `stream.enable("lesson.Payment")` thuận tiện khi chỉ biết tên sự kiện, ví dụ theo dõi sự kiện built-in. Để tránh nhầm tên, có thể dùng `Payment.class` khi bật và dùng tên do `@Name` quy định khi đăng ký handler.
+`stream.enable(Payment.class)` is convenient when code has the `Payment extends Event` class. `stream.enable("lesson.Payment")` is convenient when only the event name is known, such as monitoring built-in events. To avoid name mismatches, you can use `Payment.class` when enabling and the name defined by `@Name` when registering the handler.
 
-Với event xảy ra rất nhanh trong ví dụ, `stream.enable(Payment.class).withoutThreshold()` làm rõ rằng sự kiện **không bị loại chỉ vì duration ngắn hơn threshold**. Trong ứng dụng thật, threshold là một công cụ giảm dữ liệu và overhead hữu ích; không nên tự động tắt threshold trên mọi event khi theo dõi production.
+For ultra-fast events in examples, `stream.enable(Payment.class).withoutThreshold()` ensures the event **is not dropped merely because its duration is shorter than the threshold**. In real applications, thresholds are a useful tool for reducing data and overhead; you should not automatically disable thresholds on every event in production monitoring.
 
-## 4. Chương trình chạy được: một stream, hai loại event, cả callback theo tên và tổng quát
+## 4. Runnable Program: One Stream, Two Event Types, Both Named and General Callbacks
 
-Tạo file **`RecordingStreamOnEventDemo.java`**:
+Create file **`RecordingStreamOnEventDemo.java`**:
 
 ~~~java
 import jdk.jfr.Event;
@@ -185,14 +185,14 @@ public class RecordingStreamOnEventDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+ có hỗ trợ module `jdk.jfr`:
+Compile and run with JDK 17+ supporting the `jdk.jfr` module:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordingStreamOnEventDemo.java
 java RecordingStreamOnEventDemo
 ~~~
 
-**Stdout trong lần kiểm thử thực tế:**
+**Stdout in an actual test run:**
 
 ~~~text
 namedPayment=1
@@ -201,30 +201,30 @@ allAudit=1
 bothCallbacksForPayment=true
 ~~~
 
-### Phân tích từng mốc
+### Milestone Analysis
 
-1. Hai class mở rộng `jdk.jfr.Event` định nghĩa **hai loại riêng**: `lesson.Payment` và `lesson.Audit`. `@Name` là tên loại JFR được dùng khi lọc và truy vấn metadata.
-2. Hai lần gọi `enable(Class)` cho phép ghi cả hai loại. `withoutThreshold()` giúp sự kiện ngắn vẫn có thể ghi.
-3. Callback theo tên chỉ có:
+1. The two classes extending `jdk.jfr.Event` define **two distinct types**: `lesson.Payment` and `lesson.Audit`. `@Name` is the JFR type name used when filtering and querying metadata.
+2. The two calls to `enable(Class)` allow recording both types. `withoutThreshold()` ensures short events can still be recorded.
+3. The named callback only has:
    `stream.onEvent("lesson.Payment", ...)`.
-   Nó chỉ được gọi cho Payment; truy cập field `amount` qua `RecordedEvent.getLong("amount")`.
-4. Callback tổng quát:
+   It is invoked only for Payment; it accesses the `amount` field via `RecordedEvent.getLong("amount")`.
+4. The general callback:
    `stream.onEvent(event -> { ... })`.
-   Nó được gọi cho các sự kiện stream phân phối, có thể bao gồm cả những sự kiện built-in khác. Ví dụ **chỉ đếm hai tên custom** bằng `event.getEventType().getName()` để stdout ổn định.
-5. Sự kiện Payment kích hoạt **hai callback**: một callback theo tên và một callback tổng quát. Sự kiện Audit chỉ đi vào callback tổng quát trong hai handler do ta đăng ký. Vì thế có ba lần giảm bộ đếm `CountDownLatch(3)`.
-6. `CountDownLatch.await(12, TimeUnit.SECONDS)` cho callback bất đồng bộ cơ hội chạy và từ chối test nếu không nhận đủ trong thời gian chờ. Đây là **giới hạn chờ của ví dụ**, không phải cam kết mọi JVM và tải hệ thống luôn phát sự kiện trong 12 giây.
-7. `AtomicInteger` và `AtomicReference` được dùng vì callback xử lý trên thread khác với `main` khi gọi `startAsync()`. Không dựa vào biến `int` thường bị cập nhật đồng thời mà thiếu đồng bộ.
-8. `try-with-resources` đảm bảo gọi `close()` khi rời khối, kể cả có lỗi. Test chỉ in kết quả sau khi đã nhận đủ callback; không dùng `Thread.sleep(...)` như một bảo đảm rằng event chắc chắn đã được nhận.
+   It is invoked for events dispatched by the stream, which may include other built-in events. The example **counts only the two custom names** using `event.getEventType().getName()` to keep stdout deterministic.
+5. The Payment event triggers **two callbacks**: one named callback and one general callback. The Audit event enters only the general callback among the two handlers we registered. Hence there are three decrements of `CountDownLatch(3)`.
+6. `CountDownLatch.await(12, TimeUnit.SECONDS)` gives asynchronous callbacks a chance to run and fails the test if not enough arrive within the wait window. This is the **example's wait limit**, not a promise that every JVM and system load always emits events within 12 seconds.
+7. `AtomicInteger` and `AtomicReference` are used because callbacks execute on a different thread from `main` when calling `startAsync()`. Do not rely on plain `int` variables mutated concurrently without synchronization.
+8. `try-with-resources` guarantees calling `close()` upon exiting the block, even on error. The test prints results only after receiving the expected callbacks; it does not use `Thread.sleep(...)` as a guarantee that events were definitely received.
 
-**Không suy ra** mọi event đều đi tới cả hai callback. Chỉ event khớp tên `lesson.Payment` mới vào callback riêng theo tên; callback tổng quát là luồng riêng cho mọi sự kiện mà stream cung cấp.
+**Do not infer** that every event goes to both callbacks. Only events matching `lesson.Payment` enter the dedicated named callback; the general callback is a separate channel for all events the stream provides.
 
-**Giới hạn chạy:** chương trình cần JVM có JFR hoạt động và có thể tạo repository. Khi môi trường không hỗ trợ hoặc không cho phép truy cập Flight Recorder, khởi tạo `RecordingStream` có thể thất bại. Điều này là giới hạn môi trường, không phải sai cú pháp.
+**Execution constraint:** the program requires a JVM with active JFR and permission to create a repository. When the environment lacks support or blocks Flight Recorder access, constructing `RecordingStream` may fail. That is an environment limitation, not a syntax error.
 
-## 5. Chương trình thứ hai: chỉ đăng ký một loại event, dù loại khác vẫn được ghi
+## 5. Second Program: Registering Only One Event Type, Even Though Another Is Still Recorded
 
-Ví dụ này chứng minh **chọn callback không đồng nghĩa tắt ghi loại khác**. Chúng ta bật cả hai loại, nhưng chỉ đăng ký một callback theo tên cho `lesson.Sensor`.
+This example proves **choosing a callback does not disable recording other types**. We enable both types, yet register only one named callback for `lesson.Sensor`.
 
-Tạo file **`RecordingStreamNamedOnlyDemo.java`**:
+Create file **`RecordingStreamNamedOnlyDemo.java`**:
 
 ~~~java
 import jdk.jfr.Event;
@@ -281,14 +281,14 @@ public class RecordingStreamNamedOnlyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordingStreamNamedOnlyDemo.java
 java RecordingStreamNamedOnlyDemo
 ~~~
 
-Stdout đã kiểm tra:
+Verified stdout:
 
 ~~~text
 selectedCount=1
@@ -296,19 +296,19 @@ lastTemperature=24
 namedOnly=true
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `lesson.Sensor` và `lesson.Debug` đều được bật bằng `enable(Class)`, và ta chủ động gọi `commit()` cho một event của mỗi loại.
-- Không có `onEvent("lesson.Debug", ...)` hay callback tổng quát, vì vậy code **không xử lý Debug**. Event Debug không kích hoạt callback dành cho Sensor.
-- `lastTemperature=24` được lấy từ **RecordedEvent** trong callback sau khi đọc `getInt("temperature")`, không phải trực tiếp đọc field của object `sensor` trong main.
-- Chỉ một callback được đăng ký, nên `selectedCount=1` trong lần chạy kiểm thử.
-- Dòng `namedOnly=true` là nhãn do chương trình in để minh họa trường hợp chỉ có callback theo tên; không phải một property tự động của `RecordingStream`.
+- `lesson.Sensor` and `lesson.Debug` are both enabled via `enable(Class)`, and we explicitly call `commit()` for one event of each type.
+- There is no `onEvent("lesson.Debug", ...)` or general callback, so the code **does not process Debug**. The Debug event does not trigger the callback meant for Sensor.
+- `lastTemperature=24` is read from the **RecordedEvent** inside the callback via `getInt("temperature")`, not directly from the `sensor` object's field in `main`.
+- Only one callback was registered, so `selectedCount=1` in the test run.
+- The line `namedOnly=true` is a label printed by the program to illustrate the named-callback-only case; it is not an automatic property of `RecordingStream`.
 
-Nếu muốn ngừng **ghi** event Debug, phải dùng `disable(DebugEvent.class)` hoặc không bật event đó tùy cấu hình áp dụng; việc không đăng ký callback chỉ quyết định **ai xử lý** event.
+If you want to stop **recording** Debug events, you must use `disable(DebugEvent.class)` or leave that event disabled depending on applied settings; omitting a callback only decides **who processes** the event.
 
-## 6. Callback tổng quát: đọc tên loại và lọc có chủ đích
+## 6. General Callback: Reading the Type Name and Filtering Intentionally
 
-Overload:
+The overload:
 
 ~~~java
 stream.onEvent(event -> {
@@ -317,11 +317,11 @@ stream.onEvent(event -> {
 });
 ~~~
 
-đăng ký một callback cho **mọi `RecordedEvent` trong stream**. Đây là đoạn minh họa bên trong code có biến `stream`, không phải chương trình độc lập.
+registers a callback for **every `RecordedEvent` in the stream**. This is an illustrative snippet inside code that has a `stream` variable, not a standalone program.
 
-Khi khối lượng sự kiện lớn, in toàn bộ event vào console có thể tạo overhead đáng kể; mỗi sự kiện còn có metadata và fields khác nhau, nên không được giả định tất cả đều có field `"amount"` hay `"temperature"`.
+When event volume is large, printing every event to the console can create substantial overhead; each event also has different metadata and fields, so you must not assume all of them have an `"amount"` or `"temperature"` field.
 
-Cách phân loại:
+Classification pattern:
 
 ~~~java
 stream.onEvent(event -> {
@@ -337,64 +337,64 @@ stream.onEvent(event -> {
 });
 ~~~
 
-Đây là **mã minh họa**, với `processPaymentAmount` và `processAuditAction` là các hàm nghiệp vụ chưa định nghĩa. Nó diễn giải ý tưởng đọc metadata trước khi truy cập field đặc thù.
+This is **illustrative code**, where `processPaymentAmount` and `processAuditAction` are undefined business functions. It demonstrates the idea of reading metadata before accessing type-specific fields.
 
-**Nên chọn overload nào?**
+**Which overload should you choose?**
 
-- Nếu chỉ cần một vài loại đã biết: **`onEvent(name, action)`** thường đơn giản và tránh để callback xử lý mỗi event không liên quan. Có thể đăng ký nhiều lần cho các tên khác nhau.
-- Nếu cần đếm thống kê **tất cả event được ghi**, thử nghiệm khám phá loại event hoặc viết collector chung: **`onEvent(action)`** thích hợp. Khi dùng để phân loại, tránh làm việc nặng trong callback.
-- Nếu cần **cả metric chung và xử lý đặc thù**: có thể dùng **cả hai**, nhưng phải hiểu một event có thể kích hoạt hai đoạn xử lý độc lập, dễ dẫn đến **đếm trùng** nếu bạn cộng chung kết quả của cả hai handler.
+- If you only need a few known types: **`onEvent(name, action)`** is usually simpler and avoids running a general callback for unrelated events. It can be registered multiple times for different names.
+- If you need to count statistics across **all recorded events**, explore event types experimentally, or write a generic collector: **`onEvent(action)`** fits well. When using it to classify events, avoid heavy work inside the callback.
+- If you need **both general metrics and type-specific handling**: you can use **both**, but understand that a single event can trigger two independent code paths, easily causing **double counting** if you sum the results of both handlers.
 
-Với dữ liệu trong callback, `event.getEventType().getName()` là cách xác định tên loại trực tiếp. Các getter như `getInt("temperature")`, `getLong("amount")` hoặc `getString("action")` yêu cầu field tương ứng thật sự tồn tại và có kiểu phù hợp; nếu thiếu hoặc sai kiểu, chương trình có thể ném exception.
+For data inside callbacks, `event.getEventType().getName()` directly identifies the type name. Getters like `getInt("temperature")`, `getLong("amount")`, or `getString("action")` require the corresponding field to actually exist with a compatible type; if missing or mismatched, the program may throw an exception.
 
-## 7. Thời điểm đăng ký, khởi động và dừng luồng
+## 7. Timing of Registration, Starting, and Stopping the Stream
 
-### `start()` và `startAsync()`
+### `start()` and `startAsync()`
 
-- `stream.start()` chạy xử lý các callback trong **thread đang gọi**, và thường **chặn** cho đến khi stream kết thúc. Nếu gọi từ main mà không có cơ chế đóng stream phù hợp, chương trình có thể tiếp tục chờ sự kiện.
-- `stream.startAsync()` tạo luồng xử lý **bất đồng bộ**. Các callback được thực thi trên một thread xử lý riêng, nên code sau `startAsync()` có thể tiếp tục tạo event.
-- Thực hành rõ ràng: **bật event và đăng ký callback trước khi start**, rồi sau đó tạo hoặc chờ sự kiện. Điều này tránh phải suy luận về event đã xảy ra trước khi handler sẵn sàng.
-- `close()` đóng và giải phóng tài nguyên stream. Dùng `try (RecordingStream stream = ...) { ... }` để không bỏ sót việc đóng khi có exception.
-- `RecordingStream.stop()` là API khác `close()` và có hành vi chờ các event đang ghi được tiêu thụ theo tài liệu; **không nên gọi `stop()` ngay trong callback `onEvent`**, vì nó có thể chặn không kết thúc khi thread xử lý tự chờ chính nó. Nếu cần kết thúc từ callback, xem cách sử dụng `close()` hoặc báo tín hiệu cho thread điều khiển.
+- `stream.start()` runs callback processing on the **calling thread**, and typically **blocks** until the stream ends. If called from `main` without a suitable stream-closing mechanism, the program may keep waiting for events.
+- `stream.startAsync()` creates **asynchronous** processing. Callbacks execute on a separate processing thread, so code after `startAsync()` can continue generating events.
+- Clear practice: **enable events and register callbacks before starting**, then create or wait for events afterward. This avoids reasoning about events that occurred before handlers were ready.
+- `close()` closes and releases stream resources. Use `try (RecordingStream stream = ...) { ... }` so closing is not skipped when exceptions occur.
+- `RecordingStream.stop()` is a different API from `close()` and, per documentation, waits for recorded events to be consumed; **do not call `stop()` directly inside an `onEvent` callback**, because it can block indefinitely when the processing thread waits on itself. If you need to stop from a callback, consider using `close()` or signaling the controlling thread.
 
-### Không kỳ vọng callback xảy ra ngay tức thì
+### Do Not Expect Callbacks to Fire Instantaneously
 
-JFR chuyển sự kiện theo **batches**. Có thể có độ trễ giữa `commit()` và việc callback được gọi. Không nên viết:
+JFR transfers events in **batches**. There can be latency between `commit()` and callback invocation. Do not write:
 
 ~~~java
 stream.startAsync();
 event.commit();
-System.out.println(counter.get()); // không bảo đảm đã tăng
+System.out.println(counter.get()); // not guaranteed to have incremented
 ~~~
 
-Đây là **mã minh họa chứa các biến giả định** và cố ý trình bày lỗi kiểm thử bất đồng bộ. Ngay sau `commit()`, thread xử lý JFR có thể chưa nhận batch.
+This is **illustrative code with placeholder variables** intentionally demonstrating an asynchronous testing bug. Immediately after `commit()`, the JFR processing thread may not have received the batch yet.
 
-Cách đáng tin hơn cho test là dùng `CountDownLatch` hoặc một cơ chế đồng bộ tương đương có **timeout**, như hai chương trình hoàn chỉnh. Đừng dựa vào `Thread.sleep(100)` như tiêu chuẩn chắc chắn event được giao đúng hạn; nó tạo test không ổn định khi máy chậm hoặc tải cao.
+A more reliable approach for tests is using `CountDownLatch` or an equivalent synchronization mechanism with a **timeout**, as in the two complete programs. Do not rely on `Thread.sleep(100)` as a guarantee that events are delivered on time; it produces flaky tests on slow machines or under high load.
 
-### `onError` và ngoại lệ trong callback
+### `onError` and Exceptions in Callbacks
 
-`stream.onError(action)` đăng ký một hành động nếu lỗi không mong đợi xảy ra trong callback. Khi không có handler, runtime có thể in stack trace vào stderr. Khi đang học hoặc xây môi trường thử nghiệm, nên xử lý lỗi callback theo cách có thể quan sát, ví dụ lưu vào `AtomicReference<Throwable>` hoặc log. Không tự cho rằng exception ném trong callback async sẽ xuất hiện nguyên vẹn trong thread main.
+`stream.onError(action)` registers an action if an unexpected error occurs inside a callback. Without a handler, the runtime may print a stack trace to stderr. While learning or building a test harness, handle callback errors visibly, such as storing into an `AtomicReference<Throwable>` or logging. Do not assume an exception thrown in an async callback will surface intact on the `main` thread.
 
-**Lưu ý:** nếu callback ném exception trước khi giảm `CountDownLatch`, test có thể timeout; do đó báo lỗi callback rõ ràng giúp tìm nguyên nhân thay vì chỉ nhìn thấy timeout.
+**Note:** if a callback throws an exception before decrementing `CountDownLatch`, the test may time out; reporting callback errors clearly helps find the root cause instead of seeing only a timeout.
 
-## 8. `RecordedEvent` là dữ liệu stream, không phải object `Event` ban đầu
+## 8. `RecordedEvent` Is Stream Data, Not the Original `Event` Object
 
-Hai lớp thường dễ nhầm:
+Two easily confused classes:
 
-| Loại | Dùng ở đâu? | Ý nghĩa |
+| Type | Where is it used? | Meaning |
 | --- | --- | --- |
-| `jdk.jfr.Event` | Ứng dụng định nghĩa/custom event | Tạo event, điền field, gọi `commit()` để ghi |
-| `jdk.jfr.consumer.RecordedEvent` | Callback `onEvent(...)` | Bản ghi đã được tiêu thụ, đọc metadata và các field qua getter |
-| `jdk.jfr.EventType` | `event.getEventType()` | Metadata của **loại** event, bao gồm tên |
-| `Consumer<RecordedEvent>` | Tham số `onEvent` | Hàm xử lý cho từng event được phân phối |
+| `jdk.jfr.Event` | Application defines custom events | Create event, populate fields, call `commit()` to record |
+| `jdk.jfr.consumer.RecordedEvent` | `onEvent(...)` callback | Consumed record; read metadata and fields via getters |
+| `jdk.jfr.EventType` | `event.getEventType()` | Metadata of the event **type**, including name |
+| `Consumer<RecordedEvent>` | `onEvent` parameter | Handler function for each dispatched event |
 
-Ví dụ: `Payment payment = new Payment(); payment.amount = 450; payment.commit();` ở phía tạo event; handler nhận `RecordedEvent event` và dùng `event.getLong("amount")` ở phía tiêu thụ.
+For example: `Payment payment = new Payment(); payment.amount = 450; payment.commit();` on the event-producing side; the handler receives `RecordedEvent event` and uses `event.getLong("amount")` on the consuming side.
 
-Một chi tiết quan trọng của `EventStream`: khi cho phép **tái sử dụng RecordedEvent** (`setReuse(true)`), đối tượng event có thể bị dùng lại trong những lần dispatch tiếp theo. Khi đó, không giữ tham chiếu `RecordedEvent` sau khi callback hoàn tất. Trong chương trình minh họa, handler đọc tên và giá trị primitive **ngay bên trong callback**, rồi ghi chúng vào `AtomicInteger`; đây là cách tránh phải giữ reference của event. Nếu thật sự cần giữ `RecordedEvent` để xử lý sau callback, hãy cân nhắc `setReuse(false)`, nhu cầu bộ nhớ, và bảo đảm thread safety phù hợp.
+An important `EventStream` detail: when **reusing `RecordedEvent` instances** is enabled (`setReuse(true)`), the event object can be reused across subsequent dispatches. In that mode, do not retain a `RecordedEvent` reference after the callback finishes. In the demo programs, handlers read the name and primitive values **right inside the callback**, writing them into `AtomicInteger`; this avoids holding onto the event reference. If you truly need to keep `RecordedEvent` for processing after the callback, consider `setReuse(false)`, memory requirements, and proper thread safety.
 
-## 9. Đăng ký nhiều handler, bỏ đăng ký và hiệu năng
+## 9. Registering Multiple Handlers, Unregistering, and Performance
 
-Có thể gọi `onEvent` nhiều lần; mỗi lần là một đăng ký mới. Ví dụ:
+`onEvent` can be called multiple times; each call is a new registration. For example:
 
 ~~~java
 java.util.function.Consumer<jdk.jfr.consumer.RecordedEvent> handler =
@@ -404,101 +404,101 @@ stream.onEvent("lesson.Payment", handler);
 stream.onEvent(handler);
 ~~~
 
-Đây là mã minh họa nằm trong scope có biến `stream`. Nếu một Payment được ghi và phân phối, **hai đăng ký** trên có thể gọi cùng handler hai lần. Đó là hành vi đăng ký, không phải JVM tự nhân đôi event.
+This is illustrative code within a scope that has variable `stream`. If one Payment is recorded and dispatched, **the two registrations** above may invoke the same handler twice. That is registration behavior, not the JVM duplicating events.
 
-Muốn bỏ callback, `EventStream.remove(Object action)` có thể hủy đăng ký hành động tương ứng. Để làm được điều đó, hãy **giữ tham chiếu đến object handler**:
+To remove a callback, `EventStream.remove(Object action)` can unregister the corresponding action. To do so, **keep a reference to the handler object**:
 
 ~~~java
 boolean removed = stream.remove(handler);
 ~~~
 
-Ghi nhớ: `remove(...)` bỏ handler, **không disable việc ghi loại JFR**. Nếu đã đăng ký cùng action object nhiều lần, `remove` bỏ tất cả các đăng ký của action đó theo tài liệu API. Cần xác định vòng đời handler rõ ràng để tránh đăng ký trùng ngoài ý muốn.
+Remember: `remove(...)` removes the handler; **it does not disable recording the JFR type**. If the same action object was registered multiple times, `remove` removes all registrations of that action per the API docs. Define handler lifecycles clearly to avoid accidental duplicate registrations.
 
-Về hiệu năng và độ tin cậy:
+Regarding performance and reliability:
 
-1. **Ưu tiên lọc theo tên từ sớm** nếu chỉ cần một nhóm nhỏ event: `onEvent("name", action)` tránh chạy callback tổng quát cho mọi loại event.
-2. **Chỉ enable event cần thiết:** số lượng event được ghi, threshold và metadata có thể tạo chi phí quan sát đáng kể.
-3. **Callback nên xử lý nhanh:** nếu phải làm I/O, gọi mạng hoặc tính toán nặng, nên cân nhắc chuyển dữ liệu cần thiết sang một hàng đợi có giới hạn và xử lý ở nơi khác.
-4. **Thread safety:** với `startAsync()`, callback không chạy trên thread main; dùng các primitive đồng bộ như `AtomicInteger`, `CountDownLatch` hoặc collections thread-safe khi cần chia sẻ trạng thái.
-5. **Không dựa vào thứ tự tương đối của các callback như một sự thật nghiệp vụ:** events được xử lý theo batches, lịch flush có thể ảnh hưởng thời điểm nhận. Khi cần bảo đảm thứ tự hoặc đầy đủ qua giai đoạn đóng stream, phải thiết kế đồng bộ rõ ràng.
-6. **Kiểm tra tính khả dụng của JFR:** VM không hỗ trợ JFR, quyền truy cập không đủ hoặc repository không tạo được có thể khiến khởi tạo/thực thi thất bại; cần quản lý lỗi vận hành.
+1. **Prefer filtering by name early** if only a small subset of events is needed: `onEvent("name", action)` avoids running a general callback on every event type.
+2. **Enable only necessary events:** recorded event volume, thresholds, and metadata can create notable observation overhead.
+3. **Callbacks should execute quickly:** if I/O, network calls, or heavy computation is required, consider forwarding needed data to a bounded queue and processing elsewhere.
+4. **Thread safety:** with `startAsync()`, callbacks do not run on the main thread; use synchronization primitives like `AtomicInteger`, `CountDownLatch`, or thread-safe collections when sharing state.
+5. **Do not rely on relative callback ordering as a business invariant:** events are processed in batches, and flush schedules can affect arrival timing. When ordering or completeness across stream shutdown must be guaranteed, design explicit synchronization.
+6. **Check JFR availability:** VMs lacking JFR support, insufficient permissions, or failures creating a repository can cause initialization/execution failures; manage operational errors cleanly.
 
-## 10. Các lỗi phổ biến và cách sửa
+## 10. Common Mistakes and Fixes
 
-**Lỗi 1 — Nghĩ `onEvent("jdk.CPULoad", ...)` tự bật CPU Load.**  
-Sai. `onEvent` chỉ đăng ký callback; nếu event chưa được bật trong recording, cần `enable("jdk.CPULoad")` hoặc dùng cấu hình đã bật event đó.
+**Mistake 1 — Thinking `onEvent("jdk.CPULoad", ...)` automatically enables CPU Load.**  
+False. `onEvent` only registers a callback; if the event is not enabled in the recording, you need `enable("jdk.CPULoad")` or a configuration that already enables it.
 
-**Lỗi 2 — Nghĩ `onEvent(action)` sẽ tự bật toàn bộ sự kiện JVM.**  
-Sai. Nó chỉ nhận **mọi event đang được phân phối trong stream**. Số loại được ghi phụ thuộc cấu hình và những sự kiện thật sự phát sinh.
+**Mistake 2 — Thinking `onEvent(action)` automatically enables all JVM events.**  
+False. It receives only **every event currently dispatched in the stream**. Which types are recorded depends on configuration and which events actually occur.
 
-**Lỗi 3 — Dùng tên class đơn giản thay cho tên JFR.**  
-Với `@Name("lesson.Payment")`, đăng ký đúng là `onEvent("lesson.Payment", ...)`. Nếu không rõ tên, xem annotation hoặc `event.getEventType().getName()` khi có callback tổng quát.
+**Mistake 3 — Using the simple class name instead of the JFR name.**  
+With `@Name("lesson.Payment")`, the right registration is `onEvent("lesson.Payment", ...)`. If unsure of the name, check the annotation or `event.getEventType().getName()` in a general callback.
 
-**Lỗi 4 — Đọc field không có ở mọi loại event.**  
-Callback tổng quát có thể nhận `lesson.Payment`, `lesson.Audit` hoặc event built-in. Không gọi `event.getLong("amount")` vô điều kiện cho mọi loại.
+**Mistake 4 — Reading a field that does not exist on all event types.**  
+A general callback can receive `lesson.Payment`, `lesson.Audit`, or built-in events. Do not unconditionally call `event.getLong("amount")` for every type.
 
-**Lỗi 5 — Gọi `onEvent(...)` nhưng không start.**  
-Đăng ký thành công không làm handler tự chạy. Phải gọi `start()` hoặc `startAsync()`.
+**Mistake 5 — Calling `onEvent(...)` without starting.**  
+Successful registration does not start running handlers. You must call `start()` or `startAsync()`.
 
-**Lỗi 6 — Commit event trước khi sẵn sàng ghi/nhận.**  
-Nếu event xảy ra trước khi stream được cấu hình/start, bạn không thể mặc định event đó xuất hiện trong luồng. Đăng ký và start trước khi tạo event trong ví dụ.
+**Mistake 6 — Committing events before ready to record/receive.**  
+If an event occurs before the stream is configured/started, you cannot assume it will appear in the stream. Register and start before creating events in examples.
 
-**Lỗi 7 — Test bằng `sleep` ngắn rồi kết luận mất event.**  
-JFR dùng batches và việc giao callback bất đồng bộ có thể trễ. Dùng latch/timeout hoặc cơ chế đồng bộ được thiết kế cho stream.
+**Mistake 7 — Testing with a short `sleep` and concluding events were lost.**  
+JFR uses batches and asynchronous callback delivery can be delayed. Use a latch/timeout or a synchronization mechanism designed for streams.
 
-**Lỗi 8 — In/đếm hai lần khi dùng cả hai overload.**  
-Một event khớp tên có thể đi qua callback theo tên **và** callback chung. Nếu cả hai cùng tăng một metric, tổng sẽ đếm trùng.
+**Mistake 8 — Printing/counting twice when using both overloads.**  
+An event matching the name can pass through both the named callback **and** the general callback. If both increment the same metric, totals will double-count.
 
-**Lỗi 9 — Giữ trực tiếp `RecordedEvent` ngoài callback trong chế độ reuse.**  
-Khi tái sử dụng được bật, nội dung đối tượng có thể đổi sau callback. Hãy sao chép giá trị cần lưu hoặc cấu hình reuse phù hợp.
+**Mistake 9 — Retaining `RecordedEvent` directly past the callback in reuse mode.**  
+When reuse is enabled, the object's contents can change after the callback. Copy needed values or configure reuse appropriately.
 
-**Lỗi 10 — Quên đóng stream.**  
-Dùng try-with-resources; nếu theo dõi dài hạn, quản lý vòng đời rõ ràng. Không gọi `stop()` từ chính callback rồi khiến stream tự chờ.
+**Mistake 10 — Forgetting to close the stream.**  
+Use `try-with-resources`; for long-term monitoring, manage the lifecycle explicitly. Do not call `stop()` from the callback itself and cause the stream to wait on itself.
 
-## 11. Quy trình lựa chọn overload trong dự án
+## 11. Project Workflow for Choosing an Overload
 
-| Câu hỏi | Quyết định |
+| Question | Decision |
 | --- | --- |
-| Chỉ muốn theo dõi `jdk.GarbageCollection`? | Bật loại đó nếu cần, rồi `onEvent("jdk.GarbageCollection", handler)` |
-| Muốn theo dõi `jdk.CPULoad` và `jdk.GarbageCollection` riêng? | Hai callback theo tên, hoặc một callback tổng quát có nhánh lọc nếu có lý do |
-| Muốn thống kê mọi loại event stream nhận? | `onEvent(handler)` và đọc `event.getEventType().getName()` |
-| Muốn vừa thống kê chung vừa xử lý Payment riêng? | Kết hợp hai overload, chú ý khả năng cùng event kích hoạt cả hai |
-| Callback không bao giờ chạy? | Kiểm tra tên event, `enable`, threshold, event có thực sự được commit, stream có start và còn mở, lỗi callback |
-| Test callback không ổn định? | Tạo custom events để chủ động commit; dùng latch có timeout, không phụ thuộc sự kiện GC/CPU có xuất hiện |
-| Cần giảm overhead? | Enable đúng loại, dùng threshold hợp lý, callback theo tên, xử lý nhanh |
-| Cần bỏ một handler? | Giữ tham chiếu `Consumer<RecordedEvent>` rồi `remove(handler)` |
+| Only want to monitor `jdk.GarbageCollection`? | Enable that type if needed, then `onEvent("jdk.GarbageCollection", handler)` |
+| Want to monitor `jdk.CPULoad` and `jdk.GarbageCollection` separately? | Two named callbacks, or one general callback with filter branches if justified |
+| Want statistics on every event type the stream receives? | `onEvent(handler)` and read `event.getEventType().getName()` |
+| Want both general stats and Payment-specific handling? | Combine both overloads, watching out that one event can trigger both |
+| Callback never runs? | Check event name, `enable`, threshold, whether the event actually committed, whether stream started and is still open, and callback errors |
+| Callback tests flaky? | Create custom events to commit explicitly; use a latch with timeout instead of relying on GC/CPU events appearing |
+| Need to reduce overhead? | Enable only needed types, use sensible thresholds, named callbacks, fast processing |
+| Need to remove a handler? | Hold the `Consumer<RecordedEvent>` reference and call `remove(handler)` |
 
-## 12. Câu hỏi luyện tập
+## 12. Practice Questions
 
-**Câu 1.** Khác biệt giữa `onEvent("lesson.A", handler)` và `onEvent(handler)` là gì?  
-**Đáp án:** Cái đầu chỉ gọi handler cho các sự kiện có tên loại `lesson.A`; cái sau gọi handler cho mọi event được phân phối trong stream.
+**Question 1.** What is the difference between `onEvent("lesson.A", handler)` and `onEvent(handler)`?  
+**Answer:** The first invokes the handler only for events with type name `lesson.A`; the second invokes the handler for every event dispatched in the stream.
 
-**Câu 2.** Chỉ gọi `onEvent("lesson.A", handler)`, chưa bật ghi event A, có đảm bảo callback chạy không?  
-**Đáp án:** Không. Cần event được ghi trong recording, thực sự xảy ra và được stream xử lý; có thể phải gọi `enable(...)`.
+**Question 2.** If you only call `onEvent("lesson.A", handler)` without enabling recording for event A, is the callback guaranteed to run?  
+**Answer:** No. The event must be recorded in the recording, actually occur, and be processed by the stream; calling `enable(...)` may be required.
 
-**Câu 3.** Có thể dùng cả hai overload trên một `RecordingStream` không?  
-**Đáp án:** Có. Khi event A khớp tên, nó có thể được chuyển cho cả callback theo tên và callback chung.
+**Question 3.** Can both overloads be used on one `RecordingStream`?  
+**Answer:** Yes. When event A matches the name, it can be dispatched to both the named callback and the general callback.
 
-**Câu 4.** `onEvent(handler)` nghĩa là tất cả loại JFR trong JVM đều được bật ghi?  
-**Đáp án:** Không. “Mọi” giới hạn trong **các event đã được phân phối**, không liên quan đến việc bật ghi các loại khác.
+**Question 4.** Does `onEvent(handler)` mean all JFR types in the JVM are enabled for recording?  
+**Answer:** No. “All” is scoped to **events already dispatched**, unrelated to enabling recording of other types.
 
-**Câu 5.** Có thể dùng `event.getLong("amount")` trong callback tổng quát cho mọi event không?  
-**Đáp án:** Không. Chỉ đọc field sau khi biết loại và schema của event có field đó với kiểu tương ứng.
+**Question 5.** Can `event.getLong("amount")` be called inside a general callback for all events?  
+**Answer:** No. Read a field only after verifying the event's type and schema contain that field with a compatible type.
 
-**Câu 6.** Vì sao kiểm thử `Thread.sleep(100)` sau `commit()` là không đáng tin?  
-**Đáp án:** Stream chạy bất đồng bộ, sự kiện tới theo batch; thời điểm dispatch không được bảo đảm trong 100 ms. Nên dùng latch có timeout.
+**Question 6.** Why is testing with `Thread.sleep(100)` after `commit()` unreliable?  
+**Answer:** The stream runs asynchronously and events arrive in batches; dispatch timing is not guaranteed within 100 ms. Use a latch with a timeout.
 
-**Câu 7.** Muốn callback nhận các giá trị event sau khi nó kết thúc, cần chú ý điều gì?  
-**Đáp án:** Đối tượng `RecordedEvent` có thể được tái sử dụng theo cấu hình; đọc/sao chép các giá trị cần thiết trong callback hoặc cân nhắc `setReuse(false)`.
+**Question 7.** If you want to use event values after the callback finishes, what must you watch out for?  
+**Answer:** `RecordedEvent` instances can be reused depending on configuration; read/copy needed values inside the callback or consider `setReuse(false)`.
 
-**Câu 8.** `remove(handler)` có tắt ghi loại event không?  
-**Đáp án:** Không. Nó chỉ hủy đăng ký callback; bật/tắt ghi thuộc về `enable/disable` và event settings.
+**Question 8.** Does `remove(handler)` disable recording that event type?  
+**Answer:** No. It only unregisters the callback; enabling/disabling recording belongs to `enable/disable` and event settings.
 
-## Nguồn Java chính thức
+## Official Java References
 
-- Oracle Java SE 17 — `jdk.jfr.consumer.RecordingStream`, hai overload `onEvent`, `enable`, `startAsync` và `close`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
-- Oracle Java SE 17 — `jdk.jfr.consumer.EventStream`, quy tắc callback, `remove`, `setReuse`, `onError` và event batches: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
-- Oracle Java SE 26 — `jdk.jfr.consumer.EventStream` (API hiện đại, các overload `onEvent` vẫn được hỗ trợ): https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
-- Oracle Java SE 17 — `jdk.jfr.Event`, tạo và commit custom event: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html
-- Oracle Java SE 17 — `jdk.jfr.consumer.RecordedEvent`, đọc fields và metadata: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html
-- Oracle Java Flight Recorder API Programmer's Guide — RecordingStream và hành động `onEvent`: https://docs.oracle.com/en/java/javase/17/jfapi/
+- Oracle Java SE 17 — `jdk.jfr.consumer.RecordingStream`, two `onEvent` overloads, `enable`, `startAsync`, and `close`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
+- Oracle Java SE 17 — `jdk.jfr.consumer.EventStream`, callback rules, `remove`, `setReuse`, `onError`, and event batches: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
+- Oracle Java SE 26 — `jdk.jfr.consumer.EventStream` (modern API, `onEvent` overloads remain supported): https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
+- Oracle Java SE 17 — `jdk.jfr.Event`, creating and committing custom events: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html
+- Oracle Java SE 17 — `jdk.jfr.consumer.RecordedEvent`, reading fields and metadata: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html
+- Oracle Java Flight Recorder API Programmer's Guide — RecordingStream and `onEvent` actions: https://docs.oracle.com/en/java/javase/17/jfapi/

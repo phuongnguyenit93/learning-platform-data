@@ -1,75 +1,75 @@
-# Lấy hoặc đặt schema của kết nối JDBC
+# Getting or Setting the Schema of a JDBC Connection
 
-## Mục tiêu
+## Goal
 
-Một cơ sở dữ liệu quan hệ có thể tổ chức bảng, view và các đối tượng khác thành nhiều **schema**. Khi truy vấn bằng JDBC, cần biết **schema hiện tại của `Connection`** và khi nào nên thay đổi nó để câu SQL tham chiếu đúng đối tượng.
+A relational database can organize tables, views, and other objects into multiple **schemas**. When querying via JDBC, you need to know the **current schema of the `Connection`** and when to change it so SQL statements reference the intended objects.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng `Connection.getSchema()` để đọc schema hiện tại và `Connection.setSchema(String)` để yêu cầu đổi schema cho kết nối.
-- Hiểu tác động của schema mặc định lên tên bảng có hoặc không có tiền tố schema.
-- Chọn đúng thời điểm đổi schema so với `Statement`/`PreparedStatement`, kiểm tra hỗ trợ từ JDBC driver.
-- Quản lý trạng thái schema an toàn khi dùng connection pool, transaction và ứng dụng đa tenant.
-- Chạy chương trình Java 17+ chứng minh hai schema có bảng trùng tên nhưng trả về hai kết quả khác nhau.
+- Use `Connection.getSchema()` to read the current schema and `Connection.setSchema(String)` to request a schema change for the connection.
+- Understand the effect of the default schema on table names with or without a schema prefix.
+- Choose the right timing to change schemas relative to `Statement`/`PreparedStatement`, and check JDBC driver support.
+- Manage schema state safely when using connection pools, transactions, and multi-tenant applications.
+- Run a Java 17+ program demonstrating two schemas with identically named tables returning two different results.
 
-Đây là kiến thức thuộc **JDBC API hiện hành**: `getSchema()` và `setSchema()` có từ JDBC 4.1 (Java 7) và vẫn được cung cấp trong Java 17+.
+This belongs to the **current JDBC API**: `getSchema()` and `setSchema()` have existed since JDBC 4.1 (Java 7) and remain available in Java 17+.
 
-## 1. Schema của kết nối là gì?
+## 1. What Is a Connection's Schema?
 
-Trong ngữ cảnh này, **schema** là không gian tên dành cho đối tượng SQL, ví dụ:
+In this context, a **schema** is a namespace for SQL objects, for example:
 
 ~~~text
-Một cơ sở dữ liệu
+A database
 ├── PUBLIC
 │   └── BOOKS
 └── SALES
     └── BOOKS
 ~~~
 
-Hai bảng `PUBLIC.BOOKS` và `SALES.BOOKS` có thể có cấu trúc tương tự nhưng chứa dữ liệu khác nhau. Khi viết tên đầy đủ `SALES.BOOKS`, câu SQL chỉ rõ schema. Khi viết `BOOKS`, DBMS dùng quy tắc phân giải tên của **session/kết nối hiện tại**, trong đó schema mặc định có vai trò quan trọng.
+The two tables `PUBLIC.BOOKS` and `SALES.BOOKS` may have similar structures yet contain different data. Writing the qualified name `SALES.BOOKS` explicitly specifies the schema. Writing `BOOKS` causes the DBMS to use the name-resolution rules of the **current session/connection**, where the default schema plays an important role.
 
-Ví dụ minh họa với H2:
+Illustrative example with H2:
 
 ~~~sql
 SELECT TITLE FROM BOOKS WHERE ID = 1;
 SELECT TITLE FROM SALES.BOOKS WHERE ID = 1;
 ~~~
 
-Truy vấn thứ nhất có thể đọc `PUBLIC.BOOKS` hoặc `SALES.BOOKS` tùy schema hiện hành; truy vấn thứ hai chỉ rõ bảng trong `SALES`. Một số hệ quản trị hỗ trợ **schema search path** gồm nhiều schema và các quy tắc phân giải phức tạp hơn; không mặc định rằng mọi DBMS luôn tìm ở đúng một schema.
+The first query may read `PUBLIC.BOOKS` or `SALES.BOOKS` depending on the current schema; the second explicitly specifies the table in `SALES`. Some DBMSs support a **schema search path** spanning multiple schemas and more complex resolution rules; do not assume every DBMS always looks in just one schema.
 
-Schema của kết nối **không phải**:
+A connection's schema is **not**:
 
-- Tên cơ sở dữ liệu/catalog: JDBC có API riêng `getCatalog()`/`setCatalog()`; ý nghĩa catalog và schema tùy DBMS.
-- Cấu trúc JSON, XML hay kiểu dữ liệu validation schema.
-- Quyền truy cập: chọn schema **không tự cấp quyền** đọc/ghi bảng.
-- Lệnh tạo schema: `setSchema("SALES")` không thay thế `CREATE SCHEMA SALES`.
+- Database/catalog name: JDBC has a separate `getCatalog()`/`setCatalog()` API; catalog and schema meanings depend on the DBMS.
+- JSON, XML, or validation schema data structures.
+- Access permissions: selecting a schema **does not automatically grant permissions** to read/write tables.
+- A schema creation statement: `setSchema("SALES")` does not replace `CREATE SCHEMA SALES`.
 
-## 2. Hai API JDBC cần nhớ
+## 2. Two JDBC APIs to Remember
 
-Các phương thức trong `java.sql.Connection`:
+Methods in `java.sql.Connection`:
 
 ~~~java
 String currentSchema = connection.getSchema();
 connection.setSchema("SALES");
 ~~~
 
-| API | Mục đích | Giá trị / kết quả cần nhớ |
+| API | Purpose | Values / Outcomes to Remember |
 | --- | --- | --- |
-| `String getSchema() throws SQLException` | Đọc tên schema hiện tại của connection | Trả `String` hoặc `null` khi không có schema hiện tại |
-| `void setSchema(String schema) throws SQLException` | Yêu cầu connection chuyển sang schema được chỉ định | Không trả giá trị; ảnh hưởng phụ thuộc JDBC driver/DBMS |
-| `String getCatalog()` / `setCatalog(String)` | Làm việc với catalog | Không đồng nghĩa với schema trên mọi DBMS |
-| `DatabaseMetaData.getSchemas()` | Liệt kê metadata schema mà driver báo cáo | Dùng để khám phá metadata, không chứng minh quyền truy cập bảng |
+| `String getSchema() throws SQLException` | Reads the current schema name of the connection | Returns `String` or `null` when there is no current schema |
+| `void setSchema(String schema) throws SQLException` | Requests the connection to switch to the specified schema | Returns void; effect depends on JDBC driver/DBMS |
+| `String getCatalog()` / `setCatalog(String)` | Works with the catalog | Not synonymous with schema across all DBMSs |
+| `DatabaseMetaData.getSchemas()` | Lists schema metadata reported by the driver | Used for metadata discovery; does not prove table access permissions |
 
 ### `getSchema()`
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
     String schema = connection.getSchema();
-    System.out.println("Schema hiện tại: " + schema);
+    System.out.println("Current schema: " + schema);
 }
 ~~~
 
-Đây là **đoạn trong ứng dụng đã có `DataSource`**, không phải chương trình độc lập. `getSchema()` đọc trạng thái của **chính connection đó**, không đọc một biến cấu hình toàn cục. Giá trị `null` là hợp lệ theo hợp đồng JDBC và phải được xử lý như trạng thái không có tên schema được báo cáo; đừng mặc định luôn nhận `PUBLIC` hoặc `dbo`.
+This is a **snippet in an application that already has a `DataSource`**, not a standalone program. `getSchema()` reads the state of **that specific connection**, not a global configuration variable. Returning `null` is valid per the JDBC contract and must be handled as no schema name reported; do not assume you always get `PUBLIC` or `dbo`.
 
 ### `setSchema(String)`
 
@@ -77,7 +77,7 @@ try (Connection connection = dataSource.getConnection()) {
 try (Connection connection = dataSource.getConnection()) {
     connection.setSchema("SALES");
 
-    // Tạo statement sau khi chọn schema.
+    // Create statement after selecting schema.
     try (PreparedStatement ps =
             connection.prepareStatement(
                     "SELECT ID, TITLE FROM BOOKS WHERE ID = ?")) {
@@ -91,69 +91,69 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đây cũng là đoạn minh họa với `DataSource`, schema `SALES` và bảng `BOOKS` đã tồn tại. `setSchema()` **chỉ đổi ngữ cảnh schema trên connection**, không tạo schema hoặc di chuyển bảng. DBMS có thể từ chối schema không tồn tại/không được phép qua `SQLException`.
+This is also an illustrative snippet with `DataSource`, schema `SALES`, and table `BOOKS` already existing. `setSchema()` **only changes the schema context on the connection**; it does not create schemas or move tables. The DBMS may reject nonexistent/unauthorized schemas via `SQLException`.
 
-**Giới hạn khả chuyển được Java API quy định:**
+**Portability limits defined by the Java API:**
 
-1. Nếu driver không hỗ trợ schema, `setSchema()` **có thể bị bỏ qua âm thầm**. Vì vậy, lệnh gọi thành công không đủ chứng minh ngữ cảnh đã đổi.
-2. `setSchema()` **không tác động lên những `Statement` đã tạo hoặc chuẩn bị trước đó**. JDBC không buộc driver phải chuẩn bị SQL tại cùng một thời điểm. Để khả chuyển tốt nhất, **gọi `setSchema()` trước `createStatement()`/`prepareStatement()`/`prepareCall()`**.
-3. `getSchema()` trả tên schema hiện tại hoặc `null`; lỗi truy cập DB hoặc connection đã đóng có thể gây `SQLException`.
-4. Quy tắc đặt tên, chữ hoa/chữ thường, tên có dấu nháy kép và cách phân giải object là quy tắc **của DBMS/driver**. Trên H2, tên schema được tạo không trích dẫn thường ở dạng chữ hoa; `setSchema("SALES")` khác `setSchema("sales")`.
+1. If the driver does not support schemas, `setSchema()` **may be silently ignored**. Therefore, a call succeeding is not enough to prove the context changed.
+2. `setSchema()` **does not affect `Statement`s created or prepared previously**. JDBC does not force drivers to prepare SQL at the same moment. For best portability, **call `setSchema()` before `createStatement()`/`prepareStatement()`/`prepareCall()`**.
+3. `getSchema()` returns the current schema name or `null`; DB access errors or a closed connection can throw `SQLException`.
+4. Naming rules, case sensitivity, double-quoted identifiers, and object resolution rules belong to the **DBMS/driver**. In H2, unquoted created schema names are usually uppercase; `setSchema("SALES")` differs from `setSchema("sales")`.
 
-Để xác nhận việc đổi schema có hiệu lực, hãy kiểm tra `getSchema()` và thực hiện truy vấn thích hợp trong môi trường/driver thực tế; riêng `getSchema()` có thể chưa chứng minh mọi câu SQL phân giải đối tượng giống kỳ vọng nếu DBMS có search path phức tạp.
+To confirm the schema change took effect, check `getSchema()` and run an appropriate query in the real environment/driver; `getSchema()` alone might not prove every SQL statement resolves objects as expected if the DBMS has a complex search path.
 
-## 3. Thứ tự gọi đúng trong một đơn vị truy vấn
+## 3. Correct Call Order in a Query Unit
 
 ~~~text
-Mượn / mở Connection
+Borrow / open Connection
     |
-    +-- getSchema() để biết schema đang dùng (nếu cần)
+    +-- getSchema() to observe active schema (if needed)
     |
-    +-- setSchema("SALES") khi ứng dụng cần đổi
+    +-- setSchema("SALES") when application needs to switch
     |
     +-- prepareStatement("SELECT ... FROM BOOKS ...")
     |
-    +-- Gán tham số -> executeQuery() -> đọc ResultSet
+    +-- Bind parameters -> executeQuery() -> read ResultSet
     |
-    +-- Đóng ResultSet -> PreparedStatement
+    +-- Close ResultSet -> PreparedStatement
     |
-    +-- Khôi phục schema cũ nếu hợp đồng connection yêu cầu
+    +-- Restore old schema if required by connection contract
     |
-    +-- Đóng / hoàn trả Connection cho pool
+    +-- Close / return Connection to pool
 ~~~
 
-Không đổi schema trong khi còn dùng một statement hoặc result set được tạo dưới ngữ cảnh trước đó. Không chia sẻ một `Connection` đang bị thay schema giữa các luồng hay nhiều request độc lập; một request có thể làm request khác đọc nhầm schema.
+Do not switch schemas while still using a statement or result set created under a previous context. Do not share a `Connection` whose schema is being changed across threads or independent requests; one request can cause another to read from the wrong schema.
 
-Ví dụ thứ tự không nên dùng:
+Example of an order to avoid:
 
 ~~~java
-// Không làm vậy nếu muốn statement chắc chắn chạy ở schema SALES.
+// Do not do this if you want the statement guaranteed to run in schema SALES.
 PreparedStatement ps =
         connection.prepareStatement("SELECT * FROM BOOKS");
 connection.setSchema("SALES");
 try (ps; ResultSet rs = ps.executeQuery()) {
-    // Không thể trông chờ setSchema áp dụng hồi tố lên ps.
+    // Cannot expect setSchema to apply retroactively to ps.
 }
 ~~~
 
-Đoạn trên là **ví dụ phản diện về thứ tự gọi**, không phải code khuyến nghị. Thứ tự tốt hơn:
+The snippet above is a **counter-example of call order**, not recommended code. Better order:
 
 ~~~java
 connection.setSchema("SALES");
 try (PreparedStatement ps =
         connection.prepareStatement("SELECT * FROM BOOKS");
      ResultSet rs = ps.executeQuery()) {
-    // Đọc kết quả trong phạm vi tài nguyên còn mở.
+    // Read results while resources remain open.
 }
 ~~~
 
-Hai đoạn trên giả định `connection` do bên ngoài cung cấp, bảng đã có. Trong ứng dụng cần bind tham số, hãy gán bằng `ps.setXxx(...)` trước khi gọi `executeQuery()` và mở `ResultSet` bằng khối `try` lồng nhau.
+Both snippets assume `connection` is supplied externally and the table already exists. In an application needing parameter binding, bind via `ps.setXxx(...)` before calling `executeQuery()` and open `ResultSet` in a nested `try` block.
 
-## 4. Ví dụ Java 17+ chạy được: một database, hai schema
+## 4. Runnable Java 17+ Example: One Database, Two Schemas
 
-Ví dụ dùng H2 2.5.252 chạy trong bộ nhớ; mỗi lần chạy tạo mới dữ liệu. Chương trình có **hai bảng cùng tên `BOOKS`** ở `PUBLIC` và `SALES`, sau đó đọc `BOOKS` theo schema mặc định, đổi schema và đọc lại. H2 là database để thực hành; API `Connection.getSchema()`/`setSchema()` là JDBC chuẩn.
+The example uses H2 2.5.252 running in-memory; each run creates fresh data. The program has **two tables with the same name `BOOKS`** in `PUBLIC` and `SALES`, then reads `BOOKS` under the default schema, switches schema, and reads again. H2 is the database for practice; `Connection.getSchema()`/`setSchema()` is standard JDBC API.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 jdbc-schema-demo/
@@ -221,12 +221,12 @@ public class JdbcSchemaDemo {
             Connection connection, String label, String sql)
             throws SQLException {
 
-        // PreparedStatement được tạo sau khi schema đã chọn xong.
+        // PreparedStatement is created after the schema has been selected.
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setInt(1, 1);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Khong tim thay BOOKS.ID = 1");
+                    throw new SQLException("BOOKS.ID = 1 not found");
                 }
                 System.out.println(
                         label + ": " + rs.getString("TITLE"));
@@ -235,13 +235,13 @@ public class JdbcSchemaDemo {
     }
 
     public static void main(String[] args) throws SQLException {
-        // Cùng một connection suốt bài demo.
-        // H2 in-memory không cần DB_CLOSE_DELAY vì connection còn mở.
+        // Same connection throughout the demo.
+        // In-memory H2 needs no DB_CLOSE_DELAY because the connection stays open.
         String url = "jdbc:h2:mem:jdbc_schema_demo";
 
         try (Connection connection = DriverManager.getConnection(url)) {
 
-            // Chuẩn bị hai schema có bảng trùng tên.
+            // Prepare two schemas with identically named tables.
             try (Statement setup = connection.createStatement()) {
                 setup.execute("CREATE SCHEMA SALES");
                 setup.execute("CREATE TABLE PUBLIC.BOOKS "
@@ -255,69 +255,69 @@ public class JdbcSchemaDemo {
             }
 
             String originalSchema = connection.getSchema();
-            System.out.println("Schema ban dau: " + originalSchema);
+            System.out.println("Initial schema: " + originalSchema);
 
-            // Tên BOOKS không có prefix: mặc định H2 là PUBLIC.
-            printTitle(connection, "BOOKS mac dinh",
+            // Unprefixed BOOKS name: H2 defaults to PUBLIC.
+            printTitle(connection, "Default BOOKS",
                     "SELECT TITLE FROM BOOKS WHERE ID = ?");
 
             try {
                 connection.setSchema("SALES");
                 System.out.println(
-                        "Schema sau setSchema: " + connection.getSchema());
+                        "Schema after setSchema: " + connection.getSchema());
 
-                // Được chuẩn bị sau setSchema -> phân giải sang SALES.
-                printTitle(connection, "BOOKS sau khi doi",
+                // Prepared after setSchema -> resolves to SALES.
+                printTitle(connection, "BOOKS after switch",
                         "SELECT TITLE FROM BOOKS WHERE ID = ?");
 
-                // Tên đầy đủ chỉ rõ schema PUBLIC.
+                // Fully qualified name specifies PUBLIC schema.
                 printTitle(connection, "PUBLIC.BOOKS",
                         "SELECT TITLE FROM PUBLIC.BOOKS WHERE ID = ?");
             } finally {
-                // Bài demo H2 đảm bảo originalSchema là PUBLIC.
-                // Khôi phục trước khi đóng/hoàn trả connection.
+                // This H2 demo guarantees originalSchema is PUBLIC.
+                // Restore before closing/returning connection.
                 connection.setSchema(originalSchema);
                 System.out.println(
-                        "Schema da khoi phuc: " + connection.getSchema());
+                        "Restored schema: " + connection.getSchema());
             }
         }
     }
 }
 ~~~
 
-Yêu cầu: JDK 17+ và Maven có thể tải dependencies. Trong thư mục `jdbc-schema-demo`:
+Requirements: JDK 17+ and Maven able to download dependencies. In the `jdbc-schema-demo` directory:
 
 ~~~bash
 mvn -q compile exec:java
 ~~~
 
-`stdout` mong đợi khi chạy với H2 2.5.252:
+Expected `stdout` when running with H2 2.5.252:
 
 ~~~text
-Schema ban dau: PUBLIC
-BOOKS mac dinh: Public book
-Schema sau setSchema: SALES
-BOOKS sau khi doi: Sales book
+Initial schema: PUBLIC
+Default BOOKS: Public book
+Schema after setSchema: SALES
+BOOKS after switch: Sales book
 PUBLIC.BOOKS: Public book
-Schema da khoi phuc: PUBLIC
+Restored schema: PUBLIC
 ~~~
 
-Giải thích:
+Explanation:
 
-1. H2 dùng `PUBLIC` làm schema mặc định của connection mới. Chương trình tạo thêm `SALES` và tạo bảng `BOOKS` riêng trong mỗi schema.
-2. Khi schema là `PUBLIC`, `SELECT ... FROM BOOKS` đọc hàng `Public book`.
-3. Sau `connection.setSchema("SALES")`, chương trình **tạo PreparedStatement mới** và cùng câu SQL không có schema prefix trả về `Sales book`.
-4. Câu `SELECT ... FROM PUBLIC.BOOKS` luôn chỉ rõ bảng `PUBLIC.BOOKS` trong demo, cho dù current schema là `SALES`.
-5. Khối `finally` khôi phục schema trước khi thoát; các statement và result set đều được đóng qua `try-with-resources`.
+1. H2 uses `PUBLIC` as the default schema of a new connection. The program creates `SALES` and creates a separate `BOOKS` table in each schema.
+2. When the schema is `PUBLIC`, `SELECT ... FROM BOOKS` reads the `Public book` row.
+3. After `connection.setSchema("SALES")`, the program **creates a new PreparedStatement** and the same SQL without a schema prefix returns `Sales book`.
+4. `SELECT ... FROM PUBLIC.BOOKS` explicitly targets the `PUBLIC.BOOKS` table in the demo, even though the current schema is `SALES`.
+5. The `finally` block restores the schema before exiting; statements and result sets are all closed via `try-with-resources`.
 
-Mỗi database có các quy tắc riêng. Output trên mô tả **H2 với cấu hình đã nêu**, không phải cam kết rằng mọi DBMS đều có schema mặc định `PUBLIC` hoặc xử lý chữ hoa/chữ thường giống H2. Với PostgreSQL, Oracle, SQL Server hoặc các hệ khác, hãy kiểm tra driver và cấu trúc database thực tế.
+Each database has its own rules. The output above describes **H2 with the stated configuration**, not a guarantee that every DBMS has a default schema named `PUBLIC` or handles case sensitivity like H2. For PostgreSQL, Oracle, SQL Server, or others, verify the actual driver and database structure.
 
-## 5. Cách đọc danh sách schema khi cần chẩn đoán
+## 5. How to Read the Schema List When Diagnosing Issues
 
-Nếu chưa biết tên schema đúng, `DatabaseMetaData` cung cấp metadata được driver hỗ trợ:
+If the exact schema name is unknown, `DatabaseMetaData` provides driver-supported metadata:
 
 ~~~java
-// connection là JDBC Connection đang mở, thuộc phạm vi caller.
+// connection is an open JDBC Connection within the caller's scope.
 try (ResultSet schemas = connection.getMetaData().getSchemas()) {
     while (schemas.next()) {
         String name = schemas.getString("TABLE_SCHEM");
@@ -327,25 +327,25 @@ try (ResultSet schemas = connection.getMetaData().getSchemas()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không có output cố định vì danh sách tùy DBMS, user và driver. Có overload `getSchemas(String catalog, String schemaPattern)` để lọc khi driver hỗ trợ. Metadata giúp kiểm tra cách viết tên schema, nhưng **không thay thế kiểm soát quyền truy cập**, cũng không chứng minh người dùng có quyền SELECT/UPDATE trên mọi đối tượng trong schema.
+This is an **illustrative snippet** with no fixed output because the list depends on DBMS, user, and driver. There is an overload `getSchemas(String catalog, String schemaPattern)` for filtering when supported by the driver. Metadata helps check schema name spelling, but **does not replace access control**, nor does it prove the user has SELECT/UPDATE permissions on every object in the schema.
 
-Ví dụ chẩn đoán có thể kiểm tra lần lượt: `connection.getSchema()`, danh sách từ `getMetaData().getSchemas()`, quyền DB user, tên schema/bảng thực tế và câu SQL có prefix schema hay không.
+Diagnostic checks can verify in sequence: `connection.getSchema()`, the list from `getMetaData().getSchemas()`, DB user permissions, actual schema/table names, and whether the SQL has a schema prefix.
 
-## 6. Khi dùng `DataSource`, connection pool và transaction
+## 6. Using `DataSource`, Connection Pools, and Transactions
 
-Ứng dụng thực tế thường lấy connection từ `DataSource` (nhiều trường hợp do pool quản lý), thay vì gọi `DriverManager` cho từng request. **Schema là trạng thái của connection/session**, do đó cần đặc biệt quan tâm vòng đời.
+Real applications usually get connections from a `DataSource` (often pool-managed), rather than calling `DriverManager` per request. **Schema is connection/session state**, so lifecycle requires special care.
 
-- Nếu **chỉ một request** mượn connection, hãy chọn schema **ngay sau khi mượn và trước khi chuẩn bị SQL**.
-- Sau truy vấn, đóng `ResultSet`/`PreparedStatement` và đóng connection do mình mượn để pool nhận lại. `close()` trên pooled connection thường có nghĩa trả về pool, không nhất thiết hủy kết nối vật lý.
-- Nếu code thay schema tạm thời trên connection **do mình quản lý**, hãy lưu schema cũ và khôi phục trong `finally`. Nếu `getSchema()` trả `null` hoặc driver có quy tắc reset đặc biệt, xử lý theo driver/pool; **không giả định `setSchema(null)` luôn khôi phục an toàn**.
-- Đừng cho rằng pool tự động reset schema trên mọi driver/cấu hình. Cần cấu hình, kiểm thử việc reset khi trả/mượn connection hoặc bảo đảm mọi request thiết lập trạng thái được phép trước khi truy vấn.
-- Nếu connection được transaction manager/framework quản lý, **không tự đóng connection và không đổi schema tùy tiện bên ngoài hợp đồng quản lý transaction**. Dùng API của framework hoặc một phạm vi quản lý connection nhất quán.
+- If **only a single request** borrows a connection, select the schema **right after borrowing and before preparing SQL**.
+- After the query, close `ResultSet`/`PreparedStatement` and close the borrowed connection so the pool reclaims it. `close()` on a pooled connection normally means returning it to the pool, not necessarily destroying the physical connection.
+- If code temporarily switches schema on a connection **it manages**, save the old schema and restore it in `finally`. If `getSchema()` returns `null` or the driver has special reset rules, handle per driver/pool; **do not assume `setSchema(null)` always restores safely**.
+- Do not assume the pool automatically resets schemas across all drivers/configurations. Configure and test resetting on connection return/borrow, or ensure every request initializes allowed state before querying.
+- If the connection is managed by a transaction manager/framework, **do not manually close the connection or arbitrarily change schemas outside the transaction management contract**. Use the framework's API or a consistent connection-management scope.
 
-Một hàm dùng connection được caller cấp có thể viết:
+A function using a caller-supplied connection can be written as:
 
 ~~~java
-// Chạy trong một lớp repository nhận connection từ bên ngoài.
-// Caller quyết định schema, commit/rollback và close connection.
+// Runs inside a repository layer receiving a connection from outside.
+// Caller decides schema, commit/rollback, and connection close.
 static int countBooks(Connection connection) throws SQLException {
     try (PreparedStatement ps =
             connection.prepareStatement("SELECT COUNT(*) FROM BOOKS");
@@ -356,68 +356,68 @@ static int countBooks(Connection connection) throws SQLException {
 }
 ~~~
 
-Trong hàm này, caller cần đặt schema **trước khi gọi** `countBooks`; hàm chỉ đóng các tài nguyên do nó tạo. Đây là đoạn trong ứng dụng đã có database/bảng, không chạy độc lập.
+In this function, the caller must set the schema **before calling** `countBooks`; the function only closes resources it creates. This is an in-application snippet assuming an existing database/table, not standalone runnable.
 
-**Transaction và schema:** việc `setSchema()` có commit hay bị rollback làm đảo ngược thay đổi hay không là chi tiết DBMS/driver, không được JDBC bảo đảm chung. Ví dụ **H2** quy định `SET SCHEMA` không tự commit và rollback không hoàn tác lựa chọn schema. Đừng dùng `rollback()` thay cho bước reset schema, và tránh đổi schema giữa transaction đang có các statement hoạt động.
+**Transactions and schemas:** whether `setSchema()` commits or whether `rollback()` undoes a schema change is a DBMS/driver detail, not universally guaranteed by JDBC. For example, **H2** specifies that `SET SCHEMA` does not auto-commit and rollback does not undo schema selection. Do not use `rollback()` as a schema-reset step, and avoid switching schemas mid-transaction with active statements.
 
-## 7. Bảo mật khi schema phụ thuộc người dùng hoặc tenant
+## 7. Security When Schema Depends on User or Tenant
 
-Khi nhiều tenant cùng dùng một database nhưng có schema riêng, không nhận bất kỳ tên schema nào từ request rồi truyền thẳng vào `setSchema()`. Việc chọn schema có thể khiến truy vấn SQL không có prefix đọc dữ liệu sai tenant, nhất là khi connection được tái sử dụng trong pool.
+When multiple tenants share a database using separate schemas, never accept an arbitrary schema name from a request and pass it directly into `setSchema()`. Selecting a schema can cause unprefixed SQL queries to read the wrong tenant's data, especially when connections are reused in a pool.
 
-Một cách kiểm soát là ánh xạ tenant đã xác thực sang danh sách schema được phép:
+One control mechanism maps an authenticated tenant to an allowlisted schema:
 
 ~~~java
-// Minh họa ánh xạ cố định do ứng dụng quản lý.
+// Illustrates a fixed application-managed mapping.
 static String schemaForTenant(String tenantId) {
     return switch (tenantId) {
         case "t1" -> "TENANT_ONE";
         case "t2" -> "TENANT_TWO";
-        default -> throw new IllegalArgumentException("Tenant khong hop le");
+        default -> throw new IllegalArgumentException("Invalid tenant");
     };
 }
 
-// Chọn schema rồi mới tạo PreparedStatement.
+// Select schema before creating PreparedStatement.
 String schema = schemaForTenant(authenticatedTenantId);
 connection.setSchema(schema);
 ~~~
 
-Đoạn trên không chạy độc lập; `authenticatedTenantId` phải đến từ **ngữ cảnh định danh đã xác thực và phân quyền**, không lấy thẳng từ tham số do người dùng tự khai. Mỗi schema phải tồn tại và user DB cần có đúng quyền phù hợp. `setSchema()` **không phải ranh giới bảo mật**: kiểm soát quyền ở DB, kiểm soát ánh xạ tenant, giới hạn quyền tài khoản DB và kiểm thử việc reset trạng thái giữa request.
+The snippet above does not run standalone; `authenticatedTenantId` must come from an **authenticated and authorized identity context**, never directly from a self-reported user parameter. Each schema must exist and the DB user needs appropriate permissions. `setSchema()` **is not a security boundary**: enforce DB permissions, validate tenant mappings, restrict DB account privileges, and test state resets between requests.
 
-Dùng placeholder `?` trong `PreparedStatement` để bind **giá trị** trong điều kiện SQL; placeholder không thay cho **tên schema/bảng**. Nếu cần cấu trúc tên đối tượng động, dùng danh sách tên được phép hoặc cơ chế mapping đáng tin cậy, tuyệt đối không nối tên nhận tùy ý từ client vào câu SQL.
+Use `?` placeholders in `PreparedStatement` to bind **values** in SQL conditions; placeholders do not substitute for **schema/table names**. If dynamic object names are needed, use an allowlist or trusted mapping mechanism — never concatenate arbitrary client-supplied names into SQL strings.
 
-## 8. Lỗi thường gặp và cách kiểm tra
+## 8. Common Errors and How to Check
 
-| Hiện tượng | Nguyên nhân có thể gặp | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getSchema()` trả `null` | Driver không xác định hoặc không báo tên schema hiện tại | Không gọi `equals` trên kết quả thiếu kiểm tra; xem tài liệu driver |
-| Gọi `setSchema("SALES")` nhưng truy vấn vẫn vào schema cũ | Statement đã chuẩn bị trước khi đổi; driver bỏ qua schema; DBMS dùng search path riêng | Đổi schema trước `prepareStatement()`, kiểm tra `getSchema()` và truy vấn thực tế |
-| `SQLException` sau `setSchema(...)` | Connection đóng, schema không tồn tại, không được phép hoặc lỗi driver/DBMS | Kiểm tra connection, metadata, tên schema và quyền |
-| Không tìm thấy bảng khi SQL không có schema prefix | Schema mặc định không chứa bảng; tên hoặc cách phân giải không đúng | Kiểm tra `getSchema()`; dùng `SCHEMA.TABLE` đúng tên |
-| Dữ liệu bị lẫn giữa hai request | Pool tái sử dụng connection còn trạng thái schema cũ | Reset schema theo pool/framework và kiểm thử cách ly tenant |
-| Đặt `setSchema("sales")` thất bại trên H2 | H2 xử lý tên schema phân biệt chữ hoa/chữ thường; tên không quote thường lưu uppercase | Dùng tên chính xác, ví dụ `SALES` |
-| Nhầm `setSchema` là tạo schema | Method chỉ đổi schema đang truy cập | Tạo/migrate schema bằng công cụ quản lý DB riêng |
-| Nghĩ `rollback()` sẽ trả schema cũ | Quy tắc transaction của thay đổi schema không đồng nhất giữa DBMS | Khôi phục tường minh theo hợp đồng của connection |
-| Đổi schema nhưng thiếu quyền SELECT | `setSchema` không cấp quyền trên bảng | Cấu hình quyền DB phù hợp nguyên tắc tối thiểu |
+| `getSchema()` returns `null` | Driver does not determine or report current schema name | Do not call `equals` on unchecked results; check driver docs |
+| Calling `setSchema("SALES")` still queries old schema | Statement was prepared before switch; driver ignores schema; DBMS uses its own search path | Switch schema before `prepareStatement()`; verify `getSchema()` and actual query |
+| `SQLException` after `setSchema(...)` | Connection closed, schema nonexistent, unauthorized, or driver/DBMS error | Check connection, metadata, schema name, and permissions |
+| Table not found when SQL has no schema prefix | Default schema lacks table; wrong name or resolution | Check `getSchema()`; use exact `SCHEMA.TABLE` |
+| Data leaks between two requests | Pool reuses connection retaining old schema state | Reset schema per pool/framework and test tenant isolation |
+| `setSchema("sales")` fails on H2 | H2 schema names are case-sensitive; unquoted names are stored uppercase | Use exact name, e.g., `SALES` |
+| Confusing `setSchema` with schema creation | Method only switches active schema | Create/migrate schemas with a dedicated DB management tool |
+| Thinking `rollback()` restores old schema | Transaction rules for schema changes vary across DBMSs | Restore explicitly per the connection contract |
+| Schema switched but missing SELECT permission | `setSchema` does not grant table permissions | Configure DB permissions per least privilege |
 
-Nếu phải truy cập nhiều schema trong cùng luồng xử lý, có thể cân nhắc **tên bảng đầy đủ** (ví dụ `SALES.BOOKS`) để tránh thay đổi trạng thái connection, miễn là DBMS hỗ trợ và hợp đồng quyền truy cập cho phép. Việc dùng tên đầy đủ không thay thế việc đặt quyền đúng.
+If multiple schemas must be accessed in the same processing flow, consider **fully qualified table names** (e.g., `SALES.BOOKS`) to avoid mutating connection state, provided the DBMS supports it and the access-permission contract allows. Using qualified names does not substitute for proper permissions.
 
-## 9. Checklist thực hành
+## 9. Practice Checklist
 
-1. Xác định tên schema tồn tại, cách viết chữ hoa/chữ thường và quyền của tài khoản kết nối.
-2. Phân biệt `schema` và `catalog` theo database/driver đang dùng.
-3. Mở hoặc mượn `Connection`; gọi `getSchema()` nếu cần ghi nhận trạng thái hiện tại.
-4. Gọi `setSchema(target)` **trước khi tạo `Statement`/`PreparedStatement`**.
-5. Xác minh việc đổi có hiệu lực với driver thực tế; xử lý `SQLException` và khả năng driver bỏ qua yêu cầu.
-6. Đọc và xử lý `ResultSet` trong scope còn mở; dùng `try-with-resources` cho tài nguyên sở hữu.
-7. Khi dùng pooled connection, có chiến lược reset hoặc khởi tạo trạng thái schema nhất quán cho mỗi đơn vị công việc.
-8. Với multi-tenant, tên schema phải được quyết định từ danh tính đã xác thực, ánh xạ đã phê duyệt và quyền DB.
-9. Không dựa vào `rollback` hoặc `close` để suy ra schema tự động khôi phục nếu chưa có bảo đảm của DBMS/pool.
+1. Verify existing schema names, casing rules, and connection account permissions.
+2. Distinguish `schema` and `catalog` for the database/driver in use.
+3. Open or borrow `Connection`; call `getSchema()` if recording current state is needed.
+4. Call `setSchema(target)` **before creating `Statement`/`PreparedStatement`**.
+5. Verify the change takes effect on the real driver; handle `SQLException` and the possibility of the driver ignoring the request.
+6. Read and process `ResultSet` within its open scope; use `try-with-resources` for owned resources.
+7. When using pooled connections, apply a consistent schema reset or initialization strategy for every unit of work.
+8. In multi-tenant systems, schema names must be resolved from authenticated identity, an approved mapping, and DB permissions.
+9. Do not rely on `rollback` or `close` to automatically restore schema without DBMS/pool guarantees.
 
-**Điểm cần nhớ:** `getSchema()` đọc schema hiện tại của **một connection**; `setSchema(name)` yêu cầu đổi schema để những statement **tạo sau đó** sử dụng ngữ cảnh phù hợp. Kết quả còn tùy driver/DBMS, vì vậy hãy xác minh trên database thật và quản lý trạng thái connection cẩn thận.
+**Key takeaway:** `getSchema()` reads the current schema of **a connection**; `setSchema(name)` requests a schema change so statements **created afterward** use the appropriate context. Results still depend on the driver/DBMS, so verify on a real database and manage connection state carefully.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 17: `java.sql.Connection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html) — hợp đồng `getSchema()`, `setSchema()` và quy tắc statement đã chuẩn bị.
-- [Java SE 17: `java.sql.DatabaseMetaData`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html) — `getSchemas()` và khả năng đọc metadata.
-- [H2: JDBC `JdbcConnection`](https://h2database.github.io/javadoc/org/h2/jdbc/JdbcConnection.html) — cách H2 triển khai `setSchema()`/`getSchema()`, tên schema phân biệt chữ hoa/chữ thường.
-- [H2: SQL commands](https://h2database.github.io/html/commands.html) — `CREATE SCHEMA`, `SET SCHEMA` và hành vi transaction trong H2.
+- [Java SE 17: `java.sql.Connection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html) — `getSchema()`, `setSchema()` contracts, and rules for prepared statements.
+- [Java SE 17: `java.sql.DatabaseMetaData`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html) — `getSchemas()` and metadata reading capabilities.
+- [H2: JDBC `JdbcConnection`](https://h2database.github.io/javadoc/org/h2/jdbc/JdbcConnection.html) — how H2 implements `setSchema()`/`getSchema()` and case-sensitive schema names.
+- [H2: SQL commands](https://h2database.github.io/html/commands.html) — `CREATE SCHEMA`, `SET SCHEMA`, and transaction behavior in H2.

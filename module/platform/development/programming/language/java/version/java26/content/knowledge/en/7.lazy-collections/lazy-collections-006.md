@@ -1,55 +1,55 @@
-# Khả năng không cho phép sửa đổi và bất biến của phần tử
+# Unmodifiability and immutability of elements
 
-Các tập hợp khởi tạo trễ trong Java 26/27 có thể ngăn mã gọi thêm, xóa hoặc thay thế phần tử, đồng thời chỉ tính giá trị khi phần tử được truy cập lần đầu. Tuy nhiên, **không cho phép sửa đổi tập hợp (unmodifiable) không đồng nghĩa với bất biến sâu (immutable)**. Nếu phần tử bên trong là đối tượng có thể thay đổi, trạng thái của đối tượng đó vẫn có thể đổi dù cấu trúc List, Map hoặc Set không cho phép cập nhật.
+Lazily initialized collections in Java 26/27 prevent calling code from adding, removing, or replacing elements, while computing values only when an element is first accessed. However, **unmodifiable collections do not imply deep immutability**. If an inner element is a mutable object, that object's state can still change even though the List, Map, or Set structure prohibits updates.
 
-Điểm cần nắm khi dùng Lazy Collections là tách hai lớp bảo đảm: tập hợp giữ ổn định số lượng, khóa và vị trí phần tử; còn tính bất biến của từng đối tượng phụ thuộc vào kiểu phần tử và cách thiết kế đối tượng đó. Bài này tập trung vào khác biệt ấy, cách kiểm chứng bằng Java 27 và những giới hạn cần biết trước khi chia sẻ dữ liệu giữa các thành phần hoặc luồng.
+The key takeaway when using Lazy Collections is separating two layers of guarantees: the collection keeps the count, keys, and element positions stable, whereas the immutability of individual objects depends on the element type and how that object is designed. This lesson focuses on that distinction, how to verify it in Java 27, and the limits to understand before sharing data across components or threads.
 
-## 1. Trạng thái API theo phiên bản
+## 1. API status by version
 
-Lazy Collections được đưa vào cùng hướng phát triển Lazy Constants. Các factory tạo tập hợp khởi tạo trễ là **preview API**, chưa phải API Java SE ổn định.
+Lazy Collections were introduced alongside the Lazy Constants effort. The lazy collection factories are **preview APIs**, not yet stable Java SE APIs.
 
-| Release | API lazy collection | Trạng thái |
+| Release | Lazy collection API | Status |
 |---|---|---|
 | Java 26 | `List.ofLazy(int, IntFunction)` | Preview |
 | Java 26 | `Map.ofLazy(Set, Function)` | Preview |
-| Java 26 | `Set.ofLazy(...)` | Chưa có |
-| Java 27 | `List.ofLazy(int, IntFunction)` | Preview, tiếp tục có |
-| Java 27 | `Map.ofLazy(Set, Function)` | Preview, tiếp tục có |
-| Java 27 | `Set.ofLazy(Set, Predicate)` | Preview, được bổ sung |
+| Java 26 | `Set.ofLazy(...)` | Not yet available |
+| Java 27 | `List.ofLazy(int, IntFunction)` | Preview, retained |
+| Java 27 | `Map.ofLazy(Set, Function)` | Preview, retained |
+| Java 27 | `Set.ofLazy(Set, Predicate)` | Preview, added |
 
-Java 27 tiếp tục Lazy Constants ở lần preview thứ ba theo **JEP 531**. Trong release này, `Set.ofLazy` mở rộng mô hình lazy collection sang Set. Vì vậy, ví dụ sử dụng cả ba factory trong bài phải biên dịch và chạy bằng JDK 27.
+Java 27 continues Lazy Constants in its third preview under **JEP 531**. In this release, `Set.ofLazy` extends the lazy collection model to Set. Accordingly, examples in this lesson using all three factories must be compiled and run with JDK 27.
 
-Không dùng mã gọi `Set.ofLazy` với JDK 26. Cũng cần lưu ý thay đổi xử lý lỗi: Java 26 chuyển tiếp exception từ computing function cho caller và không ghi nhận giá trị; Java 27 đưa phần tử hoặc trạng thái thành viên bị lỗi vào trạng thái lỗi cố định. Khác biệt này được giải thích ở phần 8.
+Do not run code calling `Set.ofLazy` with JDK 26. Also note the error-handling change: Java 26 forwards exceptions from the computing function to the caller without recording a value; Java 27 places a failed element or membership status into a permanent error state. This difference is explained in section 8.
 
-## 2. Phân biệt unmodifiable, immutable và unmodifiable view
+## 2. Distinguishing unmodifiable, immutable, and unmodifiable views
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are often confused:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Examples |
 |---|---|---|
-| Modifiable | Có thể thay đổi cấu trúc bằng các phương thức sửa đổi | `ArrayList`, `HashMap`, `HashSet` |
-| Unmodifiable | Các phương thức sửa đổi bị chặn; thao tác đó ném `UnsupportedOperationException` | `List.of`, `List.copyOf`, các lazy collection |
-| Immutable | Trạng thái quan sát được không thể thay đổi sau khi tạo | Tập hợp unmodifiable chứa toàn phần tử immutable, hoặc một cấu trúc bất biến được thiết kế đúng |
+| Modifiable | Structure can be changed via mutating methods | `ArrayList`, `HashMap`, `HashSet` |
+| Unmodifiable | Mutating methods are blocked; such operations throw `UnsupportedOperationException` | `List.of`, `List.copyOf`, lazy collections |
+| Immutable | Observable state cannot change after creation | An unmodifiable collection containing exclusively immutable elements, or a properly designed immutable structure |
 
-Một tập hợp unmodifiable không nhất thiết immutable. Ví dụ, List không cho gọi `set`, nhưng nếu phần tử là một đối tượng có phương thức `rename`, người gọi vẫn có thể đổi tên đối tượng đó. Khi đọc lại List, nội dung phần tử đã thay đổi.
+An unmodifiable collection is not necessarily immutable. For instance, a List forbids calling `set`, yet if an element is an object with a `rename` method, callers can still rename that object. When reading the List again, the element's contents have changed.
 
-Cũng cần phân biệt **unmodifiable view** với một tập hợp unmodifiable được tạo từ factory. `Collections.unmodifiableList(backingList)` là view của danh sách gốc. Nếu mã khác còn giữ `backingList` và sửa nó, các thay đổi sẽ xuất hiện qua view. Trong khi đó, `List.copyOf(source)` tạo một tập hợp unmodifiable độc lập với các thay đổi cấu trúc về sau của nguồn; tuy nhiên, đây vẫn là bản sao nông, không sao chép sâu từng đối tượng phần tử.
+Also distinguish an **unmodifiable view** from an unmodifiable collection created by a factory. `Collections.unmodifiableList(backingList)` is a view over the original list. If other code still holds `backingList` and modifies it, changes appear through the view. By contrast, `List.copyOf(source)` creates an unmodifiable collection independent of future structural changes to the source; however, it is still a shallow copy and does not deep-copy individual element objects.
 
-Các lazy factory `List.ofLazy`, `Map.ofLazy` và `Set.ofLazy` trả về các tập hợp unmodifiable. Chúng quản lý việc tính giá trị hoặc trạng thái thành viên theo nhu cầu. Chúng không tự biến các đối tượng được trả về thành immutable.
+The lazy factories `List.ofLazy`, `Map.ofLazy`, and `Set.ofLazy` return unmodifiable collections. They manage on-demand computation of values or membership status. They do not automatically turn returned objects into immutable ones.
 
-## 3. Ba dạng lazy collection trong Java 27
+## 3. Three lazy collection forms in Java 27
 
-| Factory | Cách xác định phần tử | Thời điểm tính |
+| Factory | How elements are defined | Computation timing |
 |---|---|---|
-| `List.ofLazy(size, function)` | Kích thước và vị trí phần tử được xác định trước | Khi truy cập chỉ số lần đầu bằng `get(index)` |
-| `Map.ofLazy(keys, function)` | Tập khóa được xác định trước | Khi truy cập giá trị lần đầu bằng `get(key)` hoặc view cần giá trị |
-| `Set.ofLazy(candidates, predicate)` | Tập ứng viên được xác định trước; predicate quyết định ứng viên có thuộc Set hay không | Khi cần kiểm tra thành viên, chẳng hạn `contains(candidate)` |
+| `List.ofLazy(size, function)` | Size and element positions defined up front | When an index is first accessed via `get(index)` |
+| `Map.ofLazy(keys, function)` | Key set defined up front | When a value is first accessed via `get(key)` or a value-needing view |
+| `Set.ofLazy(candidates, predicate)` | Candidate set defined up front; predicate decides whether a candidate belongs to the Set | When membership must be checked, e.g., `contains(candidate)` |
 
-Cả ba factory đều tạo cấu trúc unmodifiable. Computing function được bảo đảm chạy tối đa một lần thành công cho mỗi vị trí, khóa hoặc ứng viên tương ứng trong môi trường nhiều luồng. Nếu nhiều luồng cùng truy cập một phần tử đang được tính, các luồng cạnh tranh chờ cho đến khi việc tính phần tử đó hoàn tất hoặc thất bại.
+All three factories create unmodifiable structures. The computing function is guaranteed to execute successfully at most once per position, key, or candidate respectively in a multi-threaded environment. If multiple threads concurrently access an element currently being computed, competing threads wait until that element's computation finishes or fails.
 
 ### Lazy List
 
-`List.ofLazy` tạo một List có kích thước cố định. Giá trị ở từng chỉ số được tính riêng khi truy cập. Phần tử ở chỉ số 0 có thể đã được khởi tạo trong khi các chỉ số khác vẫn chưa được tính.
+`List.ofLazy` creates a fixed-size List. The value at each index is computed individually on access. The element at index 0 may already be initialized while other indexes remain uncomputed.
 
     List<String> names = List.ofLazy(
             4,
@@ -57,14 +57,14 @@ Cả ba factory đều tạo cấu trúc unmodifiable. Computing function đư�
     );
 
     System.out.println(names.size()); // 4
-    System.out.println(names.get(2)); // Tính phần tử chỉ số 2
-    System.out.println(names.get(2)); // Dùng lại kết quả đã tính
+    System.out.println(names.get(2)); // Computes element at index 2
+    System.out.println(names.get(2)); // Reuses computed result
 
-Các thao tác thay đổi cấu trúc như `add`, `remove`, `clear` hoặc thay thế phần tử bằng `set` không được hỗ trợ. `subList()` và `reversed()` tiếp tục là view có các phần tử được tính trễ.
+Structural modification operations such as `add`, `remove`, `clear`, or replacing elements with `set` are unsupported. `subList()` and `reversed()` continue to be views whose elements are lazily computed.
 
 ### Lazy Map
 
-`Map.ofLazy` nhận một tập khóa đã biết và một Function tính giá trị theo khóa. Tập khóa không thay đổi sau khi tạo Map; mỗi giá trị được tính khi lần đầu truy cập khóa đó.
+`Map.ofLazy` accepts a known key set and a Function computing values by key. The key set does not change after creating the Map; each value is computed on first access to that key.
 
     Set<String> currencies = Set.of("USD", "EUR", "JPY");
 
@@ -80,13 +80,13 @@ Các thao tác thay đổi cấu trúc như `add`, `remove`, `clear` hoặc thay
 
     System.out.println(currencyNames.get("EUR"));
 
-Map không cho thêm, xóa hoặc cập nhật mapping; khóa và value không được là `null`. Các view `values()` và `entrySet()` cũng truy xuất giá trị theo cơ chế lazy. Việc duyệt toàn bộ Map hoặc gọi các phương thức như `equals`, `hashCode`, `toString` có thể làm khởi tạo nhiều hoặc toàn bộ giá trị.
+The Map forbids adding, removing, or updating mappings; keys and values cannot be `null`. The `values()` and `entrySet()` views also retrieve values lazily. Iterating the entire Map or calling methods such as `equals`, `hashCode`, or `toString` can initialize many or all values.
 
-Tập khóa đầu vào phải dùng `equals()` làm quan hệ tương đương, hoặc comparator phải nhất quán với `equals()`; nếu không, hành vi không được xác định. Nếu tập khóa ban đầu bị sửa sau khi tạo Map, Map đã tạo không phản ánh thay đổi đó.
+The input key set must use `equals()` as its equivalence relation, or its comparator must be consistent with `equals()`; otherwise, behavior is undefined. If the original key set is modified after creating the Map, the created Map does not reflect that change.
 
 ### Lazy Set
 
-`Set.ofLazy` được bổ sung trong Java 27. Thay vì tạo giá trị cho mỗi phần tử, factory nhận một tập ứng viên và Predicate xác định ứng viên nào thực sự là thành viên.
+`Set.ofLazy` was added in Java 27. Instead of creating a value for each element, the factory accepts a candidate set and a Predicate determining which candidates are actual members.
 
     enum Feature {
         AUDIT, EXPORT, BETA
@@ -105,16 +105,16 @@ Tập khóa đầu vào phải dùng `equals()` làm quan hệ tương đương,
                     LazyFeatureDemo::isEnabled
             );
 
-    // Predicate chỉ được gọi khi cần xác định membership.
+    // Predicate is invoked only when membership needs to be determined.
     boolean auditEnabled = ENABLED_FEATURES.contains(Feature.AUDIT);
 
-Kết quả membership của mỗi ứng viên được tính trễ và lưu lại, dù ứng viên thuộc Set hay không thuộc Set. Set kết quả không cho thêm hoặc xóa phần tử. Thay đổi tập ứng viên đầu vào sau khi tạo Set không làm thay đổi Set kết quả.
+Each candidate's membership result is computed lazily and stored, whether the candidate belongs to the Set or not. The resulting Set forbids adding or removing elements. Modifying the input candidate set after creating the Set does not alter the resulting Set.
 
-Tập ứng viên cũng phải có quy tắc tương đương nhất quán: dùng `equals()` hoặc comparator nhất quán với `equals()`. Không dùng các đối tượng làm ứng viên nếu các field tham gia `equals`/`hashCode` có thể thay đổi trong lúc chúng là phần tử của Set.
+The candidate set must also have consistent equivalence rules: use `equals()` or a comparator consistent with `equals()`. Do not use objects as candidates if fields participating in `equals`/`hashCode` can mutate while they are members of the Set.
 
-## 4. Unmodifiable không khóa được trạng thái bên trong phần tử
+## 4. Unmodifiable does not lock internal element state
 
-Ví dụ sau cho thấy một Lazy List không cho thay thế phần tử, nhưng đối tượng phần tử vẫn có thể thay đổi:
+The following example shows a Lazy List that forbids replacing elements, yet the element objects themselves can still change:
 
     import java.util.List;
 
@@ -150,38 +150,38 @@ Ví dụ sau cho thấy một Lazy List không cho thay thế phần tử, nhưn
             try {
                 profiles.set(0, new Profile("replacement"));
             } catch (UnsupportedOperationException expected) {
-                System.out.println("Không thể thay thế phần tử trong List");
+                System.out.println("Cannot replace element in List");
             }
         }
     }
 
-Biên dịch và chạy trên JDK 27:
+Compile and run on JDK 27:
 
     javac --enable-preview --release 27 -encoding UTF-8 -d out src/MutableElementDemo.java
     java --enable-preview -cp out MutableElementDemo
 
-Kết quả:
+Output:
 
     administrator
-    Không thể thay thế phần tử trong List
+    Cannot replace element in List
 
-Lệnh `rename` thay đổi object `Profile` mà List đang giữ. Nó không thay đổi vị trí hoặc tham chiếu được lưu trong List. Ngược lại, `set` cố thay tham chiếu ở vị trí 0 nên bị từ chối.
+Calling `rename` mutates the `Profile` object held by the List. It does not change the slot or the reference stored in the List. Conversely, `set` attempts to replace the reference at slot 0 and is rejected.
 
-Điều này cũng áp dụng cho Map và Set. Map không cho `put` hoặc `replace` một value, nhưng object value có thể có phương thức thay đổi state. Set không cho `add` hoặc `remove`, nhưng object được lưu có thể vẫn mutable. Vì vậy, không thể kết luận dữ liệu an toàn để chia sẻ chỉ từ việc factory trả về một tập hợp unmodifiable.
+The same applies to Map and Set. Map does not allow `put` or `replace` on a value, yet the value object may expose state-mutating methods. Set does not allow `add` or `remove`, yet stored objects may still be mutable. Consequently, you cannot conclude that data is safe to share merely because a factory returns an unmodifiable collection.
 
-## 5. Làm cho phần tử immutable
+## 5. Making elements immutable
 
-Muốn tập hợp unmodifiable trở thành effectively immutable, cần thiết kế phần tử sao cho trạng thái quan sát được của chúng không thể đổi sau khi tạo.
+To make an unmodifiable collection effectively immutable, design elements so their observable state cannot change after creation.
 
-Các lựa chọn phù hợp:
+Suitable options:
 
-- Dùng kiểu giá trị immutable như `String`, wrapper primitive, enum hoặc record chỉ chứa các thành phần immutable.
-- Dùng field `private final`, không cung cấp setter hoặc phương thức làm thay đổi trạng thái.
-- Với collection lồng nhau, tạo bản sao unmodifiable trong constructor hoặc factory.
-- Không để lộ mảng, collection hoặc object mutable nội bộ qua accessor.
-- Với khóa Map hoặc ứng viên Set, giữ ổn định `equals()`, `hashCode()` và quy tắc so sánh trong suốt vòng đời sử dụng.
+- Use immutable value types such as `String`, primitive wrappers, enums, or records containing only immutable components.
+- Use `private final` fields, providing no setters or state-mutating methods.
+- For nested collections, create unmodifiable copies in the constructor or factory.
+- Do not expose internal arrays, collections, or mutable objects via accessors.
+- For Map keys or Set candidates, keep `equals()`, `hashCode()`, and comparison rules stable throughout their usage lifetime.
 
-Ví dụ dùng record và sao chép danh sách vai trò:
+Example using a record and copying the role list:
 
     import java.util.List;
 
@@ -198,15 +198,15 @@ Ví dụ dùng record và sao chép danh sách vai trò:
                     : new UserProfile("Binh", List.of("READER"))
     );
 
-Record tạo các thành phần final. Constructor gán một List unmodifiable cho `roles`, còn các phần tử String cũng immutable. Trong ví dụ này, cấu trúc và dữ liệu quan sát được của từng UserProfile không thay đổi sau khi khởi tạo.
+The record creates final components. The constructor assigns an unmodifiable List to `roles`, and the String elements are also immutable. In this example, both the structure and observable data of each UserProfile cannot change after initialization.
 
-Cần nhớ rằng `List.copyOf` chỉ sao chép cấu trúc collection, không tự sao chép sâu object bên trong. Nếu danh sách đầu vào chứa các object mutable, những object đó vẫn có thể bị thay đổi qua tham chiếu khác. Khi cần bất biến sâu, hãy chuyển từng phần tử sang dạng immutable hoặc tạo defensive copy theo mô hình dữ liệu cụ thể.
+Remember that `List.copyOf` only copies the collection structure; it does not deep-copy objects inside. If the input list contains mutable objects, those objects can still be modified through another reference. When deep immutability is needed, convert each element to an immutable form or make defensive copies tailored to the data model.
 
-## 6. Bảo vệ khóa Map và ứng viên Set
+## 6. Protecting Map keys and Set candidates
 
-Map và Set phụ thuộc vào `equals()` và `hashCode()` để nhận diện khóa hoặc phần tử. Nếu một object thay đổi field tham gia hai phương thức này sau khi được dùng làm khóa Map hoặc phần tử Set, việc tra cứu có thể không còn đúng như mong đợi.
+Map and Set rely on `equals()` and `hashCode()` to identify keys or elements. If an object mutates a field participating in these two methods after being used as a Map key or Set element, lookups may no longer behave as expected.
 
-Ví dụ không an toàn:
+Unsafe example:
 
     final class MutableKey {
         private String code;
@@ -231,9 +231,9 @@ Ví dụ không an toàn:
         }
     }
 
-Nếu dùng MutableKey làm khóa cho `Map.ofLazy` rồi gọi `changeCode`, kết quả `hashCode` có thể khác giá trị tại thời điểm tạo Map. Tương tự, thay đổi field tham gia so sánh của ứng viên Set có thể phá vỡ giả định membership và tra cứu.
+If `MutableKey` is used as a key for `Map.ofLazy` and `changeCode` is later called, `hashCode` may differ from its value when the Map was created. Similarly, mutating comparison fields of a Set candidate can break membership and lookup assumptions.
 
-Nên dùng enum, String hoặc record có các thành phần immutable làm khóa/ứng viên:
+Prefer enums, Strings, or records with immutable components as keys/candidates:
 
     record RegionCode(String value) {
     }
@@ -250,119 +250,119 @@ Nên dùng enum, String hoặc record có các thành phần immutable làm khó
                     : "Europe, Middle East and Africa"
     );
 
-Record không tự bảo đảm immutable sâu nếu component là object mutable. Trong ví dụ, component là String nên `RegionCode` có giá trị ổn định.
+A record does not guarantee deep immutability if a component is a mutable object. In this example, the component is a String, so `RegionCode` has a stable value.
 
-## 7. Tập hợp unmodifiable có thể thay đổi nội dung quan sát được khi nào?
+## 7. When can an unmodifiable collection change its observable contents?
 
-Một tập hợp unmodifiable có thể thay đổi nội dung quan sát được trong một số trường hợp:
+An unmodifiable collection can change its observable contents in several cases:
 
-1. **Phần tử mutable:** object đã được trả về có thể thay đổi field hoặc dữ liệu bên trong.
-2. **Unmodifiable view:** collection gốc còn có thể được sửa thông qua một tham chiếu khác; view phản ánh thay đổi đó.
-3. **Lazy computation:** trước khi truy cập, phần tử hoặc trạng thái membership chưa được tính. Lần đọc đầu tiên làm xuất hiện giá trị đã tính. Đây là quá trình hoàn thiện giá trị đã định nghĩa bởi computing function, không phải thao tác sửa cấu trúc collection.
-4. **Hàm tính dựa trên dữ liệu ngoài:** giá trị được tính theo trạng thái bên ngoài tại lần truy cập đầu. Sau khi được tính, kết quả được lưu; thay đổi cấu hình ngoài sau đó không tự tính lại phần tử đã có.
+1. **Mutable elements:** a returned object can have its fields or internal data mutated.
+2. **Unmodifiable view:** the underlying collection can still be modified through another reference; the view reflects those changes.
+3. **Lazy computation:** before access, an element or membership status has not yet been computed. The first read causes the computed value to appear. This is completing the value defined by the computing function, not mutating the collection structure.
+4. **Computing function based on external data:** the value is computed from external state at first access. Once computed, the result is stored; later changes to external configuration do not automatically recompute existing elements.
 
-Với Lazy List, `size()` đã được xác định khi tạo, dù các giá trị chưa được tính. Với Lazy Map, tập khóa đã được xác định khi tạo, dù các value chưa có. Với Lazy Set, tập ứng viên đã được xác định, còn việc ứng viên có thuộc Set hay không được xác định theo nhu cầu.
+With a Lazy List, `size()` is fixed at creation even though values are not yet computed. With a Lazy Map, the key set is fixed at creation even though values are absent. With a Lazy Set, the candidate set is fixed, while whether a candidate belongs to the Set is determined on demand.
 
-Không dùng lazy collection nếu yêu cầu dữ liệu phải tự cập nhật theo cấu hình hoặc nguồn dữ liệu thay đổi liên tục. Khi cần refresh, eviction hoặc cập nhật, hãy dùng cấu trúc có thể thay đổi với cơ chế đồng bộ và chính sách vòng đời rõ ràng.
+Do not use lazy collections if data must automatically update as configuration or data sources change continuously. When refresh, eviction, or updates are required, use a mutable structure with synchronization and an explicit lifecycle policy.
 
-## 8. Xử lý lỗi và khác biệt giữa JDK 26 với JDK 27
+## 8. Error handling and differences between JDK 26 and JDK 27
 
-Trong JDK 27, nếu computing function của List hoặc Map ném unchecked exception, phần tử tương ứng chuyển sang trạng thái lỗi. Lần truy cập đầu tiên ném `NoSuchElementException` có exception gốc làm cause. Những lần truy cập tiếp theo cũng ném `NoSuchElementException`, không gọi lại computing function và không có cause gốc trong exception mới.
+In JDK 27, if the computing function of a List or Map throws an unchecked exception, the corresponding element transitions to an error state. The first access throws `NoSuchElementException` with the original exception as its cause. Subsequent accesses also throw `NoSuchElementException`, without re-invoking the computing function and without the original cause on the new exception.
 
-Nếu List computing function hoặc Map computing function trả về `null`, lần truy cập ném `NoSuchElementException` có `NullPointerException` làm cause. Lazy List không chứa null; Lazy Map không chứa null value. Muốn biểu diễn một kết quả có thể vắng mặt, dùng `Optional` làm phần tử hoặc value.
+If a List computing function or Map computing function returns `null`, access throws `NoSuchElementException` with `NullPointerException` as its cause. Lazy List does not hold null; Lazy Map does not hold null values. To represent a potentially absent result, use `Optional` as the element or value type.
 
-Với Set, nếu Predicate ném unchecked exception khi xác định membership của một ứng viên, trạng thái membership đó chuyển sang error state. Lần `contains` đầu tiên ném `NoSuchElementException` có cause; lần gọi tiếp theo cho cùng ứng viên tiếp tục ném `NoSuchElementException` mà không gọi lại Predicate. Set membership là boolean nên không có trường hợp Predicate trả về null.
+For Set, if the Predicate throws an unchecked exception while determining membership of a candidate, that membership status transitions to an error state. The first `contains` throws `NoSuchElementException` with a cause; subsequent calls for the same candidate continue to throw `NoSuchElementException` without re-invoking the Predicate. Set membership is boolean, so there is no case where the Predicate returns null.
 
-| Tình huống | JDK 26 | JDK 27 |
+| Scenario | JDK 26 | JDK 27 |
 |---|---|---|
-| List/Map computing function ném exception | Chuyển tiếp exception cho caller; chưa ghi giá trị, lần truy cập sau có thể thử lại | Phần tử chuyển sang error state; lần đầu ném NoSuchElementException có cause, lần sau không tính lại |
-| List/Map computing function trả null | Ném NullPointerException | Ném NoSuchElementException có NullPointerException làm cause |
-| Set.ofLazy | Chưa có factory | Có; lỗi Predicate chuyển membership sang error state |
-| Lazy collection vẫn preview | Có | Có |
+| List/Map computing function throws exception | Propagates exception to caller; no value recorded, later access can retry | Element transitions to error state; first call throws NoSuchElementException with cause, later calls do not recompute |
+| List/Map computing function returns null | Throws NullPointerException | Throws NoSuchElementException with NullPointerException as cause |
+| Set.ofLazy | Factory does not exist yet | Available; Predicate failure puts membership in error state |
+| Lazy collections still preview | Yes | Yes |
 
-Đệ quy computing function cho cùng chỉ số hoặc khóa gây lỗi. Trong JDK 27, lỗi đệ quy được thể hiện qua `NoSuchElementException` có `IllegalStateException` làm cause. Với Set, quy tắc tương tự áp dụng khi Predicate đệ quy kiểm tra chính ứng viên đang được tính.
+Recursion in the computing function for the same index or key causes an error. In JDK 27, recursion errors are surfaced via `NoSuchElementException` with `IllegalStateException` as the cause. For Set, the same rule applies when the Predicate recursively checks the exact candidate currently being computed.
 
-Không giả định lazy collection tự retry khi lỗi tạm thời trong JDK 27. Nếu tác vụ có thể thất bại tạm thời và cần retry, hãy đặt chính sách retry bên trong tầng ứng dụng hoặc dùng cơ chế có thể cập nhật phù hợp thay vì trông đợi factory lazy tự chạy lại.
+Do not assume lazy collections auto-retry on transient failures in JDK 27. If an operation can fail transiently and needs retries, place the retry policy in the application layer or use an appropriate updatable mechanism instead of expecting the lazy factory to re-run.
 
-## 9. Các thao tác có thể kích hoạt tính toán ngoài dự kiến
+## 9. Operations that can trigger unexpected computation
 
-Lazy collection không có nghĩa mọi thao tác đều chỉ đọc metadata mà không tính phần tử. Một số thao tác cần biết nội dung thực tế nên có thể kích hoạt computing function:
+Lazy collection does not mean every operation reads only metadata without computing elements. Several operations need the actual contents and can therefore trigger the computing function:
 
-- `List.get(index)` tính phần tử tại chỉ số đó.
-- `Map.get(key)` tính value tương ứng với khóa hợp lệ.
-- `Set.contains(candidate)` tính trạng thái membership của ứng viên.
-- Duyệt toàn bộ List, Map hoặc Set có thể làm tính nhiều hoặc toàn bộ phần tử.
-- `equals()`, `hashCode()`, `toString()` có thể làm khởi tạo một hoặc nhiều phần tử.
+- `List.get(index)` computes the element at that index.
+- `Map.get(key)` computes the value corresponding to a valid key.
+- `Set.contains(candidate)` computes the membership status of the candidate.
+- Iterating through the whole List, Map, or Set can cause many or all elements to be computed.
+- `equals()`, `hashCode()`, and `toString()` can trigger initialization of one or more elements.
 
-Vì vậy, tránh ghi log trực tiếp một lazy collection lớn nếu không muốn khởi tạo nhiều phần tử ngoài dự kiến. Đặc biệt, gọi `toString()` để debug có thể kích hoạt các phép tính vốn chưa cần thiết cho luồng nghiệp vụ.
+Therefore, avoid directly logging a large lazy collection if you do not want unexpected element initialization. In particular, calling `toString()` for debugging can trigger computations that were not yet needed on the business path.
 
-Lazy List, Lazy Map và Lazy Set không Serializable theo hợp đồng API hiện tại. Computing function được giữ tham chiếu mạnh trong khi còn phần tử chưa tính; closure của function có thể giữ theo các object khác. Tránh capture một object đồ sộ hoặc tài nguyên có vòng đời ngắn nếu không cần thiết.
+Lazy List, Lazy Map, and Lazy Set are not Serializable under the current API contract. The computing function is held via a strong reference while uncomputed elements remain; the function's closure can retain other objects. Avoid capturing bulky objects or short-lived resources unnecessarily.
 
-## 10. Thread safety không đồng nghĩa với phần tử immutable
+## 10. Thread safety does not mean immutable elements
 
-Lazy collection bảo đảm việc tính mỗi phần tử hoặc membership status tối đa một lần trong môi trường nhiều luồng. Nếu hai luồng cùng truy cập một index, key hoặc candidate đang được tính, một luồng thực hiện computing function và luồng cạnh tranh chờ kết quả.
+A lazy collection guarantees computing each element or membership status at most once in a multi-threaded environment. If two threads concurrently access an index, key, or candidate currently being computed, one thread runs the computing function and the competing thread waits for the result.
 
-Bảo đảm này bảo vệ quá trình khởi tạo lazy. Nó không tự đồng bộ những lần sửa state của object sau khi object đã được trả về. Ví dụ, nếu một List lazy chứa `ArrayList` và nhiều luồng cùng sửa ArrayList đó, ứng dụng vẫn phải đồng bộ riêng hoặc thay bằng collection đồng thời phù hợp.
+This guarantee protects lazy initialization. It does not automatically synchronize subsequent state mutations of an object after it has been returned. For example, if a lazy List holds an `ArrayList` and multiple threads mutate that ArrayList, the application must still synchronize separately or switch to an appropriate concurrent collection.
 
-Mô hình an toàn hơn là để computing function tạo một object đã hoàn chỉnh, dùng các field final, record, collection lồng nhau unmodifiable và không thay đổi state sau khi trả về. Khi dữ liệu cần cập nhật, hãy tách phần dữ liệu mutable ra khỏi cấu trúc lazy và áp dụng cơ chế concurrency phù hợp.
+A safer model is for the computing function to build a complete object using final fields, records, unmodifiable nested collections, and no state mutations after return. When data needs updates, separate the mutable data from the lazy structure and apply appropriate concurrency mechanisms.
 
-## 11. Biên dịch và chạy preview bằng JDK 27
+## 11. Compiling and running preview with JDK 27
 
-Các factory `List.ofLazy`, `Map.ofLazy` và `Set.ofLazy` là preview API. Dùng JDK 27 cho cả compiler và runtime, đồng thời bật preview ở hai bước.
+The `List.ofLazy`, `Map.ofLazy`, and `Set.ofLazy` factories are preview APIs. Use JDK 27 for both compiler and runtime, and enable preview in both steps.
 
-Kiểm tra phiên bản:
+Check versions:
 
     java --version
     javac --version
 
-Biên dịch:
+Compile:
 
     javac --enable-preview --release 27 -encoding UTF-8 -d out src/LazyCollectionDemo.java
 
-Chạy:
+Run:
 
     java --enable-preview -cp out LazyCollectionDemo
 
-Các API nằm trong module `java.base`, vì vậy không cần `--add-modules`. Nếu dùng Gradle hoặc IDE, cấu hình JDK 27 cho compiler toolchain, test JVM và application runner; truyền `--enable-preview` vào cả compiler và các JVM chạy mã preview.
+The APIs are in the `java.base` module, so `--add-modules` is not required. If using Gradle or an IDE, configure JDK 27 for the compiler toolchain, test JVM, and application runner; pass `--enable-preview` to both the compiler and any JVM executing preview code.
 
-JDK 26 chỉ có List.ofLazy và Map.ofLazy trong preview; không biên dịch ví dụ Set.ofLazy bằng JDK 26. Khi chuyển release, cần biên dịch lại và kiểm tra lại semantics xử lý lỗi thay vì dùng class file preview của release trước.
+JDK 26 only has List.ofLazy and Map.ofLazy in preview; do not compile Set.ofLazy examples with JDK 26. When switching releases, recompile and re-verify error-handling semantics rather than reusing preview class files from a previous release.
 
-## 12. Chọn cách tạo collection theo yêu cầu dữ liệu
+## 12. Choosing collection creation methods by data requirements
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Tập hợp nhỏ, giá trị đã biết và bất biến | `List.of`, `Set.of`, `Map.of` |
-| Tạo snapshot unmodifiable từ collection hiện có | `List.copyOf`, `Set.copyOf`, `Map.copyOf` |
-| Cung cấp read-only view của collection nội bộ | `Collections.unmodifiableList/Set/Map`, đồng thời kiểm soát tham chiếu backing collection |
-| Danh sách kích thước cố định, tính phần tử khi cần | `List.ofLazy` |
-| Tập khóa cố định, tính value khi cần | `Map.ofLazy` |
-| Tập ứng viên cố định, tính membership khi cần | `Set.ofLazy` |
-| Dữ liệu cần thêm/xóa/cập nhật thường xuyên | Collection modifiable hoặc cấu trúc đồng thời thích hợp |
+| Small collection, values known and immutable | `List.of`, `Set.of`, `Map.of` |
+| Create an unmodifiable snapshot from an existing collection | `List.copyOf`, `Set.copyOf`, `Map.copyOf` |
+| Expose a read-only view of an internal collection | `Collections.unmodifiableList/Set/Map`, while controlling backing collection references |
+| Fixed-size list, elements computed on demand | `List.ofLazy` |
+| Fixed key set, values computed on demand | `Map.ofLazy` |
+| Fixed candidate set, membership computed on demand | `Set.ofLazy` |
+| Data requiring frequent additions/removals/updates | Modifiable collection or appropriate concurrent structure |
 
-Đừng dùng Lazy Collections chỉ vì muốn một collection không sửa đổi được. Nếu mọi phần tử đã biết và có sẵn, `List.of`, `Map.of`, `Set.of` hoặc `copyOf` đơn giản hơn và không yêu cầu bật preview. Chọn lazy factory khi chi phí tạo phần tử lớn, chỉ một phần phần tử được dùng, hoặc cần khởi tạo từng phần tử theo nhu cầu.
+Do not use Lazy Collections solely to get an unmodifiable collection. When all elements are already known and ready, `List.of`, `Map.of`, `Set.of`, or `copyOf` are simpler and do not require enabling preview. Choose a lazy factory when element creation cost is high, only a subset of elements is used, or per-element on-demand initialization is needed.
 
-## 13. Checklist thiết kế bất biến
+## 13. Immutability design checklist
 
-1. Xác định collection chỉ cần unmodifiable hay cần effectively immutable.
-2. Kiểm tra từng phần tử, value và key có mutable hay không.
-3. Với Map/Set, bảo đảm `equals()`, `hashCode()` và comparator không thay đổi theo thời gian.
-4. Dùng record, enum, String hoặc kiểu immutable cho phần tử nếu có thể.
-5. Với collection lồng nhau, tạo defensive copy và kiểm tra cả các phần tử bên trong.
-6. Không cho object mutable thoát khỏi computing function trước khi khởi tạo hoàn chỉnh.
-7. Không giả định List.ofLazy, Map.ofLazy và Set.ofLazy tự deep-copy hoặc freeze object được trả về.
-8. Kiểm tra các thao tác có thể kích hoạt tính toán như iteration, `toString()`, `equals()` và `hashCode()`.
-9. Xác định cách xử lý lỗi: JDK 27 chuyển phần tử lỗi sang error state và không tự retry.
-10. Bật preview ở compiler và runtime cùng JDK 27; xác nhận release trước khi nâng cấp.
+1. Decide whether the collection only needs to be unmodifiable or needs to be effectively immutable.
+2. Check whether every element, value, and key is mutable.
+3. For Map/Set, ensure `equals()`, `hashCode()`, and comparators do not change over time.
+4. Use records, enums, Strings, or immutable types for elements whenever possible.
+5. For nested collections, make defensive copies and inspect inner elements as well.
+6. Do not let a mutable object escape the computing function before initialization completes.
+7. Do not assume List.ofLazy, Map.ofLazy, and Set.ofLazy deep-copy or freeze returned objects.
+8. Audit operations that can trigger computation such as iteration, `toString()`, `equals()`, and `hashCode()`.
+9. Define failure handling: JDK 27 transitions failed elements into an error state and does not auto-retry.
+10. Enable preview in both compiler and runtime on the same JDK 27; verify the release before upgrading.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 27 API — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): phân biệt unmodifiable, immutable và unmodifiable view.
-- [Java SE 27 API — List.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): hợp đồng lazy list, unmodifiable, tính một lần, error state, view và các thao tác có thể kích hoạt khởi tạo.
-- [Java SE 27 API — Map.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): tập khóa cố định, lazy values, quy tắc khóa và error state.
-- [Java SE 27 API — Set.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): lazy membership theo tập ứng viên và Predicate.
-- [Oracle — Lazy Constants, Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html): ví dụ Lazy List, Lazy Map, Lazy Set, thread safety và constant folding.
-- [Java SE 26 API — List.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): đối chiếu hành vi lỗi của Lazy List trong preview Java 26.
-- [Java SE 26 API — Map.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): đối chiếu Lazy Map và việc chuyển tiếp exception trong preview Java 26.
-- [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): xác nhận Lazy Constants là preview lần thứ ba theo JEP 531.
+- [Java SE 27 API — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): distinguishing unmodifiable, immutable, and unmodifiable views.
+- [Java SE 27 API — List.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): lazy list contract, unmodifiability, compute-once, error state, views, and operations that can trigger initialization.
+- [Java SE 27 API — Map.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): fixed key set, lazy values, key rules, and error state.
+- [Java SE 27 API — Set.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): lazy membership over a candidate set and Predicate.
+- [Oracle — Lazy Constants, Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html): Lazy List, Lazy Map, Lazy Set examples, thread safety, and constant folding.
+- [Java SE 26 API — List.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): reference for Lazy List failure behavior in the Java 26 preview.
+- [Java SE 26 API — Map.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): reference for Lazy Map and exception propagation in the Java 26 preview.
+- [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): confirms Lazy Constants as Third Preview under JEP 531.
 
-Tại ngày 27-11-2026, Lazy Collections trong JDK 27 vẫn là preview API. Cấu trúc unmodifiable được bảo đảm bởi factory, còn tính immutable của phần tử phải được thiết kế và kiểm chứng riêng. Chỉ dùng cho thử nghiệm có kiểm soát cho đến khi API trở thành final và dự án xác nhận lại tính tương thích.
+As of November 27, 2026, Lazy Collections in JDK 27 remain preview APIs. Unmodifiable structure is guaranteed by the factories, while element immutability must be designed and verified separately. Use only for controlled experimentation until the APIs become final and the project re-confirms compatibility.

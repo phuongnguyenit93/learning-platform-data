@@ -1,12 +1,12 @@
-# countedLoop và iteratedLoop
+# countedLoop and iteratedLoop
 
-MethodHandles.countedLoop và MethodHandles.iteratedLoop là hai loop combinator được bổ sung trong Java 9. Chúng tạo một MethodHandle mới biểu diễn vòng lặp từ các MethodHandle thành phần: handle khởi tạo, handle xác định số lần lặp hoặc iterator, và handle thân vòng lặp.
+MethodHandles.countedLoop and MethodHandles.iteratedLoop are two loop combinators added in Java 9. They create a new MethodHandle representing a loop from component MethodHandles: an initialization handle, a handle determining the iteration count or iterator, and a loop body handle.
 
-Khác với vòng lặp for/foreach thông thường, loop combinator mô tả luồng điều khiển bằng các MethodHandle có kiểu cụ thể. Cách này hữu ích khi xây dựng bộ kết hợp MethodHandle, adapter hoặc một pipeline mà phần thân và nguồn dữ liệu được chọn động. Với logic cố định trong code ứng dụng, vòng lặp Java thông thường thường dễ đọc và dễ bảo trì hơn.
+Unlike regular for/foreach loops, loop combinators describe control flow using specifically typed MethodHandles. This approach is useful when building MethodHandle combinators, adapters, or pipelines where the body and data source are selected dynamically. For fixed logic in application code, standard Java loops are usually easier to read and maintain.
 
-## 1. Tổng quan hai combinator
+## 1. Overview of the two combinators
 
-Hai phương thức chính có từ Java 9:
+The two main methods available since Java 9:
 
 ~~~java
 static MethodHandle countedLoop(
@@ -22,29 +22,29 @@ static MethodHandle iteratedLoop(
 )
 ~~~
 
-**countedLoop** chạy theo số lần lặp được xác định bởi một MethodHandle trả về int. Counter bắt đầu từ 0 và tăng 1 sau mỗi vòng.
+**countedLoop** runs for a number of iterations determined by a MethodHandle returning int. The counter starts at 0 and increments by 1 after each iteration.
 
-**iteratedLoop** duyệt các phần tử do một Iterator cung cấp. Nếu iterator handle là null, combinator dùng Iterable.iterator() trên đối số Iterable đầu vào.
+**iteratedLoop** traverses elements provided by an Iterator. If the iterator handle is null, the combinator uses Iterable.iterator() on the input Iterable argument.
 
-Cả hai có thể duy trì một accumulator: giá trị được khởi tạo một lần, truyền vào body ở mỗi vòng, cập nhật bằng giá trị body trả về và được trả lại khi vòng lặp kết thúc.
+Both can maintain an accumulator: a value initialized once, passed into body on each iteration, updated with the value returned by body, and returned when the loop finishes.
 
-## 2. MethodHandle và chữ ký là hợp đồng của vòng lặp
+## 2. MethodHandle and signature as the loop contract
 
-Các handle truyền vào phải có chữ ký tương thích. Có thể xem chữ ký theo dạng:
+The supplied handles must have compatible signatures. A signature can be viewed in the form:
 
 ~~~text
 (returnType) (parameterTypes...)
 ~~~
 
-Ví dụ một body nhận accumulator String và counter int rồi trả về String có kiểu:
+For example, a body accepting a String accumulator and an int counter and returning String has type:
 
 ~~~text
 (String, int)String
 ~~~
 
-MethodHandles.countedLoop không nhận một lambda bất kỳ rồi tự suy ra mọi kiểu. Nó kiểm tra MethodType của các handle để xác định cách nối chúng. Nếu chữ ký không tương thích, việc tạo loop handle có thể ném IllegalArgumentException.
+MethodHandles.countedLoop does not accept an arbitrary lambda and infer all types automatically. It inspects the MethodTypes of the handles to determine how to wire them. If the signatures are incompatible, creating the loop handle may throw IllegalArgumentException.
 
-Khi tạo handle bằng Lookup.findStatic, findVirtual hoặc các factory khác, hãy khai báo MethodType đúng với method đích:
+When creating handles via Lookup.findStatic, findVirtual, or other factories, declare the MethodType matching the target method:
 
 ~~~java
 MethodType.methodType(
@@ -54,23 +54,23 @@ MethodType.methodType(
 )
 ~~~
 
-Trong đó đối số đầu là kiểu trả về; các đối số tiếp theo là kiểu tham số theo thứ tự.
+Here the first argument is the return type; subsequent arguments are the parameter types in order.
 
-## 3. countedLoop với số lần lặp
+## 3. countedLoop with an iteration count
 
-Overload ba tham số:
+Three-parameter overload:
 
 ~~~java
 MethodHandles.countedLoop(iterations, init, body)
 ~~~
 
-Có ba handle:
+There are three handles:
 
-- **iterations**: bắt buộc, trả về int và xác định số lần lặp.
-- **init**: tùy chọn, khởi tạo accumulator nếu body trả về một giá trị khác void.
-- **body**: bắt buộc, chạy một lần trong mỗi vòng.
+- **iterations**: required, returns int and determines the number of iterations.
+- **init**: optional, initializes the accumulator if body returns a non-void value.
+- **body**: required, executes once per iteration.
 
-Với accumulator kiểu V và các tham số bên ngoài A..., chữ ký tổng quát là:
+With accumulator type V and external parameters A..., the general signatures are:
 
 ~~~text
 iterations: (A...)int
@@ -79,9 +79,9 @@ body:       (V, int, A...)V
 result:     (A...)V
 ~~~
 
-Body nhận accumulator hiện tại trước, counter zero-based sau đó, rồi đến các tham số bên ngoài. Giá trị body trả về trở thành accumulator cho vòng kế tiếp.
+Body receives the current accumulator first, the zero-based counter next, and then the external parameters. The value returned by body becomes the accumulator for the next iteration.
 
-Ví dụ logic tương đương:
+Equivalent logic example:
 
 ~~~java
 V value = init(args);
@@ -94,30 +94,30 @@ for (int i = 0; i < count; i++) {
 return value;
 ~~~
 
-Đây là pseudocode mô tả luồng thực thi. MethodHandle thật được gọi theo MethodType, không phải bằng cách gọi trực tiếp các biến Java trong pseudocode.
+This is pseudocode illustrating the execution flow. Actual MethodHandles are invoked according to MethodType, not by directly calling Java variables as in the pseudocode.
 
-Nếu body trả về void, không có accumulator:
+If body returns void, there is no accumulator:
 
 ~~~text
 body:   (int, A...)void
 result: (A...)void
 ~~~
 
-Trong trường hợp này body chỉ nhận counter và các tham số bên ngoài.
+In this case body receives only the counter and external parameters.
 
-Nếu iterations trả về 0 hoặc số âm, điều kiện i < count không đúng ngay từ đầu nên body không chạy. Với body có accumulator, initializer vẫn cung cấp giá trị kết quả ban đầu.
+If iterations returns 0 or a negative number, the condition i < count is false from the start so body does not run. For a body with an accumulator, the initializer still supplies the initial result value.
 
-## 4. countedLoop với khoảng start/end
+## 4. countedLoop with a start/end range
 
-Java 9 còn có overload bốn tham số:
+Java 9 also provides a four-parameter overload:
 
 ~~~java
 MethodHandles.countedLoop(start, end, init, body)
 ~~~
 
-Hai handle start và end đều trả về int. Counter chạy từ start, bao gồm start, đến end nhưng không bao gồm end. Bước tăng luôn là 1.
+Both start and end handles return int. The counter runs from start, inclusive, up to end, exclusive. The step increment is always 1.
 
-Chữ ký tổng quát:
+General signatures:
 
 ~~~text
 start: (A...)int
@@ -127,11 +127,11 @@ body:  (V, int, A...)V
 result:(A...)V
 ~~~
 
-Ví dụ với start = 2 và end = 5, body nhận lần lượt các counter 2, 3, 4. Khi start lớn hơn hoặc bằng end, body không được gọi; accumulator vẫn là giá trị init.
+For example, with start = 2 and end = 5, body receives counters 2, 3, 4 in order. When start is greater than or equal to end, body is not called; the accumulator remains the init value.
 
-Overload này hữu ích khi cần biểu diễn một đoạn chỉ số mà không phải tự trừ start khỏi counter. Nếu cần bước nhảy khác 1, điều kiện dừng phức tạp hoặc cập nhật nhiều biến trạng thái, có thể dùng loop combinator tổng quát khác hoặc viết vòng lặp Java thông thường.
+This overload is useful when representing an index range without manually subtracting start from the counter. If a step other than 1, complex termination conditions, or updating multiple state variables is needed, another general loop combinator or a standard Java loop can be used.
 
-## 5. iteratedLoop duyệt Iterator
+## 5. iteratedLoop traversing an Iterator
 
 Overload:
 
@@ -139,13 +139,13 @@ Overload:
 MethodHandles.iteratedLoop(iterator, init, body)
 ~~~
 
-Các thành phần:
+Components:
 
-- **iterator**: tùy chọn, là MethodHandle trả về Iterator hoặc subtype.
-- **init**: tùy chọn, khởi tạo accumulator nếu body trả về giá trị.
-- **body**: bắt buộc, nhận từng phần tử iterator và cập nhật accumulator hoặc thực hiện tác vụ void.
+- **iterator**: optional, a MethodHandle returning Iterator or a subtype.
+- **init**: optional, initializes the accumulator if body returns a value.
+- **body**: required, receives each iterator element and updates the accumulator or performs a void action.
 
-Với accumulator V, phần tử T và tham số bên ngoài A..., dạng chữ ký là:
+With accumulator V, element T, and external parameters A..., the signature forms are:
 
 ~~~text
 iterator: (A...)Iterator
@@ -154,14 +154,14 @@ body:     (V, T, A...)V
 result:   (A...)V
 ~~~
 
-Nếu body trả về void:
+If body returns void:
 
 ~~~text
 body:   (T, A...)void
 result: (A...)void
 ~~~
 
-Khi iterator handle là null, combinator sử dụng hành vi tương đương Iterable.iterator() trên đối số Iterable đầu vào. Trong trường hợp phổ biến body chỉ nhận accumulator và phần tử, loop handle được gọi với một Iterable.
+When the iterator handle is null, the combinator uses behavior equivalent to Iterable.iterator() on the input Iterable argument. In the common case where body receives only the accumulator and the element, the loop handle is invoked with an Iterable.
 
 Pseudocode:
 
@@ -177,15 +177,15 @@ while (it.hasNext()) {
 return value;
 ~~~
 
-Nếu iterator rỗng, body không chạy và loop trả về giá trị init. Nếu không có accumulator vì body trả về void, loop chỉ duyệt và thực hiện body cho từng phần tử.
+If the iterator is empty, body does not run and the loop returns the init value. If there is no accumulator because body returns void, the loop simply traverses and executes body for each element.
 
-## 6. Cách chọn iterator handle
+## 6. How to choose the iterator handle
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-**Để iterator là null**
+**Leave iterator as null**
 
-Dùng khi đầu vào của loop là Iterable và muốn combinator tự gọi iterator():
+Use when the loop input is an Iterable and you want the combinator to call iterator() automatically:
 
 ~~~java
 MethodHandle loop = MethodHandles.iteratedLoop(
@@ -195,11 +195,11 @@ MethodHandle loop = MethodHandles.iteratedLoop(
 );
 ~~~
 
-Với body có dạng (V,T)V và init không có tham số, loop handle nhận Iterable làm đối số.
+With body of form (V,T)V and init taking no parameters, the loop handle accepts an Iterable as its argument.
 
-**Cung cấp iterator handle**
+**Provide an iterator handle**
 
-Dùng khi cần lấy Iterator từ một đối tượng hoặc tham số theo cách riêng:
+Use when needing to obtain an Iterator from an object or parameters in a custom way:
 
 ~~~java
 MethodHandle iterator = lookup.findVirtual(
@@ -209,61 +209,61 @@ MethodHandle iterator = lookup.findVirtual(
 );
 ~~~
 
-Iterator handle phải trả về Iterator hoặc subtype. Các tham số của iterator handle góp phần xác định tham số bên ngoài của loop handle; init và body phải tương thích với danh sách đó.
+The iterator handle must return Iterator or a subtype. The parameters of the iterator handle help determine the external parameters of the loop handle; init and body must be compatible with that list.
 
-Không tạo iterator mới ở mỗi lần gọi body. Iterator được lấy để bắt đầu vòng lặp, sau đó được tiêu thụ tuần tự qua hasNext() và next().
+Do not create a new iterator on each body call. The iterator is obtained to start the loop, then consumed sequentially via hasNext() and next().
 
-## 7. Accumulator và body void
+## 7. Accumulator and void body
 
-Accumulator hữu ích khi mỗi vòng cần tạo ra một kết quả tổng hợp:
+An accumulator is useful when each iteration needs to build an aggregated result:
 
-- countedLoop: cộng dồn tổng, tạo chuỗi, cập nhật trạng thái.
-- iteratedLoop: gom phần tử, tính thống kê, xây dựng kết quả từ Iterable.
+- countedLoop: accumulating a sum, building a string, updating state.
+- iteratedLoop: collecting elements, computing statistics, constructing a result from an Iterable.
 
-Body phải trả về đúng kiểu accumulator. Ví dụ nếu init trả về StringBuilder thì body cũng phải trả về StringBuilder.
+Body must return the exact accumulator type. For example, if init returns StringBuilder, body must also return StringBuilder.
 
-Nếu body trả về void, loop không có accumulator và kết quả của loop handle cũng là void. Trường hợp này phù hợp khi mỗi phần tử chỉ gây ra một hành động, ví dụ ghi log hoặc cập nhật một đối tượng có sẵn.
+If body returns void, the loop has no accumulator and the result of the loop handle is also void. This fits cases where each element simply triggers an action, such as logging or mutating an existing object.
 
-Đừng khai báo init trả về một kiểu rồi viết body trả về kiểu khác. Kiểu trả về của body xác định kiểu accumulator V; init phải tương thích với V.
+Do not declare init to return one type and write body to return a different type. The return type of body determines the accumulator type V; init must be compatible with V.
 
-## 8. Tham số bên ngoài được truyền qua mỗi vòng
+## 8. External parameters passed through each iteration
 
-Các loop combinator có thể nhận thêm tham số bên ngoài A... ngoài accumulator và counter/element. Những tham số này thường là dữ liệu bất biến trong suốt một lần chạy loop, ví dụ:
+Loop combinators can accept additional external parameters A... alongside the accumulator and counter/element. These parameters are typically immutable data throughout a single loop execution, such as:
 
-- Prefix cần thêm vào từng chuỗi.
-- Ngưỡng so sánh.
-- Một cấu hình hoặc context.
-- Đối tượng đích được cập nhật.
+- A prefix to prepend to each string.
+- A comparison threshold.
+- A configuration or context.
+- A target object being updated.
 
-Với countedLoop, iterations và init có thể nhận các tham số ngoài; body nhận accumulator, counter và các tham số đó.
+For countedLoop, iterations and init can receive external parameters; body receives the accumulator, the counter, and those parameters.
 
-Với iteratedLoop, iterator handle có thể nhận tham số để tạo Iterator; init và body phải có chữ ký tương thích với tham số ngoài. Khi iterator là null, Iterable đầu vào đóng vai trò nguồn duyệt theo quy tắc của combinator.
+For iteratedLoop, the iterator handle can receive parameters to produce the Iterator; init and body must have signatures compatible with the external parameters. When iterator is null, the input Iterable serves as the traversal source according to the combinator's rules.
 
-Chỉ những tham số được khai báo trong MethodType mới có thể được truyền vào loop handle. Không thể tùy ý thêm một đối số vào lúc invoke nếu loop handle không có parameter tương ứng.
+Only parameters declared in the MethodType can be passed into the loop handle. You cannot arbitrarily add an argument at invocation time if the loop handle lacks a corresponding parameter.
 
-## 9. Kiểm tra MethodType và invoke
+## 9. Checking MethodType and invoking
 
-Mọi MethodHandle có MethodType:
+Every MethodHandle has a MethodType:
 
 ~~~java
 MethodType type = loop.type();
 System.out.println(type);
 ~~~
 
-Điều này giúp xác nhận kiểu đầu vào và đầu ra của loop sau khi kết hợp. Nó đặc biệt hữu ích khi các handle được tạo động hoặc ghép từ nhiều nguồn.
+This helps confirm the input and output types of the loop after composition. It is especially useful when handles are constructed dynamically or composed from multiple sources.
 
-Có hai cách gọi thường gặp:
+There are two common ways to invoke:
 
-- **invokeExact** yêu cầu kiểu tại call site khớp chính xác với MethodType của handle.
-- **invoke** cho phép các chuyển đổi kiểu mà MethodHandle.asType hỗ trợ, nhưng không tự chuyển đổi mọi kiểu tùy ý.
+- **invokeExact** requires the types at the call site to match the handle's MethodType exactly.
+- **invoke** allows type conversions supported by MethodHandle.asType, though it does not convert arbitrary mismatched types automatically.
 
-Nếu kiểu không khớp, có thể gặp WrongMethodTypeException. Nếu các thành phần không thỏa ràng buộc khi tạo combinator, MethodHandles.countedLoop hoặc iteratedLoop có thể ném IllegalArgumentException.
+If types do not match, WrongMethodTypeException may occur. If components fail constraints when creating the combinator, MethodHandles.countedLoop or iteratedLoop may throw IllegalArgumentException.
 
-Khi debug, in type() của từng handle thành phần và của loop cuối cùng. Đây thường là cách nhanh nhất để tìm lỗi sai thứ tự tham số hoặc sai kiểu trả về.
+When debugging, print type() for each component handle and for the final loop. This is often the fastest way to catch parameter-ordering or return-type errors.
 
-## 10. Ví dụ chạy được với Java 17+
+## 10. Runnable example with Java 17+
 
-Tạo file **MethodHandleLoopDemo.java**:
+Create the file **MethodHandleLoopDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -375,14 +375,14 @@ public class MethodHandleLoopDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MethodHandleLoopDemo.java
 java MethodHandleLoopDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 countedLoop: 1234
@@ -390,60 +390,60 @@ countedLoop range sum: 9
 iteratedLoop: red, green, blue
 ~~~
 
-Ví dụ đầu tiên dùng countedLoop với bốn vòng, counter từ 0 đến 3; body nối index + 1 vào accumulator String.
+The first example uses countedLoop with four iterations, counter from 0 to 3; body appends index + 1 to the String accumulator.
 
-Ví dụ thứ hai dùng overload start/end. Counter chạy 2, 3, 4 nên tổng accumulator bằng 9.
+The second example uses the start/end overload. The counter runs through 2, 3, 4 so the accumulator sum equals 9.
 
-Ví dụ thứ ba dùng iteratedLoop với iterator là null. Combinator lấy iterator từ Iterable words và nối từng phần tử theo thứ tự nguồn.
+The third example uses iteratedLoop with iterator as null. The combinator obtains the iterator from the Iterable words and appends each element in source order.
 
-Ví dụ được biên dịch bằng API Java 9 với javac --release 9 và chạy trên JDK 24.0.2.
+The example was compiled with the Java 9 API using javac --release 9 and run on JDK 24.0.2.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-**Sai thứ tự tham số của body:** countedLoop truyền accumulator trước counter; iteratedLoop truyền accumulator trước phần tử. Đối chiếu MethodType thay vì đoán.
+**Wrong body parameter order:** countedLoop passes the accumulator before the counter; iteratedLoop passes the accumulator before the element. Check MethodType instead of guessing.
 
-**Body trả về sai kiểu:** nếu body tạo accumulator V thì kiểu trả về phải đúng V và init phải tạo được V.
+**Body returning the wrong type:** if body produces accumulator V, the return type must be V and init must produce V.
 
-**Iterations handle không trả về int:** countedLoop yêu cầu kiểu trả về int; kiểu khác làm chữ ký không hợp lệ.
+**Iterations handle not returning int:** countedLoop requires an int return type; another type makes the signature invalid.
 
-**Iterator handle không trả về Iterator:** iteratedLoop yêu cầu Iterator hoặc subtype. Nếu để null, đầu vào phải thỏa hợp đồng Iterable mặc định.
+**Iterator handle not returning Iterator:** iteratedLoop requires Iterator or a subtype. If left null, the input must satisfy the default Iterable contract.
 
-**Nhầm end là inclusive:** overload start/end chạy đến end nhưng không bao gồm end.
+**Assuming end is inclusive:** the start/end overload runs up to end exclusive.
 
-**Dùng iterator đã tiêu thụ:** mỗi lần loop cần iterator phù hợp với lần duyệt mới. Nếu dùng lại một Iterator đã ở cuối, body có thể không chạy.
+**Using an already exhausted iterator:** each loop execution needs an iterator suitable for a fresh traversal. Reusing an Iterator already at the end may result in body never running.
 
-**Quên type erasure:** Iterator<T> bị xóa kiểu generic ở runtime. Chuyển đổi sang kiểu T có thể phát sinh ClassCastException hoặc lỗi unboxing nếu phần tử không đúng kiểu mong đợi.
+**Forgetting type erasure:** Iterator<T> has its generic type erased at runtime. Converting to type T can trigger ClassCastException or unboxing errors if an element is not of the expected type.
 
-**Nhầm invoke với invokeExact:** invokeExact cần call-site descriptor chính xác; invoke chỉ hỗ trợ các chuyển đổi theo quy tắc MethodHandle.
+**Confusing invoke with invokeExact:** invokeExact requires an exact call-site descriptor; invoke supports conversions according to MethodHandle rules.
 
-**Dùng loop combinator cho mọi vòng lặp:** combinator tăng độ phức tạp chữ ký và debugging. Với vòng lặp nghiệp vụ cố định, for/foreach thường rõ ràng hơn.
+**Using loop combinators for every loop:** combinators increase signature and debugging complexity. For fixed business loops, for/foreach is usually clearer.
 
-## 12. Khi nào nên dùng?
+## 12. When should they be used?
 
-Dùng countedLoop khi số vòng được cung cấp động dưới dạng MethodHandle hoặc khi cần đóng gói một vòng đếm thành một MethodHandle để ghép tiếp với combinator khác.
+Use countedLoop when the iteration count is supplied dynamically as a MethodHandle or when needing to encapsulate a counting loop into a MethodHandle for further composition with other combinators.
 
-Dùng overload start/end khi cần duyệt một đoạn int với điểm đầu inclusive và điểm cuối exclusive.
+Use the start/end overload when needing to traverse an int range with an inclusive start and exclusive end.
 
-Dùng iteratedLoop khi nguồn dữ liệu là Iterator/Iterable được xác định động hoặc khi muốn biểu diễn phép biến đổi theo từng phần tử dưới dạng MethodHandle.
+Use iteratedLoop when the Iterator/Iterable data source is determined dynamically or when wanting to represent a per-element transformation as a MethodHandle.
 
-Dùng loop combinator tổng quát MethodHandles.loop khi cần nhiều loop variable, nhiều điều kiện kết thúc hoặc cấu trúc vòng lặp phức tạp hơn các wrapper countedLoop/iteratedLoop.
+Use the general MethodHandles.loop combinator when multiple loop variables, multiple termination conditions, or a loop structure more complex than the countedLoop/iteratedLoop wrappers is needed.
 
-Không chọn combinator chỉ vì nó mới hoặc có vẻ nhanh hơn. Đo hiệu năng trên workload thực tế và ưu tiên cấu trúc dễ đọc, dễ kiểm thử.
+Do not pick combinators merely because they are new or seem faster. Measure performance on real workloads and prioritize readable, testable structures.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-- Chọn countedLoop cho số vòng hoặc khoảng chỉ số; chọn iteratedLoop cho Iterator.
-- Khai báo chính xác MethodType của iterations, iterator, init và body.
-- Kiểm tra body có accumulator hay trả về void.
-- Với accumulator, bảo đảm init và body dùng cùng kiểu V.
-- Nhớ counter của countedLoop bắt đầu từ 0 hoặc start và end là exclusive.
-- Với iteratedLoop(null, ...), cung cấp Iterable đúng kiểu.
-- Kiểm tra type() của loop handle trước khi invoke khi ghép động.
-- Dùng invokeExact khi call site có descriptor khớp chính xác; dùng invoke khi cần các chuyển đổi được hỗ trợ.
-- Xử lý exception từ init, iterator hoặc body ở tầng gọi.
-- Dùng vòng lặp Java thông thường nếu đó là cách diễn đạt đơn giản nhất.
+- Choose countedLoop for iteration counts or index ranges; choose iteratedLoop for Iterator.
+- Declare exact MethodTypes for iterations, iterator, init, and body.
+- Check whether body has an accumulator or returns void.
+- With an accumulator, ensure init and body use the same type V.
+- Remember the counter in countedLoop starts at 0 or start, and end is exclusive.
+- With iteratedLoop(null, ...), supply a properly typed Iterable.
+- Inspect type() of the loop handle before invoking when composing dynamically.
+- Use invokeExact when the call site has an exact matching descriptor; use invoke when supported conversions are needed.
+- Handle exceptions from init, iterator, or body at the calling layer.
+- Use a standard Java loop if that is the simplest expression.
 
-## Tài liệu tham khảo
+## References
 
 - [MethodHandles — Java SE 24 API: countedLoop](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html#countedLoop(java.lang.invoke.MethodHandle,java.lang.invoke.MethodHandle,java.lang.invoke.MethodHandle))
 - [MethodHandles — Java SE 24 API: iteratedLoop](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html#iteratedLoop(java.lang.invoke.MethodHandle,java.lang.invoke.MethodHandle,java.lang.invoke.MethodHandle))

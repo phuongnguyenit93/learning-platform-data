@@ -1,53 +1,53 @@
-# forEachOrdered và bảo toàn encounter order trong Java Stream
+# forEachOrdered and Preserving Encounter Order in Java Stream
 
-## 1. Bài toán và vị trí trong Stream
+## 1. Problem and Role in Stream
 
-`forEachOrdered(Consumer<? super T> action)` là **terminal operation** của `Stream<T>` (cũng có ở `IntStream`, `LongStream`, `DoubleStream`): nó thực hiện một hành động cho từng phần tử rồi kết thúc pipeline, trả về `void`. Điểm khác biệt quan trọng với `forEach` là: **nếu stream có encounter order, các lời gọi action của `forEachOrdered` diễn ra theo đúng encounter order đó, kể cả khi pipeline chạy song song**.
+`forEachOrdered(Consumer<? super T> action)` is a **terminal operation** of `Stream<T>` (also available on `IntStream`, `LongStream`, and `DoubleStream`): it executes an action for each element and terminates the pipeline, returning `void`. The crucial difference from `forEach` is: **if the stream has an encounter order, `forEachOrdered` invokes the action in that exact encounter order, even when the pipeline executes in parallel**.
 
-Ví dụ một danh sách lưu các bước `[load, validate, save]`. Ta có thể tính toán các bước trung gian song song, nhưng nếu cần in kết quả cuối theo `load → validate → save` thì `forEachOrdered` phù hợp. Ngược lại, nếu thứ tự không quan trọng, `forEach` thường cho phép thực thi song song linh hoạt hơn.
+For example, consider a list storing the steps `[load, validate, save]`. You can compute intermediate steps in parallel, but if the final output must be printed in `load → validate → save` order, `forEachOrdered` is appropriate. Conversely, if order does not matter, `forEach` typically allows more flexible parallel execution.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Encounter order:** thứ tự phần tử *được định nghĩa bởi nguồn và các phép biến đổi của stream*, không phải thứ tự CPU bắt đầu hoặc hoàn tất xử lý.
-- **Processing order:** thứ tự các thao tác trung gian như `map`, `filter` được thực thi; trong parallel stream, các thao tác này có thể chạy khác thứ tự encounter order.
-- **Action order:** thứ tự chạy `Consumer` ở terminal operation; `forEachOrdered` ràng buộc thứ tự này theo encounter order nếu encounter order tồn tại.
+- **Encounter order:** the element order *defined by the stream's source and transformations*, not the order in which CPUs start or finish processing.
+- **Processing order:** the order in which intermediate operations such as `map` and `filter` execute; in a parallel stream, these operations may execute out of encounter order.
+- **Action order:** the order in which the `Consumer` runs in the terminal operation; `forEachOrdered` constrains this order to match the encounter order if an encounter order exists.
 
-## 2. Khi nào stream có encounter order?
+## 2. When Does a Stream Have an Encounter Order?
 
-Thứ tự phụ thuộc vào **nguồn** và **intermediate operations**:
+Ordering depends on the **source** and **intermediate operations**:
 
-| Nguồn hoặc phép xử lý | Encounter order |
+| Source or operation | Encounter order |
 | --- | --- |
-| `List.stream()`, `List.parallelStream()`, `Arrays.stream(array)`, `Stream.of(...)` | Có; theo thứ tự các phần tử trong nguồn. |
-| `LinkedHashSet.stream()` | Có; theo thứ tự duyệt của `LinkedHashSet` (thường là thứ tự thêm vào). |
-| `TreeSet.stream()` | Có; theo thứ tự sắp xếp của tập hợp. |
-| `HashSet.stream()` | Không có bảo đảm về encounter order; đừng suy ra thứ tự từ lần chạy cụ thể. |
-| `filter(...)`, `map(...)` trên một ordered stream | Giữ encounter order của các phần tử còn lại / kết quả tương ứng. |
-| `sorted()` | Thiết lập thứ tự sắp xếp cho kết quả, kể cả khi nguồn ban đầu unordered. |
-| `unordered()` | Bỏ ràng buộc encounter order; **không có nghĩa là đảo ngẫu nhiên** dữ liệu. |
+| `List.stream()`, `List.parallelStream()`, `Arrays.stream(array)`, `Stream.of(...)` | Yes; follows the order of elements in the source. |
+| `LinkedHashSet.stream()` | Yes; follows the iteration order of `LinkedHashSet` (typically insertion order). |
+| `TreeSet.stream()` | Yes; follows the sorted order of the set. |
+| `HashSet.stream()` | No encounter order guarantee; do not infer order from a specific run. |
+| `filter(...)`, `map(...)` on an ordered stream | Preserves the encounter order of the remaining elements / corresponding results. |
+| `sorted()` | Establishes sorted order for the output, even if the original source was unordered. |
+| `unordered()` | Drops the encounter order constraint; **does not mean shuffling** the data randomly. |
 
-`parallel()` **không tự loại bỏ encounter order**. Chẳng hạn, `list.parallelStream()` vẫn là một ordered stream; `forEach` có thể phớt lờ thứ tự khi thực hiện action, còn `forEachOrdered` vẫn phải tôn trọng.
+`parallel()` **does not automatically remove encounter order**. For instance, `list.parallelStream()` is still an ordered stream; `forEach` may ignore that order when running actions, whereas `forEachOrdered` must still respect it.
 
-Với `limit(n)` trên ordered stream, ý nghĩa là chọn **n phần tử đầu theo encounter order**; nếu chủ động chuyển sang unordered stream, không thể đòi hỏi chúng là n phần tử đầu của danh sách gốc. Đừng gọi `unordered()` khi kết quả phải giữ thứ tự nghiệp vụ.
+For `limit(n)` on an ordered stream, it means selecting **the first n elements in encounter order**; if you explicitly switch to an unordered stream, you cannot expect them to be the first n elements of the original list. Do not call `unordered()` when the result must preserve business ordering.
 
-## 3. Hợp đồng của forEachOrdered so với forEach
+## 3. Contract of forEachOrdered vs. forEach
 
-| Khía cạnh | `forEach(action)` | `forEachOrdered(action)` |
+| Aspect | `forEach(action)` | `forEachOrdered(action)` |
 | --- | --- | --- |
-| Loại thao tác | Terminal, trả `void` | Terminal, trả `void` |
-| Parallel + ordered stream | Không bảo đảm thứ tự gọi action | Bảo đảm action theo encounter order |
-| Unordered stream | Không có thứ tự để bảo toàn | Cũng không thể tạo ra thứ tự |
-| Thread chạy action | Có thể thuộc các thread khác nhau | Cũng có thể thuộc các thread khác nhau |
-| Quan hệ giữa các action liên tiếp | Không có bảo đảm thứ tự tương ứng | Action của phần tử trước **happens-before** action của phần tử sau |
-| Tính linh hoạt khi thực thi song song | Thường cao hơn | Có thể tốn đồng bộ, lưu đệm hoặc làm giảm lợi ích parallel |
+| Operation kind | Terminal, returns `void` | Terminal, returns `void` |
+| Parallel + ordered stream | Does not guarantee action call order | Guarantees actions follow encounter order |
+| Unordered stream | No order to preserve | Cannot create an order either |
+| Thread running action | May belong to different threads | May also belong to different threads |
+| Relationship between consecutive actions | No corresponding ordering guarantee | Earlier element's action **happens-before** next element's action |
+| Parallel execution flexibility | Usually higher | May incur synchronization, buffering, or reduced parallel speedup |
 
-**Happens-before** ở đây là quan hệ thứ tự/hiển thị bộ nhớ giữa các lần thực hiện action liên tiếp của chính `forEachOrdered`; **không có nghĩa** toàn bộ `map`, `filter` hay các công việc ngoài pipeline chạy trên cùng một thread hoặc theo thứ tự đó. Mỗi action có thể được Java thực hiện bằng một thread khác, nhưng các action của `forEachOrdered` được xử lý lần lượt.
+**Happens-before** here is an ordering/memory-visibility relationship between consecutive action executions of `forEachOrdered` itself; it **does not mean** all of `map`, `filter`, or work outside the pipeline runs on the same thread or in that order. Each action may be executed by Java on a different thread, yet the actions of `forEachOrdered` are processed sequentially one after another.
 
-Ở stream tuần tự lấy từ một `List`, `forEach` thường cho ta thứ tự đang duyệt. Tuy nhiên, nếu mã phải **đảm bảo thứ tự action**, đặc biệt khi chuyển thành parallel sau này, hãy thể hiện ý định bằng `forEachOrdered` hoặc dùng phép gom kết quả có bảo toàn thứ tự.
+On a sequential stream from a `List`, `forEach` usually yields the iteration order. However, if code must **guarantee action order**, especially if switched to parallel later, express that intent with `forEachOrdered` or use a collection operation that preserves order.
 
-## 4. Ví dụ 1 — kết quả có thứ tự ngay cả khi parallel
+## 4. Example 1 — Ordered Output Even When Parallel
 
-Lưu chương trình dưới tên **ForEachOrderedDemo.java**:
+Save the program as **ForEachOrderedDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -70,52 +70,52 @@ public class ForEachOrderedDemo {
 }
 ```
 
-Chạy bằng JDK hiện đại (chương trình cũng dùng được với Java 8):
+Run with a modern JDK (the program also works on Java 8):
 
 ```bash
 javac ForEachOrderedDemo.java
 java ForEachOrderedDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 sequential: ABCD
 parallel: ACD
 ```
 
-Giải thích:
+Explanation:
 
-1. Danh sách `steps` có encounter order `A, B, C, D`.
-2. `filter` loại `B` nhưng giữ thứ tự tương đối của các phần tử còn lại: `A, C, D`.
-3. `parallelStream()` có thể xử lý các phần tử trên nhiều thread; `forEachOrdered` vẫn gọi `System.out.print` lần lượt theo `A, C, D`.
-4. Nếu thay `forEachOrdered` bằng `forEach` ở nhánh parallel, chuỗi ký tự in ra **không có thứ tự được bảo đảm**. Một lần chạy trùng `ACD` không chứng minh `forEach` bảo toàn encounter order.
+1. The list `steps` has encounter order `A, B, C, D`.
+2. `filter` removes `B` while preserving the relative order of the remaining elements: `A, C, D`.
+3. `parallelStream()` may process elements across multiple threads; `forEachOrdered` still invokes `System.out.print` sequentially for `A, C, D`.
+4. If `forEachOrdered` is replaced with `forEach` in the parallel branch, the printed character sequence **has no guaranteed order**. One run happening to print `ACD` does not prove `forEach` preserves encounter order.
 
-Khi muốn nhìn thấy khác biệt mà không dựa vào một kết quả ngẫu nhiên cụ thể:
+To observe the difference without relying on a specific random run:
 
 ```java
-// Đoạn minh họa: thứ tự dòng in ra có thể khác nhau mỗi lần chạy.
+// Illustrative snippet: printed output order may differ on each run.
 java.util.stream.IntStream.rangeClosed(1, 8)
     .parallel()
     .forEach(i -> System.out.print(i + " "));
 ```
 
-Đây chỉ là đoạn minh họa, không phải chương trình Java độc lập. Mọi số từ 1 đến 8 đều được xử lý, nhưng **không có stdout cố định để khẳng định thứ tự**. Đổi sang `forEachOrdered` sẽ in `1 2 3 4 5 6 7 8 ` theo thứ tự (có dấu cách cuối do biểu thức in).
+This is only an illustrative snippet, not a standalone Java program. Every number from 1 to 8 is processed, but **there is no fixed stdout to assert order**. Switching to `forEachOrdered` prints `1 2 3 4 5 6 7 8 ` in order (with a trailing space due to the print expression).
 
-## 5. Ví dụ 2 — forEachOrdered không tự sắp xếp HashSet
+## 5. Example 2 — forEachOrdered Does Not Sort a HashSet
 
-Giả sử dữ liệu bắt đầu từ `HashSet`. Thứ tự duyệt của `HashSet` không phải cam kết của API, vì vậy:
+Suppose data starts from a `HashSet`. The iteration order of `HashSet` is not an API guarantee, so:
 
 ```java
-// Chỉ là đoạn minh họa: kết quả không có thứ tự xác định.
+// Illustrative snippet only: result has no deterministic order.
 java.util.Set<String> codes =
     new java.util.HashSet<>(java.util.Arrays.asList("C", "A", "B"));
 codes.parallelStream().forEachOrdered(System.out::print);
 ```
 
-Mặc dù dùng `forEachOrdered`, đoạn này **không được phép kỳ vọng** `ABC`, `CAB` hay một thứ tự cụ thể. Nếu nghiệp vụ yêu cầu thứ tự chữ cái, hãy **tạo thứ tự trước khi dùng terminal operation**.
+Even though `forEachOrdered` is used, this code **must not expect** `ABC`, `CAB`, or any particular order. If business requirements demand alphabetical order, **establish the order before the terminal operation**.
 
-Lưu **EncounterOrderDemo.java**:
+Save **EncounterOrderDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -141,24 +141,24 @@ javac EncounterOrderDemo.java
 java EncounterOrderDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 sorted: ABC
 ```
 
-`sorted()` xác lập thứ tự `A, B, C`; `forEachOrdered` bảo toàn thứ tự đó ở đầu ra. Nếu cần thứ tự khác chữ cái mặc định, dùng `sorted(Comparator)` với quy tắc so sánh phù hợp. Cần nhớ thứ tự các phần tử so sánh bằng nhau có thể cần xem xét riêng nếu nguồn là unordered.
+`sorted()` establishes the order `A, B, C`; `forEachOrdered` preserves that order in the output. If an order other than default alphabetical is needed, use `sorted(Comparator)` with an appropriate comparison rule. Keep in mind that the relative order of elements comparing equal may need separate consideration when the source is unordered.
 
-## 6. Chọn forEachOrdered, forEach hay collect?
+## 6. Choosing forEachOrdered, forEach, or collect?
 
-Chọn theo **kết quả nghiệp vụ** chứ không chỉ theo việc có gọi `parallel()`:
+Choose based on the **business outcome** rather than merely whether `parallel()` is called:
 
-- Dùng **`forEachOrdered`** khi action thật sự cần tác dụng phụ theo đúng thứ tự phần tử: hiển thị thông báo tuần tự, xuất các bản ghi theo một trình tự đã xác định, hoặc gọi một API ngoại vi mà thứ tự lời gọi là yêu cầu.
-- Dùng **`forEach`** khi action độc lập với thứ tự, ví dụ cập nhật một bộ đếm thread-safe hoặc tác động đến các phần tử độc lập, và không cần đầu ra có thứ tự. Với parallel stream, vẫn phải tự bảo đảm thread safety cho trạng thái dùng chung.
-- Dùng **`collect(...)`** khi mục tiêu là **tạo giá trị hoặc bộ sưu tập kết quả**. Đừng dùng `forEachOrdered` chỉ để lắp ghép chuỗi/đẩy phần tử vào danh sách bên ngoài pipeline.
-- Nếu **cả các bước tính toán trung gian** cũng phải chạy tuần tự vì có ràng buộc phụ thuộc, cân nhắc `stream()` hoặc `sequential()`; `forEachOrdered` chỉ bảo đảm thứ tự action terminal.
+- Use **`forEachOrdered`** when the action genuinely requires side effects in exact element order: displaying sequential messages, emitting records in a defined sequence, or calling an external API where call order is required.
+- Use **`forEach`** when the action is order-independent, such as updating a thread-safe counter or acting on independent elements, and ordered output is not required. With parallel streams, you must still ensure thread safety for any shared state yourself.
+- Use **`collect(...)`** when the goal is to **produce a result value or collection**. Do not use `forEachOrdered` merely to concatenate strings or push elements into an external list outside the pipeline.
+- If **intermediate computation steps themselves** must also run sequentially due to dependency constraints, consider `stream()` or `sequential()`; `forEachOrdered` only guarantees the order of the terminal action.
 
-Ví dụ gom chuỗi theo đúng encounter order mà không cần thay đổi trạng thái bên ngoài. Lưu **CollectInsteadOfPrint.java**:
+Example of joining strings in exact encounter order without mutating external state. Save **CollectInsteadOfPrint.java**:
 
 ```java
 import java.util.Arrays;
@@ -183,43 +183,43 @@ javac CollectInsteadOfPrint.java
 java CollectInsteadOfPrint
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 READ -> CHECK -> WRITE
 ```
 
-`Collectors.joining` ghép các phần tử theo encounter order của ordered stream trong ví dụ này. Với kết quả kiểu danh sách, có thể dùng `collect(Collectors.toList())`; cả hai đều thuộc Stream API vẫn dùng tốt hiện nay và có từ Java 8.
+`Collectors.joining` combines elements in the encounter order of the ordered stream in this example. For a list result, you can use `collect(Collectors.toList())`; both belong to the Stream API, remain widely used today, and have been available since Java 8.
 
-## 7. Lỗi thường gặp và giới hạn cần hiểu đúng
+## 7. Common Pitfalls and Limits to Understand
 
-**Lỗi 1 — nghĩ `parallelStream()` đồng nghĩa mất thứ tự.** Không đúng: ordered source vẫn có encounter order; thứ tự xử lý nội bộ và thứ tự action của `forEach` là chuyện khác. `forEachOrdered` có thể giữ đúng thứ tự action dù xử lý song song.
+**Pitfall 1 — thinking `parallelStream()` means losing order.** Incorrect: an ordered source still has an encounter order; internal processing order and `forEach` action order are separate matters. `forEachOrdered` can maintain exact action order despite parallel processing.
 
-**Lỗi 2 — nghĩ `forEachOrdered` tự tạo thứ tự cho nguồn unordered.** Nó chỉ **bảo toàn thứ tự đã tồn tại**. Với `HashSet` hoặc pipeline đã gọi `unordered()`, cần xác lập lại thứ tự nếu nghiệp vụ yêu cầu, chẳng hạn bằng `sorted()`.
+**Pitfall 2 — thinking `forEachOrdered` creates order for an unordered source.** It only **preserves an order that already exists**. With a `HashSet` or a pipeline after calling `unordered()`, you must re-establish order if business logic requires it, such as with `sorted()`.
 
-**Lỗi 3 — đặt side effect trong `map`/`peek` rồi kỳ vọng thứ tự.** `forEachOrdered` không buộc callback trung gian chạy theo encounter order. Với parallel stream, callback `map`/`filter` có thể được thực thi ở các thời điểm khác nhau; `peek` cũng không phù hợp để dựa vào side effect mang tính nghiệp vụ.
+**Pitfall 3 — placing side effects in `map`/`peek` and expecting order.** `forEachOrdered` does not force intermediate callbacks to run in encounter order. With parallel streams, `map`/`filter` callbacks can execute at arbitrary times; `peek` is likewise unsuitable for relying on business side effects.
 
-**Lỗi 4 — sửa nguồn đang được duyệt.** Ví dụ thêm/xóa phần tử khỏi một `ArrayList` ngay trong action có thể gây lỗi hoặc hành vi không đáng tin. Action của Stream phải **non-interfering** với nguồn; việc thao tác trên trạng thái chia sẻ cần được thiết kế cẩn thận.
+**Pitfall 4 — mutating the source being traversed.** For example, adding/removing elements from an `ArrayList` inside the action can throw errors or cause unreliable behavior. Stream actions must be **non-interfering** with the source; operations on shared state must be designed carefully.
 
-**Lỗi 5 — dùng `parallel().forEach(...)` để ghi vào một `ArrayList` chung.** `ArrayList` không thread-safe, nên có nguy cơ race condition. Nếu muốn một danh sách kết quả, sử dụng collector phù hợp; nếu cần action tuần tự theo thứ tự, `forEachOrdered` ràng buộc các lần gọi action nhưng vẫn không biến mọi side effect khác trong pipeline thành an toàn.
+**Pitfall 5 — using `parallel().forEach(...)` to write into a shared `ArrayList`.** `ArrayList` is not thread-safe, creating a race condition risk. If you want a result list, use an appropriate collector; if you need sequential ordered actions, `forEachOrdered` serializes the action invocations but still does not make all other side effects in the pipeline safe.
 
-**Lỗi 6 — mặc định `parallel().forEachOrdered(...)` nhanh hơn tuần tự.** Đòi hỏi đầu ra có thứ tự có thể khiến runtime phải chờ và phối hợp giữa các nhánh, thậm chí làm mất lợi ích parallel. Hãy đo hiệu năng trên dữ liệu/tác vụ thực tế; với action nhẹ như in chuỗi, stream tuần tự thường dễ hiểu hơn.
+**Pitfall 6 — assuming `parallel().forEachOrdered(...)` is faster than sequential.** Requiring ordered output can force the runtime to wait and coordinate across branches, even negating parallel gains. Benchmark on real data/workloads; for lightweight actions like printing strings, a sequential stream is often simpler.
 
-**Lỗi 7 — tái sử dụng stream đã kết thúc.** Sau khi gọi `forEachOrdered` hay terminal operation khác, pipeline đã bị tiêu thụ. Muốn xử lý lần nữa thì tạo stream mới từ nguồn.
+**Pitfall 7 — reusing a terminated stream.** After calling `forEachOrdered` or another terminal operation, the pipeline is consumed. To process again, create a new stream from the source.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. `Arrays.asList("x", "y", "z").parallelStream().forEachOrdered(System.out::print)` in gì? → **`xyz`**: `List` có encounter order, action cuối giữ nguyên thứ tự.
-2. Đổi thành `forEach(System.out::print)` trên parallel stream thì sao? → Vẫn xử lý các phần tử, nhưng **không thể cam kết** stdout luôn là `xyz`.
-3. Gọi `unordered().forEachOrdered(...)` trên một ordered stream thì sao? → Ta đã bỏ yêu cầu encounter order, nên `forEachOrdered` **không khôi phục** thứ tự ban đầu.
-4. Muốn in các giá trị từ `HashSet` theo thứ tự tăng dần? → Dùng `stream().sorted().forEachOrdered(...)`, với các phần tử có quy tắc so sánh xác định.
-5. Muốn tạo chuỗi kết quả theo thứ tự thay vì in trực tiếp? → Ưu tiên `collect(Collectors.joining(...))`.
+1. What does `Arrays.asList("x", "y", "z").parallelStream().forEachOrdered(System.out::print)` print? → **`xyz`**: `List` has an encounter order, and the terminal action preserves that order.
+2. What if it is changed to `forEach(System.out::print)` on a parallel stream? → It still processes the elements, but **cannot guarantee** stdout will always be `xyz`.
+3. What happens when calling `unordered().forEachOrdered(...)` on an ordered stream? → Because the encounter order requirement was dropped, `forEachOrdered` **does not restore** the original order.
+4. How to print values from a `HashSet` in ascending order? → Use `stream().sorted().forEachOrdered(...)`, with elements having a well-defined comparison rule.
+5. Want to build a string result in order instead of printing directly? → Prefer `collect(Collectors.joining(...))`.
 
-**Ghi nhớ:** `forEachOrdered` bảo đảm **thứ tự action theo encounter order nếu encounter order tồn tại**; nó không bảo đảm mọi thao tác upstream tuần tự, không tự sắp xếp nguồn unordered và không đương nhiên tăng hiệu năng khi dùng parallel stream.
+**Key takeaway:** `forEachOrdered` guarantees **action order according to encounter order if encounter order exists**; it does not make upstream operations sequential, does not sort unordered sources, and does not automatically improve performance with parallel streams.
 
-## Tài liệu API tham khảo
+## API Reference Documentation
 
-- Oracle Java SE 21 — [`Stream.forEachOrdered` và `Stream.forEach`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html).
+- Oracle Java SE 21 — [`Stream.forEachOrdered` and `Stream.forEach`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html).
 - Oracle Java SE 21 — [Stream package: ordering, side effects, parallelism](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html).
 
-Các API cốt lõi trong bài (`forEachOrdered`, `forEach`, `parallelStream`, `sorted`, `unordered`, `Collectors.joining`) vẫn đang được hỗ trợ và sử dụng trên các phiên bản Java hiện đại.
+The core APIs in this lesson (`forEachOrdered`, `forEach`, `parallelStream`, `sorted`, `unordered`, `Collectors.joining`) remain supported and used in modern Java versions.

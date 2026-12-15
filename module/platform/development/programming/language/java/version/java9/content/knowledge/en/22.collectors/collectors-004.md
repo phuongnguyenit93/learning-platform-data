@@ -1,62 +1,62 @@
-# Vòng đời luồng con khi flatMapping
+# Inner Stream Lifecycle in flatMapping
 
-Trong Stream API, `flatMap()` biến mỗi phần tử của luồng nguồn thành một luồng con rồi nối các phần tử của những luồng con đó thành một luồng kết quả. Một điểm quan trọng của hợp đồng API là **mỗi luồng con do mapper trả về sẽ được đóng sau khi các phần tử của nó được đưa vào luồng kết quả**.
+In the Stream API, `flatMap()` turns each element of a source stream into an inner stream and concatenates the elements of those inner streams into a result stream. A crucial part of the API contract is that **each inner stream returned by the mapper is closed after its contents have been placed into the result stream**.
 
-Quy tắc này đặc biệt hữu ích khi luồng con quản lý tài nguyên như file. Ví dụ, `Files.lines(path)` trả về một `Stream<String>` đọc file theo kiểu lazy và giữ tài nguyên file mở cho đến khi stream được đóng. Khi stream này được trả về từ mapper của `flatMap()`, `flatMap()` tự đóng nó sau khi xử lý xong phần tử nguồn tương ứng. Luồng ngoài như `Files.list(directory)` vẫn thuộc trách nhiệm đóng của đoạn mã đã tạo ra nó.
+This rule is especially useful when the inner stream manages resources such as files. For example, `Files.lines(path)` returns a `Stream<String>` that reads a file lazily and keeps the file resource open until the stream is closed. When this stream is returned from a `flatMap()` mapper, `flatMap()` automatically closes it after finishing processing the corresponding source element. An outer stream such as `Files.list(directory)` remains the closing responsibility of the code that created it.
 
-`flatMap()` có từ Java 8 và vẫn là API hiện hành trong Java 9+. Nội dung dưới đây tập trung vào hợp đồng vòng đời stream đang được áp dụng, không dựa vào chi tiết triển khai nội bộ.
+`flatMap()` has been available since Java 8 and remains a current API in Java 9+. The content below focuses on the applicable stream lifecycle contract without relying on internal implementation details.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu vai trò của luồng nguồn, luồng con và luồng kết quả trong `flatMap()`.
-- Biết thời điểm mapper được gọi và thời điểm luồng con được đóng.
-- Phân biệt trách nhiệm đóng luồng con với trách nhiệm đóng luồng ngoài.
-- Dùng `Files.lines()` và `Files.list()` an toàn trong pipeline.
-- Xử lý checked exception trong mapper và hiểu lỗi I/O khi đọc lazy.
-- Tránh đóng thủ công, tái sử dụng hoặc giữ tham chiếu đến luồng con sau khi `flatMap()` đã tiêu thụ nó.
+- Understand the roles of the source stream, inner stream, and result stream in `flatMap()`.
+- Know when the mapper is invoked and when the inner stream is closed.
+- Distinguish responsibility for closing inner streams from responsibility for closing the outer stream.
+- Use `Files.lines()` and `Files.list()` safely in pipelines.
+- Handle checked exceptions inside the mapper and understand I/O errors during lazy reading.
+- Avoid manually closing, reusing, or retaining references to an inner stream after `flatMap()` has consumed it.
 
-## 1. Ba luồng cần phân biệt
+## 1. Three Streams to Distinguish
 
-Một pipeline có `flatMap()` có thể liên quan đến ba lớp stream:
+A pipeline using `flatMap()` can involve three stream layers:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Luồng nguồn (outer/source stream) | Cung cấp từng phần tử đầu vào cho mapper | `Files.list(directory)` cung cấp các `Path` |
-| Luồng con (inner/mapped stream) | Được mapper tạo hoặc trả về cho từng phần tử nguồn | `Files.lines(path)` cung cấp các dòng trong một file |
-| Luồng kết quả (flattened stream) | Nối các phần tử từ các luồng con thành một pipeline duy nhất | `paths.flatMap(path -> Files.lines(path))` |
+| Source stream (outer/source stream) | Provides each input element to the mapper | `Files.list(directory)` provides `Path` instances |
+| Inner stream (inner/mapped stream) | Created or returned by the mapper for each source element | `Files.lines(path)` provides the lines in a file |
+| Result stream (flattened stream) | Concatenates elements from inner streams into a single pipeline | `paths.flatMap(path -> Files.lines(path))` |
 
-Ví dụ về mặt dữ liệu: nếu luồng nguồn có các phần tử `A` và `B`, mapper tạo luồng con `[a1, a2]` cho `A` và `[b1, b2]` cho `B`, thì kết quả flatten là `[a1, a2, b1, b2]` theo quá trình duyệt của pipeline.
+As a data example: if the source stream has elements `A` and `B`, and the mapper creates inner streams `[a1, a2]` for `A` and `[b1, b2]` for `B`, then the flattened result is `[a1, a2, b1, b2]` as the pipeline traverses them.
 
-Điểm cần nhớ: luồng kết quả không phải là một collection đã được tạo sẵn. Nó vẫn là một pipeline lazy; các phần tử thường chỉ được xử lý khi có terminal operation như `collect()`, `forEach()`, `count()`, `findFirst()` hoặc `reduce()`.
+Remember: the result stream is not a pre-built collection. It is still a lazy pipeline; elements are normally processed only when a terminal operation such as `collect()`, `forEach()`, `count()`, `findFirst()`, or `reduce()` runs.
 
-## 2. Hợp đồng đóng luồng con của `flatMap()`
+## 2. Inner Stream Closing Contract of `flatMap()`
 
-Javadoc của `Stream.flatMap()` quy định rằng mỗi mapped stream sẽ được đóng sau khi nội dung của nó được đưa vào stream kết quả. Nếu mapper trả về `null`, giá trị đó được xem như một stream rỗng.
+The Javadoc for `Stream.flatMap()` specifies that each mapped stream is closed after its contents have been placed into the result stream. If the mapper returns `null`, that value is treated as an empty stream.
 
-Với mỗi phần tử nguồn, quá trình xử lý có thể hình dung như sau:
+For each source element, processing can be visualized as follows:
 
-1. Terminal operation bắt đầu tiêu thụ pipeline; mapper chưa được gọi trước thời điểm này vì pipeline lazy.
-2. `flatMap()` nhận một phần tử nguồn và gọi mapper cho phần tử đó.
-3. Mapper trả về một stream con.
-4. `flatMap()` duyệt các phần tử của stream con và chuyển chúng xuống bước tiếp theo của pipeline.
-5. Khi việc duyệt stream con kết thúc, `flatMap()` đóng stream con.
-6. Pipeline tiếp tục với phần tử nguồn kế tiếp.
+1. A terminal operation begins consuming the pipeline; the mapper is not invoked before this point because the pipeline is lazy.
+2. `flatMap()` receives a source element and invokes the mapper for that element.
+3. The mapper returns an inner stream.
+4. `flatMap()` traverses the elements of the inner stream and passes them down to the next stage of the pipeline.
+5. When traversal of the inner stream finishes, `flatMap()` closes the inner stream.
+6. The pipeline continues with the next source element.
 
-Như vậy, nếu mapper trả về một stream có `onClose()` handler, handler đó sẽ chạy khi stream con được đóng sau lần tiêu thụ tương ứng. Đoạn mã gọi `flatMap()` không cần tự gọi `close()` cho stream con.
+Thus, if the mapper returns a stream with an `onClose()` handler, that handler runs when the inner stream is closed after its consumption. Code calling `flatMap()` does not need to call `close()` manually on the inner stream.
 
-### 2.1. Luồng con được đóng ngay sau khi xử lý phần tử nguồn
+### 2.1. Inner Streams Are Closed Immediately After Processing Each Source Element
 
-Luồng con không chờ đến khi toàn bộ luồng ngoài kết thúc mới được đóng. Mỗi luồng con được đóng sau khi nội dung của chính nó được xử lý xong. Vì vậy, một pipeline xử lý hàng nghìn file có thể mở và đóng từng file theo lượt thay vì giữ tất cả các file mở cùng lúc.
+An inner stream does not wait until the entire outer stream finishes to be closed. Each inner stream is closed once its own contents have been processed. Therefore, a pipeline processing thousands of files can open and close each file one by one instead of keeping all files open simultaneously.
 
-### 2.2. Terminal operation dừng sớm
+### 2.2. Short-Circuiting Terminal Operations
 
-Với terminal operation có thể dừng sớm như `findFirst()`, `anyMatch()` hoặc `limit()` trong pipeline, việc duyệt một luồng con có thể kết thúc trước khi đọc hết mọi phần tử của nó. Luồng con đang được `flatMap()` tiêu thụ vẫn được đóng khi quá trình duyệt đó kết thúc.
+With terminal operations that can stop early, such as `findFirst()`, `anyMatch()`, or `limit()` in the pipeline, traversal of an inner stream may finish before reading all of its elements. The inner stream currently being consumed by `flatMap()` is still closed when that traversal ends.
 
-Không nên dựa vào việc mọi phần tử của luồng con đều đã được đọc. Điều được bảo đảm ở đây là vòng đời đóng của stream con, không phải việc tiêu thụ toàn bộ dữ liệu khi downstream có thể dừng sớm.
+You should not rely on every element of the inner stream having been read. What is guaranteed here is the closing lifecycle of the inner stream, not full consumption of its data when downstream can short-circuit.
 
-### 2.3. Mapper trả về `null`
+### 2.3. Mapper Returning `null`
 
-Nếu mapper trả về `null`, `flatMap()` xử lý nó như một stream rỗng. Tuy vậy, cách viết rõ ràng hơn thường là trả về `Stream.empty()` để thể hiện ý định và tránh một giá trị null khó đọc:
+If the mapper returns `null`, `flatMap()` treats it as an empty stream. Nevertheless, a clearer way to write it is usually to return `Stream.empty()` to state the intent explicitly and avoid an unclear null value:
 
 ~~~java
 Stream<String> names = users.flatMap(user -> {
@@ -65,19 +65,19 @@ Stream<String> names = users.flatMap(user -> {
 });
 ~~~
 
-Trong đoạn mã này, `Stream.empty()` làm rõ trường hợp không có phần tử nào được phát ra.
+In this snippet, `Stream.empty()` makes it explicit that no elements are emitted.
 
-## 3. Luồng con và tài nguyên I/O
+## 3. Inner Streams and I/O Resources
 
-`Stream<T>` kế thừa `BaseStream<T, Stream<T>>`, còn `BaseStream` triển khai `AutoCloseable`. Một số API I/O trả về stream gắn với tài nguyên bên ngoài:
+`Stream<T>` extends `BaseStream<T, Stream<T>>`, and `BaseStream` implements `AutoCloseable`. Several I/O APIs return streams backed by external resources:
 
-- `Files.lines(path)` và `Files.lines(path, charset)` đọc nội dung file theo kiểu lazy; stream cần được đóng để giải phóng file.
-- `Files.list(directory)` liệt kê nội dung thư mục và giữ directory stream mở; stream cần được đóng.
-- `Files.walk(path)` cũng trả về stream quản lý tài nguyên duyệt cây thư mục; stream cần được đóng.
+- `Files.lines(path)` and `Files.lines(path, charset)` read file contents lazily; the stream must be closed to release the file.
+- `Files.list(directory)` lists directory entries and keeps a directory stream open; the stream must be closed.
+- `Files.walk(path)` also returns a stream managing directory-tree traversal resources; the stream must be closed.
 
-Khi một stream I/O được trả về làm kết quả mapper của `flatMap()`, nó là luồng con và được `flatMap()` đóng sau khi tiêu thụ. Luồng nguồn I/O không tự trở thành luồng con chỉ vì nó nằm trước `flatMap()`; bên tạo luồng nguồn vẫn phải quản lý việc đóng.
+When an I/O stream is returned as the result of a `flatMap()` mapper, it is an inner stream and is closed by `flatMap()` after consumption. An I/O source stream does not automatically become an inner stream just because it precedes `flatMap()`; the caller that created the source stream must still manage closing it.
 
-### 3.1. Ví dụ với `Files.lines()`
+### 3.1. Example with `Files.lines()`
 
 ~~~java
 try (Stream<Path> paths = Files.list(directory)) {
@@ -93,32 +93,32 @@ try (Stream<Path> paths = Files.list(directory)) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `paths` là luồng nguồn được tạo bởi `Files.list()`. Khối try-with-resources đóng `paths` khi rời khối.
-- Mỗi lần mapper được gọi, `Files.lines()` tạo một luồng con cho một file.
-- `flatMap()` tiêu thụ và đóng luồng con đó sau khi xử lý xong file tương ứng.
-- `collect()` tiêu thụ pipeline; bản thân terminal operation không tự đóng luồng nguồn.
+- `paths` is the source stream created by `Files.list()`. The try-with-resources block closes `paths` when exiting the block.
+- Each time the mapper is invoked, `Files.lines()` creates an inner stream for one file.
+- `flatMap()` consumes and closes that inner stream after finishing processing the corresponding file.
+- `collect()` consumes the pipeline; the terminal operation itself does not close the source stream.
 
-Không cần bọc `Files.lines()` trong một try-with-resources khác bên trong mapper rồi trả stream ra ngoài. Nếu đóng stream trước khi trả về, `flatMap()` sẽ nhận một stream đã đóng và không thể đọc dữ liệu.
+Do not wrap `Files.lines()` in another try-with-resources inside the mapper and return the stream out of it. If the stream is closed before being returned, `flatMap()` will receive an already-closed stream and cannot read the data.
 
-### 3.2. Luồng ngoài không được tự đóng chỉ vì pipeline đã chạy xong
+### 3.2. The Outer Stream Is Not Closed Automatically Just Because the Pipeline Finishes
 
-Terminal operation kết thúc việc tiêu thụ dữ liệu, nhưng không mặc nhiên gọi `close()` cho stream. Điều này áp dụng cho stream ngoài có tài nguyên I/O. Hãy đóng stream ngoài bằng try-with-resources hoặc gọi `close()` trong một cấu trúc quản lý vòng đời rõ ràng.
+A terminal operation completes data consumption, but it does not automatically call `close()` on the stream. This applies to outer streams holding I/O resources. Close the outer stream using try-with-resources or call `close()` within a clear lifecycle-management construct.
 
-Ví dụ, `Files.list(directory)` phải được đóng bởi đoạn mã đã gọi nó, ngay cả khi mỗi `Files.lines(path)` ở bên trong đã được `flatMap()` đóng tự động.
+For example, `Files.list(directory)` must be closed by the code that called it, even though each `Files.lines(path)` inside is automatically closed by `flatMap()`.
 
-### 3.3. Tránh tái sử dụng stream con
+### 3.3. Avoid Reusing Inner Streams
 
-Một stream chỉ được tiêu thụ một lần. Ngoài ra, stream con trả về từ mapper sẽ được `flatMap()` đóng theo hợp đồng. Không giữ stream con trong biến dùng chung để đọc tiếp sau khi mapper trả về, và không trả đi trả lại cùng một stream instance cho nhiều phần tử nguồn.
+A stream can be consumed only once. Moreover, an inner stream returned from the mapper will be closed by `flatMap()` per the contract. Do not store the inner stream in a shared variable to keep reading after the mapper returns, and do not return the same stream instance repeatedly across multiple source elements.
 
-Nếu cần đọc lại dữ liệu, hãy tạo stream mới từ nguồn tương ứng hoặc materialize dữ liệu vào collection nếu kích thước và yêu cầu bộ nhớ cho phép.
+If you need to read the data again, create a new stream from the corresponding source or materialize the data into a collection if size and memory requirements permit.
 
-## 4. Ngoại lệ trong mapper và trong quá trình đọc
+## 4. Exceptions in the Mapper and During Reading
 
-### 4.1. Checked exception khi mở luồng con
+### 4.1. Checked Exceptions When Opening the Inner Stream
 
-Mapper của `flatMap()` nhận một `Function`, mà phương thức `apply()` không khai báo checked exception. Trong khi đó, `Files.lines()` khai báo `IOException`. Vì vậy, khi mở stream trong mapper, cần xử lý checked exception tại đó hoặc chuyển thành unchecked exception.
+The `flatMap()` mapper accepts a `Function`, whose `apply()` method does not declare checked exceptions. Meanwhile, `Files.lines()` declares `IOException`. Therefore, when opening a stream inside the mapper, you must handle the checked exception there or wrap it into an unchecked exception.
 
 ~~~java
 paths.flatMap(path -> {
@@ -130,25 +130,25 @@ paths.flatMap(path -> {
 });
 ~~~
 
-`UncheckedIOException` giữ lại nguyên nhân gốc trong `getCause()`. Lớp gọi có thể bắt `UncheckedIOException` quanh terminal operation để xử lý lỗi I/O.
+`UncheckedIOException` preserves the original cause in `getCause()`. The caller can catch `UncheckedIOException` around the terminal operation to handle I/O errors.
 
-### 4.2. Lỗi xảy ra trong lúc đọc lazy
+### 4.2. Errors Occurring During Lazy Reading
 
-`Files.lines()` mở file và trả về stream để đọc lười. Một số lỗi I/O có thể chỉ xuất hiện khi terminal operation thực sự duyệt các dòng. Các lỗi đó được báo dưới dạng `UncheckedIOException` trong quá trình xử lý stream.
+`Files.lines()` opens the file and returns a stream for lazy reading. Some I/O errors may appear only when the terminal operation actually traverses the lines. Those errors are reported as `UncheckedIOException` during stream processing.
 
-Do đó, chỉ bắt `IOException` trong mapper là chưa đủ để xử lý mọi lỗi đọc. Nếu cần chuyển lỗi thành thông báo nghiệp vụ hoặc ghi log, hãy cân nhắc bắt `UncheckedIOException` quanh thao tác terminal và kiểm tra cause.
+Consequently, catching `IOException` only inside the mapper is not enough to handle all read errors. If you need to translate errors into a business message or log them, consider catching `UncheckedIOException` around the terminal operation and inspecting the cause.
 
-### 4.3. Stream con vẫn được đóng khi xử lý gặp lỗi
+### 4.3. Inner Streams Are Still Closed When Processing Fails
 
-Việc đóng stream con là một phần của hợp đồng `flatMap()`. Khi việc duyệt stream con kết thúc do lỗi, luồng con đang được quản lý cũng được đóng. Nếu thao tác đóng có lỗi, quy tắc ngoại lệ bị suppressed của try-with-resources có thể áp dụng cho lỗi chính và lỗi đóng.
+Closing the inner stream is part of the `flatMap()` contract. When inner stream traversal terminates due to an error, the managed inner stream is also closed. If the close operation fails, suppressed exception rules similar to try-with-resources may apply to the primary error and the close error.
 
-Không tự bắt rồi bỏ qua lỗi đóng tài nguyên. Nếu `close()` có thể báo lỗi quan trọng đối với tính đúng đắn của ứng dụng, hãy để lỗi được truyền ra hoặc xử lý theo chính sách lỗi rõ ràng.
+Do not catch and silently ignore resource-closing errors. If `close()` can report errors important to application correctness, let the error propagate or handle it according to an explicit error policy.
 
-## 5. Ví dụ hoàn chỉnh: hai tầng tài nguyên
+## 5. Complete Example: Two Resource Layers
 
-Ví dụ này tạo một thư mục tạm với hai file. `Files.list()` cung cấp stream ngoài gồm các đường dẫn. Mapper dùng `Files.lines()` để mở stream con cho từng file. Mỗi stream con có `onClose()` handler để quan sát thời điểm `flatMap()` đóng nó; stream ngoài có handler riêng và chỉ đóng khi khối try-with-resources kết thúc.
+This example creates a temporary directory with two files. `Files.list()` provides the outer stream of paths. The mapper uses `Files.lines()` to open an inner stream for each file. Each inner stream has an `onClose()` handler to observe when `flatMap()` closes it; the outer stream has its own handler and closes only when the try-with-resources block exits.
 
-**Tệp:** `FlatMapResourceLifecycleDemo.java`
+**File:** `FlatMapResourceLifecycleDemo.java`
 
 ~~~java
 import java.io.IOException;
@@ -199,7 +199,7 @@ public class FlatMapResourceLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 FlatMapResourceLifecycleDemo.java
@@ -215,59 +215,59 @@ inner stream closed: 02.txt
 outer stream closed
 ~~~
 
-Giải thích thứ tự:
+Order explanation:
 
-1. `paths.sorted()` sắp xếp tên file để ví dụ có kết quả xác định, không dựa vào thứ tự liệt kê thư mục của hệ thống file.
-2. Khi `flatMap()` đọc xong `01.txt`, stream con tương ứng được đóng và handler in `inner stream closed: 01.txt`.
-3. Sau đó stream con của `02.txt` được đóng tương tự.
-4. `collect()` tạo list kết quả và chương trình in list.
-5. Khi rời khối try-with-resources, stream ngoài từ `Files.list()` được đóng và handler in `outer stream closed`.
+1. `paths.sorted()` sorts file names so the example has deterministic output instead of depending on filesystem directory-listing order.
+2. When `flatMap()` finishes reading `01.txt`, its inner stream is closed and the handler prints `inner stream closed: 01.txt`.
+3. Then the inner stream of `02.txt` is closed similarly.
+4. `collect()` creates the result list and the program prints the list.
+5. On exiting the try-with-resources block, the outer stream from `Files.list()` is closed and its handler prints `outer stream closed`.
 
-Ví dụ cho thấy việc đóng hai loại stream diễn ra ở hai thời điểm khác nhau và do hai bên chịu trách nhiệm khác nhau.
+The example demonstrates that closing the two kinds of streams happens at different times and is managed by two separate parties.
 
-## 6. Các biến thể flattening
+## 6. Flattening Variants
 
-Stream API có các biến thể primitive:
+The Stream API provides primitive variants:
 
-- `flatMapToInt()` ánh xạ mỗi phần tử thành `IntStream` rồi nối các giá trị `int`.
-- `flatMapToLong()` ánh xạ thành `LongStream`.
-- `flatMapToDouble()` ánh xạ thành `DoubleStream`.
+- `flatMapToInt()` maps each element to an `IntStream` and concatenates the `int` values.
+- `flatMapToLong()` maps to a `LongStream`.
+- `flatMapToDouble()` maps to a `DoubleStream`.
 
-Chúng có cùng mục tiêu flatten các luồng con primitive. Khi mapper trả về một stream con có close handler, hãy áp dụng nguyên tắc quản lý vòng đời của mapped stream và kiểm tra hợp đồng API tương ứng.
+They share the same goal of flattening primitive inner streams. When a mapper returns a primitive inner stream with a close handler, apply the mapped-stream lifecycle principles and check the corresponding API contract.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 | --- | --- | --- |
-| Quên đóng `Files.list()` | Nghĩ rằng `flatMap()` đóng cả stream nguồn | Quản lý stream ngoài bằng try-with-resources |
-| Tự đóng stream con trước khi return | Mapper trả về stream đã đóng | Trả stream đang mở; để `flatMap()` đóng sau khi tiêu thụ |
-| Giữ stream con để dùng lại | Stream chỉ được tiêu thụ một lần và `flatMap()` đóng mapped stream | Tạo stream mới hoặc thu thập dữ liệu cần giữ |
-| Dùng một stream con cho nhiều phần tử nguồn | Nhiều lần mapper trả cùng instance đã tiêu thụ/đóng | Tạo một stream mới cho mỗi phần tử nguồn |
-| Chỉ bắt `IOException` lúc mở file | Lỗi đọc lazy có thể xuất hiện trong terminal operation dưới dạng `UncheckedIOException` | Xử lý cả lỗi lúc mở và lỗi khi tiêu thụ |
-| Cho rằng `collect()` tự đóng stream ngoài | Terminal operation chỉ tiêu thụ pipeline | Đóng stream có tài nguyên bằng try-with-resources |
-| Trả về `null` từ mapper | Kết quả khó đọc và che giấu trường hợp không có dữ liệu | Trả `Stream.empty()` để thể hiện ý định rõ ràng |
-| Dùng `peek()` để gọi `close()` thủ công | Trộn logic quản lý tài nguyên vào xử lý phần tử và có thể đóng sai thời điểm | Dùng hợp đồng tự đóng của `flatMap()` cho stream con |
+| Forgetting to close `Files.list()` | Assuming `flatMap()` also closes the source stream | Manage the outer stream with try-with-resources |
+| Closing the inner stream manually before returning | Mapper returns an already-closed stream | Return an open stream; let `flatMap()` close it after consumption |
+| Keeping the inner stream to reuse it | A stream can be consumed only once and `flatMap()` closes mapped streams | Create a new stream or collect the data you need to keep |
+| Using one inner stream for multiple source elements | Multiple mapper invocations return the same consumed/closed instance | Create a new stream for each source element |
+| Catching `IOException` only when opening the file | Lazy read errors may occur in the terminal operation as `UncheckedIOException` | Handle both open-time errors and consumption-time errors |
+| Assuming `collect()` automatically closes the outer stream | Terminal operations only consume the pipeline | Close resource-backed streams with try-with-resources |
+| Returning `null` from the mapper | Less readable output and obscures the no-data case | Return `Stream.empty()` to express intent clearly |
+| Using `peek()` to call `close()` manually | Mixes resource-management logic into element processing and may close at the wrong time | Rely on `flatMap()`'s automatic closing contract for inner streams |
 
-## 8. Quy tắc thực hành
+## 8. Best Practices
 
-1. Xác định rõ stream nào là nguồn và stream nào được mapper tạo ra.
-2. Khi mapper trả về một stream, coi stream đó sẽ được `flatMap()` tiêu thụ và đóng.
-3. Mỗi phần tử nguồn nên tạo một stream con mới; không chia sẻ lại một stream đã dùng.
-4. Đóng stream ngoài có tài nguyên bằng try-with-resources, kể cả khi terminal operation đã hoàn tất.
-5. Không tự đóng stream con trước khi trả về từ mapper.
-6. Với `Files.lines()`, xử lý `IOException` khi mở và cân nhắc `UncheckedIOException` khi đọc lazy.
-7. Dùng `Stream.empty()` khi một phần tử nguồn không tạo ra dữ liệu con.
-8. Khi cần quan sát lifecycle, dùng `onClose()` trong ví dụ kiểm thử hoặc chẩn đoán; không phụ thuộc vào chi tiết triển khai nội bộ.
+1. Clearly identify which stream is the source and which stream is created by the mapper.
+2. Whenever the mapper returns a stream, assume that stream will be consumed and closed by `flatMap()`.
+3. Each source element should create a new inner stream; never share an already-used stream.
+4. Close resource-backed outer streams with try-with-resources, even after the terminal operation completes.
+5. Do not close the inner stream before returning it from the mapper.
+6. With `Files.lines()`, handle `IOException` on open and account for `UncheckedIOException` during lazy reads.
+7. Use `Stream.empty()` when a source element produces no child data.
+8. When observing the lifecycle, use `onClose()` in tests or diagnostics; do not depend on internal implementation details.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-- `flatMap()` có đóng từng stream con do mapper trả về không? Có, sau khi nội dung của mapped stream được đưa vào stream kết quả.
-- Nếu mapper trả về `null`, `flatMap()` xử lý thế nào? Xem như một stream rỗng.
-- `flatMap()` có tự đóng stream ngoài được tạo bởi `Files.list()` không? Không. Đoạn mã tạo stream ngoài vẫn phải đóng nó.
-- Terminal operation `collect()` có tự gọi `close()` cho stream không? Không. Terminal operation tiêu thụ dữ liệu; việc đóng phải được quản lý riêng.
-- Vì sao không nên trả về cùng một stream instance cho nhiều phần tử nguồn? Vì stream chỉ được tiêu thụ một lần và mapped stream sẽ được đóng sau khi sử dụng.
-- Vì sao `Files.lines()` trong mapper cần chuyển `IOException` thành unchecked exception? Vì hàm mapper không khai báo checked exception.
-- Lỗi đọc file có thể xuất hiện ở thời điểm nào? Có thể xuất hiện khi terminal operation tiêu thụ stream, vì `Files.lines()` đọc dữ liệu lazy.
-- Trong ví dụ, vì sao inner stream đóng trước outer stream? `flatMap()` đóng từng mapped stream sau khi xử lý file; try-with-resources đóng stream ngoài khi rời khối.
+- Does `flatMap()` close each inner stream returned by the mapper? Yes, after the contents of the mapped stream have been placed into the result stream.
+- If the mapper returns `null`, how does `flatMap()` handle it? It treats it as an empty stream.
+- Does `flatMap()` automatically close the outer stream created by `Files.list()`? No. The code that created the outer stream must still close it.
+- Does the terminal operation `collect()` automatically call `close()` on the stream? No. The terminal operation consumes the data; closing must be managed separately.
+- Why shouldn't you return the same stream instance for multiple source elements? Because a stream can only be consumed once and a mapped stream is closed after use.
+- Why does `Files.lines()` inside the mapper need to wrap `IOException` into an unchecked exception? Because the mapper function does not declare checked exceptions.
+- When can file reading errors occur? They can occur when the terminal operation consumes the stream, because `Files.lines()` reads data lazily.
+- In the example, why does the inner stream close before the outer stream? `flatMap()` closes each mapped stream after processing a file; try-with-resources closes the outer stream when exiting the block.
 
-Điểm cốt lõi: **`flatMap()` chịu trách nhiệm đóng từng stream con mà mapper trả về; đoạn mã tạo stream nguồn chịu trách nhiệm đóng stream ngoài.** Tách bạch hai vòng đời này giúp giải phóng file và directory stream đúng lúc, kể cả khi pipeline dừng sớm hoặc phát sinh lỗi.
+Core takeaway: **`flatMap()` is responsible for closing each inner stream returned by the mapper; the code that creates the source stream is responsible for closing the outer stream.** Separating these two lifecycles ensures files and directory streams are released on time, even if the pipeline short-circuits or throws an error.

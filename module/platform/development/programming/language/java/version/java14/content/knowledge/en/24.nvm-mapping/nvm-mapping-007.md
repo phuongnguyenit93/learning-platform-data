@@ -1,31 +1,31 @@
-# Phân biệt tính bền dữ liệu với tính nguyên tử và đồng bộ giữa các luồng khi ánh xạ NVM trong Java
+# Distinguishing Data Durability from Atomicity and Thread Synchronization in Java NVM Mapping
 
-## 1. Ba tính chất khác nhau, không được dùng thay cho nhau
+## 1. Three distinct properties that must not be used interchangeably
 
-Với Java NIO, một tệp có thể được ánh xạ vào không gian địa chỉ tiến trình qua `FileChannel.map(...)`, rồi truy cập như một `MappedByteBuffer`. Khi tệp nằm trên vùng nhớ không mất dữ liệu khi mất nguồn điện (*non-volatile memory*, NVM) và nền tảng hỗ trợ các chế độ ánh xạ thích hợp, chương trình có thể yêu cầu các thay đổi được ghi bền vững.
+With Java NIO, a file can be mapped into a process's address space via `FileChannel.map(...)` and accessed as a `MappedByteBuffer`. When the file resides on memory that retains data upon power loss (*non-volatile memory*, NVM) and the platform supports appropriate mapping modes, the program can request that modifications be written durably.
 
-Tuy nhiên, **ghi được dữ liệu xuống thiết bị không đồng nghĩa thao tác ghi là nguyên tử; thao tác nguyên tử cũng không đồng nghĩa các luồng được đồng bộ; và đồng bộ các luồng không đồng nghĩa dữ liệu đã bền vững qua sự cố**.
+However, **writing data down to the device does not mean the write operation is atomic; an atomic operation does not mean threads are synchronized; and synchronizing threads does not mean data is durable across crashes**.
 
-Ba khái niệm phải tách ra:
+Three concepts must be separated:
 
-| Tính chất | Câu hỏi nó trả lời | Ví dụ cơ chế | Nó **không** bảo đảm |
+| Property | Question it answers | Example mechanisms | What it **does not** guarantee |
 | --- | --- | --- | --- |
-| **Durability – tính bền dữ liệu** | Sau khi thao tác ghi đã được xác nhận, dữ liệu có được ghi vào storage phù hợp thay vì chỉ nằm ở cache dễ mất? | `MappedByteBuffer.force()`/`force(index,length)` trên mapping hỗ trợ; chính sách flush và thiết bị phù hợp | Nhiều trường cập nhật cùng lúc theo nguyên tắc all-or-nothing |
-| **Atomicity – tính nguyên tử** | Một phép cập nhật có xuất hiện như **một đơn vị không thể chia** đối với quan sát hoặc phục hồi không? | Atomic primitive trong phạm vi bảo đảm thích hợp; giao thức transaction/WAL/copy-on-write cho nhiều byte/trường | Các byte đã được đẩy tới NVM sau sự cố |
-| **Synchronization/visibility – đồng bộ và khả kiến** | Các thread/process phối hợp, thấy thứ tự và trạng thái dữ liệu nào? | `synchronized`, `Lock`, thao tác acquire/release, giao thức `FileLock` liên tiến trình | Dữ liệu đã được flush bền vững hoặc transaction an toàn khi crash |
+| **Durability** | After a write is acknowledged, has data been written to suitable storage rather than remaining only in volatile cache? | `MappedByteBuffer.force()`/`force(index,length)` on a supporting mapping; proper flush policy and device | Multiple fields updating together in an all-or-nothing manner |
+| **Atomicity** | Does an update appear as **an indivisible unit** to observers or recovery? | Atomic primitives within applicable guarantees; transaction/WAL/copy-on-write protocols for multiple bytes/fields | Bytes having been pushed to NVM across a crash |
+| **Synchronization/visibility** | How do threads/processes coordinate and what ordering and state of data do they see? | `synchronized`, `Lock`, acquire/release operations, cross-process `FileLock` protocols | Data having been durably flushed or a crash-safe transaction |
 
-**Thông điệp cốt lõi:** `force()` là thao tác **persistence**, không phải `synchronized`, không phải một transaction, cũng không phải lệnh biến hai lần `putInt` thành một lần cập nhật nguyên tử.
+**Core message:** `force()` is a **persistence** operation—not `synchronized`, not a transaction, and not an instruction that merges two `putInt` calls into a single atomic update.
 
-Bài học đặt trong ngữ cảnh **“Ánh xạ NVM” của Java 14**. JEP 352 (*Non-Volatile Mapped Byte Buffers*) giới thiệu các mode ánh xạ chuyên biệt từ Java 14; API `MappedByteBuffer` và `jdk.nio.mapmode.ExtendedMapMode` vẫn hiện diện ở Java hiện đại. Các chương trình mẫu dùng **Java 17+ ổn định**, không dùng preview/legacy.
+This lesson sits in the **"NVM Mapping" context of Java 14**. JEP 352 (*Non-Volatile Mapped Byte Buffers*) introduced specialized mapping modes in Java 14; the `MappedByteBuffer` and `jdk.nio.mapmode.ExtendedMapMode` APIs remain present in modern Java. Sample programs use **stable Java 17+**, without preview or legacy features.
 
-## 2. NVM, memory mapping và phạm vi của lời hứa persistence
+## 2. NVM, memory mapping, and the scope of the persistence promise
 
-### 2.1. Mapping là gì?
+### 2.1. What is mapping?
 
-Với `FileChannel.map(...)`, một vùng của tệp được ánh xạ thành vùng nhớ mà Java có thể đọc/ghi qua `MappedByteBuffer`:
+With `FileChannel.map(...)`, a region of a file is mapped into memory that Java can read/write through a `MappedByteBuffer`:
 
 ```java
-// Đoạn đặt trong phương thức; channel là FileChannel mở READ/WRITE.
+// Snippet inside a method; channel is a FileChannel opened READ/WRITE.
 MappedByteBuffer map =
         channel.map(FileChannel.MapMode.READ_WRITE, 0, 4096);
 
@@ -33,96 +33,96 @@ map.putInt(0, 42);
 map.force(0, Integer.BYTES);
 ```
 
-Hai API quan trọng:
+Two important APIs:
 
-- `putInt(0, 42)`: sửa **nội dung mapping** tại offset 0. Không có cam kết rằng ngay lúc lệnh trở về, mọi byte đã nằm trên thiết bị bền vững.
-- `force(0, Integer.BYTES)`: yêu cầu các thay đổi thuộc vùng mapping đó được ghi xuống thiết bị theo hợp đồng của API và mode ánh xạ.
+- `putInt(0, 42)`: modifies **mapping contents** at offset 0. There is no promise that the moment the call returns, all bytes are on persistent hardware.
+- `force(0, Integer.BYTES)`: requests that changes belonging to that mapped range be written to the device per the API and mapping mode contract.
 
-Đây là đoạn minh họa trên một vùng mapped file. Nó **không chứng minh** `putInt` là atomic, và không cho phép bỏ qua quản lý đồng thời nếu có nhiều thread dùng cùng buffer.
+This is an illustrative snippet on a mapped file region. It **does not prove** `putInt` is atomic, nor does it permit skipping concurrency management if multiple threads share the buffer.
 
-### 2.2. Các mode ánh xạ
+### 2.2. Mapping modes
 
-| Mode | Ý nghĩa | Lưu ý về persistence |
+| Mode | Meaning | Persistence notes |
 | --- | --- | --- |
-| `FileChannel.MapMode.READ_ONLY` | Đọc vùng tệp | Không cho ghi; `force` không dùng để ghi |
-| `FileChannel.MapMode.READ_WRITE` | Đọc/ghi vùng tệp thông thường | Có thể dùng `MappedByteBuffer.force` để đẩy thay đổi tới storage |
-| `FileChannel.MapMode.PRIVATE` | Mapping riêng, copy-on-write | Thay đổi riêng không được lan truyền vào file nguồn như một shared writable mapping |
-| `ExtendedMapMode.READ_ONLY_SYNC` | Chế độ read-only chuyên biệt cho non-volatile RAM | Yêu cầu nền tảng/file system hỗ trợ |
-| `ExtendedMapMode.READ_WRITE_SYNC` | Chế độ read/write chuyên biệt cho non-volatile RAM | `force` dùng cơ chế cache-line writeback trên implementation hỗ trợ |
+| `FileChannel.MapMode.READ_ONLY` | Read file region | Disallows writes; `force` is not used for writing |
+| `FileChannel.MapMode.READ_WRITE` | Regular read/write file region | Can use `MappedByteBuffer.force` to push changes to storage |
+| `FileChannel.MapMode.PRIVATE` | Private copy-on-write mapping | Private changes are not propagated to the source file like a shared writable mapping |
+| `ExtendedMapMode.READ_ONLY_SYNC` | Specialized read-only mode for non-volatile RAM | Requires platform/filesystem support |
+| `ExtendedMapMode.READ_WRITE_SYNC` | Specialized read/write mode for non-volatile RAM | `force` uses cache-line writeback on supporting implementations |
 
-Hai hằng `ExtendedMapMode` nằm trong **module JDK `jdk.nio.mapmode`**, không phải trong `FileChannel.MapMode` chuẩn. Chúng vẫn là API hiện hành nhưng mang tính **phụ thuộc JDK và nền tảng**. Trên Linux, triển khai sử dụng các tùy chọn `MAP_SYNC`/`MAP_SHARED_VALIDATE` của `mmap` khi ánh xạ tệp thích hợp.
+Both `ExtendedMapMode` constants reside in the **JDK module `jdk.nio.mapmode`**, not in standard `FileChannel.MapMode`. They remain current APIs but are **JDK- and platform-dependent**. On Linux, the implementation uses `MAP_SYNC`/`MAP_SHARED_VALIDATE` options on `mmap` when mapping suitable files.
 
-**Không phải SSD, ổ NVMe hoặc filesystem bình thường nào cũng là DAX/NVM mapping hợp lệ.** Một ổ lưu trữ có độ bền dữ liệu tốt không có nghĩa `READ_WRITE_SYNC` được hỗ trợ. Chỉ sử dụng mode này khi OS, hardware, filesystem và runtime đáp ứng yêu cầu; nếu không, lệnh ánh xạ có thể thất bại, ví dụ `UnsupportedOperationException`.
+**Not every SSD, NVMe drive, or regular filesystem is a valid DAX/NVM mapping target.** A storage drive with good data retention does not mean `READ_WRITE_SYNC` is supported. Use this mode only when OS, hardware, filesystem, and runtime meet requirements; otherwise, the mapping call may fail, e.g., with `UnsupportedOperationException`.
 
-### 2.3. `force()` bảo đảm chính xác điều gì?
+### 2.3. What exactly does `force()` guarantee?
 
-Theo hợp đồng `MappedByteBuffer.force` với mapping read/write thông thường:
+Under the `MappedByteBuffer.force` contract for a regular read/write mapping:
 
-- Đối với **tệp trên thiết bị lưu trữ cục bộ**, khi `force()` trả về thành công, thay đổi thuộc phạm vi buffer được yêu cầu đã được ghi tới thiết bị theo bảo đảm API.
-- Đối với **tệp không ở thiết bị cục bộ**, API không đưa ra cùng bảo đảm đó.
-- `force(index, length)` áp dụng cho một vùng; triển khai **có thể flush thêm byte nằm ngoài vùng**, do granularity của thiết bị.
-- Với mapping read-only hoặc private, gọi `force` có thể không có tác dụng; với mode chuyên biệt, hành vi còn phụ thuộc mode/implementation.
-- Nếu có lỗi ghi, API có thể ném ngoại lệ như `UncheckedIOException`. Không nuốt lỗi rồi đánh dấu thao tác ghi là thành công.
+- For a **file on a local storage device**, when `force()` returns successfully, changes within the requested buffer range have been written to the device per the API guarantee.
+- For a **file not on a local device**, the API offers no equivalent guarantee.
+- `force(index, length)` applies to a range; implementations **may flush additional bytes outside the range**, due to device granularity.
+- On read-only or private mappings, calling `force` may have no effect; on specialized modes, behavior depends on the mode/implementation.
+- On write failure, the API may throw an exception such as `UncheckedIOException`. Never swallow the error and mark the write successful.
 
-Đối với `READ_WRITE_SYNC` trên NVM thực sự, tài liệu `ExtendedMapMode` giải thích đường `force` dùng **cache-line writeback** thay vì flush theo kiểu tệp/thành phần block device. Đây là một khác biệt kỹ thuật về persistence, **không** phải lời hứa transaction.
+For `READ_WRITE_SYNC` on real NVM, `ExtendedMapMode` documentation explains that the `force` path uses **cache-line writeback** instead of file/block-device flushing. This is a technical persistence distinction, **not** a transaction promise.
 
-**Giới hạn rất quan trọng:** bảo đảm lưu bền của storage còn phụ thuộc hợp đồng OS, driver, filesystem, phần cứng, tính đúng đắn của cache/flush và cách chống mất điện của thiết bị. API Java không cung cấp một transaction engine hay cơ chế phục hồi dữ liệu đa trường chỉ qua một lời gọi `force`.
+**Very important limitation:** storage persistence guarantees also depend on the OS contract, drivers, filesystem, hardware, cache/flush correctness, and the device's power-loss protection. The Java API does not provide a transaction engine or multi-field recovery mechanism via a single `force` call.
 
-## 3. Vì sao bền dữ liệu không đồng nghĩa nguyên tử?
+## 3. Why does data durability not mean atomicity?
 
-Giả sử một bản ghi được mã hóa thành **hai trường 32-bit**:
+Suppose a record is encoded as **two 32-bit fields**:
 
 ```text
 offset 0..3: balance
-offset 4..7: checksum hoặc một giá trị phụ thuộc balance
+offset 4..7: checksum or a value dependent on balance
 ```
 
-Chương trình muốn chuyển trạng thái từ `(100, -100)` sang `(200, -200)`:
+The program wants to transition state from `(100, -100)` to `(200, -200)`:
 
 ```java
-map.putInt(0, 200);  // Ghi trường 1
-map.putInt(4, -200); // Ghi trường 2
-map.force(0, 8);     // Yêu cầu ghi bền vùng này
+map.putInt(0, 200);  // Write field 1
+map.putInt(4, -200); // Write field 2
+map.force(0, 8);     // Request durable write of this region
 ```
 
-**Đây không phải giao dịch nguyên tử**. Hãy xét thời điểm crash:
+**This is not an atomic transaction.** Consider crash timing:
 
-1. **Trước lần ghi thứ nhất:** file có thể còn trạng thái cũ.
-2. **Giữa hai lần ghi:** chương trình đã thay đổi `balance` nhưng chưa sửa giá trị phụ thuộc.
-3. **Sau cả hai lần ghi nhưng trước `force` hoàn tất:** một phần, toàn bộ hoặc chưa phần nào của thay đổi có thể đã được đẩy xuống storage; không được suy luận về kết quả crash từ tiến trình bình thường.
-4. **Sau `force` trả về thành công trên mapping/tệp cục bộ thuộc điều kiện hợp đồng:** yêu cầu durability đã được thực hiện đối với vùng được flush. Nhưng điều này **không làm hai câu lệnh ghi trở thành all-or-nothing** khi một luồng khác có thể quan sát giữa các lệnh hoặc khi crash xảy ra giữa chuỗi cập nhật.
+1. **Before the first write:** the file may still hold the old state.
+2. **Between the two writes:** the program changed `balance` without updating the dependent value yet.
+3. **After both writes but before `force` completes:** part, all, or none of the changes may have been pushed to storage; you cannot infer crash outcomes from normal execution.
+4. **After `force` returns successfully on a local mapping/file meeting contract conditions:** the durability request for the flushed region has been executed. Yet this **does not make the two write statements all-or-nothing** when another thread can observe between statements or when a crash strikes mid-update.
 
-Mệnh đề `force(0, 8)` **không** thay thế cơ chế commit transaction. Cũng không thể giả định `putInt` đơn lẻ luôn là một thao tác ghi nguyên tử ở mức storage/NVM chỉ vì Java có kiểu `int`.
+Calling `force(0, 8)` **does not** replace a transaction commit mechanism. Nor can you assume a single `putInt` is always an atomic write at the storage/NVM level simply because Java has an `int` type.
 
-### “Atomic” ở cấp nào?
+### "Atomic" at what level?
 
-Một câu hỏi “ghi có atomic không?” phải chỉ rõ **đối tượng quan sát**:
+Asking "is the write atomic?" must specify **who is observing**:
 
-- **Atomic đối với các Java thread còn sống?** Có thể dùng lock chung bao quanh cả hai trường; chỉ những thread tuân thủ lock đó mới thấy một trạng thái nhất quán.
-- **Atomic đối với một primitive/truy cập bộ nhớ?** Phụ thuộc API, kích thước, alignment, access mode và nền tảng. Không suy rộng bảo đảm của `AtomicInteger` hay `VarHandle` sang mọi `MappedByteBuffer.putInt`/`putLong`.
-- **Atomic qua sự cố mất điện/crash?** Cần protocol lưu trữ và recovery được thiết kế, kiểm tra; một chuỗi byte writes và `force` không tự tạo được all-or-nothing.
+- **Atomic with respect to live Java threads?** A shared lock wrapping both fields can be used; only threads obeying that lock observe a consistent state.
+- **Atomic with respect to a primitive/memory access?** Depends on API, size, alignment, access mode, and platform. Do not generalize `AtomicInteger` or `VarHandle` guarantees to arbitrary `MappedByteBuffer.putInt`/`putLong`.
+- **Atomic across power loss/crash?** Requires a designed and tested storage and recovery protocol; a sequence of byte writes and `force` does not create all-or-nothing semantics on its own.
 
-**Tính nguyên tử của “từng phép gán” khác tính nguyên tử của “một bản ghi gồm nhiều trường”.** Ngay cả khi từng write riêng lẻ có tính nguyên tử trong một bối cảnh được định nghĩa, một giao dịch gồm hai write vẫn có thể để lộ trạng thái giữa chừng.
+**Atomicity of "each individual store" differs from atomicity of "a multi-field record."** Even if each individual write is atomic in a defined context, a transaction composed of two writes can still expose an intermediate state.
 
-## 4. Đồng bộ giữa các thread là một trục khác
+## 4. Thread synchronization is another axis
 
-### 4.1. `MappedByteBuffer` không tự động thread-safe
+### 4.1. `MappedByteBuffer` is not automatically thread-safe
 
-Tài liệu Java NIO nêu rõ các `Buffer` **không an toàn cho nhiều thread sử dụng đồng thời** nếu không được điều phối. Chúng có cả trạng thái vị trí (`position`), giới hạn (`limit`), mark và vùng dữ liệu chia sẻ.
+Java NIO documentation states clearly that `Buffer`s **are not safe for concurrent use by multiple threads** without coordination. They hold position (`position`), limit (`limit`), mark state, and a shared data region.
 
 ```java
-// Cố ý minh họa lỗi: nhiều thread dùng chung buffer mà không phối hợp.
+// Intentionally buggy example: multiple threads sharing buffer without coordination.
 int current = map.getInt(0);
 map.putInt(0, current + 1);
 ```
 
-Hai thread có thể cùng đọc giá trị `5`, rồi đều ghi `6`: một lượt tăng bị mất. Gọi `map.force()` sau đó có thể đẩy **giá trị sai `6`** xuống storage rất bền vững. **Durable bug vẫn là bug.**
+Two threads may both read `5` and both write `6`: one increment is lost. Calling `map.force()` afterward can push the **wrong value `6`** very durably to storage. **A durable bug is still a bug.**
 
-Dùng absolute-index `getInt(0)`/`putInt(0, value)` giúp không phải cùng sửa `position`, nhưng **không tự tạo tính nguyên tử cho thao tác đọc–sửa–ghi**. `duplicate()` và `slice()` có state vị trí riêng, nhưng **chia sẻ byte nội dung** của mapping gốc; chúng không ngăn data race trong vùng byte chồng lấn.
+Using absolute-index `getInt(0)`/`putInt(0, value)` avoids mutating `position` concurrently, yet **does not make a read–modify–write operation atomic**. `duplicate()` and `slice()` have separate positional state, yet **share the byte contents** of the original mapping; they do not prevent data races in overlapping byte regions.
 
-### 4.2. `synchronized` và `Lock` giải quyết vấn đề gì?
+### 4.2. What do `synchronized` and `Lock` solve?
 
-Một lock chung bảo đảm các thread **cùng tuân thủ giao thức** không thực hiện đồng thời đoạn cập nhật quan trọng:
+A shared lock ensures threads **following the same protocol** do not concurrently execute the critical update section:
 
 ```java
 Object mutex = new Object();
@@ -134,59 +134,59 @@ synchronized (mutex) {
 }
 ```
 
-Nếu **mọi reader và writer trong JVM** dùng cùng `mutex` cho cặp trường đó, chúng không thấy trạng thái nửa chừng do hai thao tác trên bị xen kẽ. Đồng thời cơ chế monitor lock thực thi **happens-before** thích hợp của Java Memory Model: hành động trước khi nhả lock có thể được quan sát đúng thứ tự bởi thread sau đó lấy cùng lock.
+If **every reader and writer in the JVM** uses the same `mutex` for that pair of fields, they will not see half-updated states from interleaved execution. At the same time, the monitor lock enforces the appropriate Java Memory Model **happens-before** edge: actions before releasing the lock are observable in order by a thread subsequently acquiring the same lock.
 
-Nhưng:
+However:
 
-- `synchronized` **không flush dữ liệu xuống NVM**.
-- Lock này chỉ có hiệu lực với code trong **cùng JVM** sử dụng **cùng đối tượng khóa**.
-- Nếu có một thread không lấy lock hoặc tiến trình độc lập dùng cùng file, lock nội bộ không bảo vệ nó.
-- Nếu JVM/OS crash giữa hai write, lock biến mất cùng tiến trình; nó không biến chuỗi cập nhật thành transaction bền vững.
+- `synchronized` **does not flush data to NVM**.
+- This lock only applies to code within the **same JVM** using the **same lock object**.
+- If a thread skips the lock or an independent process accesses the same file, the internal lock offers no protection.
+- If the JVM/OS crashes between the two writes, the lock vanishes with the process; it does not turn the update sequence into a durable transaction.
 
-`ReentrantLock` cũng có bảo đảm đồng bộ bộ nhớ tương ứng theo API `Lock`, nhưng không thay thế `force`.
+`ReentrantLock` provides corresponding memory-synchronization guarantees per the `Lock` API, yet does not replace `force`.
 
-### 4.3. `volatile`, `AtomicInteger`, `VarHandle` có thay `force` không?
+### 4.3. Do `volatile`, `AtomicInteger`, or `VarHandle` replace `force`?
 
-Không. `volatile`/`VarHandle` với access mode phù hợp giúp quy định **atomicity/visibility/ordering** cho truy cập được hỗ trợ trong mô hình bộ nhớ Java; `AtomicInteger` giúp thực hiện các thao tác nguyên tử trên biến Java tương ứng. Những cơ chế đó không tự thực hiện **storage flush**.
+No. `volatile`/`VarHandle` with appropriate access modes define **atomicity/visibility/ordering** for supported accesses within the Java memory model; `AtomicInteger` provides atomic operations on the corresponding Java variable. Those mechanisms do not perform a **storage flush**.
 
-Ví dụ, một `AtomicInteger` trong heap được increment an toàn vẫn có thể mất toàn bộ trạng thái khi JVM/host tắt nếu không có logic lưu bền. Một `VarHandle.setRelease(...)` cũng không phải câu lệnh “persist bytes to NVM”, và không làm tập hợp nhiều lần ghi trở thành giao dịch chống crash.
+For example, an `AtomicInteger` safely incremented on the heap can still lose its entire state when the JVM/host shuts down unless persistence logic exists. Likewise, `VarHandle.setRelease(...)` is not a "persist bytes to NVM" instruction and does not make a multi-write sequence crash-atomic.
 
-Nếu ứng dụng dùng `MethodHandles.byteBufferViewVarHandle(...)` để thao tác atomic trên direct/mapped buffer, phải tuân thủ các điều kiện **alignment, loại truy cập và hỗ trợ nền tảng** của API; rồi vẫn cần thiết kế durability, recovery và đồng bộ liên tiến trình riêng. Không dùng API này như mẹo để bỏ qua nguyên tắc transaction.
+If an application uses `MethodHandles.byteBufferViewVarHandle(...)` for atomic operations on a direct/mapped buffer, it must satisfy the API's **alignment, access type, and platform support** rules, and still design durability, recovery, and cross-process synchronization separately. Do not use this API as a shortcut to bypass transaction principles.
 
-## 5. Đồng bộ giữa các **tiến trình**: `FileLock` có vai trò riêng
+## 5. Synchronization across **processes**: `FileLock`'s specific role
 
-Hai JVM độc lập có thể cùng mở/mapping một tệp. Một `synchronized (mutex)` trong tiến trình A **không chặn** tiến trình B cập nhật tệp.
+Two independent JVMs can open/map the same file concurrently. A `synchronized (mutex)` in process A **does not prevent** process B from updating the file.
 
-`FileChannel.lock()`/`tryLock()` trả về `FileLock`, một cơ chế điều phối dựa trên khả năng locking của hệ điều hành:
+`FileChannel.lock()`/`tryLock()` returns a `FileLock`, a coordination mechanism backed by the OS's locking facilities:
 
 ```java
-// Đoạn trong phương thức; channel là FileChannel được mở hợp lệ.
+// Snippet inside a method; channel is a validly opened FileChannel.
 try (java.nio.channels.FileLock lock = channel.lock()) {
-    // Thực hiện thao tác theo giao thức ứng dụng.
+    // Perform operations per the application protocol.
 }
 ```
 
-Lưu ý quan trọng từ tài liệu Java:
+Important notes from Java documentation:
 
-- File locks được giữ **thay cho toàn bộ JVM**, nên **không thích hợp để điều phối các thread trong cùng JVM**. Dùng `synchronized`/`Lock` cho phần đó.
-- Trên một số OS/filesystem, file locks chỉ mang tính **advisory**: các tiến trình muốn an toàn phải cùng tuân thủ giao thức khóa; lock không tự ngăn mọi thao tác đọc/ghi của chương trình bỏ qua nó.
-- Một số hệ thống có giới hạn khi kết hợp **file lock và memory mapping**, thậm chí có thể không cho phép hai cơ chế đồng thời.
-- Lock file **không đảm bảo lưu bền** và không khôi phục giao dịch dở dang khi tiến trình chết.
-- Cần phối hợp version/format của dữ liệu và xử lý trường hợp ứng dụng crash sau khi đã nhả lock hay trước khi flush.
+- File locks are held **on behalf of the entire JVM**, so they are **unsuitable for coordinating threads within the same JVM**. Use `synchronized`/`Lock` for that.
+- On some OSes/filesystems, file locks are merely **advisory**: cooperating processes must obey the locking protocol to stay safe; the lock does not prevent reads/writes from a program that ignores it.
+- Some systems impose restrictions when combining **file locks and memory mapping**, or may disallow both simultaneously.
+- A file lock **does not guarantee durability** and does not recover incomplete transactions when a process dies.
+- Data versions/formats must be coordinated, along with handling crashes occurring after releasing a lock or before flushing.
 
-Vì vậy, với nhiều JVM, có thể cần **cả lock nội bộ + protocol file lock + persistence protocol**, tùy kiểu truy cập. Không giả định mọi filesystem hoặc hệ điều hành cung cấp cùng bảo đảm cross-process.
+Thus, with multiple JVMs, you may need **both intra-JVM locks + a file-locking protocol + a persistence protocol**, depending on access patterns. Never assume every filesystem or OS gives the same cross-process guarantees.
 
-## 6. Chương trình Java 17+ độc lập: hai thread, một mapping và một lần mở lại
+## 6. Standalone Java 17+ program: two threads, one mapping, and one reopen
 
-Ví dụ này cố ý dùng **mapping tệp thông thường `READ_WRITE`**, **không dùng NVM/DAX chuyên biệt**, để chạy được trên máy phát triển phổ biến. Nó minh họa ba hoạt động **riêng biệt**:
+This example intentionally uses **regular `READ_WRITE` file mapping**, **not specialized NVM/DAX**, so it runs on common development machines. It demonstrates three **separate** activities:
 
-1. **Đồng bộ:** hai thread cùng cập nhật cặp `(counter, -counter)` dưới một `mutex` chung.
-2. **Durability request:** sau khi cả hai thread kết thúc, chương trình gọi `MappedByteBuffer.force(0, 8)`.
-3. **Kiểm tra đọc lại:** chạy một **tiến trình Java mới** mở lại file và xác nhận giá trị đã được lưu qua quá trình kết thúc bình thường.
+1. **Synchronization:** two threads concurrently update the pair `(counter, -counter)` under a shared `mutex`.
+2. **Durability request:** after both threads finish, the program calls `MappedByteBuffer.force(0, 8)`.
+3. **Read-back verification:** a **new Java process** reopens the file and verifies the values persisted across normal termination.
 
-**Lưu ý:** kết quả đọc lại **không phải kiểm thử mất điện**, không chứng minh cập nhật cặp trường là atomic khi crash, và không chứng minh `READ_WRITE_SYNC` hoạt động trên NVM.
+**Note:** reading back **is not a power-loss test**, does not prove the field-pair update is crash-atomic, and does not prove `READ_WRITE_SYNC` works on NVM.
 
-### Tệp `Main.java`
+### File `Main.java`
 
 ```java
 import java.nio.ByteOrder;
@@ -267,7 +267,7 @@ public class Main {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and run
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
@@ -275,7 +275,7 @@ java Main write state.dat
 java Main read state.dat
 ```
 
-**Stdout chính xác đã kiểm chứng trên JDK hiện đại:**
+**Exact stdout verified on a modern JDK:**
 
 ```text
 THREADS_DONE=true
@@ -286,19 +286,19 @@ REOPENED_COUNTER=1000
 REOPENED_PAIR_VALID=true
 ```
 
-**Giải thích vì sao output xác định:**
+**Why the output is deterministic:**
 
-- Hai thread mỗi thread thực hiện `500` lượt tăng, **cùng giữ `mutex` trong thao tác read–modify–write**, nên tổng sau `join()` là `1000`.
-- Mỗi lượt cập nhật `counter` và giá trị đối `-counter` trong cùng vùng khóa. Phần kiểm tra sau khi cả hai thread hoàn tất in `PAIR_VALID=true`.
-- `map.force(0, SIZE)` gọi thao tác yêu cầu flush vùng mapped file rồi mới in `FORCE_RETURNED=true`. Đó là báo cáo rằng **lời gọi đã trả về không lỗi** trong phép kiểm thử, không phải bảo đảm giao dịch chống crash.
-- Lệnh `java Main read state.dat` là **tiến trình mới**. Nó mở file ở chế độ read-only, lấy hai trường và kiểm tra lại. Tính nhất quán sau một lần thoát **bình thường** không chứng minh cấu trúc dữ liệu có thể phục hồi nếu mất điện đúng giữa hai lệnh ghi.
-- Ví dụ ghi đúng 8 byte ở offset 0 và 4; `ByteOrder.BIG_ENDIAN` được chỉ định tường minh ở cả hai tiến trình để định dạng dữ liệu nhất quán.
+- Both threads each perform `500` increments **while holding `mutex` across the read–modify–write**, so the total after `join()` is `1000`.
+- Each iteration updates `counter` and its negation `-counter` inside the same locked section. The check after both threads finish prints `PAIR_VALID=true`.
+- `map.force(0, SIZE)` requests flushing the mapped file region before printing `FORCE_RETURNED=true`. That only reports that **the call returned without error** in this test, not a crash-safe transaction guarantee.
+- `java Main read state.dat` is a **separate process**. It opens the file read-only, reads both fields, and validates them again. Consistency after a **normal** exit does not prove the data structure can recover if power fails right between the two writes.
+- The example writes 8 bytes at offsets 0 and 4; `ByteOrder.BIG_ENDIAN` is set explicitly in both processes for consistent binary formatting.
 
-Nếu chạy lại `write`, tệp được khởi tạo về `(0,0)` rồi tăng lại tới `1000`. Không dùng ví dụ này làm persistent counter có transaction hoặc cơ chế chống corruption trong production; đây là bài minh họa **phân tách vai trò của lock và force**.
+Re-running `write` resets the file to `(0,0)` and increments back up to `1000`. Do not use this example as a transactional or corruption-resistant persistent counter in production; it is a lesson illustrating **separating the roles of locking and force**.
 
-## 7. Ánh xạ NVM chuyên biệt với `READ_WRITE_SYNC`
+## 7. Specialized NVM mapping with `READ_WRITE_SYNC`
 
-Khi có thiết bị/file backing thuộc **non-volatile RAM**, OS và filesystem hỗ trợ mode đồng bộ, JDK cung cấp:
+When a **non-volatile RAM** device/file backing, OS, and filesystem support synchronous mode, the JDK provides:
 
 ```java
 import java.io.IOException;
@@ -321,32 +321,32 @@ class SyncNvmExample {
 }
 ```
 
-**Lệnh kiểm tra cú pháp trên Java 17+:**
+**Syntax check command on Java 17+:**
 
 ```bash
 javac --release 17 --add-modules jdk.nio.mapmode SyncNvmExample.java
 ```
 
-Cú pháp đã được **biên dịch thành công**. Ví dụ này là **lớp hỗ trợ không có `main`**, không phải chương trình độc lập để chạy một mình. Khi viết ứng dụng classpath cần module `jdk.nio.mapmode`, có thể phải khai báo `--add-modules jdk.nio.mapmode` ở bước chạy; với ứng dụng modular, đưa `requires jdk.nio.mapmode;` vào `module-info.java` theo cấu hình module.
+The syntax **compiled cleanly**. This example is a **helper class without `main`**, not a standalone runnable program. When writing a classpath application needing module `jdk.nio.mapmode`, you may need `--add-modules jdk.nio.mapmode` at run time; for modular applications, put `requires jdk.nio.mapmode;` in `module-info.java`.
 
-**Điều kiện thực thi thật:** `daxFile` phải là tệp/vùng NVM đủ kích thước và được OS/filesystem/JDK hỗ trợ mapping sync. **Đừng chạy nguyên ví dụ trên file thường rồi coi đó là benchmark NVM.** Một số môi trường sẽ từ chối mode bằng ngoại lệ; không nên thay âm thầm về `READ_WRITE` rồi tuyên bố nhận được bảo đảm của `READ_WRITE_SYNC`.
+**Real execution requirements:** `daxFile` must be an NVM file/region of sufficient size on an OS/filesystem/JDK supporting sync mapping. **Do not run this verbatim on a regular file and treat it as an NVM benchmark.** Some environments reject the mode with an exception; do not silently swap to `READ_WRITE` while claiming `READ_WRITE_SYNC` guarantees.
 
-Cơ chế `READ_WRITE_SYNC` tối ưu đường flush cho NVM bằng cache-line writeback khi implementation hỗ trợ. Nó **không thay đổi** việc `putInt` là câu lệnh ghi dữ liệu và không tạo transaction hai hoặc nhiều trường. Cần phân biệt rõ lựa chọn **storage mapping mode** với lựa chọn **algorithm cập nhật dữ liệu**.
+`READ_WRITE_SYNC` optimizes the NVM flush path via cache-line writeback when supported by the implementation. It **does not change** the fact that `putInt` is just a data write and does not create a two- or multi-field transaction. Clearly separate choosing a **storage mapping mode** from choosing a **data-update algorithm**.
 
-## 8. Một `force` hay hai `force` có tạo transaction không?
+## 8. Does one `force` or two `force`s create a transaction?
 
-Xét một bản ghi có dữ liệu `A` và `B`:
+Consider a record with data `A` and `B`:
 
 ```text
-Trạng thái ban đầu: A=100, B=-100
-Cập nhật dự kiến:   A=200, B=-200
+Initial state:  A=100, B=-100
+Planned update: A=200, B=-200
 
 write(A=200)
 write(B=-200)
 force()
 ```
 
-Nếu crash ở giữa, không có cam kết transaction all-or-nothing. Thử:
+If a crash happens midway, there is no all-or-nothing transaction guarantee. Consider trying:
 
 ```text
 write(A=200)
@@ -355,31 +355,31 @@ write(B=-200)
 force(B)
 ```
 
-Điều này thêm **hai bước yêu cầu persistence** và có thể giúp thiết kế giao thức thứ tự ghi nếu môi trường/hardware có bảo đảm phù hợp, nhưng **tự nó vẫn không tạo ra atomicity của cặp trường**. Crash giữa các bước có thể để lại `(200,-100)`. Không nhầm **“ghi bền từng phần”** với **“commit nguyên tử toàn transaction”**.
+This adds **two persistence-request steps** and can help construct an ordered write protocol when environment/hardware provide suitable guarantees, yet **on its own it still does not create atomicity for the field pair**. A crash between steps can leave `(200,-100)`. Never confuse **"partial durable writes"** with **"an atomic full-transaction commit."**
 
-### Phải có giao thức phục hồi
+### A recovery protocol is required
 
-Các kỹ thuật phổ biến trong hệ thống cần *crash consistency* gồm:
+Common techniques in systems needing *crash consistency* include:
 
-- **Write-ahead log (WAL):** lưu thông tin đủ để redo/undo và có cơ chế xác nhận commit; recovery phân biệt transaction hoàn tất với transaction dở dang.
-- **Copy-on-write / hai bản sao (double buffering):** ghi một phiên bản mới trong vùng chưa được công bố, bảo đảm nó bền vững theo thứ tự đúng rồi thay đổi thông tin trỏ tới phiên bản hợp lệ. Cách công bố đó cũng cần thiết kế tránh ghi dở/torn writes.
-- **Version + length + checksum/CRC:** giúp phát hiện bản ghi không đồng nhất hoặc bị hỏng khi khôi phục; **checksum chỉ phát hiện lỗi**, không tự sửa và không biến ghi thành nguyên tử.
-- **Commit marker và recovery validation:** chỉ công nhận bản ghi có marker/metadata hợp lệ, nhưng phải thiết kế kích thước ghi nguyên tử, thứ tự flush, failure domain và kiểm tra thiết bị cụ thể.
+- **Write-ahead log (WAL):** records sufficient info to redo/undo plus a commit confirmation mechanism; recovery distinguishes completed transactions from partial ones.
+- **Copy-on-write / two copies (double buffering):** writes a new version into an unpublished slot, ensures it is durable in proper order, and then updates the pointer to the valid version. That publication step must also guard against torn writes.
+- **Version + length + checksum/CRC:** helps detect inconsistent or corrupted records during recovery; **checksums only detect errors**—they do not auto-repair and do not make writes atomic.
+- **Commit markers and recovery validation:** only accepts records with valid markers/metadata, though atomic write size, flush ordering, failure domains, and device testing must be designed carefully.
 
-**Không có một recipe cố định đúng cho mọi NVM/file system.** Những bảo đảm như *atomic write size*, *cache-line persistence ordering*, *power-failure atomicity* và *write barriers* phải lấy từ tài liệu của OS, CPU, filesystem, NVM và API/engine đang dùng. Đặt thêm một trường `committed=true` rồi gọi `force` **chưa đủ chứng minh** giao thức có thể phục hồi sau mất điện.
+**There is no single fixed recipe valid for every NVM/filesystem.** Guarantees such as *atomic write size*, *cache-line persistence ordering*, *power-failure atomicity*, and *write barriers* must come from documentation of the active OS, CPU, filesystem, NVM, and API/engine. Simply adding a `committed=true` field and calling `force` **is not enough to prove** the protocol recovers cleanly after power loss.
 
-### Tính nguyên tử và tính bền dữ liệu là hai trục độc lập
+### Atomicity and durability are two independent axes
 
-Một transaction có thể:
+A transaction can be:
 
-1. **Atomic nhưng chưa bền:** các thread không thấy trạng thái giữa chừng, nhưng dữ liệu chưa được flush khi thiết bị gặp sự cố.
-2. **Đã được flush nhưng không atomic:** một số trường của transaction được ghi bền, trong khi các trường khác chưa tới lúc ghi.
-3. **Có synchronized nhưng không liên tiến trình:** các thread cùng JVM hợp tác tốt, nhưng một tiến trình khác vẫn có thể sửa file nếu không có giao thức chung.
-4. **Bền và có giao thức phục hồi:** chỉ khi thiết kế, môi trường và phép kiểm thử chứng minh được cả các tính chất mới nên tuyên bố một update là crash-safe.
+1. **Atomic yet not durable:** threads never observe intermediate states, yet data has not been flushed when the device fails.
+2. **Flushed yet not atomic:** some fields of the transaction were durably written while others had not yet been written.
+3. **Synchronized yet not cross-process:** threads in the same JVM coordinate cleanly, yet another process can still corrupt the file without a shared protocol.
+4. **Durable with a recovery protocol:** only when design, environment, and testing prove all properties should an update be called crash-safe.
 
-## 9. `MappedByteBuffer.force` và `FileChannel.force` không hoàn toàn giống nhau
+## 9. `MappedByteBuffer.force` and `FileChannel.force` are not quite the same
 
-Java NIO có cả:
+Java NIO has both:
 
 ```java
 map.force();
@@ -387,118 +387,118 @@ map.force(0, 8);
 channel.force(true);
 ```
 
-Nhưng chúng hoạt động trên **đối tượng và phạm vi khác**:
+Yet they operate on **different targets and scopes**:
 
-| API | Mục đích | Điểm cần nhớ |
+| API | Purpose | Points to remember |
 | --- | --- | --- |
-| `MappedByteBuffer.force()` | Flush thay đổi thuộc mapping | Dùng để yêu cầu persistence cho byte đã sửa qua mapped buffer |
-| `MappedByteBuffer.force(index,length)` | Flush một vùng của mapping | Bắt đầu tại chỉ số của mapping/buffer, không phải “số lần cập nhật”; có thể flush thêm byte |
-| `FileChannel.force(false)` | Yêu cầu ghi bền nội dung đã thay đổi qua channel | Không bảo đảm bao trùm mọi thay đổi được thực hiện **qua mapped buffer** |
-| `FileChannel.force(true)` | Yêu cầu ghi bền cả nội dung/metadata theo hợp đồng channel | Không thay thế `map.force` cho mapped writes; ảnh hưởng metadata tùy OS |
+| `MappedByteBuffer.force()` | Flush mapping changes | Use to request persistence for bytes modified via the mapped buffer |
+| `MappedByteBuffer.force(index,length)` | Flush a sub-region of the mapping | Starts at mapping/buffer index, not "update count"; may flush extra bytes |
+| `FileChannel.force(false)` | Request persisting content modified via channel | Not guaranteed to cover changes made **through the mapped buffer** |
+| `FileChannel.force(true)` | Request persisting content/metadata per channel contract | Does not replace `map.force` for mapped writes; metadata impact is OS-dependent |
 
-Tài liệu `FileChannel` chỉ bảo đảm `channel.force(...)` cho các thay đổi được thực hiện qua những phương thức channel/file stream được chỉ định; nó **có thể hoặc không** flush mọi thay đổi do viết qua mapped buffer. Vì vậy khi sửa `map.putInt(...)`, hãy dùng **`map.force(...)`** cho vùng mapping theo hợp đồng của nó.
+`FileChannel` documentation only guarantees `channel.force(...)` for changes made via the specified channel/file-stream methods; it **may or may not** flush changes written via a mapped buffer. Therefore, when editing with `map.putInt(...)`, use **`map.force(...)`** for the mapped region per its contract.
 
-Cũng đừng nhầm `map.load()` hoặc `map.isLoaded()` với durability. Hai phương thức ấy liên quan việc vùng dữ liệu có thể được nạp/ở trong **RAM vật lý**, không phải xác nhận byte đã bền vững trên storage.
+Also do not confuse `map.load()` or `map.isLoaded()` with durability. Those two methods concern whether the region may be paged/resident in **physical RAM**, not confirmation that bytes are durable on storage.
 
-## 10. Visibility giữa các tiến trình không giống bảo đảm của Java Memory Model
+## 10. Cross-process visibility is not the Java Memory Model guarantee
 
-Một ví dụ hay gây nhầm:
+A commonly misunderstood scenario:
 
-- Tiến trình A dùng `synchronized`, sửa mapped file rồi gọi `force`.
-- Tiến trình B đã có mapping của cùng file và đọc giá trị.
+- Process A uses `synchronized`, edits a mapped file, and calls `force`.
+- Process B holds a mapping of the same file and reads values.
 
-Không nên khẳng định “vì A gọi `force` nên B **bắt buộc** thấy ngay bản ghi nguyên vẹn”. Java Memory Model quản lý happens-before giữa **các Java thread**, không tự tạo hợp đồng đồng bộ giữa **hai JVM độc lập**.
+You must not claim "because A called `force`, B is **forced** to immediately see an intact record." The Java Memory Model governs happens-before among **Java threads**, not synchronization contracts between **two independent JVMs**.
 
-Tài liệu `FileChannel` và `MappedByteBuffer` lưu ý rằng visibility của thay đổi mapping giữa các tiến trình/phần mềm khác có thể **phụ thuộc hệ điều hành và filesystem**, nhất là trên network filesystem. Việc một tiến trình đọc các byte đã được flush cũng không bảo đảm nó thấy một transaction **nhất quán về nhiều trường** nếu nó đọc trong lúc tiến trình khác đang thay đổi.
+`FileChannel` and `MappedByteBuffer` documentation note that visibility of mapping changes across processes/other software can be **OS- and filesystem-dependent**, especially on network filesystems. A process reading flushed bytes also has no guarantee of seeing a **multi-field consistent** transaction if it reads while another process is modifying them.
 
-**Cần định nghĩa giao thức inter-process**, bao gồm:
+**An inter-process protocol must be defined**, covering:
 
-1. Ai được ghi, ai được đọc, vùng dữ liệu nào dùng chung?
-2. Cơ chế khóa/công bố/đồng bộ liên tiến trình có gì được OS hỗ trợ?
-3. Khi nào writer thực hiện persistence flush, khi nào reader được quyền tin version mới?
-4. Nếu writer crash giữa chừng, reader/recovery kiểm tra validity thế nào?
-5. Nếu mất điện hoặc mmap bị mất hiệu lực do file bị truncate, hành vi lỗi được xử lý ra sao?
+1. Who may write, who may read, and which regions are shared?
+2. What OS-supported cross-process locking/publication/synchronization mechanisms exist?
+3. When does the writer perform its persistence flush, and when may the reader trust a new version?
+4. If the writer crashes midway, how do readers/recovery check validity?
+5. If power fails or mmap becomes invalid due to file truncation, how are errors handled?
 
-Điểm cuối quan trọng vì `MappedByteBuffer` có thể trở nên không truy cập được nếu file bị truncate/đổi kích thước bất ngờ. Không dùng `force` để chữa lỗi race với thay đổi kích thước file.
+That last point matters because `MappedByteBuffer` can become inaccessible if a file is unexpectedly truncated/resized. Never use `force` to cure races with file-size changes.
 
-## 11. Cách kiểm thử đúng ba tính chất
+## 11. How to properly test all three properties
 
-Không thể kiểm thử cả ba bằng một lệnh “chạy rồi in PASS”. Cần **ba nhóm phép thử khác nhau**:
+All three cannot be tested with a single "run and print PASS" command. **Three distinct test groups** are required:
 
-| Mục tiêu | Bài kiểm thử | Không được suy luận |
+| Goal | Test approach | Do not infer |
 | --- | --- | --- |
-| **Thread synchronization** | Nhiều writer/reader cùng JVM, kiểm tra race, counter, invariant; chạy cả tải cao | Test thành công một lần không chứng minh mọi đường chạy không có data race |
-| **Persistence thông thường** | Ghi mapping, gọi `force`, đóng process bình thường, mở từ process khác, đọc lại | Chưa kiểm chứng mất điện ở giữa cập nhật |
-| **Crash atomicity/recovery** | Injection failure ở nhiều mốc ghi/flush/commit; khởi động lại và chạy recovery; kiểm tra bản ghi hợp lệ theo protocol | `force` trả về không chứng minh transaction đa trường nguyên tử |
+| **Thread synchronization** | Multiple writers/readers in the same JVM; check races, counters, invariants; run under heavy contention | One passing run does not prove every path is race-free |
+| **Regular persistence** | Write mapping, call `force`, shut down process normally, reopen from another process, read back | Does not verify power loss mid-update |
+| **Crash atomicity/recovery** | Inject failures across write/flush/commit milestones; restart and run recovery; verify valid record per protocol | `force` returning does not prove multi-field transactions are atomic |
 
-### Kiểm thử crash phải có trạng thái có thể xác định
+### Crash tests must have verifiable states
 
-Với hai bản sao dữ liệu và checksum, nên đưa tiến trình thử vào các điểm dừng cụ thể trong thuật toán (trước/sau ghi data, trước/sau flush, trước/sau publish commit). Ở mỗi mốc, mô phỏng failure phù hợp rồi chạy recovery, kiểm tra hệ thống chọn **bản cũ hợp lệ hoặc bản mới hợp lệ** chứ không trả một cặp trường lai.
+With two data copies and checksums, halt the test process at specific algorithm points (before/after writing data, before/after flush, before/after publishing commit). At each point, simulate the appropriate failure, run recovery, and verify the system chooses **either the valid old copy or valid new copy** rather than returning a hybrid pair of fields.
 
-Nhưng **`kill -9` hay `Process.destroyForcibly()` không tương đương mất điện vật lý**: OS còn hoạt động và có thể flush dirty pages sau khi process bị kill. Muốn kiểm chứng bảo đảm power-failure thực, cần phương pháp thử fault injection và phần cứng/lớp storage thích hợp.
+However, **`kill -9` or `Process.destroyForcibly()` is not equivalent to physical power loss**: the OS stays alive and can flush dirty pages after the process is killed. To verify real power-failure guarantees, appropriate fault injection methods and hardware/storage layers are required.
 
-### Dùng concurrency test đúng mục tiêu
+### Aim concurrency tests at the right target
 
-- Có nhiều thread cùng đọc/ghi trong thời gian dài, không chỉ hai lần gọi liên tiếp.
-- Reader và writer phải sử dụng cùng giao thức lock nếu muốn kiểm tra tính nhất quán **dựa trên lock**.
-- Kiểm tra không có lost update, trạng thái `(A,B)` hợp lệ, thời hạn hoàn thành, deadlock và race.
-- Với nhiều tiến trình, phải test cơ chế **file lock/coordination riêng**, không chỉ đồng bộ nội JVM.
-- Với storage, test đường lỗi `IOException`/`UncheckedIOException`, thiếu dung lượng, không hỗ trợ sync mapping và file bị thay đổi.
+- Have multiple threads read/write over sustained periods, not just two sequential calls.
+- Readers and writers must share the same locking protocol when testing **lock-based** consistency.
+- Verify zero lost updates, valid `(A,B)` invariants, completion deadlines, no deadlocks, and no races.
+- Across multiple processes, test **file locks / separate coordination** specifically, not just intra-JVM synchronization.
+- For storage, test `IOException`/`UncheckedIOException` paths, out-of-space errors, unsupported sync mapping, and file modifications.
 
-Việc benchmark throughput/latency nên đặt sau bước đảm bảo đúng dữ liệu. Nếu bỏ lock để tăng tốc nhưng tạo sai dữ liệu, cải thiện số ops/s không có giá trị.
+Throughput/latency benchmarks belong after data correctness is established. Dropping locks for speed while producing corrupt data makes higher ops/s worthless.
 
-## 12. Các sai lầm phổ biến
+## 12. Common mistakes
 
-| Nhận định sai | Vấn đề | Cách hiểu đúng |
+| Misconception | Issue | Correct understanding |
 | --- | --- | --- |
-| “`force` tạo một transaction” | Flush không hợp nhất nhiều write thành all-or-nothing | Cần protocol commit/recovery |
-| “Một `putLong` chắc chắn atomic trên mọi NVM” | Java NIO không hứa crash-atomic storage write như thế | Kiểm tra API, alignment, hardware/failure domain |
-| “`synchronized` đảm bảo dữ liệu bền qua mất điện” | Lock điều phối thread, không flush | Kết hợp persistence riêng |
-| “`volatile` tương đương persistent write barrier” | Java visibility khác storage durability | Dùng storage flush/API phù hợp |
-| “`FileLock` đủ cho các thread trong một JVM” | File lock là lock cấp JVM/hệ OS, không dành cho intra-JVM | Dùng `synchronized`/`Lock` |
-| “`FileLock` buộc mọi process tuân thủ trên mọi OS” | Có hệ thống lock chỉ advisory | Thiết kế protocol hợp tác và test OS |
-| “`READ_WRITE_SYNC` sẽ chạy trên mọi ổ SSD/NVMe” | Mode yêu cầu môi trường NVM mapping hỗ trợ | Kiểm tra DAX, filesystem, JVM và ngoại lệ |
-| “Mapped file đọc được sau process exit nghĩa là crash-safe” | Đó là normal shutdown, không phải crash | Test recovery/failure injection |
-| “`channel.force(true)` chắc chắn flush mọi `map.put`” | Hợp đồng channel không bảo đảm thế | Dùng `map.force` cho mapped writes |
-| “`isLoaded() == true` nghĩa là đã persist” | Chỉ nói về residency trong RAM | Không dùng làm durability check |
-| “Dùng buffer `duplicate()` thì các thread độc lập byte” | Duplicate chia sẻ content | Lock/cơ chế atomic phù hợp |
-| “Chỉ cần lưu checksum là đã có transaction” | Checksum giúp phát hiện trạng thái sai, không tự phục hồi | Redundancy + recovery + commit protocol |
-| “Sau `force` mọi process khác thấy ngay một record đầy đủ” | Visibility và atomicity liên tiến trình có giới hạn riêng | Đồng bộ và xác nhận version/invariant |
+| "`force` creates a transaction" | Flushing does not combine writes into all-or-nothing | Requires commit/recovery protocol |
+| "A single `putLong` is definitely atomic on any NVM" | Java NIO makes no such crash-atomic storage write promise | Check API, alignment, hardware/failure domain |
+| "`synchronized` ensures data survives power loss" | Locks coordinate threads, they do not flush | Combine with separate persistence |
+| "`volatile` equals a persistent write barrier" | Java visibility differs from storage durability | Use proper storage flush/API |
+| "`FileLock` suffices for threads inside one JVM" | File locks are JVM/OS-level, not for intra-JVM threads | Use `synchronized`/`Lock` |
+| "`FileLock` forces every process to obey on every OS" | Some systems only provide advisory locks | Design cooperative protocols and test OS |
+| "`READ_WRITE_SYNC` runs on every SSD/NVMe drive" | Mode requires a supporting NVM mapping environment | Check DAX, filesystem, JVM, and exceptions |
+| "Mapped file reads back after process exit means crash-safe" | That is normal shutdown, not a crash | Test recovery/fault injection |
+| "`channel.force(true)` definitely flushes all `map.put`s" | Channel contract makes no such guarantee | Use `map.force` for mapped writes |
+| "`isLoaded() == true` means persisted" | Only indicates RAM residency | Do not use as a durability check |
+| "Using `duplicate()` isolates threads per byte" | Duplicates share contents | Use proper locking/atomic mechanisms |
+| "Storing a checksum alone gives a transaction" | Checksums detect bad states, they do not auto-recover | Redundancy + recovery + commit protocol |
+| "After `force`, all other processes immediately see a complete record" | Cross-process visibility and atomicity have separate limits | Synchronize and validate versions/invariants |
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Câu 1.** Hai thread cùng chạy `counter = map.getInt(0) + 1` rồi `map.putInt(0,counter)` mà không khóa. Sau đó `force`. Có tránh được lost update không?
+**Question 1.** Two threads run `counter = map.getInt(0) + 1` then `map.putInt(0,counter)` without locking, followed by `force`. Are lost updates prevented?
 
-**Đáp án:** Không. `force` có thể ghi bền **giá trị đã bị lost update**. Cần đồng bộ hoặc cơ chế atomic read–modify–write thích hợp.
+**Answer:** No. `force` can durably save a **value affected by a lost update**. Proper synchronization or atomic read–modify–write is required.
 
-**Câu 2.** Ghi hai trường `A` và `B` rồi gọi `force(0, 8)`. Nếu crash giữa lúc viết hai trường, có bảo đảm chỉ thấy bản cũ hoặc bản mới không?
+**Question 2.** You write two fields `A` and `B` and call `force(0, 8)`. If a crash strikes while writing both fields, is only the old or new version guaranteed?
 
-**Đáp án:** Không. Không có transaction all-or-nothing do hai thao tác `putInt` và `force` tự tạo.
+**Answer:** No. No all-or-nothing transaction is automatically created by two `putInt` calls and `force`.
 
-**Câu 3.** Khi nào dùng `FileLock` thay vì `synchronized`?
+**Question 3.** When do you use `FileLock` instead of `synchronized`?
 
-**Đáp án:** `FileLock` hữu ích để **các tiến trình phối hợp** theo chính sách OS/file system. Với các thread cùng JVM, cần lock trong Java. Nếu cả hai loại cạnh tranh tồn tại, có thể cần cả hai.
+**Answer:** `FileLock` helps **processes coordinate** per OS/filesystem policy. For threads inside the same JVM, Java locks are needed. If both kinds of contention exist, both may be needed.
 
-**Câu 4.** Vì sao chương trình dùng `READ_WRITE_SYNC` có thể chạy thất bại trên filesystem thông thường?
+**Question 4.** Why can a program using `READ_WRITE_SYNC` fail on a regular filesystem?
 
-**Đáp án:** Đây là map mode chuyên biệt cho non-volatile RAM, phụ thuộc OS, filesystem, driver và hardware. Không phải môi trường nào cũng cung cấp sync mapping.
+**Answer:** It is a specialized map mode for non-volatile RAM depending on OS, filesystem, driver, and hardware. Not every environment provides sync mapping.
 
-**Câu 5.** Tại sao “đọc lại file trong một JVM mới thấy `1000`” chưa chứng minh transaction đã crash-safe?
+**Question 5.** Why does "reopening the file in a new JVM and seeing `1000`" not prove the transaction is crash-safe?
 
-**Đáp án:** Writer kết thúc bình thường sau khi gọi `force`. Chưa có sự cố tại các mốc giữa hai write và chưa có giao thức recovery được kiểm thử.
+**Answer:** The writer exited normally after calling `force`. No failure occurred between writes and no recovery protocol was tested.
 
-**Câu 6.** `MappedByteBuffer.load()` có bảo đảm dữ liệu đã được ghi bền không?
+**Question 6.** Does `MappedByteBuffer.load()` guarantee data has been written durably?
 
-**Đáp án:** Không. Nó liên quan việc nạp vùng mapped data vào bộ nhớ vật lý, không phải yêu cầu persistence xuống thiết bị.
+**Answer:** No. It relates to loading mapped data into physical memory, not requesting persistence to storage.
 
-**Ghi nhớ:** Trong ánh xạ NVM, **durability**, **atomicity** và **thread/process synchronization** là ba yêu cầu **khác nhau**. `force` giúp yêu cầu ghi bền vùng mapped data theo điều kiện API; lock/VarHandle giúp điều phối hay khả kiến theo hợp đồng riêng; còn tính nguyên tử và khả năng phục hồi của nhiều trường khi crash cần một **thiết kế transaction/recovery chuyên dụng**. Chỉ kết luận một hệ thống ghi dữ liệu là an toàn sau khi xác minh cả ba khía cạnh trên nền tảng và thiết bị thật.
+**Key takeaway:** In NVM mapping, **durability**, **atomicity**, and **thread/process synchronization** are three **distinct** requirements. `force` requests durable writes of mapped data per API conditions; locks/VarHandles manage coordination or visibility under their own contracts; while multi-field atomicity and crash recovery require a **dedicated transaction/recovery design**. Only conclude a data-writing system is safe after verifying all three aspects on the real target platform and hardware.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [JEP 352 — Non-Volatile Mapped Byte Buffers, Java 14](https://openjdk.org/jeps/352)
-- [Java SE 21 — `MappedByteBuffer`, `force` và mapping](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/MappedByteBuffer.html)
+- [Java SE 21 — `MappedByteBuffer`, `force`, and mapping](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/MappedByteBuffer.html)
 - [Java SE 25 — `ExtendedMapMode.READ_WRITE_SYNC`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html)
-- [Java SE 21 — `FileChannel`, `force` và `map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html)
-- [Java SE 21 — `FileLock` và giới hạn liên tiến trình](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileLock.html)
-- [Java SE 21 — `Buffer`, mục Thread Safety](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/Buffer.html)
-- [Java Language Specification, `17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html)
+- [Java SE 21 — `FileChannel`, `force`, and `map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html)
+- [Java SE 21 — `FileLock` and cross-process limits](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileLock.html)
+- [Java SE 21 — `Buffer`, Thread Safety section](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/Buffer.html)
+- [Java Language Specification, Chapter 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html)

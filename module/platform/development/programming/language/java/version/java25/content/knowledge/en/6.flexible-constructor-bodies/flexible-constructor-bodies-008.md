@@ -1,25 +1,25 @@
-# Xử lý ngoại lệ và tránh tác dụng phụ khi khởi tạo thất bại
+# Handling Exceptions and Avoiding Side Effects When Initialization Fails
 
-> **Chương:** Hàm khởi tạo linh hoạt  
-> **Phiên bản:** Java 25 — *Flexible Constructor Bodies*, JEP 513, đã là tính năng chính thức.  
-> **Trọng tâm:** Đặt bước kiểm tra dữ liệu và xử lý ngoại lệ **trước** lời gọi `super(...)` hoặc `this(...)` khi phù hợp; hiểu thứ tự khởi tạo và thiết kế an toàn trước tác dụng phụ nếu việc tạo đối tượng thất bại.
+> **Chapter:** Flexible Constructor Bodies  
+> **Version:** Java 25 — *Flexible Constructor Bodies*, JEP 513, is an official feature.  
+> **Focus:** Placing data validation and exception handling **before** `super(...)` or `this(...)` when appropriate; understanding initialization order and designing safely against side effects if object creation fails.
 
-## 1. Bài toán: đối tượng không được tạo nhưng hệ thống vẫn đã thay đổi
+## 1. The Problem: No Object Created, Yet the System Already Changed
 
-Giả sử lớp `Subscription` kế thừa `Account`. Constructor của `Account` ghi một sự kiện vào audit log; constructor của `Subscription` kiểm tra số tháng đăng ký.
+Suppose class `Subscription` extends `Account`. `Account`'s constructor writes an event to an audit log; `Subscription`'s constructor validates the subscription duration in months.
 
-Một thiết kế đặt validation **sau** `super(...)` có thể diễn ra như sau:
+A design that places validation **after** `super(...)` can unfold like this:
 
 ~~~text
 new Subscription("CUS-01", -3)
-  ├─ Account(...) ghi audit "account created"
-  ├─ Subscription kiểm tra duration < 0
+  ├─ Account(...) logs audit "account created"
+  ├─ Subscription checks duration < 0
   └─ IllegalArgumentException
 ~~~
 
-Ở cuối luồng, **không có `Subscription` hợp lệ được trả về**, nhưng audit, counter hoặc một tác dụng phụ khác đã xảy ra. Ngoại lệ Java không tự rollback những tác dụng phụ như ghi file, gọi HTTP, gửi message, thay đổi database hay tăng bộ đếm.
+At the end of the flow, **no valid `Subscription` is returned**, yet the audit entry, counter, or another side effect has already occurred. Java exceptions do not automatically roll back side effects such as file writes, HTTP calls, emitted messages, database updates, or counter increments.
 
-Java 25 cho phép đặt câu lệnh **trước** lời gọi constructor khác:
+Java 25 allows placing statements **before** another constructor invocation:
 
 ~~~java
 Subscription(String customerId, int months) {
@@ -31,28 +31,28 @@ Subscription(String customerId, int months) {
 }
 ~~~
 
-Đây là khả năng được chuẩn hóa bởi **JEP 513**. Nó giúp *fail fast*: loại đầu vào không hợp lệ trước khi gọi superclass constructor. Tuy nhiên, **không biến việc tạo đối tượng thành giao dịch nguyên tử**. Nếu prologue tự tạo side effect, hoặc superclass constructor ném ngoại lệ sau khi làm việc bên ngoài, các side effect đó vẫn có thể tồn tại.
+This capability was standardized by **JEP 513**. It enables *fail-fast* behavior: rejecting invalid inputs before invoking the superclass constructor. However, **it does not turn object creation into an atomic transaction**. If the prologue itself produces side effects, or if the superclass constructor throws an exception after doing external work, those side effects can still persist.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `prologue`, `super/this invocation` và `epilogue` của constructor Java 25.
-2. Dùng validation, chuẩn hóa dữ liệu và `try/catch` trong prologue mà không truy cập trạng thái instance chưa hoàn tất.
-3. Giải thích chuyện gì xảy ra nếu ngoại lệ đến từ prologue, `super(...)`, initializer hoặc epilogue.
-4. Chứng minh việc ném ngoại lệ **không đồng nghĩa rollback**.
-5. Thiết kế factory/two-phase activation để quản lý resource hoặc side effect khó hoàn tác.
-6. Viết test xác nhận **superclass chưa được gọi** khi validation đầu vào thất bại.
-7. Tránh pattern rủi ro như làm I/O sớm, để `this` thoát khỏi constructor hoặc bắt lỗi rồi tiếp tục với đối tượng không hợp lệ.
+1. Distinguish the `prologue`, `super/this invocation`, and `epilogue` of a Java 25 constructor.
+2. Use validation, data normalization, and `try/catch` inside a prologue without accessing incomplete instance state.
+3. Explain what happens when an exception originates from the prologue, `super(...)`, an initializer, or the epilogue.
+4. Demonstrate why throwing an exception **does not equal rollback**.
+5. Design a factory or two-phase activation to manage resources or hard-to-reverse side effects.
+6. Write tests confirming the **superclass has not been called** when input validation fails.
+7. Avoid risky patterns such as performing early I/O, letting `this` escape from a constructor, or catching errors and continuing with an invalid object.
 
-## 2. Quy tắc Java 25: prologue, constructor invocation, epilogue
+## 2. Java 25 Rules: Prologue, Constructor Invocation, Epilogue
 
-Một constructor có explicit constructor invocation được mô tả khái quát:
+A constructor with an explicit constructor invocation can be outlined as:
 
 ~~~java
 class Child extends Parent {
     Child(String raw, int amount) {
-        // (1) PROLOGUE: được phép có câu lệnh trước invocation.
+        // (1) PROLOGUE: statements permitted before invocation.
         String clean = java.util.Objects.requireNonNull(raw).strip();
         if (clean.isEmpty() || amount <= 0) {
             throw new IllegalArgumentException("invalid arguments");
@@ -69,39 +69,39 @@ class Child extends Parent {
 }
 ~~~
 
-Ba pha có ý nghĩa:
+Meaning of the three phases:
 
-| Pha | Thực hiện | Có thể làm | Ràng buộc chính |
+| Phase | Timing | What Can Be Done | Key Constraints |
 |---|---|---|---|
-| **Prologue** | Trước lời gọi `super(...)` / `this(...)` | Kiểm tra tham số, tính giá trị local, bắt lỗi tính toán, gán trực tiếp một số field của chính lớp | Bị giới hạn bởi **early construction context**, không được dùng instance như đối tượng đã khởi tạo xong |
-| **Invocation** | Gọi constructor của superclass hoặc constructor khác trong cùng lớp | Chuyển dữ liệu đã chuẩn hóa và được kiểm tra | Một constructor body có nhiều nhất một explicit invocation; không nhét `super(...)` vào `if` / `try` |
-| **Epilogue** | Sau explicit invocation thành công | Gán field, chạy logic hoàn thiện trạng thái của lớp | Có thể ném lỗi; side effect của các bước trước vẫn tồn tại |
+| **Prologue** | Before `super(...)` / `this(...)` invocation | Validate parameters, compute locals, catch computation errors, directly assign certain fields of the current class | Constrained by **early construction context**; cannot use the instance as a fully initialized object |
+| **Invocation** | Calls superclass constructor or another constructor of the same class | Passes normalized and validated data | A constructor body has at most one explicit invocation; cannot put `super(...)` in `if` / `try` |
+| **Epilogue** | After the explicit invocation succeeds | Assign fields, run logic finishing class state | May throw errors; side effects from earlier steps persist |
 
-Nếu không có explicit `super(...)` hay `this(...)`, Java thường chèn **implicit `super()` tại đầu**, không tự động coi các câu lệnh đầu constructor thành prologue. Muốn thực thi validation trước superclass constructor, hãy viết explicit invocation đúng vị trí.
+If there is no explicit `super(...)` or `this(...)`, Java normally inserts an **implicit `super()` at the start**, rather than automatically treating the opening statements as a prologue. To execute validation before the superclass constructor, write an explicit invocation in the proper position.
 
 ~~~mermaid
 flowchart TD
-    A["new Child(args)"] --> B["Phân bổ object,\nthiết lập giá trị mặc định"]
-    B --> C["Prologue của Child"]
-    C --> D{"Hoàn thành bình thường?"}
-    D -->|Không| X["Lỗi thoát ra\nkhông gọi constructor tiếp theo"]
-    D -->|Có| E["Gọi this(...) hoặc super(...)"]
-    E --> F{"Invocation hoàn thành?"}
-    F -->|Không| X
-    F -->|Có| G["Instance/field initializers\nkhi đến lượt của lớp"]
+    A["new Child(args)"] --> B["Allocate object,\nset default values"]
+    B --> C["Child's prologue"]
+    C --> D{"Completes normally?"}
+    D -->|No| X["Exception propagates out\nnext constructor not called"]
+    D -->|Yes| E["Invoke this(...) or super(...)"]
+    E --> F{"Invocation completes?"}
+    F -->|No| X
+    F -->|Yes| G["Instance/field initializers\nwhen class's turn arrives"]
     G --> H["Epilogue"]
-    H --> I{"Hoàn thành bình thường?"}
-    I -->|Không| X
-    I -->|Có| J["new trả instance"]
+    H --> I{"Completes normally?"}
+    I -->|No| X
+    I -->|Yes| J["new returns instance"]
 ~~~
 
-Sơ đồ tóm tắt ý nghĩa. Thứ tự chi tiết khi có chuỗi `this(...)` thuộc quy tắc khởi tạo đối tượng của **JLS `12.5**: mỗi constructor có thể có prologue riêng; nếu gọi `this(...)`, constructor được ủy quyền tiếp tục chuỗi tới superclass và phần khởi tạo của lớp chỉ chạy theo một trình tự thích hợp, không được chạy lại tùy tiện. Xem JLS cho trường hợp phức tạp.
+The diagram summarizes the conceptual flow. Detailed order with `this(...)` chains follows object initialization rules in **JLS §12.5**: each constructor may have its own prologue; if it calls `this(...)`, the delegated constructor continues the chain toward the superclass, and the class's initialization executes once in the proper sequence rather than repeating arbitrarily. Consult the JLS for complex cases.
 
-**Một điểm dễ hiểu sai:** bộ nhớ cho object có thể đã được cấp phát và các class có thể đã được khởi tạo tĩnh trước khi prologue chạy. "Fail fast trước `super`" nghĩa là tránh **thực thi phần constructor sau đó**, không có nghĩa không hề cấp phát bộ nhớ hay chưa xảy ra bất kỳ class initialization nào.
+**A common misconception:** memory for the object may already be allocated and classes may already be statically initialized before the prologue runs. "Fail fast before `super`" means avoiding **executing the subsequent constructor**, not that zero memory was allocated or zero class initialization occurred.
 
-## 3. Ví dụ 1 — Chặn input lỗi trước side effect của superclass
+## 3. Example 1 — Blocking Bad Input Before Superclass Side Effects
 
-Lưu thành `ValidateFirst.java`:
+Save as `ValidateFirst.java`:
 
 ~~~java
 public class ValidateFirst {
@@ -148,7 +148,7 @@ public class ValidateFirst {
 }
 ~~~
 
-Chạy trên JDK 25:
+Run on JDK 25:
 
 ~~~bash
 java --version
@@ -157,7 +157,7 @@ javac ValidateFirst.java
 java ValidateFirst
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Rejected: months must be positive
@@ -167,13 +167,13 @@ Months: 12
 Account calls: 1
 ~~~
 
-**Giải thích:** Với `months = -3`, prologue ném `IllegalArgumentException`. `Account` constructor chưa được gọi nên counter không tăng. Với input hợp lệ, chuỗi chuẩn hóa được truyền vào `super(normalized)`, rồi epilogue gán `months`.
+**Explanation:** With `months = -3`, the prologue throws `IllegalArgumentException`. `Account`'s constructor is never called, so the counter does not increment. With valid input, the normalized string is passed to `super(normalized)`, and then the epilogue assigns `months`.
 
-Đây là điều **Java 25 giải quyết tốt**: chặn những đầu vào không hợp lệ đã biết **trước một superclass constructor có side effect**. Nó không khẳng định superclass an toàn trong mọi lỗi (chẳng hạn superclass có thể ghi log rồi ném exception).
+This is what **Java 25 handles well**: intercepting known invalid inputs **before a superclass constructor with side effects**. It does not claim the superclass is safe against every failure (for instance, the superclass itself might write a log and then throw an exception).
 
-## 4. So sánh: validation sau super không bảo đảm tránh side effect
+## 4. Comparison: Validation After super Does Not Prevent Side Effects
 
-Lưu thành `LateValidation.java`:
+Save as `LateValidation.java`:
 
 ~~~java
 public class LateValidation {
@@ -189,7 +189,7 @@ public class LateValidation {
 
     static final class BadSubscription extends Account {
         BadSubscription(String customerId, int months) {
-            super(customerId);  // Đã chạy trước khi kiểm tra months.
+            super(customerId);  // Runs before months is validated.
             if (months <= 0) {
                 throw new IllegalArgumentException("invalid months");
             }
@@ -223,7 +223,7 @@ public class LateValidation {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Account constructor called
@@ -233,15 +233,15 @@ GoodSubscription failed
 calls after good: 1
 ~~~
 
-Bài học từ con số `1` ở cuối: lỗi tạo object **không hoàn tác** lần tăng counter từ `BadSubscription`. `GoodSubscription` chặn input lỗi trước khi tăng counter, nhưng counter lịch sử không tự trở về `0`. Nếu side effect là ghi database, gửi email hoặc message, hậu quả còn lớn hơn.
+The lesson from the final `1`: a construction failure **does not undo** the counter increment from `BadSubscription`. `GoodSubscription` blocked bad input before incrementing the counter, yet the historical counter does not revert to `0`. If the side effect were a database write, an email, or a message, the impact would be even greater.
 
-## 5. Kiểm soát ngoại lệ trong prologue
+## 5. Exception Control Inside the Prologue
 
-Prologue Java 25 được phép chứa câu lệnh như `if`, `try/catch` và phép tính local hợp lệ trong **early construction context**. Đây là nơi tốt để xử lý dữ liệu nhập trước khi chuyển tới `super(...)` hoặc `this(...)`.
+A Java 25 prologue may contain statements like `if`, `try/catch`, and local calculations valid in an **early construction context**. It is a good place to process input data before passing it to `super(...)` or `this(...)`.
 
-### 5.1. Phân biệt lỗi cú pháp với lỗi quy tắc nghiệp vụ
+### 5.1. Distinguishing Syntax Errors from Business Rule Errors
 
-Ví dụ muốn constructor cha nhận một `URI` hợp lệ, chỉ chấp nhận HTTPS. Lưu `UriEndpointDemo.java`:
+Suppose the parent constructor expects a valid `URI` and only HTTPS is accepted. Save `UriEndpointDemo.java`:
 
 ~~~java
 import java.net.URI;
@@ -298,7 +298,7 @@ public class UriEndpointDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Malformed URI
@@ -308,18 +308,18 @@ EndpointBase initialized
 example.org
 ~~~
 
-Trên luồng lỗi, `EndpointBase` không được khởi tạo vì cả hai tình huống đều bị từ chối trong prologue.
+On the failure paths, `EndpointBase` is not initialized because both cases are rejected in the prologue.
 
-**Lựa chọn exception:**
+**Exception choices:**
 
-- `IllegalArgumentException` phù hợp với tham số sai hợp đồng của API; `Objects.requireNonNull(...)` cho một `NullPointerException` có thông điệp rõ.
-- Checked exception như `URISyntaxException` có thể được khai báo ở `throws` để caller xử lý, hoặc được bọc trong một exception ở tầng API **với cause được bảo toàn**.
-- Tránh `catch (Exception ex)` rồi ném một exception mới không giữ cause; sẽ làm mất dữ kiện điều tra lỗi.
-- Nếu validation là quy tắc thuần, ưu tiên một biểu thức hoặc helper **không có side effect**, giúp test dễ hơn.
+- `IllegalArgumentException` fits parameters violating the API contract; `Objects.requireNonNull(...)` yields a `NullPointerException` with a clear message.
+- Checked exceptions such as `URISyntaxException` can be declared in `throws` for the caller to handle, or wrapped in an API-level exception **with the cause preserved**.
+- Avoid `catch (Exception ex)` followed by throwing a new exception without retaining the cause; that destroys diagnostic evidence.
+- When validation is a pure rule, prefer a **side-effect-free** expression or helper, making tests easier.
 
-### 5.2. Vẫn có thể khai báo checked exception từ prologue
+### 5.2. Checked Exceptions Can Still Be Declared from the Prologue
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.io.IOException;
@@ -328,7 +328,7 @@ import java.nio.file.Path;
 
 class FileConfig extends BaseConfig {
     FileConfig(Path file) throws IOException {
-        String content = Files.readString(file); // Có thể ném IOException.
+        String content = Files.readString(file); // May throw IOException.
         if (content.isBlank()) {
             throw new IllegalArgumentException("Empty config");
         }
@@ -341,13 +341,13 @@ class BaseConfig {
 }
 ~~~
 
-Đoạn mã trên hợp lệ trong Java 25: `throws IOException` mô tả lỗi từ prologue. Tuy nhiên, nó **chưa hẳn là thiết kế tối ưu**: đọc file là I/O; dù là tác vụ đọc, nó vẫn tốn thời gian, có thể gặp sự cố và có thể làm constructor khó test. Trong nhiều ứng dụng thực tế, nên đọc/parse/validate cấu hình **bên ngoài constructor** rồi truyền dữ liệu đã chuẩn bị vào object. Ví dụ chỉ chứng minh khả năng ngôn ngữ, không khuyến khích mọi constructor thực hiện I/O.
+This snippet is valid in Java 25: `throws IOException` describes a failure from the prologue. However, it is **not necessarily an optimal design**: reading a file is I/O; even as a read operation, it takes time, can fail, and makes the constructor harder to test. In many real applications, read, parse, and validate configuration **outside the constructor** and pass prepared data into the object. The example demonstrates language capability, not a recommendation for every constructor to perform I/O.
 
-## 6. Giới hạn quan trọng: không đặt super(...) trong try/catch
+## 6. Important Limit: Do Not Put super(...) Inside try/catch
 
-Lời gọi `super(...)` hoặc `this(...)` là **constructor invocation đặc biệt**, không phải một method call có thể di chuyển tùy ý vào block.
+`super(...)` or `this(...)` is a **special constructor invocation**, not a method call that can be moved arbitrarily into blocks.
 
-Đoạn **cố ý sai, không biên dịch**:
+**Intentionally invalid, does not compile**:
 
 ~~~java
 class Parent {
@@ -357,7 +357,7 @@ class Parent {
 class InvalidChild extends Parent {
     InvalidChild(int value) {
         try {
-            super(value);   // Sai: invocation không nằm trực tiếp ở body.
+            super(value);   // Invalid: invocation is not directly in the body.
         } catch (RuntimeException ex) {
             System.out.println("Cannot catch super here");
         }
@@ -365,21 +365,21 @@ class InvalidChild extends Parent {
 }
 ~~~
 
-Tương tự, không thể đặt `super(value)` vào `if`:
+Likewise, you cannot place `super(value)` inside `if`:
 
 ~~~java
 class AnotherInvalidChild extends Parent {
     AnotherInvalidChild(int value) {
         if (value > 0) {
-            super(value); // Sai: không đặt invocation trong nhánh if.
+            super(value); // Invalid: cannot put invocation in an if branch.
         } else {
-            super(0);     // Sai: không có hai invocation thay thế trong if.
+            super(0);     // Invalid: cannot have two alternative invocations in if.
         }
     }
 }
 ~~~
 
-**Cách đúng:** kiểm tra/rẽ nhánh để **tạo tham số**, sau đó viết **một lời gọi top-level**:
+**Correct approach:** validate/branch to **compute the parameter**, then write **one top-level invocation**:
 
 ~~~java
 class ValidChild extends Parent {
@@ -390,20 +390,20 @@ class ValidChild extends Parent {
 }
 ~~~
 
-Nếu superclass constructor thật sự ném exception sau khi bắt đầu chạy, constructor con **không có cơ chế cục bộ để catch riêng invocation `super(...)`**. Lỗi lan tới caller hoặc một factory bao ngoài `new Child(...)`; xử lý, cleanup hoặc bù trừ cho side effect nên được bố trí ở đó hoặc ngay trong lớp sở hữu side effect.
+If the superclass constructor does throw an exception after starting execution, the subclass constructor **has no local mechanism to catch just the `super(...)` invocation**. The exception propagates to the caller or a factory wrapping `new Child(...)`; handling, cleanup, or compensating for side effects belongs there or directly inside the class that owns the side effect.
 
-## 7. Thứ tự ném lỗi và tác dụng phụ: bốn tình huống
+## 7. Failure Order and Side Effects: Four Scenarios
 
-| Vị trí lỗi xảy ra | Bước nào chắc chắn đã qua? | Tác dụng phụ có thể còn? | Hướng thiết kế |
+| Where the failure occurs | Which step definitely already ran? | Can side effects remain? | Design guidance |
 |---|---|---|---|
-| Trong prologue trước invocation | Chưa chạy constructor được gọi tiếp | **Có**, nếu chính prologue đã làm I/O/cập nhật shared state | Đưa validation thuần lên trước; tránh side effect ở prologue |
-| Khi đánh giá đối số `super(...)` / `this(...)` | Prologue đã chạy; constructor đích có thể chưa bắt đầu | Có từ prologue hoặc đánh giá đối số | Tránh hàm tạo side effect trong đối số |
-| Bên trong superclass constructor hoặc constructor được ủy quyền | Có thể đã chạy một phần logic ở chuỗi constructor | Có từ các bước đã chạy | Superclass tự bảo toàn invariant; factory/caller xử lý cleanup bên ngoài |
-| Ở instance initializer/epilogue sau invocation | Superclass đã hoàn thành; initializer trước đó có thể đã chạy | **Có** từ superclass và các initializer đã hoàn tất | Trì hoãn công bố/đăng ký resource; kích hoạt sau khi object hoàn thiện |
+| In the prologue before invocation | Next constructor has not run yet | **Yes**, if the prologue itself performed I/O or updated shared state | Put pure validation first; avoid side effects in the prologue |
+| While evaluating arguments of `super(...)` / `this(...)` | Prologue ran; target constructor may not have started | Yes, from prologue or argument evaluation | Avoid side-effecting functions in arguments |
+| Inside the superclass constructor or delegated constructor | Part of the constructor chain logic may have run | Yes, from steps already executed | Superclass preserves its own invariants; factory/caller handles external cleanup |
+| In instance initializers/epilogue after invocation | Superclass completed; earlier initializers may have run | **Yes**, from superclass and completed initializers | Defer publishing/registering resources; activate after object is complete |
 
-Theo **JLS `12.5**, nếu prologue kết thúc bất thường thì việc xử lý constructor kết thúc bất thường ngay; nếu invocation không hoàn thành thì các initializer/epilogue kế tiếp bị bỏ qua. Nếu initializer/epilogue lỗi, phần đã chạy trước đó không tự được hoàn tác.
+According to **JLS §12.5**, if the prologue completes abnormally, constructor processing ends abruptly immediately; if the invocation does not complete, subsequent initializers and epilogue are skipped. If an initializer or epilogue fails, earlier completed steps are not automatically undone.
 
-### Vấn đề còn xảy ra dù validation đã đặt sớm
+### Issues Still Occurring Even When Validation Is Early
 
 ~~~java
 class ParentService {
@@ -423,13 +423,13 @@ class ChildService extends ParentService {
 }
 ~~~
 
-Dù `ChildService` kiểm tra input trước `super(key)`, nếu `ParentService` tự ghi audit rồi ném lỗi, việc ghi audit vẫn có thể tồn tại. Không nên hiểu “flexible constructor bodies” là cơ chế rollback cho side effect ở **bất kỳ tầng nào**.
+Even though `ChildService` checks the input before `super(key)`, if `ParentService` writes an audit entry and then throws, the audit record still remains. Do not mistake "flexible constructor bodies" for a rollback mechanism for side effects at **any layer**.
 
-Trong ví dụ này, `ExternalAudit` là một dịch vụ giả định nhằm minh họa side effect, không phải lớp thuộc JDK có sẵn.
+In this example, `ExternalAudit` is a hypothetical service illustrating a side effect, not a built-in JDK class.
 
-## 8. Bẫy: gây side effect ngay trong prologue
+## 8. Trap: Causing Side Effects Inside the Prologue Itself
 
-Cú pháp sau **được phép** về mặt trình tự nhưng thường là thiết kế không an toàn:
+The following syntax is **permitted** sequentially, yet is usually an unsafe design:
 
 ~~~java
 class Parent {
@@ -449,23 +449,23 @@ class RiskyChild extends Parent {
 }
 ~~~
 
-Với `new RiskyChild("CUS-3", -1)`, dòng notification đã được in/ghi trước khi `IllegalArgumentException` xảy ra. Nếu thay `println` bằng gửi email, lập lệnh thanh toán hay xuất message, side effect có thể không thu hồi được.
+With `new RiskyChild("CUS-3", -1)`, the notification line has already been printed/recorded before `IllegalArgumentException` occurs. If `println` were replaced with sending an email, initiating a payment, or publishing a message, the side effect might be irreversible.
 
-### Nguyên tắc thực hành
+### Practical Principles
 
-- **Validate first:** kiểm tra input và invariant càng sớm càng tốt.
-- **Pure computation:** chuẩn hóa string, tính giá trị đơn vị, parse dữ liệu trong memory khi có thể; không đụng external state.
-- **Không công bố instance:** không đưa `this` vào callback, registry, listener hoặc thread đang chạy trước khi constructor thành công.
-- **Không cấp phát resource sở hữu lâu dài quá sớm:** nếu cần mở socket/file/connection, dùng lifecycle có cleanup rõ ràng.
-- **Commit last:** ghi database/gửi message sau khi object đã đạt trạng thái hợp lệ; nếu có nhiều bước liên quan, dùng transaction/outbox/compensating action theo nhu cầu nghiệp vụ.
+- **Validate first:** check inputs and invariants as early as possible.
+- **Pure computation:** normalize strings, convert units, and parse in-memory data when possible; do not touch external state.
+- **Do not publish the instance:** never pass `this` to callbacks, registries, listeners, or running threads before the constructor succeeds.
+- **Do not allocate long-lived owned resources too early:** if sockets, files, or connections must be opened, use a lifecycle with explicit cleanup.
+- **Commit last:** write to a database or send messages after the object reaches a valid state; when multiple steps are involved, use transactions, outbox patterns, or compensating actions as needed by the domain.
 
-“Pure validation” giúp giảm side effect, **không** làm cho constructor trở thành transaction xuyên nhiều hệ thống.
+"Pure validation" reduces side effects; it **does not** turn a constructor into a cross-system distributed transaction.
 
-## 9. Tổ chức constructor chain this(...) để tránh lặp validation
+## 9. Organizing a `this(...)` Constructor Chain to Avoid Duplicate Validation
 
-Java 25 cũng cho phép prologue trước `this(...)`. Ví dụ muốn nhận timeout bằng số giây nhưng constructor nội bộ dùng `Duration`.
+Java 25 also permits a prologue before `this(...)`. For example, accepting a timeout in seconds while the internal constructor takes a `Duration`.
 
-Lưu thành `DelegatingConstructor.java`:
+Save as `DelegatingConstructor.java`:
 
 ~~~java
 import java.time.Duration;
@@ -510,7 +510,7 @@ public class DelegatingConstructor {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 timeout out of range
@@ -518,27 +518,27 @@ Policy initialized
 service: 30
 ~~~
 
-**Điểm cần nhớ:**
+**Key points:**
 
-1. Constructor ngoài chuẩn hóa và kiểm tra giá trị trong prologue.
-2. Khi dữ liệu hợp lệ, nó gọi đúng một `this(normalized, Duration.ofSeconds(timeoutSeconds))`.
-3. Constructor đích thực hiện phần gán field; nếu prologue ném lỗi thì constructor đích không được gọi.
-4. `this(...)` không phải phương thức có thể đưa vào `try` hoặc `if`; nó vẫn là một constructor invocation ở vị trí top-level.
+1. The outer constructor normalizes and validates values in its prologue.
+2. When valid, it makes a single `this(normalized, Duration.ofSeconds(timeoutSeconds))` call.
+3. The target constructor performs field assignment; if the prologue throws, the target constructor is not invoked.
+4. `this(...)` is not a method that can go inside `try` or `if`; it remains a top-level constructor invocation.
 
-Lưu ý: ngay cả constructor được ủy quyền cũng nên giữ invariant của mình. Nếu constructor nội bộ có đường gọi khác (cùng package, reflection hoặc mở rộng mã về sau), không nên dựa hoàn toàn vào assumption rằng mọi caller đã validation trước.
+Note: even a delegated constructor should uphold its own invariants. If an internal constructor has other call paths (same package, reflection, or future extensions), do not rely blindly on the assumption that every caller already validated inputs.
 
-## 10. Khởi tạo field sớm: tính năng mới và giới hạn an toàn
+## 10. Early Field Initialization: New Feature and Safety Boundaries
 
-Java 25 còn cho phép **gán trực tiếp một số instance field của chính lớp đang xây dựng** trong prologue, dù nhìn chung vẫn cấm đọc/dùng instance trước `super(...)`.
+Java 25 also permits **directly assigning certain instance fields of the class under construction** in the prologue, even though reading or generally using the instance before `super(...)` remains prohibited.
 
-Một tình huống là superclass constructor gọi method có thể bị override:
+One scenario is a superclass constructor calling an overridable method:
 
 ~~~java
 public class EarlyFieldAssignment {
 
     static class Parent {
         Parent() {
-            display(); // Dispatch tới override, dù Child chưa hoàn thiện!
+            display(); // Dispatches to override even though Child is incomplete!
         }
 
         void display() {}
@@ -551,7 +551,7 @@ public class EarlyFieldAssignment {
             if (code < 0) {
                 throw new IllegalArgumentException("invalid code");
             }
-            this.code = code; // Được phép gán trực tiếp trong prologue.
+            this.code = code; // Direct assignment permitted in prologue.
             super();
         }
 
@@ -567,26 +567,26 @@ public class EarlyFieldAssignment {
 }
 ~~~
 
-Dự kiến:
+Expected:
 
 ~~~text
 code=42
 ~~~
 
-**Vì sao được phép?** JLS/Oracle Java 25 cho phép **simple assignment** vào field instance của lớp hiện tại trong early construction context. Tuy nhiên:
+**Why is this allowed?** The JLS / Oracle Java 25 permits a **simple assignment** to an instance field of the current class in an early construction context. However:
 
-- Không được **đọc** field như `int x = this.code;` hoặc `code++` trước invocation.
-- Không được gọi instance method như `this.display()`, `display()` hoặc để tham chiếu `this` thoát ra ngoài theo cách thường.
-- Không được truy cập field instance thuộc superclass như thể đối tượng đã khởi tạo.
-- Các instance variable initializer của lớp con (nếu có) được xử lý **sau** superclass constructor khi đến lượt; cần xét thứ tự để tránh ghi đè ngoài ý muốn, đặc biệt với field không `final`.
+- You cannot **read** the field, such as `int x = this.code;` or `code++`, before the invocation.
+- You cannot call instance methods like `this.display()` or `display()`, or let the `this` reference escape through normal means.
+- You cannot access superclass instance fields as if the object were already initialized.
+- Subclass instance variable initializers (if any) are processed **after** the superclass constructor when their turn arrives; check ordering to avoid unintended overwrites, especially for non-`final` fields.
 
-**Khuyến nghị an toàn:** việc cho phép gán field sớm không có nghĩa constructor cha gọi method override là một mô hình tốt. Cách thiết kế ít rủi ro hơn vẫn là **không gọi method có thể bị override trong constructor**; nếu cần hook, ưu tiên method `final`/`private` hoặc thiết kế hoạt động sau khi object đã hoàn thiện.
+**Safety recommendation:** permitting early field assignment does not mean a parent constructor calling overridable methods is a good pattern. A lower-risk design is still **avoiding overridable method calls in constructors**; if a hook is needed, prefer `final`/`private` methods or run operations after the object is fully constructed.
 
-## 11. Nếu constructor cần resource: factory tạo object và cleanup
+## 11. When a Constructor Needs Resources: Factory Creation and Cleanup
 
-Một constructor Java không thể bắt ngoại lệ bằng cách bao `super(...)` trong `try/catch`. Nếu cần cấp phát resource rồi thực hiện chuỗi constructor có thể ném lỗi, nên có một điểm sở hữu cleanup **ở bên ngoài lời gọi `new`**, chẳng hạn static factory.
+A Java constructor cannot catch exceptions by wrapping `super(...)` in `try/catch`. If you need to acquire a resource and then run a constructor chain that might throw, there should be a cleanup owner **outside the `new` expression**, such as a static factory.
 
-Ví dụ sau minh họa cleanup khi constructor cha không hoàn thành. Lưu thành `FactoryCleanupDemo.java`:
+The example below illustrates cleanup when the parent constructor fails. Save as `FactoryCleanupDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -628,14 +628,14 @@ public class FactoryCleanupDemo {
         static ManagedClient open(String name) {
             Objects.requireNonNull(name, "name");
 
-            // Validate trước khi mở tài nguyên khi có thể.
+            // Validate before opening resources whenever possible.
             if (name.isBlank()) {
                 throw new IllegalArgumentException("blank name");
             }
 
-            Lease lease = new Lease(); // Tạo resource có thể có side effect.
+            Lease lease = new Lease(); // Create resource that may have side effects.
             try {
-                // Nếu super(name) ném lỗi, catch bên ngoài "new" sẽ chạy.
+                // If super(name) throws, the catch outside "new" runs.
                 return new ManagedClient(name, lease);
             } catch (RuntimeException | Error failure) {
                 try {
@@ -667,7 +667,7 @@ public class FactoryCleanupDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 lease opened
@@ -678,83 +678,83 @@ client ready
 lease closed
 ~~~
 
-**Cơ chế:**
+**Mechanism:**
 
-- Input có thể kiểm tra trước khi mở `Lease` được từ chối sớm ở factory.
-- Factory mở `Lease`, sau đó gọi `new ManagedClient(...)`.
-- Nếu `Base` ném exception, `ManagedClient` không hoàn thành; factory bắt lỗi và đóng resource **mà chính factory vừa tạo**.
-- Nếu constructor thành công, quyền sở hữu `Lease` được chuyển sang `ManagedClient`, và caller đóng `ManagedClient` bằng `try-with-resources`.
+- Inputs that can be checked before opening `Lease` are rejected early in the factory.
+- The factory opens `Lease` and then calls `new ManagedClient(...)`.
+- If `Base` throws an exception, `ManagedClient` does not complete; the factory catches the error and closes the resource **that the factory itself created**.
+- If the constructor succeeds, ownership of `Lease` transfers to `ManagedClient`, and the caller closes `ManagedClient` via `try-with-resources`.
 
-Nếu `Lease.close()` có thể ném **checked exception**, cần catch/suppress phù hợp với chữ ký thực tế; ví dụ trên sử dụng một `close()` không khai báo checked exception để tập trung vào mô hình sở hữu. Trong hệ thống thật, phải quản lý cả lỗi cleanup, idempotency và việc close có thể thành công một phần.
+If `Lease.close()` can throw a **checked exception**, catch/suppress according to its actual signature; the example above uses a `close()` declaring no checked exceptions to focus on the ownership model. In real systems, handle cleanup errors, idempotency, and partial close outcomes as well.
 
-**Đừng nhầm:** factory không tự rollback database hoặc email từ superclass. Nó chỉ kiểm soát được những resource và hành động mà factory **thật sự sở hữu**.
+**Do not confuse:** a factory does not automatically roll back database writes or emails sent by a superclass. It controls only the resources and actions that the factory **actually owns**.
 
-### Một lựa chọn khác: two-phase activation
+### Another Option: Two-Phase Activation
 
-Thay vì constructor thực hiện kết nối mạng, đăng ký event listener hoặc bắt đầu thread:
+Instead of having constructors open network connections, register event listeners, or start threads:
 
 ~~~text
 validate input
-  → new đối tượng với trạng thái trong bộ nhớ
+  → new object with in-memory state
   → start()/connect()/register()
-  → khi thành công mới publish object ra ngoài
+  → only upon success publish the object externally
 ~~~
 
-Khi giai đoạn `start()` thất bại, component chịu trách nhiệm cleanup và đưa hệ thống về trạng thái xác định. Cách này thường hợp lý hơn với service, database client hoặc thành phần hạ tầng có vòng đời. Nó cũng phù hợp với dependency injection framework, nơi công cụ quản lý lifecycle thực sự được quy định rõ.
+When the `start()` phase fails, the component is responsible for cleanup and restoring deterministic state. This is often far cleaner for services, database clients, or infrastructure components with lifecycles. It also aligns naturally with dependency injection frameworks, where lifecycle management is explicitly defined.
 
-## 12. Thiết kế an toàn khi ngoại lệ đến từ superclass
+## 12. Safe Design When Exceptions Originate from the Superclass
 
-Không phải lúc nào subclass cũng kiểm soát được hành vi constructor cha, đặc biệt khi kế thừa lớp thư viện.
+A subclass does not always control parent constructor behavior, especially when extending a library class.
 
-Giả sử superclass thực hiện:
+Suppose a superclass does:
 
 ~~~java
 class RemoteSession {
     RemoteSession(String endpoint) {
-        registry.add(endpoint);       // Đã thay đổi shared state.
-        connect(endpoint);            // Có thể ném ngoại lệ.
+        registry.add(endpoint);       // Shared state already modified.
+        connect(endpoint);            // May throw an exception.
     }
 }
 ~~~
 
-Đây là **mã minh họa khái niệm** (`registry` và `connect` không phải Java API có sẵn). Nếu `connect(...)` ném lỗi, việc `registry.add(...)` vẫn đã xảy ra. Một subclass dùng Java 25 validation trước `super(endpoint)` chỉ chặn những lỗi **có thể dự đoán từ input**; nó không sửa được transaction boundary bên trong `RemoteSession`.
+This is **conceptual illustration code** (`registry` and `connect` are not built-in Java APIs). If `connect(...)` fails, `registry.add(...)` has already occurred. A subclass using Java 25 validation before `super(endpoint)` only blocks errors **predictable from inputs**; it cannot fix transaction boundaries inside `RemoteSession`.
 
-Khi có quyền thiết kế lớp cha, nên:
+When you control superclass design, you should:
 
-1. Kiểm tra tham số trước khi làm side effect.
-2. Trì hoãn đăng ký resource/đối tượng cho đến khi cấu hình và khởi tạo logic đã đạt trạng thái hợp lệ.
-3. Dùng `try/finally` hoặc `try-with-resources` tại **nơi sở hữu resource** để dọn dẹp khi có lỗi.
-4. Đảm bảo lỗi cleanup không che lấp lỗi gốc; thêm lỗi dọn dẹp dưới dạng `suppressed` nếu thích hợp.
-5. Dùng transaction cho thao tác database có thể giao dịch, và dùng outbox/compensation cho các side effect ngoài transaction (message/email/network).
-6. Không gọi method có thể override từ constructor nếu điều đó phơi bày trạng thái chưa sẵn sàng.
+1. Validate parameters before causing side effects.
+2. Defer registering resources or objects until configuration and initialization logic reach a valid state.
+3. Use `try/finally` or `try-with-resources` at **the resource owner** to clean up on failure.
+4. Ensure cleanup failures do not mask the original exception; attach cleanup errors as `suppressed` when appropriate.
+5. Use transactions for transactional database work, and outbox/compensation patterns for out-of-transaction side effects (messages, emails, network).
+6. Avoid calling overridable methods from constructors if doing so exposes unready state.
 
-**Không giả định mọi side effect đều rollback được.** Email đã gửi hoặc event đã xuất ra một hệ thống khác có thể cần cơ chế bù trừ/thông báo điều chỉnh chứ không thể “undo” bằng `catch`.
+**Do not assume every side effect can be rolled back.** An email already sent or an event emitted to another system may require a compensating action or corrective notification rather than being "undone" with a `catch`.
 
-## 13. Giới hạn của early construction context
+## 13. Limits of the Early Construction Context
 
-JEP 513 nới quy tắc “`super(...)` phải là statement đầu tiên” nhưng không hủy các quy tắc bảo vệ instance chưa khởi tạo.
+JEP 513 relaxes the "`super(...)` must be the first statement" rule without removing protections for uninitialized instances.
 
-| Việc định làm trong prologue | Tình trạng trong Java 25 | Lý do / hướng xử lý |
+| Intended action in the prologue | Status in Java 25 | Reason / Resolution |
 |---|---|---|
-| Kiểm tra tham số bằng `if` | Hợp lệ | Không cần đọc instance |
-| Chuẩn hóa tham số vào biến local | Hợp lệ | Thao tác trên input/local |
-| `try/catch` quanh phép parse | Hợp lệ | Invocation vẫn nằm top-level |
-| Gọi helper `static` không dùng instance | Hợp lệ | Không tham chiếu đối tượng đang xây |
-| `this.code = input` | Có thể hợp lệ | Simple assignment vào field trực tiếp của lớp đang xây; tuân thủ definite assignment |
-| `int old = this.code` | Không hợp lệ trước invocation | Đọc instance quá sớm |
-| `this.code++` | Không hợp lệ trước invocation | Có thao tác đọc rồi ghi |
-| `this.validate()` | Không hợp lệ trước invocation | Gọi instance method quá sớm |
-| `registry.add(this)` | Không hợp lệ trước invocation | Để `this` thoát ra ngoài khi chưa hoàn tất |
-| `super.toString()` | Không hợp lệ trước invocation | Truy cập instance superclass |
-| `try { super(...); } catch (...) {}` | Không hợp lệ | Explicit constructor invocation phải nằm trực tiếp trong constructor body |
-| `if (...) super(...); else super(...);` | Không hợp lệ | Không đặt invocation trong nhánh |
-| Hai invocation `super(...)` và `this(...)` | Không hợp lệ | Constructor body có tối đa một explicit invocation |
+| Validate parameters with `if` | Valid | Does not need to read instance |
+| Normalize parameters into local variables | Valid | Operates on inputs/locals |
+| `try/catch` around parsing | Valid | Invocation stays top-level |
+| Call `static` helper not using instance | Valid | Does not reference object under construction |
+| `this.code = input` | Can be valid | Simple assignment to direct field of current class; obeys definite assignment |
+| `int old = this.code` | Invalid before invocation | Reads instance too early |
+| `this.code++` | Invalid before invocation | Involves reading before writing |
+| `this.validate()` | Invalid before invocation | Calls instance method too early |
+| `registry.add(this)` | Invalid before invocation | Lets `this` escape before completion |
+| `super.toString()` | Invalid before invocation | Accesses superclass instance |
+| `try { super(...); } catch (...) {}` | Invalid | Explicit constructor invocation must appear directly in constructor body |
+| `if (...) super(...); else super(...);` | Invalid | Cannot place invocation inside branches |
+| Both `super(...)` and `this(...)` invocations | Invalid | Constructor body has at most one explicit invocation |
 
-Dấu hiệu compile lỗi ở JDK 25 có thể được diễn đạt như “cannot reference this before supertype constructor has been called” hoặc dạng khác tùy context. Không biến một thông báo lỗi cụ thể thành quy tắc ngôn ngữ; tham chiếu JLS `8.8.7 và `8.8.7.1 để xác định chính xác giới hạn.
+Compiler error messages in JDK 25 may say things like "cannot reference this before supertype constructor has been called" or vary depending on context. Do not treat one specific error message string as a language rule; consult JLS §8.8.7 and §8.8.7.1 to pinpoint the exact boundaries.
 
-## 14. Kiểm thử hồi quy: không chạy constructor cha khi input lỗi
+## 14. Regression Testing: Do Not Run Parent Constructor on Invalid Input
 
-Để kiểm tra tính chất “fail before superclass”, có thể viết **JUnit 5** test với counter test-local. Giả sử dự án sử dụng cùng kiểu `ValidateFirst.Subscription` đã định nghĩa ở mục 3, tạo `ValidateFirstTest.java`:
+To verify the "fail before superclass" property, you can write a **JUnit 5** test using a test-local counter. Assuming the project uses the same `ValidateFirst.Subscription` type defined in Section 3, create `ValidateFirstTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -787,49 +787,49 @@ class ValidateFirstTest {
 }
 ~~~
 
-Với JUnit 5 trên test classpath và JDK 25, test này xác nhận một **bất biến quan sát được**: input lỗi không chạy side effect được mô phỏng ở superclass.
+With JUnit 5 on the test classpath and JDK 25, this test confirms an **observable invariant**: invalid input does not trigger the simulated side effect in the superclass.
 
-Trong hệ thống thật:
+In real systems:
 
-- Không dùng **counter static toàn cục** cho test có chạy song song mà không cô lập/reset; ở đây là ví dụ ngắn, có trạng thái dùng chung nên không thích hợp cho parallel test.
-- Kiểm tra side effect qua fake/in-memory repository, adapter giả hoặc mock ở nơi phù hợp.
-- Bổ sung test exception đến từ superclass: factory có đóng resource không? Cause và suppressed exceptions có được giữ không?
-- Nếu side effect là external call, tránh test integration gửi message/email thật khi không có môi trường sandbox.
+- Do not use a **global static counter** in parallel-running tests without isolation/resetting; here it is a brief example with shared state unsuitable for parallel tests.
+- Verify side effects via fakes, in-memory repositories, test adapters, or mocks where appropriate.
+- Add tests for exceptions originating from the superclass: does the factory close the resource? Are the cause and suppressed exceptions preserved?
+- If the side effect is an external call, avoid integration tests sending real messages or emails without a sandbox environment.
 
-### Ma trận test tối thiểu
+### Minimal Test Matrix
 
-| Kịch bản | Input / lỗi | Kết quả cần chứng minh |
+| Scenario | Input / Error | Result to Prove |
 |---|---|---|
-| Validation fail trước `super` | `months = -5` | Exception đúng loại, superclass không được gọi |
-| Tất cả input hợp lệ | `months = 12` | Constructor chain hoàn thành, field đúng |
-| Parse lỗi trong prologue | URI không hợp lệ | Exception bảo toàn cause, superclass chưa được gọi |
-| Superclass tự ném lỗi | Parent constructor throw | Constructor con không hoàn thành; side effect trước throw có thể còn |
-| Resource đã mở trước khi `new` thất bại | Factory đã mở `Lease` | Factory đóng resource, giữ exception gốc |
-| Initializer/epilogue ném lỗi | Logic sau `super` throw | Không có object hợp lệ được trả; cần xem lại side effect đã xảy ra |
-| `this(...)` delegation lỗi sớm | Timeout không hợp lệ | Constructor đích không chạy |
+| Validation fails before `super` | `months = -5` | Correct exception type, superclass not called |
+| All inputs valid | `months = 12` | Constructor chain completes, fields accurate |
+| Parse error in prologue | Invalid URI | Exception preserves cause, superclass uninvoked |
+| Superclass throws on its own | Parent constructor throws | Subclass constructor fails; side effects prior to throw may remain |
+| Resource opened before `new` fails | Factory opened `Lease` | Factory closes resource, rethrows original exception |
+| Initializer/epilogue throws | Logic after `super` throws | No valid object returned; audit prior side effects |
+| `this(...)` delegation fails early | Invalid timeout | Target constructor does not run |
 
-## 15. Lỗi thường gặp khi chuyển dự án sang Java 25
+## 15. Common Pitfalls When Migrating Projects to Java 25
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Compiler báo `call to super must be first statement` | Dùng `javac` cũ hoặc cấu hình `--release` thấp hơn 25 | Kiểm tra `java --version`, `javac --version`, compiler plugin/toolchain |
-| Dùng Java 25 mà IDE vẫn báo lỗi | Language level / compiler của IDE chưa hỗ trợ | Cập nhật SDK và language level thành 25 |
-| `this`/instance method không dùng được trước `super` | Early construction context giới hạn thao tác | Chỉ dùng input/local/static helper; hoặc simple field assignment hợp lệ |
-| Đặt `super(...)` trong `try` báo lỗi | Sai vị trí explicit constructor invocation | Đưa invocation ra top-level, bắt lỗi từ bên ngoài `new` |
-| Hai nhánh `if` đều gọi `super(...)` | Constructor body không cho invocation trong branch | Tính tham số bằng nhánh/conditional rồi gọi một `super(...)` |
-| Input sai nhưng counter/log vẫn thay đổi | Side effect được thực hiện **trước** validation | Chuyển validation thuần lên đầu prologue |
-| Prologue kiểm tra đúng nhưng vẫn có side effect khi thất bại | Superclass/initializer/epilogue có side effect trước lỗi | Đặt cleanup ở chủ sở hữu, factory/transaction và dời external side effect |
-| Resource bị rò rỉ khi superclass ném lỗi | Mở resource rồi gọi `new` nhưng không cleanup | Dùng factory sở hữu resource; cleanup trong catch/finally |
-| Test đôi khi fail vì counter | Shared mutable state của test | Reset/cô lập fixture, tránh test song song trên counter static |
-| Dữ liệu field bất ngờ sau `super` | Instance initializer chạy sau prologue và có thể ghi giá trị mới | Xem thứ tự JLS `12.5; tránh gán chồng field không cần thiết |
-| Constructor cha gọi override khi subclass chưa sẵn | Dynamic dispatch xảy ra khi tạo instance | Không gọi overridable method trong constructor; nếu bắt buộc, kiểm soát field init thật chặt |
-| Exception mới che mất nguyên nhân gốc | Catch và throw không giữ cause hoặc cleanup ném lỗi mới | Dùng exception chaining / suppressed exception đúng cách |
+| Compiler says `call to super must be first statement` | Older `javac` or `--release` configured below 25 | Check `java --version`, `javac --version`, compiler plugin/toolchain |
+| Using Java 25 yet IDE reports errors | IDE language level or compiler lacks support | Update SDK and language level to 25 |
+| `this`/instance methods disallowed before `super` | Early construction context restricts operations | Use only inputs/locals/static helpers, or valid simple field assignments |
+| Putting `super(...)` in `try` causes error | Invalid placement of explicit constructor invocation | Move invocation to top level; catch failures outside `new` |
+| Both `if` branches call `super(...)` | Constructor body forbids invocations in branches | Compute arguments via branches/conditionals, then one `super(...)` |
+| Invalid input yet counter/log still changes | Side effect executed **before** validation | Move pure validation to the top of the prologue |
+| Prologue validates properly yet side effects occur on failure | Superclass/initializer/epilogue had side effects before failure | Move cleanup to owner, use factory/transaction, defer external side effects |
+| Resource leaks when superclass throws | Opened resource then called `new` without cleanup | Use factory owning the resource; clean up in catch/finally |
+| Intermittent test failures on counter | Shared mutable test state | Reset/isolate fixture; avoid parallel tests on static counters |
+| Unexpected field data after `super` | Instance initializer ran after prologue and wrote a new value | Review JLS §12.5 order; avoid redundant field overwrites |
+| Parent constructor calls override while subclass unready | Dynamic dispatch happens during instantiation | Avoid overridable methods in constructors; if unavoidable, tightly control field init |
+| New exception masks root cause | Catch-and-throw drops cause or cleanup throws new error | Use exception chaining and suppressed exceptions properly |
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-### Bài tập A — Đổi từ validation muộn sang fail fast
+### Exercise A — Switching from Late Validation to Fail-Fast
 
-Cho hai lớp:
+Given two classes:
 
 ~~~java
 class PaymentBase {
@@ -848,53 +848,53 @@ class PaymentRequest extends PaymentBase {
 }
 ~~~
 
-**Yêu cầu:** chuyển validation `cents > 0` và `accountId` không blank lên trước `super(...)`. Giải thích điều gì không còn xảy ra khi input sai. Khi test, không gửi thanh toán thật; thay side effect bằng counter/log test-local.
+**Task:** move the validation `cents > 0` and non-blank `accountId` before `super(...)`. Explain what no longer happens on invalid input. During testing, do not send real payments; substitute a test-local counter or log for the side effect.
 
-### Bài tập B — Bảo toàn cause của checked exception
+### Exercise B — Preserving the Cause of a Checked Exception
 
-Cho một constructor nhận đường dẫn hoặc URI dạng chuỗi. Viết prologue có `try/catch` để parse; nếu parse lỗi, ném `IllegalArgumentException` với cause gốc, **trước khi** gọi superclass constructor. Hãy chứng minh bằng `assertSame`/`assertInstanceOf` hoặc `getCause()` rằng cause không bị mất.
+Given a constructor receiving a path or URI string, write a prologue with `try/catch` to parse it; if parsing fails, throw `IllegalArgumentException` with the original cause **before** calling the superclass constructor. Verify via `assertSame`/`assertInstanceOf` or `getCause()` that the cause is not lost.
 
-### Bài tập C — Thiết kế cleanup khi constructor cha thất bại
+### Exercise C — Designing Cleanup When the Parent Constructor Fails
 
-Mô phỏng resource bằng `AutoCloseable` có counter `opened`/`closed`, superclass đôi khi ném `IllegalStateException`. Viết factory gọi `new` trong `try` và đảm bảo resource được đóng trong `catch`; sau khi object thành công, caller dùng `try-with-resources` để đóng bình thường.
+Simulate a resource using `AutoCloseable` with `opened`/`closed` counters, where the superclass sometimes throws `IllegalStateException`. Write a factory that invokes `new` inside `try` and ensures the resource closes in `catch`; once the object succeeds, the caller closes it normally via `try-with-resources`.
 
-### Bài tập D — Phân biệt lỗi và rollback
+### Exercise D — Distinguishing Errors from Rollback
 
-Giả sử constructor cha tăng counter trong bộ nhớ rồi ném lỗi. Hãy dự đoán counter sau lần khởi tạo thất bại. Vì sao chuyển validation của lớp con lên prologue **không thể** hoàn tác side effect này nếu lỗi xảy ra bên trong lớp cha?
+Suppose a parent constructor increments an in-memory counter and then throws an error. Predict the counter value after a failed construction. Why does moving the subclass's validation into a prologue **fail to** undo this side effect if the error happens inside the parent class?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Prologue và epilogue nằm ở đâu khi constructor có `super(...)`?
-2. Ngoại lệ trong prologue có ngăn constructor cha chạy không? Khi nào câu trả lời là “có”?
-3. Vì sao không thể viết `try { super(...); } catch (...)` trong constructor?
-4. Có thể gán `this.code = code` trước `super(...)` không? Có thể đọc `this.code` ở thời điểm đó không?
-5. Nếu `super(...)` gọi method override của subclass, rủi ro chính là gì?
-6. Nếu factory mở connection rồi constructor ném lỗi, ai có trách nhiệm đóng connection?
-7. Vì sao “object không được trả về” không đồng nghĩa “không có side effect”?
-8. Khi nào nên dùng static factory/two-phase activation thay cho constructor làm nhiều I/O?
+1. Where are the prologue and epilogue located when a constructor has `super(...)`?
+2. Does an exception in the prologue prevent the parent constructor from running? When is the answer "yes"?
+3. Why can you not write `try { super(...); } catch (...)` inside a constructor?
+4. Can you assign `this.code = code` before `super(...)`? Can you read `this.code` at that point?
+5. If `super(...)` calls a subclass's overridden method, what is the main risk?
+6. If a factory opens a connection and the constructor throws an error, who is responsible for closing the connection?
+7. Why does "no object was returned" not mean "no side effects occurred"?
+8. When should you use a static factory or two-phase activation instead of a constructor performing heavy I/O?
 
-## 17. Checklist thiết kế an toàn
+## 17. Safe Design Checklist
 
-- [ ] Dự án đang dùng **JDK 25** cho compiler và runtime; không dựa vào hướng dẫn preview cũ.
-- [ ] Validation đầu vào không cần instance state được thực thi trước `super(...)` / `this(...)`.
-- [ ] Prologue ưu tiên thao tác thuần, không gửi email/message, không tạo transaction ngoài ý muốn.
-- [ ] Một constructor body có tối đa một explicit constructor invocation tại top-level.
-- [ ] Không đọc/công bố `this` hoặc gọi instance method trong early construction context.
-- [ ] Nếu gán field sớm, đã xét definite assignment và thứ tự initializer sau `super(...)`.
-- [ ] Constructor cha không gọi method override nếu có thể tránh.
-- [ ] Exception giữ cause; nếu cleanup lỗi, cân nhắc suppressed exception.
-- [ ] Resource mở trước bước có thể thất bại có chủ sở hữu cleanup rõ ràng.
-- [ ] Các side effect khó hoàn tác được kích hoạt **sau khi object đạt trạng thái hợp lệ** hoặc được bọc bởi transaction/compensation phù hợp.
-- [ ] Có test input lỗi không chạy superclass constructor, test lỗi giữa chừng và test cleanup.
-- [ ] Nếu dùng Maven/Gradle/IDE, toolchain và source level đều hỗ trợ Java 25.
+- [ ] Project uses **JDK 25** for compiler and runtime; not relying on old preview guides.
+- [ ] Input validation not needing instance state runs before `super(...)` / `this(...)`.
+- [ ] Prologue favors pure operations—no sending emails/messages or creating unintended transactions.
+- [ ] A constructor body has at most one explicit constructor invocation at top level.
+- [ ] No reading/exposing `this` or calling instance methods in the early construction context.
+- [ ] If early-assigning fields, definite assignment and post-`super(...)` initializer order are accounted for.
+- [ ] Parent constructors avoid calling overridable methods whenever possible.
+- [ ] Exceptions preserve causes; if cleanup fails, consider suppressed exceptions.
+- [ ] Resources opened before a potentially failing step have a clear cleanup owner.
+- [ ] Hard-to-reverse side effects are triggered **after the object reaches a valid state** or wrapped by appropriate transactions/compensation.
+- [ ] Tests cover invalid input skipping superclass constructor, mid-construction failures, and cleanup.
+- [ ] When using Maven/Gradle/IDEs, toolchain and source level both support Java 25.
 
-## 18. Tài liệu chính thức
+## 18. Official References
 
-- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): đề xuất đã được hoàn thiện trong JDK 25, mục tiêu validation/khởi tạo sớm và giới hạn.
-- [Oracle JDK 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): ví dụ prologue trước `super(...)`, early construction context, gán field trực tiếp và record constructor.
-- [Java SE 25 JLS `8.8.7 — Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): cú pháp prologue/epilogue và giới hạn constructor invocation.
-- [Java SE 25 JLS `8.8.7.1 — Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1): luật explicit `this(...)` / `super(...)` và early construction context.
-- [Java SE 25 JLS `12.5 — Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.5): thứ tự xử lý prologue, invocation, instance initializers và epilogue khi có ngoại lệ.
-- [Java SE 25 JLS `16 — Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): quy tắc gán field/local variable trong constructor.
+- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): proposal finalized in JDK 25, covering early validation/initialization goals and restrictions.
+- [Oracle JDK 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): examples of prologue before `super(...)`, early construction context, direct field assignment, and record constructors.
+- [Java SE 25 JLS §8.8.7 — Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): prologue/epilogue syntax and constructor invocation limits.
+- [Java SE 25 JLS §8.8.7.1 — Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1): rules for explicit `this(...)` / `super(...)` and early construction context.
+- [Java SE 25 JLS §12.5 — Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.5): processing order of prologue, invocation, instance initializers, and epilogue when exceptions occur.
+- [Java SE 25 JLS §16 — Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): rules for assigning fields and local variables in constructors.
 
-> **Ghi nhớ:** Java 25 giúp constructor **kiểm tra và từ chối sớm** trước `super(...)` / `this(...)`, nhưng **không tự rollback** I/O, resource hay thay đổi trạng thái đã xảy ra. Đặt validation thuần ở prologue; giao quyền sở hữu cleanup cho nơi tạo resource và hoãn side effect cho đến khi trạng thái được xác nhận.
+> **Remember:** Java 25 lets constructors **validate and reject early** before `super(...)` / `this(...)`, yet **does not automatically roll back** I/O, resources, or state mutations that have already occurred. Put pure validation in the prologue; assign cleanup ownership to where resources are acquired and defer side effects until state is confirmed.

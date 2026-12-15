@@ -1,20 +1,20 @@
-# MethodHandle: kiểm chứng kiểu gọi, lỗi liên kết và chi phí làm nóng
+# MethodHandle: Call-Type Verification, Linkage Errors, and Warm-Up Cost
 
-## 1. Vì sao phải kiểm chứng trước khi tối ưu?
+## 1. Why Verify Correctness Before Optimizing?
 
-**MethodHandle** đại diện cho một thao tác có thể gọi được và gắn với một **MethodType** xác định kiểu trả về cùng danh sách kiểu tham số có thứ tự. Khi dùng nó để điều phối lời gọi động, một lỗi nhỏ ở **chữ ký lúc gọi** có thể chỉ xuất hiện tại runtime, dù mã Java biên dịch thành công. Ngoài tính đúng đắn, lần chạy đầu của một tuyến gọi còn có thể chịu chi phí **tra cứu, liên kết, khởi tạo lớp và tối ưu JIT**. Những chi phí này không nên bị nhầm với tốc độ của một lời gọi đã hoạt động ổn định.
+**MethodHandle** represents an invocable operation bound to a **MethodType** specifying its return type and ordered list of parameter types. When using it for dynamic dispatch, a small error in the **call-site signature** may surface only at runtime even though the Java source compiles cleanly. Beyond correctness, the initial execution of a call path can also incur costs from **lookup, linkage, class initialization, and JIT optimization**. These startup costs must not be confused with steady-state invocation speed.
 
-Bài này tập trung vào ba việc liên quan trực tiếp:
+This lesson focuses on three directly related concerns:
 
-1. **Kiểm chứng kiểu gọi**: biết chính xác **handle.type()**, kiểu đối số và đặc biệt là kiểu kết quả mà **call site** yêu cầu; phân biệt **invokeExact**, **invoke**, **asType** và **invokeWithArguments**.
-2. **Phân loại lỗi theo giai đoạn**: lỗi lúc **Lookup** tìm thành viên, lỗi **WrongMethodTypeException** khi gọi, lỗi do conversion/method đích và lỗi **LinkageError/BootstrapMethodError** trong liên kết bytecode hay **invokedynamic**. Chúng không phải cùng một nhóm.
-3. **Hiểu chi phí làm nóng**: đo đúng đường xử lý đã hoặc chưa khởi tạo, tránh benchmark sai vì JIT, dead-code elimination, cấp phát, chuyển đổi kiểu và dữ liệu không đại diện.
+1. **Call-type verification**: knowing exact **handle.type()**, argument types, and especially the return type requested by the **call site**; distinguishing **invokeExact**, **invoke**, **asType**, and **invokeWithArguments**.
+2. **Classifying errors by phase**: **Lookup** member-resolution errors, **WrongMethodTypeException** at invocation, conversion/target failures, and **LinkageError/BootstrapMethodError** in bytecode or **invokedynamic** linkage. They are not the same category.
+3. **Understanding warm-up cost**: measuring warmed vs cold paths accurately and avoiding flawed benchmarks caused by JIT effects, dead-code elimination, allocations, type conversions, and non-representative data.
 
-Các API ở đây là **java.lang.invoke** hiện hành của JDK 17+; những ví dụ chạy được dùng thư viện chuẩn, không cần thư viện bên ngoài. Benchmark chuyên nghiệp được trình bày riêng bằng **JMH**.
+The APIs shown belong to current **java.lang.invoke** in JDK 17+; runnable examples use only the standard library without external dependencies. Professional microbenchmarking is demonstrated separately with **JMH**.
 
-## 2. MethodType và call site là hợp đồng chính xác
+## 2. MethodType and Call Sites Form an Exact Contract
 
-Ví dụ một phương thức:
+Consider a method:
 
 ~~~java
 private static int add(int a, int b) {
@@ -22,7 +22,7 @@ private static int add(int a, int b) {
 }
 ~~~
 
-Nếu tạo handle qua:
+If you obtain a handle via:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -31,15 +31,15 @@ MethodHandle addHandle = MethodHandles.lookup().findStatic(
         Example.class, "add", type);
 ~~~
 
-đối tượng handle dự kiến có kiểu:
+the resulting handle has type:
 
 ~~~text
 (int,int)int
 ~~~
 
-Đây là **các đoạn minh họa**, cần một lớp **Example** khai báo đúng phương thức **add**, import **MethodHandle/MethodHandles/MethodType** và phương thức gọi xử lý ngoại lệ tra cứu. Đối số đầu tiên của **MethodType.methodType(...)** là **kiểu kết quả**; các đối số tiếp theo mới là **kiểu tham số**.
+These are **illustrative snippets**, requiring an `Example` class declaring `add`, imports for `MethodHandle`/`MethodHandles`/`MethodType`, and a caller handling lookup exceptions. The first argument of **MethodType.methodType(...)** is the **return type**; subsequent arguments are the **parameter types**.
 
-Điều kiện kiểm chứng đơn giản:
+A simple verification check:
 
 ~~~java
 MethodType expected = MethodType.methodType(
@@ -50,57 +50,57 @@ if (!addHandle.type().equals(expected)) {
 }
 ~~~
 
-**handle.type()** nói chính xác dạng mà handle đó cần. Một **MethodHandle** có thể được tạo từ phương thức static, instance, constructor, field getter/setter hoặc một adapter; không nên đoán chữ ký chỉ từ tên method hay kiểu khai báo ban đầu.
+**handle.type()** states the exact shape required by that handle. A **MethodHandle** may come from a static method, instance method, constructor, field getter/setter, or adapter; never guess its signature solely from the method name or original declaration.
 
-| Loại handle | Ví dụ phương thức/field | Kiểu handle thực tế thường thấy |
+| Handle kind | Example method/field | Typical actual handle type |
 | --- | --- | --- |
 | Static method | **int add(int,int)** | **(int,int)int** |
-| Instance method | **String.substring(int,int)** từ **findVirtual** | **(String,int,int)String**, có receiver đầu tiên |
-| Getter instance | field **int count** của Counter | **(Counter)int** |
-| Setter instance | field **int count** của Counter | **(Counter,int)void** |
-| Getter static | field **static String mode** | **()String** |
+| Instance method | **String.substring(int,int)** via **findVirtual** | **(String,int,int)String**, with leading receiver |
+| Instance getter | field **int count** on Counter | **(Counter)int** |
+| Instance setter | field **int count** on Counter | **(Counter,int)void** |
+| Static getter | field **static String mode** | **()String** |
 | Constructor | **new StringBuilder(String)** | **(String)StringBuilder** |
-| Handle đã **bindTo(receiver)** | instance handle được gắn receiver | Bỏ receiver khỏi các tham số còn lại |
-| Handle đã **asType(...)** | adapter boxing/unboxing | Kiểu do **asType** yêu cầu nếu conversion được phép |
+| Handle after **bindTo(receiver)** | instance handle with bound receiver | Drops receiver from remaining parameters |
+| Handle after **asType(...)** | boxing/unboxing adapter | Type requested in **asType** if conversion is allowed |
 
-**MethodType** không chứa tên phương thức, tên tham số, chú thích hay ngoại lệ checked. Nó chỉ biểu diễn **kiểu kết quả + kiểu tham số**. Các class cùng tên nhưng do class loader khác nhau nạp có thể không phải cùng một **Class**, vì vậy chữ ký nhìn bằng chữ có vẻ giống nhau chưa chắc tương thích trong hệ thống nhiều class loader.
+**MethodType** carries no method names, parameter names, annotations, or checked exceptions. It represents solely **return type + parameter types**. Classes with the same name loaded by different class loaders can be distinct **Class** objects, so signatures that look identical in text may still be incompatible in multi-classloader systems.
 
-### invokeExact kiểm tra cả kiểu trả về
+### invokeExact checks the return type too
 
-Hai lời gọi sau có ý nghĩa khác nhau dù đối số giống nhau:
+These two calls carry different meanings despite identical arguments:
 
 ~~~java
 int good = (int) addHandle.invokeExact(4, 5);
 
-// Lời gọi dưới đây biên dịch được nhưng sai chữ ký:
+// The line below compiles, yet has the wrong signature:
 // long wrong = (long) addHandle.invokeExact(4, 5);
 ~~~
 
-Đây là ví dụ minh họa trong phương thức có **throws Throwable**. Với **invokeExact**, JVM lấy **chữ ký từ kiểu tĩnh của các đối số và kiểu kết quả tại call site**. **(int,int)int** khớp handle; **(int,int)long** không khớp và ném **WrongMethodTypeException**. Việc **int** có thể được Java chuyển thành **long** trong phép gán thông thường **không** tự động thích nghi lời gọi **invokeExact**.
+This illustrative example sits inside a method declaring **throws Throwable**. With **invokeExact**, the JVM reads the **signature from the static types of the arguments and the return type at the call site**. **(int,int)int** matches the handle; **(int,int)long** mismatches and throws **WrongMethodTypeException**. The fact that Java widens **int** to **long** in ordinary assignments **does not** adapt an **invokeExact** call automatically.
 
-Điểm dễ bỏ sót: viết một lệnh chỉ gọi **addHandle.invokeExact(4,5);** mà không dùng kết quả sẽ tạo call site yêu cầu kết quả **void**, cũng không khớp handle trả int. Với một biểu thức **invokeExact** không có cast và dùng kết quả dưới dạng Object, kiểu trả của call site có thể là Object. Hãy đặt cast rõ ràng, ví dụ **(int) addHandle.invokeExact(...)**, rồi kiểm tra **handle.type()**.
+Easy-to-miss detail: writing a bare statement **addHandle.invokeExact(4,5);** that discards the return value creates a call site expecting **void**, which also mismatches a handle returning `int`. In an uncast **invokeExact** expression consumed as `Object`, the call-site return type becomes `Object`. Place an explicit cast such as **(int) addHandle.invokeExact(...)** and verify **handle.type()**.
 
-**Primitive khác wrapper**: **int.class** khác **Integer.class**; **(int,int)int** khác **(Integer,Integer)Integer**. **invokeExact** không tự boxing/unboxing, không tự mở rộng primitive và không tự ép subtype/supertype.
+**Primitives differ from wrappers**: **int.class** is not **Integer.class**; **(int,int)int** is not **(Integer,Integer)Integer**. **invokeExact** performs no automatic boxing/unboxing, primitive widening, or subtype/supertype casting.
 
-## 3. invoke, asType và invokeWithArguments có vai trò khác nhau
+## 3. invoke, asType, and invokeWithArguments Serve Different Roles
 
-| API | Ràng buộc | Conversion | Sử dụng thích hợp |
+| API | Constraint | Conversions | Appropriate use |
 | --- | --- | --- | --- |
-| **invokeExact(...)** | Call-site MethodType phải bằng **handle.type()** | Không chuyển kiểu tham số/kết quả | Đường gọi có chữ ký đã biết, cần kiểm chứng exact |
-| **invoke(...)** | Call-site có thể khác nếu tương thích với **asType(...)** | Adaptation được API cho phép | Cần linh hoạt kiểu trong một arity phù hợp |
-| **asType(newType)** | Tạo một **adapter handle** với kiểu mong muốn | Có thể boxing, unboxing, widening/casting theo quy tắc | Chuẩn hóa chữ ký một lần rồi dùng handle mới |
-| **invokeWithArguments(...)** | Nhận danh sách Object/array/list ở runtime | Chuyển đổi và đóng gói theo lời gọi generic | Cầu nối API động, xử lý đối số chưa biết tĩnh; cân nhắc overhead |
+| **invokeExact(...)** | Call-site `MethodType` must equal **handle.type()** | No parameter or return conversions | Known-signature paths needing strict type verification |
+| **invoke(...)** | Call site may differ if compatible with **asType(...)** | API-permitted adaptations | Controlled type flexibility for matching arity |
+| **asType(newType)** | Creates an **adapter handle** with the desired type | Boxing, unboxing, widening/casting per rules | Normalizing a signature once and reusing the new handle |
+| **invokeWithArguments(...)** | Accepts runtime Object list/array | Generic conversions and packaging | Dynamic API bridges with statically unknown arguments; mind overhead |
 
-Ví dụ **int → long** ở kiểu kết quả:
+Example of **int → long** return adaptation:
 
 ~~~java
 // addHandle.type() = (int,int)int
-long wider = (long) addHandle.invoke(4, 5); // Hợp lệ: trả 9L.
+long wider = (long) addHandle.invoke(4, 5); // Valid: returns 9L.
 ~~~
 
-**invoke** có thể thích nghi kiểu trả từ int sang long. Điều đó **không** có nghĩa bất kỳ kiểu nào cũng chuyển được: một số conversion bị từ chối ngay khi lập adapter, hoặc thất bại khi runtime cast/unbox.
+**invoke** can adapt the return type from `int` to `long`. This **does not** imply any type converts arbitrarily: disallowed conversions fail adapter setup, and incompatible runtime values fail casts/unboxing.
 
-Ví dụ boxing/unboxing tường minh:
+Example of explicit boxing/unboxing:
 
 ~~~java
 MethodType boxedType = MethodType.methodType(
@@ -112,65 +112,65 @@ Integer result = (Integer) boxed.invokeExact(
         Integer.valueOf(3), Integer.valueOf(7));
 ~~~
 
-**boxed** là adapter mới có chữ ký được yêu cầu; **addHandle** gốc vẫn là **(int,int)int**. Nếu truyền **null** cho tham số cần unbox sang int, invocation có thể gây **NullPointerException**. Nếu cố chuyển một reference không phù hợp, chẳng hạn String sang wrapper số, có thể gây **ClassCastException**.
+**boxed** is a new adapter with the requested signature; the original **addHandle** stays **(int,int)int**. Passing **null** where unboxing to `int` is required throws **NullPointerException**. Passing an incompatible reference such as `String` for a numeric wrapper throws **ClassCastException**.
 
-**invokeWithArguments** giúp gọi từ một mảng/list đối số không có chữ ký tĩnh cụ thể:
+**invokeWithArguments** supports calling from an argument array or list without a fixed static signature:
 
 ~~~java
 Object answer = addHandle.invokeWithArguments(4, 5);
-System.out.println(answer); // 9 (Integer được boxing).
+System.out.println(answer); // 9 (boxed Integer).
 ~~~
 
-Nó tạo góc nhìn generic của các đối số, có thể thực hiện boxing/unboxing, chuyển đổi reference và xử lý mảng; không nên mặc định là lựa chọn ít overhead nhất cho đường gọi nóng. Một số lỗi về số lượng/khả năng thích nghi đối số gây **WrongMethodTypeException**, còn giá trị có kiểu không phù hợp gây **ClassCastException** hoặc **NullPointerException**, tùy quy tắc conversion. Nếu code đã biết chữ ký, ưu tiên giữ một handle được adapt trước và gọi theo kiểu cụ thể.
+It applies a generic view over arguments, performing boxing/unboxing, reference conversions, and array handling; do not assume it has minimal overhead on hot paths. Wrong argument counts or impossible adaptations cause **WrongMethodTypeException**, while incompatible runtime values throw **ClassCastException** or **NullPointerException** per conversion rules. When code knows the signature, prefer holding a pre-adapted handle and invoking with exact types.
 
-## 4. Phân biệt lỗi tra cứu, lỗi gọi và lỗi liên kết
+## 4. Separating Lookup, Invocation, and Linkage Errors
 
-“Lỗi liên kết” đôi khi bị dùng để gọi chung mọi lỗi MethodHandle. Trong Java, cần phân biệt **lỗi lookup**, **lỗi invocation** và **JVM linkage error** để không sửa nhầm vấn đề.
+"Linkage error" is sometimes used loosely for every MethodHandle failure. In Java, distinguish **lookup errors**, **invocation errors**, and **JVM linkage errors** so you fix the actual problem.
 
-| Giai đoạn | Ví dụ lỗi | Ý nghĩa thường gặp |
+| Phase | Example error | Typical meaning |
 | --- | --- | --- |
-| **Lookup.findStatic/findVirtual/...** | **NoSuchMethodException**, **NoSuchFieldException** | Tên, tham số, kiểu kết quả hoặc field type không khớp thành viên |
-| **Lookup / quyền truy cập** | **IllegalAccessException** | Thành viên tồn tại nhưng lookup không đủ quyền; có thể liên quan package/module |
-| **invokeExact** | **WrongMethodTypeException** | Kiểu gọi không bằng **handle.type()**, có thể lệch cả return type |
-| **invoke / asType** | **WrongMethodTypeException** | Không thể thích nghi kiểu call site với handle |
-| **Conversion khi gọi** | **ClassCastException**, **NullPointerException** | Reference cast không hợp lệ hoặc unboxing null |
-| **Thực thi method đích** | Bất kỳ ngoại lệ của method, ví dụ **ArithmeticException** | Lỗi nghiệp vụ/runtime của target được chuyển tiếp |
-| **Liên kết bytecode của JVM** | **NoSuchMethodError**, **IllegalAccessError**, **IncompatibleClassChangeError** | Thường do binary/classpath/module ABI không tương thích hoặc quy tắc linkage của JVM |
-| **invokedynamic / dynamic constant** | **BootstrapMethodError** | Bootstrap không resolve được, ném lỗi hoặc cung cấp call-site/constant sai hợp đồng |
+| **Lookup.findStatic/findVirtual/...** | **NoSuchMethodException**, **NoSuchFieldException** | Name, parameter types, return type, or field type mismatches any member |
+| **Lookup / access rights** | **IllegalAccessException** | Member exists but lookup lacks permission; may involve package/module rules |
+| **invokeExact** | **WrongMethodTypeException** | Call-site type differs from **handle.type()**, possibly return type |
+| **invoke / asType** | **WrongMethodTypeException** | Cannot adapt call-site type to handle |
+| **Runtime conversion during call** | **ClassCastException**, **NullPointerException** | Invalid runtime reference cast or unboxing `null` |
+| **Target method execution** | Any target exception, e.g. **ArithmeticException** | Business or runtime failure propagated from target |
+| **JVM bytecode linkage** | **NoSuchMethodError**, **IllegalAccessError**, **IncompatibleClassChangeError** | Typically binary/classpath/module ABI incompatibility or JVM linkage rules |
+| **invokedynamic / dynamic constant** | **BootstrapMethodError** | Bootstrap failed to resolve, threw, or returned an invalid call site/constant |
 
-**NoSuchMethodException** là **checked exception** khi thư viện đang *cố tìm* một phương thức bằng API Lookup. **NoSuchMethodError** là **LinkageError** ở phía liên kết bytecode, chẳng hạn mã đã biên dịch tham chiếu một method nhưng runtime nạp phiên bản class không còn method tương thích. Hai tên gần giống nhưng khác giai đoạn và cách xử lý.
+**NoSuchMethodException** is a **checked exception** thrown when code *searches* for a method via `Lookup`. **NoSuchMethodError** is a **LinkageError** during bytecode linkage, e.g., compiled code references a method missing from the class version loaded at runtime. Despite similar names, they belong to different phases and require different fixes.
 
-**WrongMethodTypeException** là **RuntimeException**, không phải lớp con của **LinkageError**. Với **MethodHandle.invokeExact**, bytecode của invoker signature-polymorphic có cơ chế liên kết riêng: nếu cú pháp descriptor hợp lệ và các lớp được resolve, việc **một handle cụ thể không khớp kiểu call site** thường thể hiện bằng **WrongMethodTypeException tại lúc gọi**. Không quy mọi WrongMethodTypeException thành **BootstrapMethodError**.
+**WrongMethodTypeException** is a **RuntimeException**, not a subclass of **LinkageError**. For **MethodHandle.invokeExact**, the signature-polymorphic bytecode has its own linkage behavior: provided descriptor syntax is valid and classes resolve, **a handle mismatching the call-site type** surfaces as **WrongMethodTypeException at invocation time**. Never equate every `WrongMethodTypeException` with **BootstrapMethodError**.
 
-### Lookup.findStatic sai và quyền truy cập sai
+### Incorrect Lookup.findStatic and insufficient access
 
 ~~~java
 MethodType type = MethodType.methodType(
         int.class, int.class, int.class);
 
-// Không có member tên "notThere" với chữ ký đã yêu cầu:
+// No member named "notThere" with requested signature:
 lookup.findStatic(Example.class, "notThere", type);
 // NoSuchMethodException
 
-// Có member private nhưng publicLookup không được phép:
+// Private member exists, yet publicLookup is not permitted:
 MethodHandles.publicLookup().findStatic(
         Example.class, "secret", MethodType.methodType(int.class, int.class));
 // IllegalAccessException
 ~~~
 
-Đoạn trên minh họa trường hợp lớp **Example** không có **notThere(int,int)** và có **private static int secret(int)**. Cần xử lý các checked exception tại lookup. Nếu dùng sai **Class** hoặc một method cùng tên nhưng khác return type, kết quả tra cứu cũng có thể không tìm được.
+This snippet illustrates an `Example` class lacking `notThere(int,int)` and declaring `private static int secret(int)`. Handle these checked exceptions around lookup. Passing the wrong **Class** or a method with the same name but a different return type also fails lookup.
 
-### Lỗi tại call site
+### Call-site mismatch
 
 ~~~java
 // addHandle.type() == (int,int)int
 long wrong = (long) addHandle.invokeExact(4, 5);
-// WrongMethodTypeException vì call site đòi (int,int)long.
+// WrongMethodTypeException because call site expects (int,int)long.
 ~~~
 
-Các đoạn lỗi này không chạy trực tiếp trong luồng bình thường nếu chưa có catch. Chương trình hoàn chỉnh ở phần 6 bắt các lỗi có chủ đích và in kết quả.
+These error snippets will not complete normally without a `catch` block. The complete program in Section 6 catches each error deliberately and prints the result.
 
-### Lỗi từ method đích
+### Target method failure
 
 ~~~java
 MethodHandle division = lookup.findStatic(
@@ -179,34 +179,34 @@ MethodHandle division = lookup.findStatic(
         MethodType.methodType(int.class, int.class, int.class));
 
 int value = (int) division.invokeExact(6, 0);
-// ArithmeticException nếu Example.divide(int,int) thực hiện a / b.
+// ArithmeticException if Example.divide(int,int) computes a / b.
 ~~~
 
-Lỗi này xảy ra **sau khi** handle và call site đã khớp. **invokeExact/invoke** không tự chuyển ArithmeticException thành WrongMethodTypeException; ngoại lệ từ target có thể truyền qua trực tiếp. Phân loại đúng giúp truy ra vấn đề dữ liệu thay vì cố thay đổi MethodType.
+This error happens **after** handle and call site match. **invokeExact/invoke** never turns `ArithmeticException` into `WrongMethodTypeException`; target exceptions propagate directly. Accurate classification points you to input data bugs rather than trying to alter `MethodType`.
 
-## 5. invokeDynamic, CallSite và BootstrapMethodError
+## 5. invokedynamic, CallSite, and BootstrapMethodError
 
-**MethodHandle** là một API lời gọi động; **invokedynamic** là một **bytecode instruction** dùng bootstrap để liên kết một call site khi nó được thực thi lần đầu. Hai khái niệm liên quan nhưng không đồng nhất.
+**MethodHandle** is a dynamic-invocation API; **invokedynamic** is a **bytecode instruction** using a bootstrap method to link a call site on first execution. The two concepts are closely related but distinct.
 
-Một luồng đơn giản của **invokedynamic**:
+Simplified flow of **invokedynamic**:
 
 ~~~text
-invokedynamic trong bytecode
-    ↓ liên kết ở lần sử dụng đầu tiên
-bootstrap method nhận Lookup + tên + MethodType + bootstrap arguments
-    ↓ tạo CallSite hợp lệ
-CallSite có target MethodHandle với MethodType đúng descriptor
+invokedynamic in bytecode
+    ↓ linked on first execution
+bootstrap method receives Lookup + name + MethodType + bootstrap args
+    ↓ returns a valid CallSite
+CallSite holds target MethodHandle matching exact descriptor
     ↓
-những lần thực thi tiếp theo gọi target theo liên kết đã thiết lập
+subsequent executions invoke the linked target
 ~~~
 
-Nếu bootstrap không thể được resolve, ném lỗi, hoặc cung cấp **CallSite có target sai MethodType**, JVM có thể báo **BootstrapMethodError**. Với dynamic constant, lỗi bootstrap hoặc giá trị không đúng type cũng có thể dẫn tới lỗi này. Điều đó khác với việc lập trình viên gọi **lookup.findStatic(...)** và nhận **NoSuchMethodException** hoặc gọi **handle.invokeExact(...)** rồi nhận **WrongMethodTypeException**.
+If the bootstrap cannot be resolved, throws an exception, or returns a **CallSite whose target has the wrong MethodType**, the JVM reports **BootstrapMethodError**. For dynamic constants, bootstrap failures or wrong constant types can also raise this error. That differs from calling **lookup.findStatic(...)** and catching **NoSuchMethodException**, or calling **handle.invokeExact(...)** and catching **WrongMethodTypeException**.
 
-Các tính năng JVM/compiler như lambda linkage và một số thao tác string concatenation có thể dùng **invokedynamic**. Việc lập trình ứng dụng bằng **MethodHandles.Lookup** không tự động sinh một invokedynamic mới tại mỗi lần gọi.
+JVM/compiler features such as lambda linkage and certain string concatenations use **invokedynamic**. Using **MethodHandles.Lookup** in application code does not automatically emit a new `invokedynamic` instruction at each call.
 
-### MutableCallSite cần target có đúng type
+### MutableCallSite requires a target of the exact same type
 
-**MutableCallSite** lưu một target MethodHandle; **dynamicInvoker()** trả handle để gọi target hiện tại. Target mới phải có **MethodType bằng chính xác type của CallSite**:
+**MutableCallSite** holds a target `MethodHandle`; **dynamicInvoker()** returns a handle that calls the current target. Any replacement target must have a **MethodType strictly equal to the CallSite's type**:
 
 ~~~java
 MutableCallSite site = new MutableCallSite(addHandle);
@@ -214,30 +214,30 @@ MethodHandle invoker = site.dynamicInvoker();
 int total = (int) invoker.invokeExact(2, 8); // 10
 
 site.setTarget(MethodHandles.constant(String.class, "oops"));
-// WrongMethodTypeException: handle ()String không khớp (int,int)int.
+// WrongMethodTypeException: handle ()String mismatches (int,int)int.
 ~~~
 
-Đoạn này giả định **addHandle** có kiểu **(int,int)int**. Cần import **MutableCallSite**, **MethodHandles** và kiểm tra exception. **Đây chỉ là minh họa API CallSite từ Java**, không phải ví dụ tự phát ra bytecode invokedynamic hay một bootstrap lỗi. Vì thế, **setTarget** sai type ở đây là **WrongMethodTypeException**, không phải **BootstrapMethodError**.
+This snippet assumes **addHandle** has type **(int,int)int**. Import **MutableCallSite** and **MethodHandles** and handle exceptions. **This merely illustrates the `CallSite` API in Java**, not emitting `invokedynamic` bytecode or a failing bootstrap. Thus, passing a mismatched target to **setTarget** throws **WrongMethodTypeException**, not **BootstrapMethodError**.
 
-Nếu CallSite mutable có target thay đổi giữa các thread, phải hiểu mô hình visibility của **MutableCallSite.syncAll(...)**, hoặc chọn **VolatileCallSite** khi cần ngữ nghĩa đồng bộ phù hợp. Chỉ gọi **setTarget(...)** không có nghĩa mọi thread sẽ nhìn thấy thay đổi tại cùng thời điểm tức thì.
+When a mutable `CallSite`'s target changes across threads, understand the visibility model of **MutableCallSite.syncAll(...)**, or choose **VolatileCallSite** when appropriate memory semantics are required. Calling **setTarget(...)** alone does not guarantee all threads see the update instantaneously.
 
-### Các bước chẩn đoán lỗi liên kết thật
+### Steps to diagnose real linkage errors
 
-1. Xác định đang ở **lookup**, **invocation**, **bytecode linkage** hay **bootstrap**.
-2. Với **NoSuchMethodException**, in **Class**, member name, **MethodType**, access modifiers; xác minh signature thực và class loader.
-3. Với **IllegalAccessException**, kiểm tra ngữ cảnh Lookup, quyền truy cập của member và **exports/opens** của JPMS.
-4. Với **WrongMethodTypeException**, so **handle.type()** với descriptor được gọi, đặc biệt là **return type**, primitive/wrapper và receiver.
-5. Với **NoSuchMethodError/IllegalAccessError**, kiểm tra phiên bản JAR/class nạp tại runtime, binary compatibility và module path/classpath.
-6. Với **BootstrapMethodError**, xem **cause**, stack trace, chữ ký bootstrap và kiểu target **CallSite** đã trả. Không chỉ catch rồi bỏ qua; thường cần sửa logic liên kết hoặc dependency.
-7. Nếu method đích ném lỗi, debug bên trong method hoặc dữ liệu đầu vào như lời gọi thường.
+1. Determine whether failure occurred during **lookup**, **invocation**, **bytecode linkage**, or **bootstrap**.
+2. For **NoSuchMethodException**, print **Class**, member name, **MethodType**, and modifiers; verify the real signature and class loader.
+3. For **IllegalAccessException**, inspect the Lookup context, member visibility, and JPMS **exports/opens**.
+4. For **WrongMethodTypeException**, compare **handle.type()** with the call-site descriptor, checking **return type**, primitives vs wrappers, and receiver.
+5. For **NoSuchMethodError/IllegalAccessError**, verify JAR/class versions loaded at runtime, binary compatibility, and module path/classpath.
+6. For **BootstrapMethodError**, inspect **cause**, stack trace, bootstrap signature, and the returned **CallSite** target type. Never catch and ignore it; fix linkage logic or dependencies.
+7. If the target method throws, debug the method or its input data as with a normal call.
 
-Một ứng dụng production không nên dùng **catch (LinkageError)** như cơ chế fallback thường ngày để tiếp tục vận hành một classpath hỏng. Phải khắc phục đúng nguyên nhân binary hoặc bootstrap.
+Production applications must never use **catch (LinkageError)** as a routine fallback to keep running on a broken classpath. Fix the underlying binary or bootstrap defect.
 
-## 6. Chương trình Java 17+ chạy được: kiểm chứng và phân loại lỗi
+## 6. Runnable Java 17+ Program: Verification and Error Classification
 
-Chương trình sau dùng **JDK thuần**, có đường gọi exact/inexact/adapter, lỗi lookup, lỗi quyền truy cập, conversion lỗi, ngoại lệ từ target và **MutableCallSite**. Nó còn chạy một vòng lặp để làm ấm một đường gọi; phần này **không được coi là benchmark hiệu năng**.
+The following program uses **pure JDK**, covering exact/inexact/adapted calls, lookup failures, access denial, conversion errors, target exceptions, and **MutableCallSite**. It also runs a loop to warm up a call path; that loop **must not be treated as a performance benchmark**.
 
-Lưu tệp **MethodHandleCallSiteDemo.java**:
+Save as **MethodHandleCallSiteDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -354,14 +354,14 @@ public class MethodHandleCallSiteDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac MethodHandleCallSiteDemo.java
 java MethodHandleCallSiteDemo
 ~~~
 
-**Stdout xác định của ví dụ:**
+**Deterministic stdout of the example:**
 
 ~~~text
 type=(int,int)int
@@ -381,36 +381,36 @@ warmupChecksum=45000
 runChecksum=450000
 ~~~
 
-Những kết quả trên đã được kiểm tra bằng **JShell trên JDK 24** với cùng thân chương trình. Các API được dùng đều có trong JDK 17.
+These results were verified using **JShell on JDK 24** with the exact program body. All APIs used are available in JDK 17.
 
-**Giải thích quan trọng:**
+**Key explanations:**
 
-- **exact=9** đến từ chữ ký **(int,int)int**, còn **widened=9** cho thấy **invoke** chấp nhận thích nghi return **int → long**.
-- **boxed=10** thể hiện adapter **(Integer,Integer)Integer** đã được tạo một lần bằng **asType**.
-- **exactMismatch** là lỗi kiểu tại call site, không phải lỗi lookup và cũng không phải BootstrapMethodError.
-- **missingMember/accessDenied** xảy ra khi tạo handle, trước khi gọi method đích.
-- **badArgument** phát sinh do String không phù hợp với chuyển đổi tới primitive int.
-- **targetFailure** chứng minh handle đã liên kết đúng vẫn có thể truyền ra ngoại lệ của method đích.
-- **targetTypeMismatch** xảy ra khi gán target có MethodType khác cho MutableCallSite.
-- **warmupChecksum** và **runChecksum** là giá trị cộng dồn kiểm chứng đường gọi đã chạy; **chúng không đo tốc độ**, không chứng minh JIT đã compile và không chỉ ra handle nhanh hơn hay chậm hơn.
+- **exact=9** comes from `(int,int)int`, while **widened=9** shows **invoke** accepts widening the return **int → long**.
+- **boxed=10** shows the **(Integer,Integer)Integer** adapter built once via **asType**.
+- **exactMismatch** is a call-site type error, neither a lookup failure nor a `BootstrapMethodError`.
+- **missingMember/accessDenied** occur during handle creation, before any target method executes.
+- **badArgument** occurs because `String` cannot be converted to primitive `int`.
+- **targetFailure** proves a validly linked handle still propagates exceptions from the target method.
+- **targetTypeMismatch** occurs when assigning a target with a different `MethodType` to `MutableCallSite`.
+- **warmupChecksum** and **runChecksum** are checksums proving the call path executed; **they do not measure speed**, do not prove JIT compilation occurred, and do not show whether handles are faster or slower.
 
-## 7. Chi phí làm nóng: những khoản nào xảy ra trước khi chạy ổn định?
+## 7. Warm-Up Cost: What Happens Before Steady-State Execution?
 
-“Làm nóng” (*warm-up*) là quá trình một JVM đang chạy thu thập thông tin thực thi và có thể tối ưu những tuyến code hay dùng. **Không có số lần gọi cố định** bảo đảm một MethodHandle đã tối ưu xong trên mọi JDK, JVM flag, kiến trúc CPU hoặc workload.
+"Warm-up" is the phase where a running JVM gathers execution profiles and may optimize frequently executed paths. **There is no fixed invocation count** guaranteeing a `MethodHandle` is fully optimized across all JDKs, JVM flags, CPU architectures, or workloads.
 
-Có thể tách ra một số khoản chi phí:
+Costs can be broken down into several stages:
 
-| Công đoạn | Thời điểm và tác động |
+| Stage | Timing and impact |
 | --- | --- |
-| **Nạp/xác minh/khởi tạo lớp** | Có thể xảy ra khi lần đầu dùng các lớp liên quan; không phải mỗi invocation đều phải làm lại |
-| **Lookup và tạo MethodHandle** | Tìm member, kiểm tra quyền, tạo handle; cache nếu chữ ký và quyền truy cập đã ổn định |
-| **Tạo adapter** | **asType**, **bindTo**, combinators có thể tạo tuyến handle khác; tránh dựng lại trong vòng lặp nóng |
-| **Liên kết call site** | Call-site signature-polymorphic có resolution tương ứng; **invokedynamic** dùng bootstrap khi call site được liên kết lần đầu |
-| **Thông dịch và profiling** | JVM quan sát hành vi thực tế; nóng đến mức nào tùy workload/JVM |
-| **JIT compilation / inlining** | JVM có thể biên dịch và tối ưu đường gọi; mức tối ưu phụ thuộc độ ổn định của call site và logic |
-| **GC, allocation, cache CPU, contention** | Có thể gây dao động thời gian đo, kể cả khi MethodHandle đã sẵn sàng |
+| **Class loading/verification/initialization** | Can occur on first use of involved classes; does not repeat on every invocation |
+| **Lookup and MethodHandle creation** | Member resolution, access checks, handle allocation; cache if signature and access rights are stable |
+| **Adapter creation** | **asType**, **bindTo**, and combinators can produce new handle chains; avoid rebuilding in hot loops |
+| **Call-site linkage** | Signature-polymorphic call sites perform corresponding resolution; **invokedynamic** runs its bootstrap when linked the first time |
+| **Interpretation and profiling** | JVM observes runtime behavior; degree of optimization depends on workload/JVM |
+| **JIT compilation / inlining** | JVM may compile and optimize the call path; extent depends on call-site stability and logic |
+| **GC, allocation, CPU cache, contention** | Can introduce timing variance even after the `MethodHandle` is ready |
 
-**Lookup một lần rồi dùng nhiều lần** thường là lựa chọn hợp lý nếu method/field và quyền truy cập không thay đổi. Ví dụ:
+**Looking up once and reusing** is usually sensible when the method/field and access privileges remain constant. For example:
 
 ~~~java
 private static final MethodHandle ADD = findAdd();
@@ -427,26 +427,26 @@ private static MethodHandle findAdd() {
 }
 ~~~
 
-Đây là **mẫu thiết kế minh họa**, yêu cầu lớp **Example** có static method **add(int,int)** và các import; không phải chương trình độc lập. Không cần tạo **MethodHandles.lookup().findStatic(...)** liên tục trong mỗi iteration để đo chi phí **invokeExact**. Ngược lại, nếu cần đo *chi phí lookup*, phải làm đúng thao tác lookup trong benchmark riêng và đặt tên kết quả cho rõ.
+This is an **illustrative design pattern**, assuming class `Example` has static `add(int,int)` and proper imports; it is not a standalone program. Never call **MethodHandles.lookup().findStatic(...)** on every iteration when measuring **invokeExact** cost. Conversely, if measuring *lookup cost*, isolate the lookup operation in its own benchmark and label results clearly.
 
-### Tại sao lần gọi đầu chậm hơn không chứng minh MethodHandle chậm?
+### Why a slower first invocation does not prove MethodHandle is slow
 
-Lần đầu có thể gồm nhiều công việc mà steady-state invocation không còn phải làm. Một vòng lặp dùng **System.nanoTime()** quanh một invocation ngắn cũng có thể đo chủ yếu **clock overhead, scheduling và biên dịch JIT**. Đếm số vòng cố định như 1.000 hay 10.000 rồi khẳng định “warm-up đủ” là suy diễn không đáng tin.
+The first call may perform work that steady-state invocations never repeat. Wrapping **System.nanoTime()** around a short invocation loop can also end up measuring mostly **clock overhead, OS scheduling, and JIT compilation**. Picking arbitrary thresholds like 1,000 or 10,000 iterations and claiming "warm-up is done" is unreliable.
 
-Điều quan trọng là xác định chính xác **câu hỏi đo**:
+What matters is stating **the exact measurement question**:
 
-1. **Cold-start latency**: độ trễ khi code hoặc call site mới được dùng lần đầu (bao gồm class init, lookup, bootstrap khi có).
-2. **Steady-state throughput/latency**: độ trễ sau khi JVM đã có cơ hội profile/tối ưu đường gọi ổn định.
-3. **Chi phí adapter/boxing**: chênh lệch giữa exact signature, adapted handle và đường generic với cùng công việc thực tế.
-4. **Chi phí liên kết động**: bootstrap và khởi tạo call site; không gộp vào phép đo invocation đều đặn nếu mục tiêu là invoke throughput.
+1. **Cold-start latency**: latency when code or a call site executes the first time (including class init, lookup, and bootstrap if applicable).
+2. **Steady-state throughput/latency**: latency once the JVM has profiled and optimized a stable path.
+3. **Adapter/boxing cost**: difference between exact signatures, adapted handles, and generic paths doing identical actual work.
+4. **Dynamic linkage cost**: bootstrap and call-site initialization; exclude from steady invocation throughput measurements.
 
-Một phép đo chỉ có ý nghĩa khi diễn giải đúng **khoản chi phí nó bao gồm**.
+A measurement is meaningful only when interpreted alongside **the exact costs it includes**.
 
-## 8. Đo vi mô với JMH: tách cấu hình, warm-up và measurement
+## 8. Microbenchmarking with JMH: Separating Setup, Warm-Up, and Measurement
 
-**JMH (Java Microbenchmark Harness)** là công cụ OpenJDK được duy trì để đo hiệu năng JVM ở mức microbenchmark. Nó hỗ trợ **warm-up iterations, measurement iterations, forks**, các đơn vị đo và các cơ chế hạn chế benchmark bị JVM tối ưu mất. JMH là thư viện bên ngoài JDK; phần này dành cho dự án JMH đã được cấu hình bằng công cụ tạo project/hướng dẫn chính thức.
+**JMH (Java Microbenchmark Harness)** is the OpenJDK-maintained tool for JVM microbenchmarking. It manages **warm-up iterations, measurement iterations, forks**, units, and safeguards against JVM dead-code elimination. JMH is an external library outside the JDK; this section applies to a JMH project set up per official tooling and documentation.
 
-Ví dụ **MethodHandleBench.java** trong một **project JMH**, không thể chạy độc lập chỉ với **javac**:
+Example **MethodHandleBench.java** inside a **JMH project** (cannot be run standalone with only **javac**):
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -490,100 +490,100 @@ public class MethodHandleBench {
 }
 ~~~
 
-**Cách sử dụng đúng:** Tạo project bằng archetype JMH theo tài liệu **https://github.com/openjdk/jmh/**, đưa class trên vào source benchmark, build và chạy qua runner JMH. Runner tự thực hiện warm-up, measurement và fork theo annotation hoặc cấu hình CLI. Không có **stdout hay tỷ lệ nhanh/chậm cố định** cho ví dụ này: kết quả phụ thuộc JVM, CPU, mức tối ưu, trạng thái tải và cấu hình benchmark.
+**Proper usage:** Create a project via the JMH archetype per **https://github.com/openjdk/jmh/**, add the class above to the benchmark sources, build, and run with the JMH runner. The runner handles warm-up, measurement, and forks per annotations or CLI options. There is **no fixed stdout or speedup ratio** for this example: results depend on JVM, CPU, optimizations, machine load, and benchmark settings.
 
-- **@Setup(Level.Trial)** lấy MethodHandle trước khi đo, giúp so sánh **chi phí gọi**. Nếu muốn đo lookup, tạo benchmark khác với setup tương ứng; không trộn hai mục tiêu.
-- **@State(Scope.Thread)** giữ dữ liệu đầu vào của từng worker; benchmark trả **int** để kết quả được JMH quan sát.
-- **@Warmup**, **@Measurement** và **@Fork** kiểm soát các pha đo và chạy các JVM fork độc lập.
-- Hai benchmark phải thực hiện cùng phép tính; đo những path có semantic khác nhau không cho phép kết luận chính xác.
-- Mẫu quá đơn giản như **sum(left,right)** có thể bị JVM tối ưu mạnh. Hãy thử cả dữ liệu biến thiên và workload đại diện, tránh kết luận tổng quát từ một phép cộng hằng.
-- Khi dùng **Blackhole** cho kết quả phức tạp, chỉ dùng đúng API của JMH; không tự giả định một phép in ra console trong vòng lặp là cách chống tối ưu hợp lý.
+- **@Setup(Level.Trial)** initializes the `MethodHandle` before measurements, isolating **invocation cost**. To measure lookup, write a separate benchmark with appropriate setup; never mix both goals.
+- **@State(Scope.Thread)** holds per-worker inputs; each benchmark returns **int** so JMH consumes the result.
+- **@Warmup**, **@Measurement**, and **@Fork** control phases and run independent JVM forks.
+- Both benchmarks must perform identical computations; comparing semantically different paths yields invalid conclusions.
+- Trivial bodies like **sum(left,right)** can be heavily optimized by the JVM. Test varying inputs and representative workloads before generalizing from a simple addition.
+- When using **Blackhole** for complex results, stick strictly to JMH's API; never assume printing to stdout inside a loop is a valid anti-optimization technique.
 
-### Những sai lầm phổ biến khi benchmark MethodHandle
+### Common mistakes when benchmarking MethodHandle
 
-| Cách làm sai | Vì sao sai lệch | Cách khắc phục |
+| Flawed practice | Why it skews results | Fix |
 | --- | --- | --- |
-| So một lần gọi đầu của handle với method direct đã nóng | Bao gồm lookup/class init/JIT khác nhau | Phân biệt cold start và steady state |
-| Tạo MethodHandle trong mỗi iteration dù mục tiêu là invocation | Đo cả lookup/allocation | Tạo handle trong setup |
-| Liên tục gọi **asType(...)** trong benchmark invocation | Đo adapter creation lẫn invocation | Tạo adapter trước khi đo |
-| Dùng **invokeWithArguments** thay **invokeExact** rồi kết luận mọi MethodHandle chậm | Đo cả generic adaptation/boxing/array | So nhiều kiểu API theo mục đích |
-| Bỏ qua kết quả tính toán | JIT có thể loại bỏ code | Trả kết quả hoặc dùng Blackhole của JMH |
-| In **System.out.println** trong vùng đo | I/O lấn át chi phí invocation | Chỉ in log sau khi benchmark kết thúc |
-| Dùng 1 JVM/1 vòng đo rồi chốt số | JIT, scheduling, GC dao động | Nhiều warm-up/measure/forks |
-| Tin rằng sau N lần gọi luôn đã JIT | Compiler/JVM quyết định tùy profile và flags | Quan sát độ ổn định và dùng công cụ phù hợp |
-| Kết luận nanosecond benchmark áp dụng trực tiếp cho request ứng dụng | Chưa tính GC, I/O, concurrency, cache/DB | Đo thêm end-to-end ở tải thực |
+| Comparing the first cold call of a handle to a warmed direct method | Mixes lookup/class init/JIT differences | Separate cold start from steady state |
+| Creating a `MethodHandle` inside each iteration when testing invocation | Measures lookup/allocation too | Create handles in `@Setup` |
+| Calling **asType(...)** inside the measured invocation loop | Measures adapter creation plus invocation | Pre-build adapters before measuring |
+| Measuring **invokeWithArguments** instead of **invokeExact** and concluding all handles are slow | Measures generic adaptation/boxing/array allocation | Compare API variants matching actual usage |
+| Discarding computed results | JIT may eliminate dead code | Return results or pass to JMH `Blackhole` |
+| Printing **System.out.println** inside the measured loop | I/O dwarfs invocation cost | Print logs only outside measurements |
+| Running 1 JVM / 1 loop and locking in numbers | JIT, scheduling, and GC fluctuate | Use multiple warm-up/measurement iterations and forks |
+| Assuming JIT always triggers after N calls | Compiler/JVM decides by profile and flags | Check stability and use proper profiling tools |
+| Extrapolating nanosecond microbenchmarks straight to end-to-end requests | Ignores GC, I/O, concurrency, caches/DB | Measure end-to-end under realistic load |
 
-**Kết quả hiệu năng không có tính bảo đảm theo đặc tả Java.** MethodHandle có thể được JVM tối ưu mạnh khi handle và call site ổn định; cũng có thể có overhead ở đường gọi biến thiên, generic adaptation hoặc lookup liên tục. Đừng tuyên bố một con số “nhanh hơn reflection X lần” nếu không có phép đo lặp lại trên JVM và workload cụ thể.
+**Performance results carry no guarantee in the Java specification.** `MethodHandle` can be heavily optimized by the JVM when handle and call site are stable, yet can also incur overhead under polymorphic call sites, generic adaptation, or repeated lookups. Never claim "X times faster than reflection" without reproducible measurements on a specific JVM and workload.
 
-## 9. Kiểm thử tính đúng đắn trước khi kiểm thử tốc độ
+## 9. Verify Correctness Before Measuring Speed
 
-Một **test matrix** hữu ích cho cơ chế gọi động gồm:
+A practical **test matrix** for dynamic invocation mechanisms:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected outcome |
 | --- | --- |
-| Lookup đúng tên, đúng MethodType, đủ quyền | Tạo handle; **handle.type()** bằng kỳ vọng |
-| MethodHandle cho instance method | Có receiver đầu ở chữ ký; gọi đúng object |
-| Tra cứu sai method name/parameter/return type | **NoSuchMethodException** |
-| Tra cứu thiếu quyền, module không mở hợp lệ | **IllegalAccessException** |
-| **invokeExact** sai return type hoặc wrapper/primitive | **WrongMethodTypeException** |
-| **invoke** với conversion được phép | Nhận kết quả đúng; không suy diễn mọi conversion đều được |
-| Conversion reference không hợp lệ | **ClassCastException** tùy adapter |
-| Unboxing null | **NullPointerException** |
-| Method đích ném exception | Exception đó truyền ra lời gọi |
-| **MutableCallSite.setTarget** sai type | **WrongMethodTypeException** |
-| Bootstrap invokedynamic thất bại | **BootstrapMethodError**, xem cause |
-| Nạp nhầm phiên bản class/JAR tại runtime | Có thể là **NoSuchMethodError** hoặc LinkageError khác |
-| Warm-up + JMH measurement | Báo số đo thực tế, variance, fork, JVM version; không gán số kỳ vọng cứng |
+| Lookup with exact name, exact `MethodType`, and sufficient access | Creates handle; **handle.type()** matches expected |
+| `MethodHandle` for instance method | Leading receiver in signature; invokes right object |
+| Lookup with wrong method name, parameter, or return type | **NoSuchMethodException** |
+| Lookup lacking privileges or missing valid module `opens` | **IllegalAccessException** |
+| **invokeExact** with wrong return type or wrapper/primitive mismatch | **WrongMethodTypeException** |
+| **invoke** with permitted conversion | Produces exact result; do not assume all conversions work |
+| Invalid reference conversion | **ClassCastException** depending on adapter |
+| Unboxing `null` | **NullPointerException** |
+| Target method throws exception | Target exception propagates to caller |
+| **MutableCallSite.setTarget** with wrong type | **WrongMethodTypeException** |
+| Failing `invokedynamic` bootstrap | **BootstrapMethodError**; inspect cause |
+| Wrong class/JAR version loaded at runtime | **NoSuchMethodError** or another `LinkageError` |
+| Warm-up + JMH measurement | Reports observed metrics, variance, forks, JVM version; no hard-coded target numbers |
 
-Một chiến lược kiểm thử đủ thực dụng:
+A pragmatic testing sequence:
 
-1. Test **member lookup** riêng: đúng lớp, name, MethodType, visibility, class loader.
-2. Test **call-site signature** với cả kiểu return, primitive/wrapper, receiver và các tình huống adaptation.
-3. Test **target behavior** (đầu vào, ngoại lệ, side effect) độc lập với cơ chế gọi.
-4. Với bootstrap hoặc CallSite thay đổi, test **type invariants**, behavior của target mới và concurrency visibility.
-5. Sau đó mới profile hoặc đo JMH với dữ liệu đại diện và kiểm tra biến thiên qua nhiều fork.
+1. Test **member lookup** separately: right class, name, `MethodType`, visibility, and class loader.
+2. Test **call-site signatures** including return type, primitive/wrapper types, receivers, and adaptation cases.
+3. Test **target behavior** (inputs, exceptions, side effects) independently of the invocation mechanism.
+4. For bootstraps or mutable `CallSite`s, test **type invariants**, new target behavior, and cross-thread visibility.
+5. Only then profile or run JMH benchmarks with representative data and inspect variance across forks.
 
-Không dùng benchmark throughput để thay thế kiểm chứng chức năng: một method chạy rất nhanh vẫn có thể gọi sai overload hoặc trả giá trị sai.
+Never substitute throughput benchmarks for functional verification: a blazingly fast call can still invoke the wrong overload or return corrupt results.
 
-## 10. Những điểm hay nhầm trong ứng dụng Java hiện đại
+## 10. Common Confusions in Modern Java Applications
 
-### Nhầm runtime typing với compile-time typing
+### Confusing runtime typing with compile-time typing
 
-Dòng **(long) handle.invokeExact(...)** có thể biên dịch, nhưng **call site muốn kiểu trả long**. Điều đó khác với **(long) (int) handle.invokeExact(...)**: đoạn thứ hai buộc lời gọi trả int rồi Java mới cast giá trị int sang long **sau invocation**. Dấu ngoặc và vị trí cast có ý nghĩa thực sự đối với phương thức signature-polymorphic.
+**(long) handle.invokeExact(...)** compiles, yet **the call site requests return type `long`**. That differs from **(long) (int) handle.invokeExact(...)**: the latter forces the invocation to return `int` and then lets Java widen `int` to `long` **after invocation**. Parentheses and cast placement genuinely matter for signature-polymorphic calls.
 
-### Nhầm handle được tạo thành công với target luôn chạy được
+### Confusing successful handle creation with guaranteed target execution
 
-**Lookup.findStatic** có thể thành công nhưng target vẫn có thể ném exception khi thực thi; adapter còn có thể gây lỗi conversion. Một test chỉ xác minh **findStatic không ném lỗi** là chưa kiểm tra được logic nghiệp vụ.
+**Lookup.findStatic** can succeed while the target method throws at runtime, or an adapter fails conversion. A test asserting only that **findStatic does not throw** fails to test business logic.
 
-### Nhầm lỗi bootstrap với lỗi invokeExact
+### Confusing bootstrap errors with invokeExact errors
 
-Một **BootstrapMethodError** thuộc bước liên kết **invokedynamic/dynamic constant**, còn **WrongMethodTypeException** trong **invokeExact** là lỗi kiểu call site khi thực thi MethodHandle. Chúng cần hai hướng sửa khác nhau.
+A **BootstrapMethodError** belongs to **invokedynamic/dynamic-constant** linkage, whereas **WrongMethodTypeException** in **invokeExact** is a call-site type error when invoking a `MethodHandle`. They require different remediation.
 
-### Nhầm MethodType của member và kiểu handle đã biến đổi
+### Confusing member MethodType with transformed handle types
 
-**findVirtual** thêm receiver; **bindTo** có thể bỏ receiver; **asType** thay kiểu nhìn từ call site; các combinator khác có thể thêm/bớt đối số. **Đọc handle.type() tại điểm gọi** luôn đáng tin hơn việc lấy lại MethodType của phương thức ban đầu từ trí nhớ.
+**findVirtual** prepends the receiver; **bindTo** removes a leading reference; **asType** alters the call-site-facing signature; other combinators add or drop parameters. **Inspecting `handle.type()` at the call site** is always more reliable than reconstructing the original method's `MethodType` from memory.
 
-### Nhầm tốc độ steady state với chi phí khởi động
+### Confusing steady-state speed with startup cost
 
-Trong một request lạnh, một lần lookup/link/init có thể quan trọng. Trong vòng lặp nóng, overhead của invoke và khả năng JIT inline có thể quan trọng hơn. Chỉ một benchmark duy nhất không thể đại diện cho cả hai mục tiêu. Khi tối ưu, xét cả khả năng cache handle và việc không tạo adapter trong đường nóng.
+For a cold request, a one-time lookup/link/init cost may dominate. In a hot loop, per-call invocation overhead and JIT inlining dominate. No single microbenchmark represents both goals. When optimizing, evaluate handle caching and keeping adapter creation out of hot loops.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **Handle có type (int,int)int. Đọc kết quả bằng long sau invokeExact có hợp lệ không?** Không. Call site yêu cầu **(int,int)long** và ném WrongMethodTypeException. Có thể ép kết quả int sau khi gọi exact hoặc dùng invoke/adapt hợp lệ.
-2. **findStatic trả NoSuchMethodException, có nên catch BootstrapMethodError?** Không. Đó là lỗi tra cứu thành viên, cần kiểm tra tên và MethodType.
-3. **Một method đích gọi bằng invokeExact ném ArithmeticException. Có nghĩa chữ ký không khớp?** Không. Đó là lỗi từ target, có thể xảy ra sau khi kiểu gọi đã hợp lệ.
-4. **MutableCallSite.setTarget nhận target sai type thì lỗi gì?** Thông thường **WrongMethodTypeException** theo hợp đồng type của CallSite; không phải một lần bootstrap invokedynamic.
-5. **Lần đầu gọi mất nhiều thời gian hơn lần thứ 100 có chứng minh invokeExact chậm?** Không. Có thể do class loading, lookup, linkage, JIT, cache hoặc môi trường.
-6. **Để so sánh direct call và MethodHandle trong steady state nên dùng gì?** JMH với cùng công việc, chuẩn bị handle ngoài vùng đo, warm-up/measurement/fork và quan sát cả kết quả lẫn biến thiên.
-7. **Có nên dùng invokeWithArguments cho tất cả lời gọi chỉ vì đơn giản?** Không. Nó phù hợp đối số động nhưng có thêm công việc chuyển đổi/generic mà một call-site exact có thể tránh.
-8. **LinkageError nào có thể chỉ ra classpath không tương thích?** Ví dụ **NoSuchMethodError** hoặc **IllegalAccessError** khi bytecode/runtime ABI không khớp. Cần kiểm tra thực tế bản class/JAR đang nạp.
+1. **A handle has type (int,int)int. Is reading the result as `long` directly after `invokeExact` valid?** No. The call site requests **(int,int)long** and throws `WrongMethodTypeException`. Cast the `int` result after the exact call or use `invoke`/an explicit adapter.
+2. **If `findStatic` throws `NoSuchMethodException`, should you catch `BootstrapMethodError`?** No. That is a member-lookup error; verify the method name and `MethodType`.
+3. **A target method called via `invokeExact` throws `ArithmeticException`. Does that mean the signature mismatched?** No. That is an exception from the target itself, occurring after call-site type validation succeeded.
+4. **What error occurs when `MutableCallSite.setTarget` receives a target of the wrong type?** Typically **WrongMethodTypeException** per `CallSite`'s type contract; not an `invokedynamic` bootstrap failure.
+5. **Does a slower first call than the 100th call prove `invokeExact` is slow?** No. Class loading, lookup, linkage, JIT compilation, caches, or environment effects can cause that difference.
+6. **How should you compare direct calls vs `MethodHandle` in steady state?** Use JMH performing identical work, prepare handles outside the measured region, run warm-up/measurement/forks, and examine both averages and variance.
+7. **Should you use `invokeWithArguments` everywhere just for convenience?** No. It suits dynamic arguments, yet adds generic conversion overhead that typed call sites avoid.
+8. **Which `LinkageError`s can indicate an incompatible classpath?** For instance, **NoSuchMethodError** or **IllegalAccessError** when bytecode and runtime ABI mismatch. Inspect the actual classes/JARs loaded at runtime.
 
-**Ghi nhớ:** Với MethodHandle, hãy **xác nhận handle.type() và chữ ký call site trước**, **phân loại lỗi theo đúng giai đoạn lookup → invocation → linkage/bootstrap**, rồi mới đo hiệu năng. **Warm-up không có ngưỡng cố định**; dùng JMH cho microbenchmark và luôn kiểm thử hành vi đúng trên JVM/workload thật.
+**Takeaway:** With `MethodHandle`, **verify `handle.type()` and call-site signatures first**, **classify errors accurately across lookup → invocation → linkage/bootstrap**, and only then measure performance. **Warm-up has no fixed threshold**; use JMH for microbenchmarks and always verify correctness on target JVMs and realistic workloads.
 
-**Tài liệu hiện hành để tham khảo:**
+**Current references:**
 
-- [Java SE 25 — MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): invokeExact, invoke, asType, WrongMethodTypeException.
-- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): tìm thành viên, quyền truy cập và các checked exception.
-- [Java SE 21 — java.lang.invoke package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/package-summary.html): CallSite, bootstrap, invokedynamic và dynamic constants.
-- [Java SE 17 — BootstrapMethodError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/BootstrapMethodError.html): lỗi liên kết bootstrap.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ và hướng dẫn benchmark cho JVM.
+- [Java SE 25 — MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact`, `invoke`, `asType`, `WrongMethodTypeException`.
+- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): member lookup, access rights, and checked exceptions.
+- [Java SE 21 — java.lang.invoke package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/package-summary.html): `CallSite`, bootstraps, `invokedynamic`, and dynamic constants.
+- [Java SE 17 — BootstrapMethodError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/BootstrapMethodError.html): bootstrap linkage errors.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): JVM benchmarking harness and guides.

@@ -1,40 +1,40 @@
-# Khác biệt với filter, limit và skip
+# Differences from filter, limit, and skip
 
-Trong Stream API, các thao tác `filter`, `limit` và `skip` đã có từ Java 8. Java 9 bổ sung `takeWhile` và `dropWhile` để xử lý một đoạn đầu (prefix) của stream dựa trên điều kiện.
+In the Stream API, `filter`, `limit`, and `skip` have been available since Java 8. Java 9 added `takeWhile` and `dropWhile` to process a leading segment (prefix) of a stream based on a condition.
 
-Các thao tác này đều là intermediate operation: chúng tạo pipeline mới và chỉ thực thi khi có terminal operation như `toList()`, `count()` hoặc `forEach()`. Chúng không sửa collection nguồn. Điểm khác nhau nằm ở cách chọn phần tử: theo điều kiện trên toàn stream, theo vị trí, hay theo đoạn liên tiếp bắt đầu từ đầu stream.
+All of these are intermediate operations: they construct a new pipeline and execute only when a terminal operation such as `toList()`, `count()`, or `forEach()` is called. They do not modify the source collection. The difference lies in how elements are selected: by condition across the whole stream, by position, or by a contiguous segment starting from the beginning of the stream.
 
-## 1. Phân biệt năm thao tác
+## 1. Distinguishing the Five Operations
 
-Giả sử stream có encounter order và chứa:
+Suppose a stream has an encounter order and contains:
 
 ```java
 List<Integer> values = List.of(3, 6, 2, 8, 4, 10, 1, 12);
 Predicate<Integer> belowEight = value -> value < 8;
 ```
 
-Các thao tác có ý nghĩa như sau:
+The operations have the following semantics:
 
-| Thao tác | Quy tắc chọn phần tử | Gặp phần tử không thỏa điều kiện |
+| Operation | Element selection rule | When an element fails the condition |
 |---|---|---|
-| `filter(p)` | Giữ mọi phần tử thỏa predicate ở bất kỳ vị trí nào | Bỏ phần tử đó và tiếp tục xét phần còn lại |
-| `takeWhile(p)` | Giữ đoạn liên tiếp dài nhất từ đầu stream mà mọi phần tử đều thỏa predicate | Dừng lấy phần tử tại ranh giới đầu tiên; phần sau bị bỏ khỏi kết quả |
-| `dropWhile(p)` | Bỏ đoạn liên tiếp dài nhất từ đầu stream mà mọi phần tử đều thỏa predicate | Bắt đầu giữ từ phần tử không thỏa đầu tiên, cùng toàn bộ phần còn lại |
-| `limit(n)` | Giữ tối đa n phần tử đầu theo encounter order | Không kiểm tra predicate |
-| `skip(n)` | Bỏ n phần tử đầu theo encounter order, giữ phần còn lại | Không kiểm tra predicate |
+| `filter(p)` | Keeps every element satisfying the predicate at any position | Discards that element and continues evaluating the rest |
+| `takeWhile(p)` | Keeps the longest contiguous segment from the start where all elements satisfy the predicate | Stops taking elements at the first boundary; subsequent elements are excluded from the result |
+| `dropWhile(p)` | Discards the longest contiguous segment from the start where all elements satisfy the predicate | Starts keeping from the first non-matching element, along with all remaining elements |
+| `limit(n)` | Keeps at most n leading elements in encounter order | Does not check a predicate |
+| `skip(n)` | Discards n leading elements in encounter order, keeps the rest | Does not check a predicate |
 
-Có thể ghi nhớ:
+A helpful way to remember them:
 
-- `filter` hỏi từng phần tử: “Phần tử này có đạt điều kiện không?”
-- `takeWhile` hỏi: “Đoạn đầu stream còn tiếp tục đạt điều kiện đến đâu?”
-- `dropWhile` hỏi: “Cần bỏ đoạn đầu đạt điều kiện đến đâu?”
-- `limit` và `skip` chỉ đếm số phần tử theo vị trí.
+- `filter` asks for each element: “Does this element satisfy the condition?”
+- `takeWhile` asks: “How far does the beginning of the stream continue to satisfy the condition?”
+- `dropWhile` asks: “How far should the leading segment satisfying the condition be discarded?”
+- `limit` and `skip` simply count elements by position.
 
-`takeWhile` và `dropWhile` không phải cách viết khác của `filter`. Một phần tử nằm sau ranh giới đầu tiên có thể thỏa predicate nhưng vẫn bị `takeWhile` loại bỏ; ngược lại, `dropWhile` giữ phần tử đó.
+`takeWhile` and `dropWhile` are not alternative ways of writing `filter`. An element appearing after the first boundary may satisfy the predicate yet still be dropped by `takeWhile`; conversely, `dropWhile` keeps that element.
 
-## 2. Ví dụ trực tiếp
+## 2. Direct Example
 
-Với dữ liệu `[3, 6, 2, 8, 4, 10, 1, 12]` và điều kiện `value < 8`:
+With data `[3, 6, 2, 8, 4, 10, 1, 12]` and condition `value < 8`:
 
 ```java
 import java.util.List;
@@ -69,14 +69,14 @@ public class Main {
 }
 ```
 
-Lưu mã trong `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save the code in `Main.java`, compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 filter: [3, 6, 2, 4, 1]
@@ -90,24 +90,24 @@ takeWhile first fails: []
 dropWhile first fails: [9, 3, 6]
 ```
 
-Phân tích kết quả:
+Result analysis:
 
-1. `filter` giữ cả `4` và `1` vì chúng thỏa điều kiện, dù xuất hiện sau giá trị `8` và `10` không thỏa.
-2. `takeWhile` chỉ lấy `3, 6, 2`. Khi gặp `8` lần đầu, nó kết thúc đoạn được lấy. `4` và `1` ở phía sau không được xét để đưa vào kết quả.
-3. `dropWhile` bỏ `3, 6, 2` rồi giữ từ `8` đến hết. Phần còn lại vẫn có `4` và `1` dù chúng thỏa điều kiện.
-4. `limit(4)` lấy bốn vị trí đầu, không quan tâm giá trị có nhỏ hơn 8 hay không.
-5. `skip(2)` bỏ hai vị trí đầu và giữ từ phần tử thứ ba.
-6. `filter(...).limit(4)` tìm phần tử đạt điều kiện trước, sau đó mới lấy tối đa bốn kết quả phù hợp. `limit(4).filter(...)` giới hạn bốn phần tử đầu trước rồi mới lọc; vì vậy kết quả khác nhau.
-7. Nếu phần tử đầu tiên không thỏa predicate, `takeWhile` trả stream rỗng. `dropWhile` không có prefix nào để bỏ nên giữ nguyên toàn bộ stream có thứ tự.
+1. `filter` keeps both `4` and `1` because they satisfy the condition, even though they appear after the non-matching values `8` and `10`.
+2. `takeWhile` only takes `3, 6, 2`. Upon encountering `8` for the first time, it ends the taken segment. `4` and `1` afterward are not considered for inclusion.
+3. `dropWhile` discards `3, 6, 2` and keeps from `8` to the end. The remainder still includes `4` and `1` even though they satisfy the condition.
+4. `limit(4)` takes the first four positions, regardless of whether values are less than 8.
+5. `skip(2)` skips the first two positions and keeps starting from the third element.
+6. `filter(...).limit(4)` finds matching elements first, then takes at most four matching results. `limit(4).filter(...)` restricts to the first four elements before filtering; thus the results differ.
+7. If the first element fails the predicate, `takeWhile` returns an empty stream. `dropWhile` has no prefix to discard so it keeps the entire ordered stream intact.
 
-## 3. Quy tắc prefix của takeWhile và dropWhile
+## 3. Prefix Rules for takeWhile and dropWhile
 
-Với ordered stream, prefix là đoạn phần tử liên tiếp tính từ đầu stream. Ranh giới xuất hiện tại phần tử đầu tiên không thỏa predicate.
+For an ordered stream, a prefix is a contiguous segment of elements starting from the beginning of the stream. The boundary occurs at the first element that fails the predicate.
 
-Giả sử predicate là `p`:
+Suppose the predicate is `p`:
 
 ```text
-Nguồn:       A  B  C  D  E  F
+Source:      A  B  C  D  E  F
 Predicate:   ✓  ✓  ✓  ✗  ✓  ✗
 
 takeWhile:   A  B  C
@@ -115,27 +115,27 @@ dropWhile:   ✗  ✗  ✗  D  E  F
 filter:      A  B  C     E
 ```
 
-Trong sơ đồ, các dấu ✓ và ✗ mô tả kết quả predicate. `takeWhile` chỉ giữ prefix trước ranh giới D. `dropWhile` bỏ prefix đó, giữ D và mọi phần tử sau D. `filter` tiếp tục giữ tất cả phần tử thỏa điều kiện ở cả hai phía ranh giới.
+In the diagram, ✓ and ✗ indicate predicate results. `takeWhile` keeps only the prefix before boundary D. `dropWhile` discards that prefix, keeping D and all elements after D. `filter` continues keeping all matching elements on both sides of the boundary.
 
-Các trường hợp biên:
+Edge cases:
 
-| Dữ liệu theo encounter order | `takeWhile(p)` | `dropWhile(p)` |
+| Data in encounter order | `takeWhile(p)` | `dropWhile(p)` |
 |---|---|---|
-| Stream rỗng | Rỗng | Rỗng |
-| Mọi phần tử đều thỏa | Giữ tất cả | Rỗng |
-| Không phần tử nào thỏa | Rỗng | Giữ tất cả |
-| Phần tử đầu tiên không thỏa | Rỗng | Giữ tất cả |
-| Một prefix thỏa, sau đó có phần tử không thỏa | Giữ prefix | Giữ từ phần tử không thỏa đầu tiên trở đi |
+| Empty stream | Empty | Empty |
+| All elements match | Keeps all | Empty |
+| No elements match | Empty | Keeps all |
+| First element does not match | Empty | Keeps all |
+| A matching prefix, followed by a non-matching element | Keeps prefix | Keeps from the first non-matching element onward |
 
-Predicate phải không null. Nếu truyền predicate null, thao tác ném `NullPointerException` khi xây dựng pipeline.
+The predicate must be non-null. Passing a null predicate throws `NullPointerException` when constructing the pipeline.
 
-## 4. Khác biệt với filter
+## 4. Difference from filter
 
-`filter` kiểm tra điều kiện trên từng phần tử mà pipeline xử lý. Nó không kết thúc việc chọn phần tử chỉ vì một phần tử không thỏa. Một phần tử phía sau vẫn có thể được giữ nếu thỏa predicate.
+`filter` evaluates the condition on every element processed by the pipeline. It does not stop selecting elements simply because one element fails. A subsequent element can still be kept if it satisfies the predicate.
 
-`takeWhile` và `dropWhile` chỉ có ý nghĩa prefix khi stream có encounter order. Chúng dùng vị trí xuất hiện của phần tử đầu tiên không thỏa để xác định ranh giới.
+`takeWhile` and `dropWhile` only have prefix semantics when the stream has an encounter order. They use the position of the first non-matching element to determine the boundary.
 
-Ví dụ:
+Example:
 
 ```java
 List<Integer> values = List.of(2, 4, 9, 6, 8);
@@ -146,7 +146,7 @@ System.out.println(values.stream().takeWhile(even).toList());
 System.out.println(values.stream().dropWhile(even).toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [2, 4, 6, 8]
@@ -154,17 +154,17 @@ Kết quả:
 [9, 6, 8]
 ```
 
-Sau `9`, `filter` vẫn giữ `6` và `8`. `takeWhile` dừng tại `9`. `dropWhile` giữ `9` và phần còn lại, kể cả những số chẵn phía sau.
+After `9`, `filter` still keeps `6` and `8`. `takeWhile` stops at `9`. `dropWhile` keeps `9` and the remainder, including the even numbers afterward.
 
-Dùng `filter` khi cần lọc mọi phần tử theo điều kiện. Dùng `takeWhile` khi cần lấy một đoạn đầu còn thỏa điều kiện. Dùng `dropWhile` khi cần bỏ đoạn đầu thỏa điều kiện và xử lý phần còn lại.
+Use `filter` when you need to filter every element by a condition. Use `takeWhile` when you need to take a leading segment while a condition holds. Use `dropWhile` when you need to discard a matching leading segment and process the rest.
 
-## 5. Khác biệt với limit và skip
+## 5. Difference from limit and skip
 
-`limit(n)` và `skip(n)` dựa trên số lượng phần tử, không dựa trên điều kiện. Với ordered stream, `limit(3)` lấy ba phần tử đầu và `skip(3)` bỏ ba phần tử đầu.
+`limit(n)` and `skip(n)` are based on element counts, not conditions. With an ordered stream, `limit(3)` takes the first three elements and `skip(3)` discards the first three elements.
 
-`takeWhile(p)` có số phần tử đầu ra phụ thuộc dữ liệu và predicate. Nó có thể trả về 0, 1 hoặc nhiều phần tử. `dropWhile(p)` cũng không nhận số lượng cố định; vị trí bắt đầu phần còn lại phụ thuộc vào lần đầu predicate không thỏa.
+`takeWhile(p)` has an output count that depends on the data and the predicate. It may return 0, 1, or many elements. `dropWhile(p)` likewise takes no fixed count; where the remainder starts depends on the first occurrence where the predicate fails.
 
-Ví dụ với cùng nguồn:
+Example with the same source:
 
 ```java
 List<Integer> values = List.of(3, 6, 2, 8, 4, 10, 1, 12);
@@ -187,26 +187,26 @@ List<Integer> afterTwo = values.stream()
         .toList();
 ```
 
-`prefix` là `[3, 6, 2]` vì điều kiện dừng tại `8`. `firstFour` là `[3, 6, 2, 8]` vì lấy đúng bốn vị trí đầu. `suffix` là `[8, 4, 10, 1, 12]` vì bỏ ba phần tử đầu thỏa điều kiện. `afterTwo` là `[2, 8, 4, 10, 1, 12]` vì bỏ đúng hai vị trí đầu.
+`prefix` is `[3, 6, 2]` because the condition stops at `8`. `firstFour` is `[3, 6, 2, 8]` because it takes the exact first four positions. `suffix` is `[8, 4, 10, 1, 12]` because it discards the first three elements matching the condition. `afterTwo` is `[2, 8, 4, 10, 1, 12]` because it discards the exact first two positions.
 
-Cần lưu ý thứ tự kết hợp thao tác. `filter(p).limit(n)` có nghĩa là lọc trước rồi lấy tối đa n phần tử phù hợp. `limit(n).filter(p)` chỉ lọc trong n phần tử đầu. Hai pipeline không nhất thiết cho cùng kết quả.
+Pay attention to the order in which operations are combined. `filter(p).limit(n)` means filtering first and then taking at most n matching elements. `limit(n).filter(p)` only filters within the first n elements. The two pipelines do not necessarily produce the same result.
 
-Tương tự, `filter(p).skip(n)` bỏ n phần tử trong tập kết quả đã lọc, còn `skip(n).filter(p)` bỏ n phần tử nguồn trước khi lọc.
+Similarly, `filter(p).skip(n)` skips n elements from the filtered results, whereas `skip(n).filter(p)` skips n source elements before filtering.
 
-`limit` nhận số lượng không âm; `skip` cũng nhận số lượng không âm. Truyền số âm cho một trong hai thao tác sẽ ném `IllegalArgumentException`. Với `limit(0)`, kết quả rỗng; `skip(0)` giữ nguyên tất cả phần tử.
+`limit` takes a non-negative count; `skip` also takes a non-negative count. Passing a negative number to either operation throws `IllegalArgumentException`. With `limit(0)`, the result is empty; `skip(0)` retains all elements.
 
-## 6. Encounter order, unordered stream và parallel stream
+## 6. Encounter Order, Unordered Streams, and Parallel Streams
 
-Các quy tắc prefix ở trên áp dụng trực tiếp cho stream có encounter order, ví dụ `List.stream()`. Encounter order là thứ tự mà nguồn stream cam kết cung cấp phần tử; nó không nhất thiết là thứ tự tăng dần hay giảm dần.
+The prefix rules above apply directly to streams with an encounter order, such as `List.stream()`. Encounter order is the order in which a stream source guarantees to supply elements; it does not necessarily mean ascending or descending sorted order.
 
-Khi stream là unordered, không có khái niệm prefix ổn định. Theo hợp đồng Stream API:
+When a stream is unordered, there is no stable concept of a prefix. Under the Stream API contract:
 
-- `takeWhile` được phép lấy bất kỳ tập con nào của các phần tử thỏa predicate, kể cả tập rỗng. Nếu mọi phần tử đều thỏa, nó lấy tất cả; nếu không phần tử nào thỏa, nó lấy rỗng.
-- `dropWhile` được phép bỏ bất kỳ tập con nào của các phần tử thỏa predicate, kể cả tập rỗng. Nếu mọi phần tử đều thỏa, nó bỏ tất cả; nếu không phần tử nào thỏa, nó không bỏ phần tử nào.
-- `filter` vẫn giữ mọi phần tử thỏa predicate; thứ tự kết quả không được bảo đảm khi nguồn không có encounter order.
-- `limit` và `skip` cũng không cam kết chọn/bỏ những phần tử cụ thể theo thứ tự ban đầu khi stream unordered.
+- `takeWhile` is allowed to take any subset of the elements matching the predicate, including the empty set. If all elements match, it takes all; if no elements match, it takes none.
+- `dropWhile` is allowed to discard any subset of the elements matching the predicate, including the empty set. If all elements match, it discards all; if no elements match, it discards none.
+- `filter` still retains all elements matching the predicate; the order of results is not guaranteed when the source has no encounter order.
+- `limit` and `skip` likewise do not guarantee selecting/discarding specific elements according to the original order when the stream is unordered.
 
-Có thể bỏ ràng buộc thứ tự bằng `unordered()` khi nghiệp vụ không phụ thuộc vào thứ tự:
+The ordering constraint can be dropped with `unordered()` when business logic does not depend on order:
 
 ```java
 List<Integer> selected = values.parallelStream()
@@ -215,33 +215,33 @@ List<Integer> selected = values.parallelStream()
         .toList();
 ```
 
-Không gọi `unordered()` chỉ để tối ưu nếu kết quả cần giữ đúng thứ tự nguồn hoặc cần prefix chính xác. Bỏ encounter order làm thay đổi ngữ nghĩa của những thao tác phụ thuộc thứ tự.
+Do not call `unordered()` solely for optimization if the result must preserve the original source order or require an exact prefix. Removing encounter order changes the semantics of order-dependent operations.
 
-Với ordered parallel stream, `takeWhile` và `dropWhile` có thể tốn chi phí đáng kể vì runtime phải xác định ranh giới prefix theo encounter order. `limit` và `skip` cũng có thể cần phối hợp để bảo toàn đúng các vị trí đầu stream. Khi thứ tự không có ý nghĩa với bài toán, stream unordered có thể cho phép xử lý song song hiệu quả hơn; hãy đo hiệu năng và xác minh rằng thay đổi ngữ nghĩa là chấp nhận được.
+With an ordered parallel stream, `takeWhile` and `dropWhile` can incur significant cost because the runtime must determine the prefix boundary in encounter order. `limit` and `skip` may also require coordination to preserve the exact leading stream positions. When order is meaningless for the problem, an unordered stream can allow more efficient parallel execution; measure performance and verify that the semantic change is acceptable.
 
-## 7. Tính lazy, short-circuiting và sử dụng stream
+## 7. Laziness, Short-Circuiting, and Stream Usage
 
-Các intermediate operation chỉ mô tả pipeline. Predicate hoặc thao tác chọn phần tử được thực thi khi terminal operation bắt đầu tiêu thụ stream.
+Intermediate operations only describe the pipeline. Predicates or element-selection operations execute when a terminal operation begins consuming the stream.
 
-- `filter` là stateless intermediate operation. Nó không giữ một prefix hoặc bộ đếm vị trí.
-- `takeWhile` là stateful và short-circuiting intermediate operation: với ordered stream, khi đã xác định phần tử đầu tiên không thỏa, không có phần tử sau nó được đưa vào kết quả.
-- `dropWhile` là stateful intermediate operation: nó cần xác định ranh giới trước khi phát ra phần suffix.
-- `limit` là stateful và short-circuiting; `skip` là stateful vì phải bỏ qua số phần tử đầu theo yêu cầu.
+- `filter` is a stateless intermediate operation. It does not maintain a prefix or position counter.
+- `takeWhile` is a stateful and short-circuiting intermediate operation: on an ordered stream, once the first non-matching element is identified, no element after it is included in the result.
+- `dropWhile` is a stateful intermediate operation: it must locate the boundary before emitting the suffix.
+- `limit` is stateful and short-circuiting; `skip` is stateful because it must skip the requested number of leading elements.
 
-Short-circuiting của `takeWhile` hoặc `limit` không có nghĩa mọi predicate invocation trong parallel pipeline sẽ dừng tức thì tại đúng thời điểm một thread tìm thấy ranh giới. Các tác vụ đã được thực hiện song song có thể đã xử lý thêm phần tử. Không dựa vào số lần gọi predicate hoặc side effect bên trong predicate để điều khiển nghiệp vụ.
+The short-circuiting of `takeWhile` or `limit` does not mean every predicate invocation in a parallel pipeline will stop instantaneously at the exact moment one thread finds the boundary. Tasks already executing in parallel may have already processed additional elements. Do not rely on predicate invocation counts or side effects inside predicates to drive business logic.
 
-Một stream cũng chỉ được tiêu thụ một lần. Nếu cần so sánh nhiều thao tác như ví dụ trên, hãy tạo stream mới từ nguồn cho mỗi pipeline; không gọi nhiều terminal operation trên cùng một stream đã tiêu thụ.
+A stream can also be consumed only once. If you need to compare multiple operations as in the example above, create a new stream from the source for each pipeline; do not invoke multiple terminal operations on the same consumed stream.
 
-## 8. Bảng chọn thao tác
+## 8. Operation Selection Table
 
-| Nhu cầu | Chọn |
+| Need | Choose |
 |---|---|
-| Lấy tất cả phần tử thỏa điều kiện, kể cả sau các phần tử không thỏa | `filter` |
-| Lấy đoạn đầu liên tiếp cho đến khi gặp phần tử đầu tiên không thỏa | `takeWhile` |
-| Bỏ đoạn đầu liên tiếp thỏa điều kiện, giữ phần còn lại | `dropWhile` |
-| Lấy tối đa n phần tử đầu theo encounter order | `limit` |
-| Bỏ n phần tử đầu theo encounter order | `skip` |
+| Keep all elements matching a condition, even after non-matching elements | `filter` |
+| Keep the contiguous leading segment until the first non-matching element is encountered | `takeWhile` |
+| Discard the contiguous leading segment matching a condition, keep the rest | `dropWhile` |
+| Keep at most n leading elements in encounter order | `limit` |
+| Discard n leading elements in encounter order | `skip` |
 
-Trước khi chọn, hãy tự hỏi điều kiện của bài toán là theo từng phần tử hay theo ranh giới của đoạn đầu, và số lượng cần xử lý có cố định hay phụ thuộc vào predicate. Câu trả lời sẽ xác định thao tác phù hợp.
+Before choosing, ask yourself whether your problem's condition applies per element or to the boundary of a leading segment, and whether the number of elements to process is fixed or depends on a predicate. The answer will determine the right operation.
 
-`takeWhile` và `dropWhile` bổ sung khả năng xử lý prefix cho Stream API từ Java 9. Chúng giải quyết một yêu cầu khác với `filter`, `limit` và `skip`: xác định ranh giới đầu tiên theo predicate trên stream có thứ tự. Hiểu rõ encounter order, thứ tự kết hợp pipeline và hành vi của unordered/parallel stream giúp viết pipeline đúng kết quả và tránh giả định sai về hiệu năng.
+`takeWhile` and `dropWhile` add prefix-processing capabilities to the Stream API from Java 9 onward. They address a different requirement than `filter`, `limit`, and `skip`: determining the first predicate boundary on an ordered stream. Understanding encounter order, pipeline composition order, and the behavior of unordered/parallel streams helps write pipelines that yield correct results and avoid wrong assumptions about performance.

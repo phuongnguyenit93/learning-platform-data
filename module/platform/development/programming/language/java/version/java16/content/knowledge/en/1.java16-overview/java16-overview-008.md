@@ -1,34 +1,34 @@
-# Tổ chức ví dụ và kiểm thử cho record, pattern matching và Stream
+# Structuring Examples and Tests for Records, Pattern Matching, and Streams
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Xây dựng một ví dụ nhỏ có cấu trúc như dự án thật, dùng các tính năng đã chính thức ở Java 16 và kiểm thử hợp đồng công khai bằng JUnit. Các ví dụ không cần preview hoặc incubator API; có thể biên dịch theo Java 16 bằng JDK LTS hiện được hỗ trợ.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Build a small project-structured example using features finalized in Java 16 and verify its public contracts with JUnit. The examples require no preview or incubator APIs and can be compiled for Java 16 using a currently supported LTS JDK.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Tách mã nghiệp vụ và mã kiểm thử theo cấu trúc dự án Java phổ biến.
-2. Viết record có kiểm tra dữ liệu, ngữ nghĩa giá trị và bản sao phòng vệ cho thành phần mutable.
-3. Kiểm thử pattern matching cho `instanceof`, bao gồm trường hợp `null` và kiểu không phù hợp.
-4. Kiểm thử Stream pipeline về kết quả, thứ tự, trường hợp rỗng và tính không thể sửa của `toList()`.
-5. Dùng `mapMulti()` để phát ra 0 đến nhiều phần tử và kiểm tra hành vi đó.
-6. Cấu hình build để kiểm tra đúng các tính năng chính thức Java 16.
+1. Separate production code and test code using standard Java project structure.
+2. Write records with input validation, value semantics, and defensive copying for mutable components.
+3. Test pattern matching for `instanceof`, including `null` and unrelated types.
+4. Test Stream pipelines for results, order, empty inputs, and the unmodifiability of `toList()`.
+5. Use `mapMulti()` to emit zero to many elements and verify that behavior.
+6. Configure a build to validate finalized Java 16 features accurately.
 
-## 1. Nguyên tắc tổ chức ví dụ và test
+## 1. Principles for Structuring Examples and Tests
 
-Một bài thực hành tốt nên có:
+A solid hands-on example should have:
 
-- **Mã nhỏ, một trách nhiệm:** mỗi record mô tả một kiểu dữ liệu; mỗi lớp xử lý một nhóm hành vi.
-- **Hợp đồng rõ ràng:** xác định dữ liệu hợp lệ, kết quả mong đợi, trường hợp lỗi và khả năng sửa đổi của collection.
-- **Test hành vi công khai:** kiểm tra constructor, accessor, kết quả hàm và ngoại lệ đã cam kết; tránh phụ thuộc vào chi tiết triển khai.
-- **Dữ liệu kiểm thử có chủ đích:** có giá trị hợp lệ, biên, rỗng, `null` nếu API cho phép và kiểu đầu vào không phù hợp.
-- **Kết quả tái lập:** test không phụ thuộc thời gian hệ thống, locale, thứ tự không được bảo đảm, mạng hoặc trạng thái dùng chung.
+- **Small, single-responsibility units:** each record models one data type; each class handles one focused group of behaviors.
+- **Clear contracts:** define valid inputs, expected outputs, error cases, and collection mutability.
+- **Public-behavior tests:** verify constructors, accessors, return values, and documented exceptions without coupling to internal implementation details.
+- **Intentional test data:** cover valid inputs, boundary values, empty inputs, `null` where allowed by the API, and mismatched types.
+- **Reproducible outcomes:** tests do not depend on system clock, locale, unspecified iteration order, network, or shared mutable state.
 
-Với Java 16, `record`, pattern matching cho `instanceof`, `Stream.toList()` và `Stream.mapMulti()` đều đã là tính năng/API chính thức. Không cần bật `--enable-preview` để biên dịch hoặc kiểm thử chúng.
+In Java 16, `record`, pattern matching for `instanceof`, `Stream.toList()`, and `Stream.mapMulti()` are all finalized features/APIs. You do not need `--enable-preview` to compile or test them.
 
-## 2. Cấu trúc dự án mẫu
+## 2. Sample Project Structure
 
-Ta xây dựng ví dụ quản lý các dòng hàng trong đơn đặt hàng. Cấu trúc Maven:
+We will build an example managing order lines in purchase orders. Maven layout:
 
 ```text
 java16-testing-lab/
@@ -50,9 +50,9 @@ java16-testing-lab/
                 └── OrderQueriesTest.java
 ```
 
-`src/main/java` chứa mã ứng dụng; `src/test/java` chứa test có cùng package để kiểm tra API công khai. Tên test kết thúc bằng `Test` giúp Maven Surefire nhận diện theo quy ước mặc định. Không đặt test hoặc dữ liệu giả lập trong `src/main/java`.
+`src/main/java` holds application code; `src/test/java` holds tests in the same package to verify public APIs. Naming test classes with the `Test` suffix allows Maven Surefire to discover them by default convention. Do not place tests or mock data inside `src/main/java`.
 
-### Sơ đồ quan hệ
+### Relationship Diagram
 
 ```mermaid
 flowchart TD
@@ -66,9 +66,9 @@ flowchart TD
     H["OrderQueriesTest"] --> D
 ```
 
-## 3. Tạo record có hợp đồng dữ liệu rõ ràng
+## 3. Creating a Record with Clear Data Contracts
 
-Tạo `OrderLine.java`:
+Create `OrderLine.java`:
 
 ```java
 package vn.example.orders;
@@ -98,19 +98,19 @@ public record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
 }
 ```
 
-Record này có ba thành phần dữ liệu. Compact constructor kiểm tra và chuẩn hóa đầu vào; compiler tự tạo canonical constructor, accessor, `equals()`, `hashCode()` và `toString()`.
+This record has three components. The compact constructor validates and normalizes inputs; the compiler generates the canonical constructor, accessors, `equals()`, `hashCode()`, and `toString()`.
 
-Các quyết định trong ví dụ:
+Design choices in this example:
 
-- Chuẩn hóa `sku` bằng `strip()` để dữ liệu không mang khoảng trắng thừa ở hai đầu.
-- `null` ở `sku` hoặc `unitPrice` bị từ chối bằng `NullPointerException` có thông điệp rõ.
-- SKU rỗng, số lượng âm và giá âm bị từ chối bằng `IllegalArgumentException`.
-- Số lượng bằng 0 được phép biểu diễn; lớp truy vấn quyết định có giữ dòng hàng đó trong kết quả hay không.
-- `BigDecimal` được dùng cho tiền thay vì `double`.
+- Normalize `sku` with `strip()` so leading/trailing whitespace is removed.
+- Reject `null` for `sku` or `unitPrice` with a clear `NullPointerException` message.
+- Reject blank SKU, negative quantity, and negative unit price with `IllegalArgumentException`.
+- Allow zero quantity in the model; query logic decides whether zero-quantity lines are kept in results.
+- Use `BigDecimal` for money instead of `double`.
 
-### Kiểm thử invariant và ngữ nghĩa giá trị
+### Testing Invariants and Value Semantics
 
-Tạo `OrderLineTest.java`:
+Create `OrderLineTest.java`:
 
 ```java
 package vn.example.orders;
@@ -164,13 +164,13 @@ class OrderLineTest {
 }
 ```
 
-Test tập trung vào hợp đồng: SKU đã chuẩn hóa, subtotal, dữ liệu bị từ chối và equality theo thành phần. Với `BigDecimal`, `equals()` có xét scale (`10.0` khác `10.00`); nếu nghiệp vụ xem hai giá trị này bằng nhau về số học, hãy chuẩn hóa scale hoặc so sánh bằng `compareTo()` theo quy tắc miền dữ liệu.
+The tests focus on the contract: normalized SKU, subtotal calculation, rejected inputs, and component-wise equality. Note that `BigDecimal.equals()` considers scale (`10.0` differs from `10.00`); if business logic treats them as numerically equal, normalize scale or compare with `compareTo()` per domain rules.
 
-## 4. Kiểm tra bản sao phòng vệ trong record chứa collection
+## 4. Testing Defensive Copying in Records Containing Collections
 
-Record không tự tạo bất biến sâu. Nếu một thành phần trỏ đến `List` có thể thay đổi, người gọi vẫn có thể sửa nội dung qua tham chiếu bên ngoài.
+Records do not automatically provide deep immutability. If a component points to a mutable `List`, callers could still alter its contents through an external reference.
 
-Tạo `OrderBatch.java`:
+Create `OrderBatch.java`:
 
 ```java
 package vn.example.orders;
@@ -189,9 +189,9 @@ public record OrderBatch(String id, List<OrderLine> lines) {
 }
 ```
 
-`List.copyOf()` tạo danh sách không thể sửa và từ chối phần tử `null`. Nó là bản sao phòng vệ cho cấu trúc danh sách; nếu phần tử bên trong có thể thay đổi, vẫn cần xem xét tính bất biến của từng phần tử. Trong ví dụ, `OrderLine` chỉ chứa `String`, `int` và `BigDecimal` nên các thành phần đó phù hợp với mục tiêu dữ liệu bất biến.
+`List.copyOf()` creates an unmodifiable list and rejects `null` elements. It serves as a defensive copy for the list structure; if the elements themselves were mutable, element immutability would still require attention. In this example, `OrderLine` contains only `String`, `int`, and `BigDecimal`, fitting immutable data goals.
 
-Tạo `OrderBatchTest.java`:
+Create `OrderBatchTest.java`:
 
 ```java
 package vn.example.orders;
@@ -222,11 +222,11 @@ class OrderBatchTest {
 }
 ```
 
-Test này chứng minh hai hành vi quan trọng: thay đổi danh sách nguồn không làm thay đổi record đã tạo; người gọi không thể thêm phần tử vào danh sách trả về. Không kiểm tra lớp triển khai cụ thể như `ImmutableCollections`, vì chi tiết đó không thuộc hợp đồng API.
+This test proves two important guarantees: mutating the source list does not alter the constructed record, and callers cannot add elements to the returned list. Do not assert against concrete internal implementation classes such as `ImmutableCollections`, as that detail is not part of the API contract.
 
-## 5. Dùng pattern matching cho `instanceof` và kiểm thử mọi nhánh
+## 5. Using Pattern Matching for `instanceof` and Testing Every Branch
 
-Tạo `OrderFormatter.java`:
+Create `OrderFormatter.java`:
 
 ```java
 package vn.example.orders;
@@ -243,9 +243,9 @@ public final class OrderFormatter {
 }
 ```
 
-Pattern `OrderLine line` kết hợp kiểm tra kiểu và tạo biến `line`. Biến chỉ có hiệu lực ở những vị trí mà luồng điều khiển đảm bảo kiểm tra đã thành công (*flow scoping*). Khi `value` là `null`, `instanceof` trả về `false`; khi là một kiểu khác, nhánh record cũng không được thực hiện.
+The `OrderLine line` pattern combines the type check with binding `line`. The variable is in scope only where control flow guarantees the check succeeded (*flow scoping*). When `value` is `null`, `instanceof` returns `false`; when it is another type, the record branch is likewise skipped.
 
-Tạo `OrderFormatterTest.java`:
+Create `OrderFormatterTest.java`:
 
 ```java
 package vn.example.orders;
@@ -275,11 +275,11 @@ class OrderFormatterTest {
 }
 ```
 
-Ba test bao phủ trường hợp đúng kiểu, kiểu không liên quan và `null`. Không cần test biến pattern bằng reflection hoặc kiểm tra cấu trúc bytecode; điều quan trọng là hợp đồng hàm được giữ.
+These three tests cover the matching type, an unrelated type, and `null`. You do not need to test pattern variables via reflection or inspect bytecode layout; what matters is upholding the method's contract.
 
-## 6. Tổ chức Stream pipeline để dễ kiểm thử
+## 6. Structuring Stream Pipelines for Testability
 
-Tạo `OrderQueries.java`:
+Create `OrderQueries.java`:
 
 ```java
 package vn.example.orders;
@@ -322,19 +322,19 @@ public final class OrderQueries {
 }
 ```
 
-Ba phương thức thể hiện ba mục đích riêng:
+The three methods demonstrate three distinct purposes:
 
-- `positiveLines`: kiểm tra kiểu bằng pattern matching, chỉ phát dòng hàng có số lượng dương. Mỗi đầu vào tạo ra 0 hoặc 1 kết quả.
-- `flatten`: mỗi batch có thể chứa 0 hoặc nhiều dòng hàng; `mapMulti()` phát từng dòng vào stream kết quả.
-- `total`: ánh xạ từng dòng thành subtotal rồi cộng bằng `reduce`.
+- `positiveLines`: checks types with pattern matching and emits only order lines with positive quantities. Each input yields zero or one output.
+- `flatten`: each batch can hold zero or more order lines; `mapMulti()` emits each line into the resulting stream.
+- `total`: maps each line to its subtotal and sums them with `reduce`.
 
-`mapMulti()` phù hợp khi callback có thể phát 0, 1 hoặc nhiều phần tử trực tiếp qua `downstream.accept()`. `flatMap()` phù hợp khi logic tự nhiên trả về một `Stream` con. Không mặc định `mapMulti()` luôn nhanh hơn; chọn cách diễn đạt dễ đọc trước, chỉ tối ưu sau khi đo trên dữ liệu thực.
+`mapMulti()` fits well when a callback emits zero, one, or many elements directly via `downstream.accept()`. `flatMap()` fits well when logic naturally returns a child `Stream`. Never assume `mapMulti()` is always faster; choose the clearer expression first, and optimize only after measuring on real data.
 
-`Stream.toList()` trả về danh sách không thể sửa. Vì stream từ `List` là ordered stream, kết quả giữ encounter order của các phần tử được phát ra. Không dựa vào thứ tự này nếu nguồn dữ liệu hoặc pipeline đã chuyển sang một nguồn không có thứ tự.
+`Stream.toList()` returns an unmodifiable list. Because streams backed by `List` are ordered streams, the result preserves the encounter order of emitted elements. Do not depend on that order if the source or pipeline switches to an unordered source.
 
-## 7. Kiểm thử Stream: kết quả, thứ tự, rỗng và tính không thể sửa
+## 7. Testing Streams: Results, Order, Empty Cases, and Unmodifiability
 
-Tạo `OrderQueriesTest.java`:
+Create `OrderQueriesTest.java`:
 
 ```java
 package vn.example.orders;
@@ -397,20 +397,20 @@ class OrderQueriesTest {
 }
 ```
 
-Những điều test đang xác minh:
+What these tests verify:
 
-1. Đầu vào hỗn hợp được lọc đúng; kiểu không phù hợp và `null` không tạo kết quả.
-2. Dòng hàng số lượng 0 bị loại theo quy tắc nghiệp vụ của truy vấn.
-3. Thứ tự phần tử được giữ với nguồn `List` có thứ tự.
-4. `flatten()` xử lý batch rỗng và batch nhiều dòng.
-5. `toList()` không cho phép sửa danh sách kết quả.
-6. Stream rỗng tạo danh sách rỗng và tổng bằng `BigDecimal.ZERO`.
+1. Heterogeneous input is filtered properly; unrelated types and `null` produce no output.
+2. Zero-quantity lines are excluded per the query's business rule.
+3. Element ordering is preserved for an ordered `List` source.
+4. `flatten()` handles empty batches and multi-line batches.
+5. `toList()` prevents mutating the returned list.
+6. Empty streams produce an empty list and a `BigDecimal.ZERO` total.
 
-Không viết test dựa vào số lần lambda được gọi hoặc cách JVM tối ưu stream. Các chi tiết này có thể thay đổi; test nên xác minh kết quả và hợp đồng đã công bố.
+Do not write tests asserting how many times a lambda was invoked or how the JVM optimizes streams. Those details may change; tests should verify outputs and published contracts.
 
-## 8. Cấu hình Maven để biên dịch theo Java 16
+## 8. Configuring Maven to Compile for Java 16
 
-Ví dụ `pom.xml` dùng compiler release 16 và JUnit Jupiter 5:
+Sample `pom.xml` using compiler release 16 and JUnit Jupiter 5:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -453,13 +453,13 @@ Ví dụ `pom.xml` dùng compiler release 16 và JUnit Jupiter 5:
 </project>
 ```
 
-Các phiên bản dependency/plugin trong ví dụ là mốc minh họa có thể tái lập; khi bắt đầu dự án mới, kiểm tra phiên bản còn được duy trì, yêu cầu JDK và ghi lại trong dependency management của nhóm. JUnit Jupiter 5 phù hợp nếu cần chạy test trên Java 16; khi chọn một major version test framework mới hơn, hãy kiểm tra JDK tối thiểu mà chính framework yêu cầu.
+Dependency and plugin versions in this example are reproducible reference points; when starting a new project, check for currently maintained versions and JDK requirements and record them in your team's dependency management. JUnit Jupiter 5 is suitable if tests must run on Java 16; when adopting a newer major version of a test framework, verify its minimum required JDK.
 
-JDK chạy Maven có thể là JDK LTS mới hơn. `maven.compiler.release` đặt baseline ngôn ngữ/API/bytecode cho mã nguồn. Nếu cần test trên runtime khác, cấu hình test toolchain riêng và chạy test trên runtime đó; không suy ra runtime test chỉ từ `maven.compiler.release`.
+The JDK running Maven can be a newer LTS JDK. `maven.compiler.release` sets the language/API/bytecode baseline for source code. If tests must run on a different runtime, configure a separate test toolchain and run tests on that runtime; do not infer the test runtime from `maven.compiler.release` alone.
 
-## 9. Chạy test và đọc kết quả
+## 9. Running Tests and Reading Results
 
-Từ thư mục có `pom.xml`, kiểm tra JDK và chạy:
+From the directory containing `pom.xml`, check the JDK and run:
 
 ```bash
 java --version
@@ -467,105 +467,105 @@ mvn -version
 mvn clean test
 ```
 
-Chạy riêng một lớp test:
+Run a single test class:
 
 ```bash
 mvn -Dtest=OrderLineTest test
 mvn -Dtest=OrderQueriesTest test
 ```
 
-Chạy toàn bộ vòng xác minh trước khi đóng gói:
+Run the full verification lifecycle before packaging:
 
 ```bash
 mvn clean verify
 ```
 
-Khi build thành công, Maven báo số test chạy, số lỗi assertion, số test thất bại và số test bị bỏ qua. Không chỉ kiểm tra exit code; hãy đọc báo cáo trong `target/surefire-reports` để biết test nào thất bại và assertion nào không đạt.
+When a build completes, Maven reports test run counts, assertion errors, failures, and skipped tests. Do not check only the exit code; inspect reports in `target/surefire-reports` to see which tests failed and which assertions did not hold.
 
-Để xác nhận class file của mã ứng dụng được tạo theo Java 16, dùng `javap -verbose` trên một lớp trong `target/classes`; tìm `major version: 60`. Nếu cần xác nhận runtime thực sự chạy test, kiểm tra JVM của Maven bằng `mvn -version` và log/diagnostic trong test process.
+To confirm application class files were compiled for Java 16, run `javap -verbose` on a class in `target/classes` and check for `major version: 60`. To verify which runtime actually executed the tests, check Maven's JVM via `mvn -version` and diagnostics/logs inside the test process.
 
-## 10. Cách thiết kế test tốt cho từng tính năng
+## 10. Designing Good Tests for Each Feature
 
-| Tính năng | Nên kiểm thử | Tránh kiểm thử |
+| Feature | What to Test | What to Avoid Testing |
 | --- | --- | --- |
-| Record | Constructor validation, chuẩn hóa dữ liệu, accessor, equality/hash code theo thành phần, defensive copy nếu có collection | Tên lớp triển khai collection nội bộ, thứ tự field trong bytecode |
-| Pattern matching `instanceof` | Nhánh đúng kiểu, sai kiểu, `null`, kết quả khi biến pattern được dùng sau kiểm tra | Cách compiler đặt biến cục bộ trong bytecode |
-| `Stream.toList()` | Nội dung, encounter order của ordered source, danh sách không thể sửa | Kiểu concrete của danh sách, giả định nó là `ArrayList` |
-| `Stream.mapMulti()` | Phát 0/1/nhiều kết quả, thứ tự, nhóm rỗng, điều kiện lọc | Số lần callback nội bộ được gọi hoặc giả định hiệu năng tuyệt đối |
-| Stream reduction | Tổng/giá trị tổng hợp, đầu vào rỗng, phép toán và kiểu số phù hợp | So sánh `double` tiền tệ bằng `==` |
+| Record | Constructor validation, data normalization, accessors, component-wise equality/hashCode, defensive copies for collections | Internal collection implementation class names, bytecode field ordering |
+| Pattern matching `instanceof` | Matching type, non-matching type, `null`, results when the pattern variable is used after the check | How the compiler allocates local variables in bytecode |
+| `Stream.toList()` | Contents, encounter order on ordered sources, list unmodifiability | Concrete list implementation class, assuming it is `ArrayList` |
+| `Stream.mapMulti()` | Emitting 0/1/many elements, order, empty groups, filtering predicates | Number of internal callback invocations or absolute performance assumptions |
+| Stream reduction | Sum/aggregate value, empty input, correct operators and numeric types | Comparing monetary `double` values with `==` |
 
-### Dữ liệu test nên bao phủ
+### Test Data to Cover
 
-- **Giá trị bình thường:** một dòng hàng hợp lệ, một batch có nhiều dòng.
-- **Biên:** chuỗi chỉ có khoảng trắng, số lượng 0, tổng bằng 0.
-- **Dữ liệu không hợp lệ:** `null` ở trường bắt buộc, số lượng âm, giá âm.
-- **Đầu vào rỗng:** danh sách rỗng, batch rỗng.
-- **Đầu vào hỗn hợp:** kiểu đúng, kiểu sai và `null` khi API chấp nhận danh sách hỗn hợp.
-- **Tính không thể sửa:** thử thao tác thay đổi trên danh sách do `toList()`/`List.copyOf()` trả về.
+- **Normal values:** a valid order line, a batch with multiple lines.
+- **Boundary values:** whitespace-only strings, zero quantity, zero total.
+- **Invalid inputs:** `null` in required fields, negative quantity, negative price.
+- **Empty inputs:** empty list, empty batch.
+- **Mixed inputs:** matching types, mismatched types, and `null` when an API accepts heterogeneous lists.
+- **Unmodifiability:** attempting mutations on lists returned by `toList()` or `List.copyOf()`.
 
-Không nhất thiết tạo test cho mọi tổ hợp dữ liệu. Chọn trường hợp đại diện cho từng quy tắc nghiệp vụ và nhánh điều khiển, đồng thời giữ test nhỏ để lỗi dễ xác định.
+You do not need tests for every combinatorial input permutation. Choose representative cases for each business rule and control branch while keeping tests concise so failures pinpoint causes immediately.
 
-## 11. Các lỗi thường gặp khi viết ví dụ và test
+## 11. Common Mistakes When Writing Examples and Tests
 
-| Lỗi | Vì sao không tốt? | Cách tổ chức tốt hơn |
+| Mistake | Why It Is Problematic | Better Practice |
 | --- | --- | --- |
-| Dùng `record` chứa `List` mutable mà không sao chép | Caller có thể thay đổi dữ liệu bên trong record | Dùng `List.copyOf()` nếu hợp đồng yêu cầu collection không thể sửa |
-| Kiểm thử `record` chỉ bằng `toString()` | Bỏ sót validation, equality và tính bất biến | Test constructor, accessor, equality và defensive copy |
-| Không test `null` cho `instanceof` | Bỏ sót nhánh thực tế: `null instanceof Type` là `false` | Có test riêng cho `null` và kiểu không phù hợp |
-| Gọi `add()` lên kết quả `Stream.toList()` rồi coi lỗi là bug của JDK | Danh sách được cam kết là không thể sửa | Tạo `new ArrayList<>(result)` nếu nghiệp vụ cần cập nhật |
-| Dùng side effect để thu kết quả Stream | Khó kiểm soát, dễ lỗi khi chạy song song | Dùng collector hoặc `mapMulti`/`map`/`filter` trả kết quả rõ ràng |
-| Test dựa vào thứ tự của unordered source | Kết quả không được bảo đảm theo thứ tự đó | Chọn ordered source hoặc so sánh như tập hợp khi thứ tự không quan trọng |
-| Dùng `double` cho tiền | Sai số dấu phẩy động làm test khó ổn định | Dùng `BigDecimal` và quy tắc scale/rounding rõ ràng |
-| Chạy test bằng JDK khác compiler mà không biết | Có thể che giấu hoặc tạo lỗi tương thích | In phiên bản compiler/runtime và cấu hình toolchain rõ ràng |
-| Bật preview cho record/`instanceof` pattern | Hai tính năng này đã final từ Java 16 | Dùng `--release 16`, không bật preview |
+| Putting a mutable `List` in a `record` without copying | Callers can mutate internal record state externally | Use `List.copyOf()` when the contract requires an unmodifiable collection |
+| Testing a `record` only with `toString()` | Misses validation, equality, and immutability | Test constructor, accessors, equality, and defensive copies |
+| Omitting `null` tests for `instanceof` | Misses real-world branch: `null instanceof Type` is `false` | Add explicit tests for `null` and mismatched types |
+| Calling `add()` on `Stream.toList()` and treating the failure as a JDK bug | The returned list is guaranteed unmodifiable | Create `new ArrayList<>(result)` if business logic requires updates |
+| Using side effects to collect Stream results | Hard to control and breaks under parallel execution | Use collectors or `mapMulti`/`map`/`filter` to return results cleanly |
+| Writing order-dependent tests on unordered sources | Output order is not guaranteed | Use an ordered source or compare as a set/bag when order is irrelevant |
+| Using `double` for money | Floating-point precision error destabilizes tests | Use `BigDecimal` with explicit scale and rounding rules |
+| Running tests on an unexpected JDK unknowingly | Can hide or introduce compatibility failures | Print compiler/runtime versions and configure toolchains explicitly |
+| Enabling preview for `record` / `instanceof` patterns | Both features were finalized in Java 16 | Use `--release 16` without preview flags |
 
-## 12. Quy trình thực hành đề xuất
+## 12. Recommended Practice Workflow
 
 ```mermaid
 flowchart TD
-    A["Tạo project và package"] --> B["Viết record + validation"]
-    B --> C["Viết test invariant và value equality"]
-    C --> D["Viết formatter dùng instanceof pattern"]
-    D --> E["Test đúng kiểu, sai kiểu, null"]
-    E --> F["Viết Stream queries"]
-    F --> G["Test kết quả, thứ tự, rỗng, immutability"]
-    G --> H["Cấu hình Maven release 16"]
-    H --> I["Chạy mvn clean verify"]
-    I --> J["Kiểm tra report và class major 60"]
+    A["Create project and packages"] --> B["Write record + validation"]
+    B --> C["Write invariant and value-equality tests"]
+    C --> D["Write formatter using instanceof pattern"]
+    D --> E["Test matching type, mismatch, null"]
+    E --> F["Write Stream queries"]
+    F --> G["Test results, order, empty, immutability"]
+    G --> H["Configure Maven release 16"]
+    H --> I["Run mvn clean verify"]
+    I --> J["Inspect reports and class major 60"]
 ```
 
-Đi theo từng lớp giúp xác định lỗi ở đúng nơi: lỗi dữ liệu thuộc record, lỗi phân nhánh thuộc formatter, lỗi biến đổi/tổng hợp thuộc query, còn lỗi môi trường thuộc cấu hình build/runtime.
+Working layer by layer isolates defects quickly: data issues live in records, branching issues in formatters, transformation/aggregation issues in queries, and environment issues in build/runtime configuration.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-### Bài 1 — Bổ sung kiểm thử cho record
+### Exercise 1 — Extend Record Validation Tests
 
-Thêm một thành phần `discountRate` kiểu `BigDecimal` vào một record mới. Xác định miền giá trị hợp lệ, viết compact constructor và test cho giá trị biên. Nếu record chứa collection, kiểm thử bản sao phòng vệ.
+Add a `discountRate` component of type `BigDecimal` to a new record. Define its valid range, implement a compact constructor, and write tests for boundary values. If the record holds a collection, test defensive copying.
 
-### Bài 2 — Mở rộng pattern matching
+### Exercise 2 — Expand Pattern Matching
 
-Viết `describe(Object value)` hỗ trợ `OrderLine`, `OrderBatch`, `String` và kiểu không xác định. Với mỗi nhánh, viết một test; thêm trường hợp `null`. Không dùng ép kiểu thủ công sau `instanceof`.
+Write `describe(Object value)` supporting `OrderLine`, `OrderBatch`, `String`, and unknown types. Write one test per branch plus a `null` case. Do not use manual casts after `instanceof`.
 
-### Bài 3 — So sánh `mapMulti()` và `flatMap()`
+### Exercise 3 — Compare `mapMulti()` and `flatMap()`
 
-Viết hai hàm làm phẳng danh sách batch thành danh sách dòng hàng, một hàm dùng `mapMulti()` và một hàm dùng `flatMap()`. Viết test để xác minh hai hàm trả cùng kết quả với batch rỗng, batch một phần tử và batch nhiều phần tử. Không kết luận hàm nào nhanh hơn nếu chưa benchmark.
+Write two methods that flatten a list of batches into a list of order lines, one using `mapMulti()` and one using `flatMap()`. Write tests verifying both return identical results for empty batches, single-element batches, and multi-element batches. Do not claim either is faster without benchmarking.
 
-### Bài 4 — Kiểm thử danh sách đầu ra
+### Exercise 4 — Test Result List Mutability
 
-Tạo stream trả danh sách kết quả bằng `toList()`. Kiểm tra nội dung, thứ tự và ngoại lệ khi thêm/xóa. Sau đó tạo `ArrayList` từ kết quả và kiểm tra phiên bản mutable.
+Create a stream returning a result list via `toList()`. Verify contents, order, and the exception thrown when adding or removing elements. Then build an `ArrayList` from the result and verify the mutable copy.
 
-### Bài 5 — Tích hợp vào build
+### Exercise 5 — Integrate into the Build
 
-Đưa các lớp và test vào project Maven. Dùng JDK LTS hiện được hỗ trợ, cấu hình `maven.compiler.release` là 16, chạy `mvn clean verify` và xác minh major version 60. Ghi lại JDK chạy Maven và JDK runtime của test.
+Place your classes and tests into a Maven project. Using a supported LTS JDK, set `maven.compiler.release` to 16, run `mvn clean verify`, and confirm major version 60. Record both the JDK running Maven and the test runtime JDK.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [JEP 395 — Records](https://openjdk.org/jeps/395) — record trở thành tính năng ngôn ngữ chính thức ở Java 16.
-- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching cho `instanceof` trở thành chính thức ở Java 16.
-- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — hợp đồng `mapMulti()` và `toList()`.
-- [Java SE 16 — Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html) — quy tắc ngôn ngữ của record.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — JUnit Jupiter, assertions và test lifecycle.
-- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — đặt Java release trong Maven.
-- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — khám phá và thực thi test trong Maven.
+- [JEP 395 — Records](https://openjdk.org/jeps/395) — records became a finalized language feature in Java 16.
+- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching for `instanceof` became finalized in Java 16.
+- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — contracts for `mapMulti()` and `toList()`.
+- [Java SE 16 — Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html) — language rules for records.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — JUnit Jupiter, assertions, and test lifecycle.
+- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — configuring Java release in Maven.
+- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — test discovery and execution in Maven.
 
-**Nguyên tắc áp dụng:** Tổ chức ví dụ theo trách nhiệm, kiểm thử hợp đồng công khai và bao phủ các trường hợp đúng, sai, rỗng cùng giới hạn sửa đổi. Dùng record để mô tả dữ liệu có giá trị, pattern matching để xử lý kiểu an toàn và Stream để biến đổi dữ liệu theo pipeline rõ ràng. Giữ cấu hình build ở baseline Java 16 khi cần, đồng thời dùng JDK còn được hỗ trợ để phát triển và chạy test.
+**Rule of thumb:** Organize examples by responsibility, test public contracts, and cover valid, invalid, empty, and mutability boundaries. Use records to model value data, pattern matching for safe type handling, and Streams for clear transformation pipelines. Keep build configuration at a Java 16 baseline when required, while developing and testing on a currently supported JDK.

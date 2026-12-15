@@ -1,24 +1,24 @@
-# Độ rộng kiểu, dấu của số và hậu tố `long` trong Java hiện đại
+# Type Width, Signedness, and the `long` Suffix in Modern Java
 
-> **Phạm vi bài học:** Hiểu chính xác số bit của các kiểu nguyên thủy, cách Java diễn giải số có dấu, kiểu của *numeric literal*, hậu tố `L`, quy tắc nâng/ép kiểu và các lỗi tràn số. Đây là kiến thức nền của Java vẫn áp dụng nguyên vẹn trên JDK hiện đại. Phần cú pháp liên quan trực tiếp Java 7 là **binary literal `0b...`** và **dấu gạch dưới `_` trong literal số**; các quy tắc `int`/`long`/dấu đã tồn tại trước Java 7 nhưng vẫn thiết yếu khi đọc và viết code hiện nay.
+> **Lesson Scope:** Understand the exact bit counts of primitive types, how Java interprets signed numbers, the types of *numeric literals*, the `L` suffix, promotion/casting rules, and overflow bugs. This is foundational Java knowledge that applies intact on modern JDKs. The syntax parts directly tied to Java 7 are **binary literals `0b...`** and **underscores `_` in numeric literals**; the `int`/`long`/signedness rules existed prior to Java 7 but remain essential when reading and writing code today.
 
-## 1. Độ rộng kiểu là gì, vì sao phải quan tâm?
+## 1. What Is Type Width, and Why Does It Matter?
 
-**Độ rộng kiểu (bit width)** là số bit Java dùng để biểu diễn một giá trị của kiểu nguyên thủy. Với các kiểu số nguyên, số bit quyết định miền giá trị, cách bit dấu được hiểu và kết quả của phép chuyển kiểu, dịch bit, overflow. Đây là đặc tả của ngôn ngữ Java, **không phụ thuộc máy đang chạy hệ điều hành 32-bit hay 64-bit**.
+**Type width (bit width)** is the number of bits Java uses to represent a value of a primitive type. For integer types, the bit count determines the value range, how the sign bit is interpreted, and the results of conversions, bit shifts, and overflow. This is part of the Java language specification and **does not depend on whether the machine runs a 32-bit or 64-bit operating system**.
 
-| Kiểu nguyên thủy | Độ rộng | Có dấu? | Miền giá trị / ý nghĩa |
+| Primitive Type | Width | Signed? | Value Range / Meaning |
 | --- | ---: | --- | --- |
-| `byte` | 8 bit | Có | -128 đến 127 |
-| `short` | 16 bit | Có | -32.768 đến 32.767 |
-| `int` | 32 bit | Có | -2.147.483.648 đến 2.147.483.647 |
-| `long` | 64 bit | Có | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 |
-| `char` | 16 bit | **Không** | 0 đến 65.535; một đơn vị mã **UTF-16**, không nhất thiết là một ký tự Unicode hoàn chỉnh |
-| `float` | 32 bit | Số dấu phẩy động | IEEE 754 binary32; có bit dấu, số mũ và phần trị |
-| `double` | 64 bit | Số dấu phẩy động | IEEE 754 binary64; có bit dấu, số mũ và phần trị |
+| `byte` | 8 bits | Yes | -128 to 127 |
+| `short` | 16 bits | Yes | -32,768 to 32,767 |
+| `int` | 32 bits | Yes | -2,147,483,648 to 2,147,483,647 |
+| `long` | 64 bits | Yes | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
+| `char` | 16 bits | **No** | 0 to 65,535; one **UTF-16** code unit, not necessarily a complete Unicode character |
+| `float` | 32 bits | Floating-point | IEEE 754 binary32; has sign bit, exponent, and significand |
+| `double` | 64 bits | Floating-point | IEEE 754 binary64; has sign bit, exponent, and significand |
 
-`boolean` chỉ có `true`/`false`, **không phải kiểu số** và Java Language Specification không quy định một độ rộng lưu trữ cố định cho mỗi giá trị `boolean`. Bảng trên nói về *primitive value*, không phải kích thước của object wrapper như `Integer` hoặc bộ nhớ một phần tử mảng.
+`boolean` only has `true`/`false`, **is not a numeric type**, and the Java Language Specification does not mandate a fixed storage width for each `boolean` value. The table above refers to *primitive values*, not the size of wrapper objects like `Integer` or the memory of an array element.
 
-Mã kiểm tra chạy trên JDK 17+; lưu thành `NumericWidthsDemo.java`:
+Verification code running on JDK 17+; save as `NumericWidthsDemo.java`:
 
 ```java
 public class NumericWidthsDemo {
@@ -50,71 +50,71 @@ char=16 0..65535
 float=32 double=64
 ```
 
-Trong code thực tế, dùng `Byte.MIN_VALUE`/`MAX_VALUE`, `Integer.MIN_VALUE`/`MAX_VALUE` và `Long.MIN_VALUE`/`MAX_VALUE` để tránh nhập nhầm giới hạn. `SIZE` là số bit, không phải số byte.
+In real code, use `Byte.MIN_VALUE`/`MAX_VALUE`, `Integer.MIN_VALUE`/`MAX_VALUE`, and `Long.MIN_VALUE`/`MAX_VALUE` to avoid mistyping limits. `SIZE` is the number of bits, not bytes.
 
-## 2. “Có dấu” nghĩa là gì?
+## 2. What Does "Signed" Mean?
 
-### 2.1. Các kiểu số nguyên có dấu
+### 2.1. Signed Integer Types
 
-`byte`, `short`, `int`, `long` biểu diễn số nguyên có dấu theo **two's complement** (bù hai). Với độ rộng `n` bit, miền giá trị là từ `-2^(n-1)` đến `2^(n-1)-1`. Một bit cao nhất thể hiện dấu theo cách diễn giải two's complement: ví dụ bit pattern 8 bit `1111_1111` của `byte` là **-1**, còn `0111_1111` là **127**.
+`byte`, `short`, `int`, and `long` represent signed integers using **two's complement**. With width `n` bits, the value range is from `-2^(n-1)` to `2^(n-1)-1`. The highest bit indicates the sign under two's complement interpretation: for example, the 8-bit `byte` bit pattern `1111_1111` is **-1**, whereas `0111_1111` is **127**.
 
-Đó là lý do miền âm có nhiều hơn miền dương một giá trị: `Integer.MIN_VALUE` bằng -2.147.483.648, nhưng `Integer.MAX_VALUE` chỉ bằng 2.147.483.647. Không thể lấy giá trị dương tương ứng của `Integer.MIN_VALUE` trong chính `int` mà không bị overflow.
+That is why the negative range has one more value than the positive range: `Integer.MIN_VALUE` is -2,147,483,648, whereas `Integer.MAX_VALUE` is only 2,147,483,647. You cannot take the corresponding positive value of `Integer.MIN_VALUE` within `int` itself without overflowing.
 
-**`char` là ngoại lệ:** `char` cũng có 16 bit, nhưng **không có dấu**, dùng làm một đơn vị mã UTF-16. Trong phép toán số học, `char` thường được nâng lên `int`. Với ký tự Unicode ngoài BMP (chẳng hạn nhiều emoji), một code point dùng **hai** `char` (surrogate pair); vì vậy không dùng `char` để mặc định biểu diễn mọi ký tự Unicode.
+**`char` is the exception:** `char` is also 16 bits, but **unsigned**, used as a UTF-16 code unit. In arithmetic operations, `char` is usually promoted to `int`. For Unicode characters outside the BMP (such as many emojis), one code point uses **two** `char` values (a surrogate pair); therefore do not assume a single `char` represents every Unicode character.
 
-### 2.2. Chuyển kiểu không thay đổi ý nghĩa của bit theo mong muốn của người viết
+### 2.2. Type Conversion Does Not Change Bit Meaning to Match the Writer's Wish
 
-Ví dụ `(byte) 0xFF` giữ 8 bit thấp `1111_1111`, nên giá trị `byte` là -1. Khi cần đọc một octet trong giao thức như **số không dấu 0..255**, ta có thể chuyển cách diễn giải bằng:
+For example, `(byte) 0xFF` keeps the low 8 bits `1111_1111`, so the `byte` value is -1. When you need to read an octet in a protocol as an **unsigned number 0..255**, you can change the interpretation using:
 
 ```java
 byte raw = (byte) 0xFF;
 int unsignedValue = raw & 0xFF;            // 255
-int sameValue = Byte.toUnsignedInt(raw);    // 255: API Java 8+
+int sameValue = Byte.toUnsignedInt(raw);    // 255: Java 8+ API
 ```
 
-Đây là *snippet* đặt trong method; không phải chương trình có `main`. Trong Java, `Byte.toUnsignedInt` trả về `int`, **không tạo một kiểu `unsigned byte` mới**. Tương tự, `Integer.toUnsignedLong`, `Integer.compareUnsigned`, `Long.parseUnsignedLong` là tiện ích được bổ sung từ **Java 8** để làm việc với cách diễn giải không dấu; các kiểu `int` và `long` vẫn là kiểu signed.
+This is a *snippet* placed inside a method; it is not a program with `main`. In Java, `Byte.toUnsignedInt` returns `int` and **does not create a new `unsigned byte` type**. Similarly, `Integer.toUnsignedLong`, `Integer.compareUnsigned`, and `Long.parseUnsignedLong` are utilities added in **Java 8** for working with unsigned interpretations; `int` and `long` themselves remain signed types.
 
-## 3. Literal nguyên: kiểu được quyết định ngay khi biên dịch
+## 3. Integer Literals: Type Is Decided at Compile Time
 
-*Integer literal* là hằng số nguyên viết trực tiếp trong mã nguồn: `42`, `0xFF`, `0b1010`, `1_000`, `3_000_000_000L`. Java không suy ra rằng một literal “quá lớn với `int`” thì tự chuyển nó sang `long`.
+An *integer literal* is an integer constant written directly in source code: `42`, `0xFF`, `0b1010`, `1_000`, `3_000_000_000L`. Java does not infer that a literal "too large for `int`" should automatically become `long`.
 
-**Quy tắc cốt lõi:**
+**Core rules:**
 
-- Literal nguyên **không có hậu tố `L`/`l`** có kiểu `int`.
-- Literal nguyên **có hậu tố `L`/`l`** có kiểu `long`.
-- Luôn ưu tiên chữ hoa **`L`** vì chữ thường `l` dễ nhầm với chữ số `1`.
-- Dấu trừ `-` là **toán tử một ngôi**, không phải một phần của literal. Vì vậy `-42L` được phân tích thành toán tử `-` tác động lên literal `42L`.
-- Phân biệt *kiểu của literal* với *kiểu biến nhận giá trị*: khai báo `long` ở bên trái **không cứu được** một literal `int` sai phạm vi hoặc phép tính `int` đã tràn trước đó.
+- An integer literal **without an `L`/`l` suffix** has type `int`.
+- An integer literal **with an `L`/`l` suffix** has type `long`.
+- Always prefer uppercase **`L`** because lowercase `l` is easily confused with the digit `1`.
+- The minus sign `-` is a **unary operator**, not part of the literal. Thus `-42L` is parsed as the `-` operator applied to the literal `42L`.
+- Distinguish the *type of a literal* from the *type of the receiving variable*: declaring `long` on the left-hand side **cannot save** an out-of-range `int` literal or an `int` expression that already overflowed.
 
-### 3.1. Khi nào cần hậu tố `L`?
+### 3.1. When Is the `L` Suffix Needed?
 
 ```java
 int okInt = 2_000_000_000;
-long smallLong = 1_000;            // int literal, được widening sang long
-long largeLong = 3_000_000_000L;  // literal long ngay từ đầu
-long mask = 0xFFFF_FFFFL;         // kiểu long, giá trị dương 4294967295
+long smallLong = 1_000;            // int literal, widened to long
+long largeLong = 3_000_000_000L;  // long literal from the start
+long mask = 0xFFFF_FFFFL;         // type long, positive value 4294967295
 ```
 
-Các khai báo sau **không biên dịch**, chỉ để phân tích lỗi; không chép chúng vào file runnable:
+The following declarations **do not compile** and are only for error analysis; do not copy them into a runnable file:
 
 ```java
-long invalid = 3_000_000_000;  // ERROR: literal decimal thiếu L, vượt int
-int tooLarge = 3_000_000_000L; // ERROR: long không tự thu hẹp về int
-byte outOfRange = 128;         // ERROR: ngoài miền byte
+long invalid = 3_000_000_000;  // ERROR: decimal literal missing L, exceeds int
+int tooLarge = 3_000_000_000L; // ERROR: long does not automatically narrow to int
+byte outOfRange = 128;         // ERROR: outside byte range
 ```
 
-Với biên dương của `long`, `9_223_372_036_854_775_807L` là hợp lệ; lớn hơn `Long.MAX_VALUE` thì không thể biểu diễn bằng `long`. Với số nguyên vượt 64 bit, cân nhắc `java.math.BigInteger` thay vì ép kiểu hoặc chờ overflow.
+At the positive boundary of `long`, `9_223_372_036_854_775_807L` is valid; values larger than `Long.MAX_VALUE` cannot be represented as `long`. For integers exceeding 64 bits, consider `java.math.BigInteger` instead of casting or expecting overflow.
 
-**Trường hợp đặc biệt ở biên âm:** `-2147483648` và `-9223372036854775808L` là cú pháp hợp lệ nhờ quy tắc riêng cho literal giới hạn khi đứng ngay sau toán tử `-`. Ngược lại, literal dương `2147483648` hoặc `9223372036854775808L` đứng độc lập không hợp lệ. Trong code thông thường, dùng `Integer.MIN_VALUE`/`Long.MIN_VALUE` dễ đọc và ít sai hơn.
+**Special case at the negative boundary:** `-2147483648` and `-9223372036854775808L` are valid syntax thanks to a special rule for boundary literals placed immediately after the `-` operator. By contrast, standalone positive literals `2147483648` or `9223372036854775808L` are invalid. In ordinary code, using `Integer.MIN_VALUE`/`Long.MIN_VALUE` is easier to read and less error-prone.
 
-### 3.2. Cơ số và dấu gạch dưới: phần cú pháp Java 7 vẫn hữu ích
+### 3.2. Bases and Underscores: Java 7 Syntax That Remains Useful
 
-Java 7 đưa vào:
+Java 7 introduced:
 
-- Literal **nhị phân** bắt đầu bằng `0b` hoặc `0B`, ví dụ `0b1010_0101`.
-- Dấu `_` để nhóm chữ số trong numeric literal: `1_000_000`, `3_000_000_000L`, `0xFF_00`, `0b1111_0000`. Dấu gạch dưới **không làm thay đổi giá trị hay kiểu** của literal.
+- **Binary** literals starting with `0b` or `0B`, for example `0b1010_0101`.
+- Underscores `_` to group digits in numeric literals: `1_000_000`, `3_000_000_000L`, `0xFF_00`, `0b1111_0000`. Underscores **do not change the value or type** of a literal.
 
-Literal thập lục phân `0x` vẫn hữu ích cho bitmask. Cần nhớ kiểu và độ rộng: `0xFFFF_FFFF` là literal `int` với bit pattern 32 bit toàn 1 nên biểu diễn **-1**; `0xFFFF_FFFFL` là literal `long` 64 bit, cùng 32 bit thấp nhưng còn 32 bit cao bằng 0 nên biểu diễn **4.294.967.295**.
+Hexadecimal literals `0x` remain useful for bitmasks. Keep type and width in mind: `0xFFFF_FFFF` is an `int` literal with a 32-bit all-ones pattern and therefore represents **-1**; `0xFFFF_FFFFL` is a 64-bit `long` literal with the same low 32 bits and 32 zero high bits, representing **4,294,967,295**.
 
 ```java
 int binary = 0b1010_0101;     // 165
@@ -123,11 +123,11 @@ int signedHex = 0xFFFF_FFFF;  // -1
 long positiveHex = 0xFFFF_FFFFL; // 4294967295
 ```
 
-Dấu `_` chỉ được dùng **giữa các chữ số của literal**. Những cách viết như `1_`, `_1000` (khi đứng riêng), `0b_1010`, `1_.5`, `12_L` đều không hợp lệ trong vai trò literal số. Khi đọc dữ liệu từ chuỗi, `Long.parseLong("3_000")` **không** nhận gạch dưới, còn `Long.parseLong("3000")` thì nhận; ký hiệu `L` cũng chỉ thuộc cú pháp *source code*, không phải nội dung có thể truyền thẳng vào parser.
+`_` may only be used **between digits of a literal**. Forms like `1_`, `_1000` (standalone), `0b_1010`, `1_.5`, and `12_L` are all invalid as numeric literals. When reading data from strings, `Long.parseLong("3_000")` does **not** accept underscores, whereas `Long.parseLong("3000")` does; the `L` notation also belongs solely to *source code* syntax and cannot be passed directly to a parser.
 
-### 3.3. Chương trình quan sát kiểu literal
+### 3.3. Program to Observe Literal Types
 
-Lưu thành `LongLiteralDemo.java`:
+Save as `LongLiteralDemo.java`:
 
 ```java
 public class LongLiteralDemo {
@@ -162,52 +162,52 @@ hex long=4294967295
 parsed=3000000000
 ```
 
-## 4. Kiểu của phép tính và kiểu biến đích là hai vấn đề khác nhau
+## 4. Expression Type and Target Variable Type Are Two Different Matters
 
-### 4.1. Numeric promotion
+### 4.1. Numeric Promotion
 
-Java thực hiện *numeric promotion* trước nhiều phép toán:
+Java performs *numeric promotion* before many operations:
 
-- `byte`, `short` và `char` thường được nâng thành `int` khi tham gia cộng/trừ/nhân/chia với nhau. Vì vậy `byte + byte` trả **`int`**, không phải `byte`.
-- `int` kết hợp `long` thường tạo biểu thức kiểu `long`; ví dụ `intValue + 1L` là `long`.
-- `long` kết hợp `float` sẽ tạo kết quả `float`, có thể mất độ chính xác của phần nguyên; `float` kết hợp `double` cho kiểu `double`.
-- Gán một biểu thức `int` vào biến `long` chỉ *widening* **sau khi** biểu thức đó đã được tính.
+- `byte`, `short`, and `char` are normally promoted to `int` when used together in addition/subtraction/multiplication/division. Therefore `byte + byte` yields **`int`**, not `byte`.
+- `int` combined with `long` produces an expression of type `long`; for example, `intValue + 1L` is `long`.
+- `long` combined with `float` produces a `float` result, which can lose precision in the integer part; `float` combined with `double` yields `double`.
+- Assigning an `int` expression to a `long` variable only performs *widening* **after** the expression has been evaluated.
 
 ```java
 byte a = 100;
 byte b = 27;
-int sum = a + b;             // 127; kết quả là int
-long widened = (long) a + b; // phép cộng được thực hiện ở long
+int sum = a + b;             // 127; result is int
+long widened = (long) a + b; // addition is performed in long
 ```
 
-Với một **hằng compile-time** nằm trong phạm vi đích, Java cho phép một số phép narrowing trong khai báo: `byte b = 100 + 20;` hợp lệ vì giá trị hằng 120 vừa `byte`, nhưng `byte b = 100 + 40;` lỗi vì 140 vượt giới hạn. Ngoại lệ đối với hằng này không có nghĩa phép cộng hai biến `byte` tạo ra `byte`.
+For a **compile-time constant** within the target range, Java allows certain narrowing conversions in declarations: `byte b = 100 + 20;` is valid because the constant value 120 fits in `byte`, but `byte b = 100 + 40;` fails because 140 exceeds the limit. This exception for constants does not mean adding two `byte` variables produces a `byte`.
 
-### 4.2. Widening và narrowing
+### 4.2. Widening and Narrowing
 
-| Chuyển đổi | Ví dụ | Điều cần nhớ |
+| Conversion | Example | Key Point |
 | --- | --- | --- |
-| `int` → `long` | `long n = someInt;` | Không mất giá trị vì miền `long` chứa miền `int` |
-| `byte` → `int` | `int n = someByte;` | Giá trị âm vẫn âm (*sign extension*) |
-| `long` → `int` | `int n = (int) someLong;` | Bỏ các bit cao; có thể đổi giá trị nghiêm trọng |
-| `int` → `byte` | `byte n = (byte) 130;` | Chỉ giữ 8 bit thấp: kết quả -126 |
-| `long` → `double` | `double d = someLong;` | Không bảo đảm giữ nguyên mọi số nguyên 64 bit vì độ chính xác hữu hạn |
+| `int` → `long` | `long n = someInt;` | No value loss because `long`'s range contains `int`'s range |
+| `byte` → `int` | `int n = someByte;` | Negative values stay negative (*sign extension*) |
+| `long` → `int` | `int n = (int) someLong;` | Discards high bits; can drastically alter the value |
+| `int` → `byte` | `byte n = (byte) 130;` | Keeps only low 8 bits: result is -126 |
+| `long` → `double` | `double d = someLong;` | Not guaranteed to preserve every 64-bit integer due to finite precision |
 
-**Ép kiểu tường minh không kiểm tra overflow.** Khi cần chuyển `long` sang `int` mà **không chấp nhận mất dữ liệu**, dùng `Math.toIntExact(long)` (API từ **Java 8**) để nhận `ArithmeticException` nếu ngoài phạm vi.
+**Explicit casts do not check for overflow.** When you need to convert `long` to `int` **without accepting data loss**, use `Math.toIntExact(long)` (a **Java 8** API) to receive an `ArithmeticException` if out of range.
 
-## 5. Tràn số: vì sao `long` bên trái vẫn có thể sai?
+## 5. Overflow: Why `long` on the Left Can Still Be Wrong
 
-Giả sử cần đổi 30 ngày ra mili giây:
+Suppose you need to convert 30 days to milliseconds:
 
 ```java
 long wrongMillis = 30 * 24 * 60 * 60 * 1_000;
 long rightMillis = 30L * 24 * 60 * 60 * 1_000;
 ```
 
-**Dòng đầu sai:** toàn bộ toán hạng là `int`, nên phép nhân tính ở `int`, tràn qua giới hạn 2.147.483.647 rồi **mới** gán kết quả tràn cho `long`. Dòng thứ hai bắt đầu bằng `30L`, khiến chuỗi nhân thực hiện ở `long`. Có thể dùng `(long) days * ...` nếu giá trị `days` là biến kiểu `int`.
+**The first line is wrong:** all operands are `int`, so the multiplication is computed in `int`, overflows past 2,147,483,647, and **only then** assigns the overflowed result to `long`. The second line starts with `30L`, causing the multiplication chain to run in `long`. You can use `(long) days * ...` if `days` is an `int` variable.
 
-**Số nguyên Java không tự ném ngoại lệ khi overflow trong phép cộng/trừ/nhân bình thường**; kết quả vòng theo độ rộng cố định (two's complement). Đối với tính toán cần bảo toàn giá trị, dùng `Math.addExact`, `subtractExact`, `multiplyExact`, `toIntExact` (các API này có từ **Java 8**) hoặc `BigInteger` khi giá trị có thể vượt khỏi `long`.
+**Java integers do not automatically throw an exception on overflow in normal addition/subtraction/multiplication**; the result wraps around modulo the fixed width (two's complement). For calculations that must preserve exact values, use `Math.addExact`, `subtractExact`, `multiplyExact`, `toIntExact` (available since **Java 8**), or `BigInteger` when values may exceed `long`.
 
-Lưu thành `OverflowDemo.java`:
+Save as `OverflowDemo.java`:
 
 ```java
 public class OverflowDemo {
@@ -247,28 +247,28 @@ checked addition: overflow
 narrowing: outside int range
 ```
 
-**Các bẫy liên quan:**
+**Related pitfalls:**
 
-1. `(long) (a * b)` có thể ép kiểu **quá muộn** nếu `a` và `b` đều là `int`; dùng `(long) a * b` để phép nhân có kiểu `long` từ đầu.
-2. `-Integer.MIN_VALUE` vẫn ra `Integer.MIN_VALUE` do tràn số; `Math.negateExact(Integer.MIN_VALUE)` ném `ArithmeticException`.
-3. `long` cũng có thể tràn; hậu tố `L` giúp chọn kiểu 64 bit nhưng **không** tạo phạm vi vô hạn.
-4. Đừng dựa vào overflow như cách kiểm tra đầu vào; hãy kiểm tra miền giá trị và dùng checked arithmetic nếu nghiệp vụ yêu cầu tính đúng tuyệt đối.
+1. `(long) (a * b)` can cast **too late** if both `a` and `b` are `int`; use `(long) a * b` so the multiplication has type `long` from the beginning.
+2. `-Integer.MIN_VALUE` still produces `Integer.MIN_VALUE` due to overflow; `Math.negateExact(Integer.MIN_VALUE)` throws `ArithmeticException`.
+3. `long` can also overflow; the `L` suffix selects the 64-bit type but **does not** create an infinite range.
+4. Do not rely on overflow as input validation; check value ranges and use checked arithmetic if business rules require strict correctness.
 
-## 6. Dịch bit: độ rộng và dấu quyết định kết quả
+## 6. Bit Shifting: Width and Sign Determine the Result
 
-Các toán tử bit vẫn xuất hiện thường xuyên trong xử lý binary protocol, cờ trạng thái, checksum và serialization:
+Bitwise operators continue to appear frequently in binary protocol handling, status flags, checksums, and serialization:
 
-- `<<`: dịch trái, các bit tràn ra ngoài độ rộng bị loại bỏ.
-- `>>`: dịch phải **có giữ dấu**, điền bit dấu vào phía trái.
-- `>>>`: dịch phải **điền 0**, thường dùng khi xử lý bit pattern không dấu.
+- `<<`: left shift; bits shifted beyond the width are discarded.
+- `>>`: **signed** right shift; fills the left side with the sign bit.
+- `>>>`: **zero-fill** right shift; commonly used when handling unsigned bit patterns.
 
-**Kiểu toán hạng trái quyết định độ rộng của phép dịch.** Với `int`, số vị trí dịch chỉ dùng **5 bit thấp** của toán hạng phải (tương đương modulo 32); với `long` dùng **6 bit thấp** (modulo 64). Vì vậy:
+**The left operand's type determines the shift width.** For `int`, the shift distance uses only the **low 5 bits** of the right operand (equivalent to modulo 32); for `long`, it uses the **low 6 bits** (modulo 64). Therefore:
 
-- `1 << 40` thực chất dịch `int` đi 8 vị trí, ra **256**.
-- `1L << 40` dịch `long` đi 40 vị trí, ra **1.099.511.627.776**.
-- `(long) (1 << 40)` vẫn ra **256**, vì ép kiểu diễn ra sau phép dịch.
+- `1 << 40` actually shifts an `int` by 8 positions, producing **256**.
+- `1L << 40` shifts a `long` by 40 positions, producing **1,099,511,627,776**.
+- `(long) (1 << 40)` still produces **256**, because the cast happens after the shift.
 
-Lưu thành `BitWidthDemo.java`:
+Save as `BitWidthDemo.java`:
 
 ```java
 public class BitWidthDemo {
@@ -299,18 +299,18 @@ signed right=-4
 zero-fill right=2147483644
 ```
 
-`>>>` không biến `int` thành kiểu unsigned; kết quả vẫn có kiểu `int`. Khi cần xử lý dãy bit từ mạng/file, viết rõ **độ rộng, endianness, bit mask và cách mở rộng dấu** theo hợp đồng dữ liệu. Tránh suy diễn “64-bit JVM” nghĩa là mọi phép toán shift tự động dùng `long`.
+`>>>` does not turn `int` into an unsigned type; the result still has type `int`. When processing bit sequences from a network or file, explicitly state the **width, endianness, bit masks, and sign extension rules** according to the data contract. Avoid assuming that a "64-bit JVM" means all shift operations automatically use `long`.
 
-## 7. `float`/`double` cũng có độ rộng nhưng không giống `int`/`long`
+## 7. `float`/`double` Have Widths Too, but Differ from `int`/`long`
 
-Số dấu phẩy động có cách biểu diễn khác số nguyên: `float` dùng 32 bit (binary32), `double` dùng 64 bit (binary64). Bit của chúng chia cho **dấu, số mũ và phần trị**. Dấu ở đây không tạo miền nguyên kiểu two's complement; cả hai có thể biểu diễn `NaN`, vô cực dương/âm và có sai số làm tròn.
+Floating-point numbers have a different representation from integers: `float` uses 32 bits (binary32) and `double` uses 64 bits (binary64). Their bits are divided into **sign, exponent, and significand**. The sign here does not form a two's complement integer range; both can represent `NaN`, positive/negative infinity, and exhibit rounding errors.
 
-- `1.0` và `1.0d` là literal `double`; `1.0f` là literal `float`. Đây là **hậu tố `F`/`D`**, khác hậu tố `L` chỉ dùng cho số nguyên.
-- `float value = 1.0;` không tự biên dịch chỉ vì số là 1.0: literal bên phải có kiểu `double`; cần `1.0f` hoặc phép chuyển kiểu có chủ đích.
-- `double` có khoảng **53 bit độ chính xác nhị phân**, nên nhiều giá trị nguyên `long` lớn không thể biểu diễn chính xác bằng `double` mặc dù `double` cũng chiếm 64 bit.
-- `0.1 + 0.2` với `double` không chính xác tuyệt đối theo thập phân; kết quả có thể hiển thị `0.30000000000000004`. Với tiền hoặc số thập phân yêu cầu chính xác, dùng `BigDecimal` (đầu vào chuỗi/`valueOf` phù hợp) hoặc lưu đơn vị nhỏ nhất bằng số nguyên, cùng quy tắc làm tròn rõ ràng.
+- `1.0` and `1.0d` are `double` literals; `1.0f` is a `float` literal. These are the **`F`/`D` suffixes**, distinct from the `L` suffix used only for integers.
+- `float value = 1.0;` does not compile merely because the number is 1.0: the literal on the right has type `double`; you need `1.0f` or an intentional conversion.
+- `double` has about **53 bits of binary precision**, so many large `long` integer values cannot be represented exactly in `double` even though `double` also occupies 64 bits.
+- `0.1 + 0.2` in `double` is not exact in decimal; the result can display as `0.30000000000000004`. For money or decimals requiring exactness, use `BigDecimal` (with string/`valueOf` inputs as appropriate) or store the smallest unit as an integer, along with explicit rounding rules.
 
-Lưu thành `PrecisionDemo.java`:
+Save as `PrecisionDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -343,70 +343,70 @@ double sum=0.30000000000000004
 decimal sum=0.3
 ```
 
-Vì thế, **chọn `long` thay `double`** cho một ID nguyên lớn hoặc đếm số lượng cần giá trị nguyên chính xác. Chỉ đổi sang dấu phẩy động khi bài toán cho phép biểu diễn xấp xỉ.
+Therefore, **choose `long` instead of `double`** for a large integer ID or a count that needs exact integer values. Switch to floating-point only when the problem permits approximate representation.
 
-## 8. Những tình huống chọn kiểu thường gặp
+## 8. Common Type-Selection Scenarios
 
-| Tình huống | Kiểu/cú pháp thường phù hợp | Lý do và cảnh báo |
+| Scenario | Usually Suitable Type/Syntax | Reason and Caveat |
 | --- | --- | --- |
-| Số lượng nhỏ, chỉ số mảng, vòng lặp | `int` | Thông dụng, đủ độ rộng cho các API dùng `int`; vẫn phải kiểm tra giới hạn |
-| Epoch milliseconds, timeout lớn, kích thước hoặc bộ đếm có thể vượt `int` | `long`, `...L` | Miền rộng hơn; tính toán đầu vào phải được nâng lên `long` từ sớm |
-| ID số 64 bit nhận từ hệ khác | `long` nếu hợp đồng dùng signed 64 bit | Không chuyển qua `double` hoặc JavaScript Number nếu cần giữ đúng mọi bit |
-| Một byte giao thức 0..255 | `byte` để lưu raw bits, `& 0xFF` khi diễn giải | Java `byte` có dấu; xác định rõ byte order cho trường nhiều byte |
-| Bitmask, cờ trạng thái | `int`/`long` với `0b...`/`0x...` | Định nghĩa rõ bit index, mask và phép shift |
-| Phép tính nguy cơ vượt miền | `Math.*Exact` hoặc `BigInteger` | Chọn kiểm tra overflow hoặc miền lớn theo yêu cầu |
-| Tiền/số thập phân có quy tắc làm tròn chính xác | `BigDecimal` hoặc số nguyên đơn vị nhỏ nhất | `float`/`double` có sai số nhị phân |
-| Giá trị số đọc từ text | `Integer.parseInt`, `Long.parseLong`, `BigInteger` | Parser nhận chuỗi chữ số hợp lệ; ký pháp `L`, `_` của source không phải cú pháp parse |
+| Small counts, array indices, loops | `int` | Standard, sufficient width for APIs using `int`; still check bounds |
+| Epoch milliseconds, large timeouts, sizes or counters that may exceed `int` | `long`, `...L` | Wider range; input calculations must be promoted to `long` early |
+| 64-bit numeric ID received from another system | `long` if the contract uses signed 64-bit | Do not pass through `double` or JavaScript Number if every bit must be preserved |
+| A protocol byte 0..255 | `byte` to store raw bits, `& 0xFF` when interpreting | Java `byte` is signed; explicitly specify byte order for multi-byte fields |
+| Bitmasks, status flags | `int`/`long` with `0b...`/`0x...` | Clearly define bit indices, masks, and shift operations |
+| Calculations at risk of exceeding range | `Math.*Exact` or `BigInteger` | Choose overflow checking or large range based on requirements |
+| Money/decimals with exact rounding rules | `BigDecimal` or integer of smallest unit | `float`/`double` have binary representation error |
+| Numeric values parsed from text | `Integer.parseInt`, `Long.parseLong`, `BigInteger` | Parsers accept valid digit strings; source notations `L` and `_` are not parsing syntax |
 
-Với ứng dụng lưu trữ/giao tiếp, kiểu Java phải đi cùng **đặc tả miền số ở database, JSON, API và các client khác**. Ví dụ JSON có thể mang một số nguyên 64 bit, nhưng JavaScript `Number` không biểu diễn chính xác mọi số nguyên 64 bit; đôi khi hợp đồng API cần truyền ID dạng chuỗi. Quyết định này thuộc thiết kế giao thức và không thay đổi bản chất `long`.
+For storage/communication applications, Java types must align with the **numeric range specifications of databases, JSON, APIs, and other clients**. For example, JSON can carry a 64-bit integer, but JavaScript `Number` cannot represent all 64-bit integers accurately; sometimes API contracts need to pass IDs as strings. This decision belongs to protocol design and does not change the nature of `long`.
 
-## 9. Các lỗi phổ biến cần tự nhận ra
+## 9. Common Mistakes to Spot Yourself
 
-1. **Tưởng khai báo `long` làm biểu thức trước dấu `=` chạy ở `long`.** Sai: `long ms = 30 * 24 * 60 * 60 * 1000;` bị tràn `int`. Sửa bằng `30L` hoặc ép toán hạng đầu tiên.
-2. **Quên `L` với literal nguyên lớn hơn `Integer.MAX_VALUE`.** Sửa thành `3_000_000_000L`.
-3. **Dùng hậu tố `l` viết thường.** Vẫn hợp lệ nhưng dễ đọc nhầm; ưu tiên `L`.
-4. **Hiểu `0xFFFF_FFFF` là 4.294.967.295 trong `int`.** Nó mang dấu trong 32 bit, nên có giá trị -1; cần `0xFFFF_FFFFL` nếu muốn giá trị dương đó bằng `long`.
-5. **Cho rằng `byte + byte` có kiểu `byte`.** Kết quả được nâng lên `int`; nếu ép về `byte` cần biết khả năng mất dữ liệu.
-6. **Dùng `(long) (a * b)` thay vì `(long) a * b`.** Ép sau phép nhân không cứu được overflow đã xảy ra.
-7. **Dùng `1 << 40` để lấy bit 40.** Toán hạng trái là `int`; phải dùng `1L << 40`.
-8. **Lẫn `>>>` với kiểu unsigned.** Đây là phép dịch điền 0; nó không đổi kiểu dữ liệu.
-9. **Tin rằng `double` 64 bit giữ đúng mọi `long` 64 bit.** Độ chính xác nhị phân của `double` không đủ cho mọi giá trị nguyên 64 bit.
-10. **Trộn hậu tố source với dữ liệu text:** `Long.parseLong("123L")` hoặc `Long.parseLong("1_000")` ném `NumberFormatException`; hãy parse theo định dạng input thực sự được chấp nhận.
-11. **Nhầm `char` 16 bit là một Unicode code point.** Dữ liệu Unicode ngoài BMP cần xử lý bằng code point API khi có yêu cầu.
-12. **Dựa vào overflow cho dữ liệu nghiệp vụ quan trọng.** Số nguyên Java có thể vòng mà không ném lỗi; dùng kiểm tra miền hoặc checked arithmetic.
+1. **Thinking a `long` declaration makes the expression before `=` run in `long`.** Wrong: `long ms = 30 * 24 * 60 * 60 * 1000;` overflows `int`. Fix with `30L` or by casting the first operand.
+2. **Forgetting `L` on an integer literal larger than `Integer.MAX_VALUE`.** Fix as `3_000_000_000L`.
+3. **Using lowercase `l` suffix.** Valid but easy to misread; prefer `L`.
+4. **Assuming `0xFFFF_FFFF` is 4,294,967,295 in `int`.** It is signed in 32 bits, so its value is -1; you need `0xFFFF_FFFFL` if you want that positive value as `long`.
+5. **Thinking `byte + byte` has type `byte`.** The result is promoted to `int`; if casting back to `byte`, account for potential data loss.
+6. **Writing `(long) (a * b)` instead of `(long) a * b`.** Casting after multiplication cannot rescue overflow that has already occurred.
+7. **Using `1 << 40` to get bit 40.** The left operand is `int`; you must use `1L << 40`.
+8. **Confusing `>>>` with an unsigned type.** It is a zero-fill shift operator; it does not change the data type.
+9. **Believing a 64-bit `double` preserves every 64-bit `long`.** `double`'s binary precision is insufficient for all 64-bit integers.
+10. **Mixing source suffixes with text data:** `Long.parseLong("123L")` or `Long.parseLong("1_000")` throws `NumberFormatException`; parse according to the input format actually accepted.
+11. **Confusing a 16-bit `char` with a Unicode code point.** Unicode data outside the BMP needs to be processed with code point APIs when required.
+12. **Relying on overflow for critical business data.** Java integers wrap without throwing an error; use range checks or checked arithmetic.
 
-## 10. Luyện tập có đáp án
+## 10. Practice with Answers
 
-**Bài 1.** Cho `long x = 2_147_483_648;`. Có chạy được không?  
-**Đáp án:** Không. Literal decimal thiếu `L` vượt phạm vi `int`. Đúng: `long x = 2_147_483_648L;`.
+**Exercise 1.** Given `long x = 2_147_483_648;`. Will this run?  
+**Answer:** No. The decimal literal without `L` exceeds the `int` range. Correct: `long x = 2_147_483_648L;`.
 
-**Bài 2.** `long result = 2_000_000_000 + 2_000_000_000;` cho kết quả nào?  
-**Đáp án:** `-294967296`. Hai toán hạng là `int` và cộng ở `int` trước khi widening. Sửa thành `2_000_000_000L + 2_000_000_000` để ra `4000000000`.
+**Exercise 2.** What does `long result = 2_000_000_000 + 2_000_000_000;` produce?  
+**Answer:** `-294967296`. Both operands are `int` and are added as `int` before widening. Fix to `2_000_000_000L + 2_000_000_000` to get `4000000000`.
 
-**Bài 3.** `byte b = (byte) 255; int value = b & 0xFF;` thì `b` và `value` là bao nhiêu?  
-**Đáp án:** `b = -1`; `value = 255`.
+**Exercise 3.** Given `byte b = (byte) 255; int value = b & 0xFF;`, what are `b` and `value`?  
+**Answer:** `b = -1`; `value = 255`.
 
-**Bài 4.** Khác nhau giữa `1 << 40` và `1L << 40`?  
-**Đáp án:** Kết quả tương ứng `256` và `1099511627776`. Độ rộng toán hạng trái quyết định cách tính số vị trí shift.
+**Exercise 4.** What is the difference between `1 << 40` and `1L << 40`?  
+**Answer:** The results are `256` and `1099511627776`, respectively. The width of the left operand determines how the shift distance is computed.
 
-**Bài 5.** `char` có thể giữ trọn mọi ký tự Unicode trong một phần tử không?  
-**Đáp án:** Không. Nó chứa một code unit UTF-16; một số Unicode code point cần hai code unit.
+**Exercise 5.** Can a single `char` element hold every Unicode character?  
+**Answer:** No. It holds one UTF-16 code unit; some Unicode code points require two code units.
 
-**Bài 6.** Tại sao `long value = 9_007_199_254_740_993L; double d = value;` không giữ được số nguyên gốc?  
-**Đáp án:** `double` có 64 bit lưu trữ nhưng chỉ khoảng 53 bit độ chính xác phần trị; `d` được làm tròn.
+**Exercise 6.** Why does `long value = 9_007_199_254_740_993L; double d = value;` fail to preserve the original integer?  
+**Answer:** `double` has 64 bits of storage but only about 53 bits of significand precision; `d` gets rounded.
 
-**Bài thực hành A.** Viết hàm `long durationMillis(int days)`, tính số mili giây bằng phép nhân kiểu `long` và dùng `Math.multiplyExact` khi phải báo lỗi overflow. Kiểm tra `days = 1`, `30`, `365` và giá trị rất lớn.
+**Practice A.** Write a method `long durationMillis(int days)` that computes milliseconds using `long` multiplication and uses `Math.multiplyExact` when overflow must be reported. Test `days = 1`, `30`, `365`, and very large values.
 
-**Bài thực hành B.** Nhận một giá trị hex 8 bit do người dùng nhập, parse theo radix 16 thành số 0..255, chuyển sang `byte` để lưu và in cả giá trị có dấu/không dấu. Xác minh input ngoài phạm vi bị từ chối.
+**Practice B.** Accept a user-supplied 8-bit hex value, parse it in radix 16 into a number 0..255, convert it to `byte` for storage, and print both the signed and unsigned values. Verify that out-of-range input is rejected.
 
-**Bài thực hành C.** So sánh `Long.MAX_VALUE` với `Long.MAX_VALUE + 1`, sau đó thay phép cộng bằng `Math.addExact`. Giải thích vì sao kết quả và cách báo lỗi khác nhau.
+**Practice C.** Compare `Long.MAX_VALUE` with `Long.MAX_VALUE + 1`, then replace the addition with `Math.addExact`. Explain why the result and error-reporting behavior differ.
 
-## 11. Tài liệu chuẩn để tra cứu
+## 11. Official Reference Documentation
 
-- [Java Language Specification — Integer Literals (`3.10.1)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.1): quy tắc `int`/`long`, hậu tố `L`, cú pháp nhị phân và dấu `_`.
-- [Java Language Specification — Primitive Types and Values (`4.2)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.2): miền giá trị, signed integer, `char`, `float`/`double`.
-- [Java Language Specification — Numeric Contexts (`5.6)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.6): nâng kiểu trong biểu thức số học.
-- [Java Language Specification — Shift Operators (`15.19)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.19): quy tắc dịch bit và số bit dùng từ toán hạng dịch.
-- [Java SE 17 API — Math](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact`, `toIntExact` và các toán tử kiểm tra overflow.
+- [Java Language Specification — Integer Literals (`3.10.1`)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.1): `int`/`long` rules, `L` suffix, binary syntax, and `_` character.
+- [Java Language Specification — Primitive Types and Values (`4.2`)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.2): value ranges, signed integers, `char`, `float`/`double`.
+- [Java Language Specification — Numeric Contexts (`5.6`)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.6): type promotion in arithmetic expressions.
+- [Java Language Specification — Shift Operators (`15.19`)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.19): bit-shifting rules and bits used from the shift operand.
+- [Java SE 17 API — Math](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact`, `toIntExact`, and overflow-checking operations.
 
-**Ghi nhớ:** `int` luôn là signed 32 bit, `long` luôn là signed 64 bit; hậu tố **`L`** quyết định kiểu của literal, còn kiểu của **toàn biểu thức** quyết định liệu phép tính có tràn trước khi gán hay không. Java 7 bổ sung `0b` và `_` để literal dễ đọc hơn; khi dùng Java hiện đại, phải tiếp tục phân biệt rõ độ rộng, bit dấu, phép promotion và giới hạn giá trị.
+**Key Takeaway:** `int` is always 32-bit signed and `long` is always 64-bit signed; the **`L`** suffix determines a literal's type, while the type of the **entire expression** determines whether computation overflows before assignment. Java 7 added `0b` and `_` to make literals more readable; in modern Java, you must continue to clearly distinguish width, sign bit, promotion, and value limits.

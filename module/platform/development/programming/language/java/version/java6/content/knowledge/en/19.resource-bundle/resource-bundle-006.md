@@ -1,25 +1,25 @@
-# ResourceBundle: Vòng đời ClassLoader và phạm vi cache trong Java
+# ResourceBundle: ClassLoader Lifecycle and Cache Scope in Java
 
-## 1. Bài toán và nguyên tắc cốt lõi
+## 1. The Problem and Core Principles
 
-`java.util.ResourceBundle` là API Java hiện hành để truy cập tài nguyên theo `Locale`, phổ biến nhất là các chuỗi giao diện đa ngôn ngữ trong tệp `.properties` hoặc các class `ListResourceBundle`. Một ứng dụng bình thường gọi `ResourceBundle.getBundle(...)` nhiều lần và nhận lợi ích từ **bộ nhớ đệm mặc định**.
+`java.util.ResourceBundle` is the current Java API for accessing `Locale`-specific resources, most commonly multilingual UI strings in `.properties` files or `ListResourceBundle` classes. A typical application calls `ResourceBundle.getBundle(...)` repeatedly and benefits from the **default cache**.
 
-Trong một ứng dụng có plugin/tenant/hot reload hoặc nhiều ClassLoader, câu hỏi trở nên phức tạp:
+In an application with plugins, multiple tenants, hot reload, or multiple ClassLoaders, questions become trickier:
 
-- Cùng base name `demo.Messages` nhưng có hai bản dịch ở hai JAR khác nhau: bản nào được trả về?
-- Sửa tệp `.properties` rồi gọi `getBundle` lại: tại sao giá trị cũ có thể vẫn được trả về?
-- `ResourceBundle.clearCache()` khác gì `ResourceBundle.clearCache(pluginLoader)`?
-- Chuyển plugin v1 sang v2 có cần tạo ClassLoader mới không, có cần xóa cache không?
-- `URLClassLoader.close()` có buộc resource bundle cũ biến mất hoặc unload class không?
-- Một ứng dụng chạy **JPMS named module** có dùng `ResourceBundle.Control` để cấu hình TTL giống ứng dụng classpath được không?
+- Same base name `demo.Messages` with two translations in two different JARs: which one is returned?
+- Edit a `.properties` file and call `getBundle` again: why might the old value still come back?
+- How does `ResourceBundle.clearCache()` differ from `ResourceBundle.clearCache(pluginLoader)`?
+- When switching from plugin v1 to v2, do you need a new ClassLoader, and do you need to clear the cache?
+- Does `URLClassLoader.close()` force old resource bundles to vanish or unload classes?
+- Can an application running as a **JPMS named module** use `ResourceBundle.Control` to configure TTL like a classpath application?
 
-**Kết luận nền tảng:** ResourceBundle **tìm bundle theo tên, locale và ngữ cảnh loader/module**, cache kết quả để tăng hiệu năng. Cache, vòng đời của ClassLoader và vòng đời nghiệp vụ của phiên bản là **ba việc khác nhau**. Xóa cache không tự đóng ClassLoader; đóng ClassLoader không sửa một bundle object cũ; GC không được bảo đảm xảy ra ngay.
+**Foundational conclusion:** ResourceBundle **looks up bundles by name, locale, and loader/module context**, caching results for performance. Caching, ClassLoader lifecycle, and business version lifecycle are **three separate things**. Clearing the cache does not close a ClassLoader; closing a ClassLoader does not modify an old bundle object; and GC is never guaranteed to run immediately.
 
-Bài này tập trung vào Java **17+** và các hành vi còn đúng trong tài liệu API Java SE 25. Bài không dùng thiết kế đã legacy cho named modules.
+This lesson focuses on Java **17+** and behaviors that remain accurate in Java SE 25 API documentation. It does not use legacy designs for named modules.
 
-## 2. Base name, Locale, ClassLoader: phạm vi tìm resource
+## 2. Base Name, Locale, ClassLoader: Resource Lookup Scope
 
-Một lookup tường minh khi chạy trên **classpath/unnamed module**:
+An explicit lookup when running on the **classpath/unnamed module**:
 
 ~~~java
 Locale language = Locale.forLanguageTag("vi-VN");
@@ -29,7 +29,7 @@ ResourceBundle messages =
 String greeting = messages.getString("greeting");
 ~~~
 
-Đây là **đoạn minh họa** trong method có biến `pluginLoader` hợp lệ, cần import `java.util.Locale` và `java.util.ResourceBundle`. `demo.Messages` là **base name**, không phải đường dẫn tuyệt đối. Những tệp thông dụng trong resource path là:
+This is an **illustrative snippet** inside a method with a valid `pluginLoader` variable, importing `java.util.Locale` and `java.util.ResourceBundle`. `demo.Messages` is the **base name**, not an absolute path. Common files on the resource path are:
 
 ~~~text
 demo/Messages.properties
@@ -37,13 +37,13 @@ demo/Messages_vi.properties
 demo/Messages_vi_VN.properties
 ~~~
 
-JVM chọn **candidate locales** theo quy tắc ResourceBundle, tìm bundle cụ thể rồi thiết lập **parent bundle chain** cho các key bị thiếu. Nếu một resource `Messages_vi_VN` không tồn tại nhưng `Messages_vi` tồn tại, lời gọi có thể chọn bundle `vi`; nếu key không có trong bundle cụ thể, có thể lấy từ parent. `ResourceBundle#getLocale()` cho biết locale thực tế của bundle ngoài cùng được chọn, **không nhất thiết** bằng locale yêu cầu và **không tự chỉ ra** file parent nào cung cấp từng key.
+The JVM picks **candidate locales** per ResourceBundle rules, finds a specific bundle, and constructs a **parent bundle chain** for missing keys. If `Messages_vi_VN` does not exist while `Messages_vi` does, the call can select the `vi` bundle; if a key is missing in the specific bundle, it can come from a parent. `ResourceBundle#getLocale()` reports the actual locale of the outermost selected bundle, **not necessarily** equal to the requested locale and **without automatically indicating** which parent file supplied each key.
 
-Locale mặc định của JVM có thể tham gia fallback khi candidate bundles không được tìm thấy. Muốn một test không phụ thuộc `Locale.getDefault()`, dùng bộ tài nguyên kiểm soát và `Locale.ROOT` nếu mục tiêu là chỉ lấy **base bundle**.
+The JVM default locale may participate in fallback when candidate bundles are not found. To keep a test independent of `Locale.getDefault()`, use controlled resources and `Locale.ROOT` if the goal is to fetch only the **base bundle**.
 
-### ClassLoader quyết định namespace tài nguyên
+### ClassLoader Defines the Resource Namespace
 
-Đối với overload `getBundle(baseName, locale, loader)`, ClassLoader quyết định nơi tìm các tên resource và phạm vi cache liên quan. Cùng một tên, cùng Locale nhưng **hai loader độc lập thực sự** có thể lấy nội dung khác nhau:
+For the `getBundle(baseName, locale, loader)` overload, the ClassLoader determines where resource names are searched and the associated cache scope. With the same name and Locale, **two truly independent loaders** can read different content:
 
 ~~~text
 loader-v1  --> plugin-v1/demo/Messages.properties  --> text=old
@@ -51,89 +51,89 @@ loader-v2  --> plugin-v2/demo/Messages.properties  --> text=other
 
 baseName = demo.Messages
 locale   = Locale.ROOT
-resource namespace và cache context: khác nhau theo loader
+resource namespace and cache context: distinct per loader
 ~~~
 
-**Chú ý parent delegation:** Hai đối tượng `URLClassLoader` mới không tự động bảo đảm cách ly nếu parent loader đã có bundle cùng tên hoặc custom loader thay đổi quy tắc tìm resource. Vì vậy phải biết parent, classpath và module graph; test bằng hai resource có **giá trị khác nhau** để xác nhận không nạp nhầm cùng file.
+**Watch parent delegation:** Creating two new `URLClassLoader` instances does not automatically guarantee isolation if a parent loader already holds a bundle with the same name or a custom loader alters resource lookup rules. You must know the parent, classpath, and module graph; test with two resources having **different values** to confirm they do not accidentally load the same file.
 
-Ngoài cách truyền loader tường minh, overload `getBundle(baseName)` và `getBundle(baseName, locale)` ở Java hiện đại hoạt động theo **caller module**. Không mặc định chúng luôn tìm qua `Thread.currentThread().getContextClassLoader()`. Nếu framework tự dựa vào TCCL, đó là hợp đồng riêng của framework; ứng dụng plugin nên truyền loading context rõ ràng.
+Besides passing a loader explicitly, `getBundle(baseName)` and `getBundle(baseName, locale)` in modern Java operate relative to the **caller module**. Do not assume they always search via `Thread.currentThread().getContextClassLoader()`. If a framework relies on TCCL, that is the framework's own contract; plugin applications should pass an explicit loading context.
 
-## 3. Cache mặc định: cùng key, có thể được tái sử dụng
+## 3. Default Cache: Same Key May Be Reused
 
-ResourceBundle cache theo mặc định. Đối với cách tìm bundle qua ClassLoader, Javadoc mô tả tra cache theo `baseName`, `targetLocale`, `loader` và trạng thái hiệu lực của bundle lẫn parent chain. Hệ quả:
+ResourceBundle caches by default. For ClassLoader-based bundle lookup, the Javadoc describes cache lookup by `baseName`, `targetLocale`, `loader`, and validity state of the bundle and its parent chain. Consequences:
 
-| Thành phần ngữ cảnh | Vì sao cần xét? |
+| Context Component | Why It Matters |
 | --- | --- |
-| `baseName` | `demo.Messages` và `demo.Errors` là các họ tài nguyên khác nhau |
-| `Locale` | `vi`, `en`, `vi-VN` có candidate/fallback và bundle chain khác nhau |
-| `ClassLoader` | Loader plugin v1/v2 có resource path và cache entry khác nhau |
-| Caller `Module` / module target | Named modules có encapsulation và lookup riêng |
-| Chính sách TTL/reload | Khi nào cache cần kiểm tra hoặc nạp lại |
-| Trạng thái runtime | Cache entry có thể bị loại bỏ khi runtime thiếu bộ nhớ |
+| `baseName` | `demo.Messages` and `demo.Errors` are distinct resource families |
+| `Locale` | `vi`, `en`, `vi-VN` have distinct candidates/fallbacks and bundle chains |
+| `ClassLoader` | Plugin v1/v2 loaders have distinct resource paths and cache entries |
+| Caller `Module` / target module | Named modules have separate encapsulation and lookup rules |
+| TTL/reload policy | Determines when the cache checks or reloads |
+| Runtime state | Cache entries may be evicted when the runtime faces memory pressure |
 
-Một lookup lặp lại khi cache còn hiệu lực **có thể trả đúng cùng instance `ResourceBundle`**. Tuy nhiên **không được phụ thuộc instance identity tồn tại mãi**. API cho phép cache entry bị giải phóng khi có áp lực bộ nhớ, do timeout, clearCache hoặc thay đổi loading context.
+A repeated lookup while the cache entry is valid **can return the exact same `ResourceBundle` instance**. However, **never rely on instance identity persisting forever**. The API permits cache entries to be reclaimed under memory pressure, on timeout, on `clearCache`, or when loading context changes.
 
-### Cache âm (negative cache)
+### Negative Cache
 
-Không chỉ bundle tìm thấy mới được ghi nhớ: quá trình load có thể đặt một **dummy/negative entry** cho một candidate bundle **không tìm thấy**, để giảm lượt kiểm tra file/JAR lặp lại. Entry loại này cũng chịu chính sách expiration.
+Not only found bundles are remembered: the loading process can store a **dummy/negative entry** for a candidate bundle **that was not found**, avoiding repeated file/JAR checks. Such entries are also subject to expiration policies.
 
 ~~~text
-T0: Lookup demo.NewMessages, file chưa tồn tại
-T1: Tạo demo/NewMessages.properties tại nơi loader có thể nhìn thấy
-T2: Lookup lại nhưng cache miss trước đó có thể còn hiệu lực
-T3: Clear đúng cache / chờ validation theo policy / tạo scope mới
-T4: Lookup có thể nhìn thấy bundle mới nếu loader path đúng
+T0: Lookup demo.NewMessages, file does not exist yet
+T1: Create demo/NewMessages.properties where loader can see it
+T2: Lookup again, but prior cache miss may still be valid
+T3: Clear the right cache / wait for validation per policy / create new scope
+T4: Lookup can see the new bundle if loader path is right
 ~~~
 
-Đây là **diễn giải cơ chế**, không phải stdout cố định: kết quả còn phụ thuộc candidate locales, fallback, loader và TTL. Với hot deployment, đừng coi “copy tệp mới vào JAR/thư mục” là tín hiệu đủ để tất cả lookup phát hiện thay đổi tức thì.
+This **explains the mechanism**, not fixed stdout: outcomes also depend on candidate locales, fallback, loader, and TTL. With hot deployment, do not treat "copy new file into JAR/directory" as a signal that all lookups detect changes immediately.
 
-### Đừng nhầm cache của JVM với cache tự tạo
+### Do Not Confuse the JVM Cache with Application-Created Caches
 
-Ví dụ một singleton host còn giữ `Map<Locale, ResourceBundle>` thì `ResourceBundle.clearCache(loader)` **không xóa map đó**. Các request đọc map vẫn thấy object cũ. Cache ứng dụng cần key phù hợp và lifecycle riêng, chẳng hạn `(tenant, version, baseName, locale)` hoặc một map nằm **bên trong version handle**.
+For example, if a host singleton holds `Map<Locale, ResourceBundle>`, `ResourceBundle.clearCache(loader)` **does not clear that map**. Requests reading that map still see old objects. Application caches need proper keys and their own lifecycle, such as `(tenant, version, baseName, locale)` or a map stored **inside a version handle**.
 
-## 4. `clearCache()` và `clearCache(ClassLoader)` khác nhau thế nào?
+## 4. How Do `clearCache()` and `clearCache(ClassLoader)` Differ?
 
-Tài liệu Java SE 25 định nghĩa:
+Java SE 25 documentation defines:
 
 ~~~java
-// Xóa cache bundle được nạp bởi module của caller.
+// Clears cached bundles loaded by the caller's module.
 ResourceBundle.clearCache();
 
-// Xóa cache bundle được nạp bởi loader đã chỉ định.
+// Clears cached bundles loaded by the specified loader.
 ResourceBundle.clearCache(pluginLoader);
 ~~~
 
-Đây là **mã minh họa** trong method có `pluginLoader` hợp lệ.
+This is **illustrative code** inside a method with a valid `pluginLoader`.
 
-| Method | Phạm vi |
+| Method | Scope |
 | --- | --- |
-| `clearCache()` | Xóa những bundle trong cache được tải bởi **module của caller** |
-| `clearCache(ClassLoader loader)` | Xóa những bundle trong cache được tải bởi **ClassLoader được cung cấp** |
+| `clearCache()` | Clears cached bundles loaded by the **caller's module** |
+| `clearCache(ClassLoader loader)` | Clears cached bundles loaded by the **supplied ClassLoader** |
 
-**Không** diễn giải `clearCache()` là xóa tất cả cache toàn JVM, mọi plugin và mọi loader. Với plugin có loader riêng, hãy xét `clearCache(pluginLoader)`. Đồng thời, overload theo ClassLoader **không chỉ xóa một baseName hay một Locale**: nó có thể invalidate nhiều bundle cùng chia sẻ loader, ảnh hưởng những luồng khác đang lookup.
+**Do not** interpret `clearCache()` as clearing every cache across the entire JVM, every plugin, and every loader. For plugins with dedicated loaders, use `clearCache(pluginLoader)`. Also, the ClassLoader overload **does not clear only one baseName or one Locale**: it can invalidate multiple bundles sharing that loader, affecting other threads performing lookups.
 
-Việc clear có **ba giới hạn quan trọng**:
+Clearing has **three important limitations**:
 
-1. **Object cũ không bị sửa:** nếu `ResourceBundle old = getBundle(...)` đang được một request giữ, `old.getString("text")` vẫn có thể trả nội dung cũ ngay sau khi cache bị xóa. Cache eviction chỉ tác động lần lookup sau.
-2. **ClassLoader vẫn còn:** `clearCache(loader)` không gọi `URLClassLoader.close()`, không đóng JAR handle, không đóng file/socket/thread của plugin và không làm một loader đang được host giữ trở nên unreachable.
-3. **Không ép class unloading:** Java không cung cấp deadline GC/class unloading. Đóng loader, xóa cache và cho GC đủ điều kiện là các bước khác nhau.
+1. **Old objects are not mutated:** if a request holds `ResourceBundle old = getBundle(...)`, `old.getString("text")` can still return old content right after the cache is cleared. Cache eviction only affects subsequent lookups.
+2. **The ClassLoader remains alive:** `clearCache(loader)` does not call `URLClassLoader.close()`, does not close JAR handles, does not close plugin files/sockets/threads, and does not make a host-referenced loader unreachable.
+3. **Does not force class unloading:** Java provides no GC/class-unloading deadline. Closing a loader, clearing caches, and becoming eligible for GC are separate steps.
 
-Trong dịch vụ đa luồng, việc invalidate giữa lúc xử lý request có thể khiến request cũ dùng bundle v1 còn request mới nhìn bundle v2. Nếu nội dung cần nhất quán trong một request, hãy cấp **bundle/version handle snapshot** lúc bắt đầu request rồi chuyển version có kiểm soát.
+In multithreaded services, invalidating mid-request can cause an older request to use bundle v1 while a newer request sees bundle v2. If content must remain consistent within a single request, hand out a **bundle/version handle snapshot** at request start and switch versions in a controlled manner.
 
-## 5. Ví dụ Java 17+ hoàn chỉnh: hai loader, cache riêng, refresh một bên
+## 5. Complete Java 17+ Example: Two Loaders, Isolated Caches, Refreshing One Side
 
-Chương trình sau tạo tất cả dữ liệu trong **thư mục tạm**, vì vậy không cần tự chuẩn bị tệp `.properties`. Nó dùng hai `URLClassLoader`, mỗi loader trỏ tới một thư mục có `demo/Messages.properties` cùng tên nhưng khác nội dung.
+The following program creates all data in a **temporary directory**, so you do not need to prepare `.properties` files manually. It uses two `URLClassLoader` instances, each pointing to a directory containing `demo/Messages.properties` with the same name but different contents.
 
-Quy trình:
+Steps:
 
-1. Nạp v1 và v2 với `Locale.ROOT` và loader riêng.
-2. Gọi hai lần trên v1 để thấy một cache hit trong điều kiện test.
-3. Sửa file v1 thành `updated`, rồi lookup trước khi clear vẫn thấy `old`.
-4. Gọi `ResourceBundle.clearCache(loader1)` và lookup lại: v1 thấy `updated`.
-5. Biến `first` vẫn trỏ tới bundle cũ và trả `old`.
-6. V2 không bị ảnh hưởng; kết thúc bằng clear cache, đóng loader, xóa tệp tạm.
+1. Load v1 and v2 using `Locale.ROOT` and separate loaders.
+2. Call twice on v1 to observe a cache hit under test conditions.
+3. Edit v1's file to `updated`; a lookup before clearing still sees `old`.
+4. Call `ResourceBundle.clearCache(loader1)` and look up again: v1 sees `updated`.
+5. Variable `first` still points to the old bundle and returns `old`.
+6. v2 remains untouched; clean up by clearing caches, closing loaders, and deleting temp files.
 
-Tạo **`BundleLoaderLifecycleDemo.java`** chứa mã đầy đủ:
+Create **`BundleLoaderLifecycleDemo.java`** with the full source:
 
 ~~~java
 import java.io.IOException;
@@ -207,14 +207,14 @@ public final class BundleLoaderLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+ trong thư mục chứa file:
+Compile and run with JDK 17+ in the directory containing the file:
 
 ~~~bash
 javac --release 17 BundleLoaderLifecycleDemo.java
 java BundleLoaderLifecycleDemo
 ~~~
 
-Stdout **chính xác**, đã kiểm thử trên OpenJDK 24.0.2 với `--release 17`:
+**Exact stdout**, verified on OpenJDK 24.0.2 with `--release 17`:
 
 ~~~text
 v1: old
@@ -228,35 +228,35 @@ v2 untouched: other
 loaders closed: true
 ~~~
 
-### Vì sao từng dòng xuất hiện?
+### Why Does Each Line Appear?
 
-- `v1: old` và `v2: other`: hai thư mục resource khác nhau, parent không có resource `demo.Messages`, nên hai loader nhìn thấy đúng tài nguyên riêng.
-- `same-loader cache hit: true`: trong điều kiện test, bản v1 còn trong cache và hai lời gọi trả cùng object. **Không** suy diễn mọi lần lookup sẽ có identity giống nhau trong toàn bộ đời JVM.
-- `different-loader bundles: true`: v1 và v2 không dùng chung `ResourceBundle` instance trong ví dụ.
-- `v1 before clear: old`: file đã được ghi `updated` nhưng bundle đang cache vẫn là `old`.
-- `v1 after clear: updated`: lookup mới sau `clearCache(loader1)` đã đọc file mới.
-- `old reference still old: old`: một `ResourceBundle` object đã trao cho caller không được cache eviction mutate.
-- `v2 untouched: other`: cache refresh v1 không làm nguồn tài nguyên của loader v2 đổi trong phép thử.
-- `loaders closed: true`: try-with-resources đã đóng các `URLClassLoader` trước khi in; không có assertion nào về GC hay class unloading.
+- `v1: old` and `v2: other`: two distinct resource directories with no `demo.Messages` in the parent, so each loader sees its own resource.
+- `same-loader cache hit: true`: under test conditions, v1 remains cached and both calls return the same object. **Do not** generalize that every lookup keeps identical object identity across the entire JVM lifetime.
+- `different-loader bundles: true`: v1 and v2 do not share a `ResourceBundle` instance in the example.
+- `v1 before clear: old`: the file was rewritten to `updated`, yet the cached bundle still holds `old`.
+- `v1 after clear: updated`: a fresh lookup after `clearCache(loader1)` reads the updated file.
+- `old reference still old: old`: a `ResourceBundle` object already handed to a caller is not mutated by cache eviction.
+- `v2 untouched: other`: refreshing v1's cache does not alter loader v2's resource source in the test.
+- `loaders closed: true`: `try-with-resources` closed the `URLClassLoader` instances before printing; no assertion is made about GC or class unloading.
 
-**Lý do dùng `Locale.ROOT`:** chỉ kiểm tra base bundle, không phụ thuộc locale mặc định của máy. File content toàn ASCII để stdout ổn định trên terminal khác nhau. Với ứng dụng thật cần test resource tiếng Việt/UTF-8 và các locale fallback. Program dùng `ClassLoader.getPlatformClassLoader()` làm parent để tránh host application loader chứa bundle trùng tên trong demo; đó không phải cấu hình bắt buộc cho mọi plugin system.
+**Why use `Locale.ROOT`?** It tests only the base bundle, avoiding dependence on the machine's default locale. File contents are ASCII so stdout stays consistent across terminals. Real applications need tests for Vietnamese/UTF-8 resources and fallback locales. The program uses `ClassLoader.getPlatformClassLoader()` as parent to keep the host application loader from supplying a same-named bundle in the demo; that is not a mandatory configuration for all plugin systems.
 
-## 6. TTL và `ResourceBundle.Control` trên classpath
+## 6. TTL and `ResourceBundle.Control` on the Classpath
 
-`ResourceBundle.Control` vẫn là API hợp lệ với ứng dụng chạy trên **classpath/unnamed module**. Nó có thể điều chỉnh danh sách candidate locales, formats, fallback, TTL và quyết định reload.
+`ResourceBundle.Control` remains a valid API for applications running on the **classpath/unnamed module**. It can adjust candidate locale lists, formats, fallback, TTL, and reload decisions.
 
-`ResourceBundle.Control.getTimeToLive(baseName, locale)` có những giá trị quan trọng:
+`ResourceBundle.Control.getTimeToLive(baseName, locale)` has key values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `TTL_NO_EXPIRATION_CONTROL` | Bundle được cache **không có kiểm soát hết hạn**; đây là giá trị mặc định |
-| `TTL_DONT_CACHE` | Bundle mới tải không được đặt vào cache |
-| `0` | Entry trong cache cần được **kiểm tra lại** mỗi lần truy vấn, không đồng nghĩa luôn bắt buộc reload |
-| Số mili-giây dương | Sau TTL, entry cần được kiểm tra có nên reload hay không |
+| `TTL_NO_EXPIRATION_CONTROL` | Bundles are cached **without expiration control**; this is the default |
+| `TTL_DONT_CACHE` | Newly loaded bundles are not placed in the cache |
+| `0` | Cached entries must be **revalidated** on every query; does not mean always forced to reload |
+| Positive milliseconds | After TTL expires, the entry must be checked for whether to reload |
 
-Nếu TTL hết hạn, `ResourceBundle.getBundle` gọi `Control.needsReload(...)` theo hợp đồng để quyết định có cần nạp lại. Nếu method trả `false`, object cached có thể vẫn được tái sử dụng với TTL được cập nhật. **TTL hết hạn không đồng nghĩa auto reload chắc chắn.** Cache cũng có thể bị giải phóng do áp lực bộ nhớ; TTL dài không phải hợp đồng giữ object sống vĩnh viễn.
+Once TTL expires, `ResourceBundle.getBundle` calls `Control.needsReload(...)` per contract to decide whether reloading is needed. If it returns `false`, the cached object may continue to be reused with a refreshed TTL. **TTL expiration does not guarantee automatic reload.** Cache entries can also be evicted under memory pressure; a long TTL is not a guarantee to keep objects alive forever.
 
-Ví dụ control không cache trên classpath:
+Example non-caching Control on the classpath:
 
 ~~~java
 ResourceBundle.Control noCache = new ResourceBundle.Control() {
@@ -270,13 +270,13 @@ ResourceBundle bundle = ResourceBundle.getBundle(
         "demo.Messages", Locale.ROOT, pluginLoader, noCache);
 ~~~
 
-Đây là **mã minh họa trong method**, cần biến `pluginLoader` và import `Locale`/`ResourceBundle`. Không trộn nhiều `Control` có chính sách khác nhau cho cùng cache context rồi giả định mỗi lời gọi hoàn toàn độc lập với entries trước đó. Xác định một chính sách nhất quán cho từng bundle family/loading scope.
+This is **illustrative code inside a method**, requiring `pluginLoader` and importing `Locale`/`ResourceBundle`. Do not mix multiple `Control` instances with different policies for the same cache context and assume each call is completely isolated from earlier entries. Establish a consistent policy per bundle family/loading scope.
 
-### Named modules: không dùng Control overload
+### Named Modules: Do Not Use Control Overloads
 
-Trong **JPMS named module**, các overload `ResourceBundle.getBundle(..., ResourceBundle.Control)` **không được hỗ trợ** và ném `UnsupportedOperationException` theo tài liệu hiện hành. Không copy cấu hình TTL/custom formats qua `module-info.java` rồi trông đợi nguyên trạng.
+In a **JPMS named module**, `ResourceBundle.getBundle(..., ResourceBundle.Control)` overloads **are unsupported** and throw `UnsupportedOperationException` per current documentation. Do not port TTL/custom-format Control setups into `module-info.java` expecting them to work as-is.
 
-Với named modules, xem `ResourceBundleProvider`, các service providers và cách tìm theo module. API như `ResourceBundle.getBundle(baseName, locale, module)` và caller-module overload có thể phù hợp hơn; cần bảo đảm module resource visibility/encapsulation và module descriptor tương ứng. Không nhầm hai overload:
+With named modules, look into `ResourceBundleProvider`, service providers, and module-based lookup. APIs such as `ResourceBundle.getBundle(baseName, locale, module)` and caller-module overloads may be appropriate; ensure proper module resource visibility/encapsulation and module descriptors. Do not confuse the two overloads:
 
 ~~~java
 // Classpath / unnamed module:
@@ -288,51 +288,51 @@ ResourceBundle b = ResourceBundle.getBundle(
         baseName, locale, module);
 ~~~
 
-Đây là **đoạn minh họa** với các biến do caller cung cấp. Trong named module, overload theo `ClassLoader` cũng có một số quy tắc tương đương caller-module khi loader là loader của chính caller module; đừng tự áp dụng máy móc hành vi classpath cho module graph.
+This is an **illustrative snippet** with caller-supplied variables. In named modules, `ClassLoader` overloads also have special rules equivalent to caller-module lookup when the loader is the caller module's own loader; do not mechanically assume classpath behavior across a module graph.
 
-## 7. Vòng đời plugin: invalidate, close và unload là ba việc khác nhau
+## 7. Plugin Lifecycle: Invalidate, Close, and Unload Are Three Separate Steps
 
-Một quy trình thay phiên bản theo hướng an toàn:
+A safe version-replacement workflow:
 
 ~~~text
-v1 đang hoạt động với loader-v1 / bundles-v1
+v1 active with loader-v1 / bundles-v1
       │
       ▼
-1. Deploy resource/package v2 thành một artifact/version riêng
-2. Tạo loader hoặc module-layer scope mới cho v2
-3. Load/validate bundles v2, kiểm tra missing keys và locale fallback
-4. Atomic swap active version handle: request mới dùng v2
-5. Request cũ đang giữ v1 được drain/hoàn tất
-6. Dừng callback/scheduler/thread, hủy listener và đăng ký dịch vụ v1
-7. Xóa host caches, evict ResourceBundle cache ở scope phù hợp
-8. Đóng URLClassLoader v1 nếu áp dụng và không còn load đang chạy
-9. Bỏ strong refs tới bundle, plugin object, Class và loader v1
-10. JVM có thể reclaim loader/class metadata về sau, không deadline
+1. Deploy v2 resources/package as a separate artifact/version
+2. Create a new loader or module-layer scope for v2
+3. Load/validate v2 bundles; check missing keys and locale fallback
+4. Atomically swap active version handle: new requests use v2
+5. Drain/complete in-flight requests holding v1
+6. Stop callbacks/schedulers/threads; unregister listeners and v1 services
+7. Clear host caches; evict ResourceBundle cache in the right scope
+8. Close URLClassLoader v1 if applicable and no loads are in flight
+9. Drop strong refs to v1 bundles, plugin objects, Classes, and loader
+10. JVM may reclaim loader/class metadata later, with no deadline
 ~~~
 
-**Tại sao không chỉ `activeLoader = newLoader`?** Một host registry, cache, request đang chạy hoặc thread vẫn có thể giữ loader v1; thậm chí một `Map<Locale, ResourceBundle>` nằm trong singleton host vẫn giữ **bundle object cũ**. Khi đó:
-- Giá trị cũ vẫn được request đọc sau clearCache.
-- Với **class-based bundle** hoặc plugin instance thuộc loader cũ, strong-reference graph có thể tiếp tục giữ defining loader sống.
-- Memory có thể tăng qua mỗi lần deploy nếu host không gỡ những reference đã hết cần.
+**Why not just `activeLoader = newLoader`?** A host registry, cache, in-flight request, or thread may still reference loader v1; even a `Map<Locale, ResourceBundle>` in a host singleton still holds **old bundle objects**. When that happens:
+- Stale values continue to be read by requests after `clearCache`.
+- With **class-based bundles** or plugin instances from the old loader, the strong-reference graph can keep the defining loader alive.
+- Memory can grow across deployments if the host fails to clear unneeded references.
 
-Không phải mọi bundle object luôn giữ loader trực tiếp; đặc biệt `PropertyResourceBundle` là class thư viện chuẩn có thể chỉ giữ dữ liệu, không có đường strong-reference tới loader riêng theo mọi implementation. Vì vậy **không chẩn đoán memory leak chỉ bằng việc có cache**: hãy xem heap dump, GC roots, thread TCCL, `Class<?>`/instance và scope mà host còn giữ.
+Not every bundle object holds a direct reference to its loader; notably, `PropertyResourceBundle` is a standard library class that may only hold data without a direct strong reference to a custom loader in every implementation. Therefore, **do not diagnose memory leaks solely by the presence of caching**: inspect heap dumps, GC roots, thread TCCLs, `Class<?>`/instances, and references retained by the host.
 
-### Đóng `URLClassLoader` là gì?
+### What Does Closing a `URLClassLoader` Do?
 
-`URLClassLoader.close()` giúp đóng tài nguyên JAR/URL đã mở, ngăn loader tìm thêm class/resources từ các URL của nó. Nó **không**:
-- cập nhật giá trị của `ResourceBundle` đã nạp;
-- xóa static map/host cache riêng;
-- ngắt thread/socket hoặc đóng resource nghiệp vụ của plugin;
-- ép các class đã nạp unload;
-- bảo đảm loader có thể được tái sử dụng để tìm một phiên bản JAR mới.
+`URLClassLoader.close()` closes open JAR/URL resources and prevents the loader from loading additional classes or resources from its URLs. It **does not**:
+- update values of already-loaded `ResourceBundle` objects;
+- clear static maps or separate host caches;
+- interrupt threads/sockets or close plugin business resources;
+- force already-loaded classes to unload;
+- guarantee the loader can be reused to locate a newer JAR version.
 
-Một bundle v1 có thể vẫn được dùng nếu caller còn reference. Đừng close loader trong lúc thread khác còn đang load resource/class qua nó. Đối với class-based `ListResourceBundle`, muốn dùng cùng class binary name với implementation bytecode mới thường phải dùng **loader mới**, vì không thể định nghĩa lại cùng class name trong loader đang có theo kiểu refresh thông thường.
+A v1 bundle can still be used if callers keep a reference. Never close a loader while other threads are actively loading resources or classes through it. For class-based `ListResourceBundle`s, using the same binary class name with new bytecode normally requires a **new loader**, because standard refresh cannot redefine the same class name inside an existing loader.
 
-### TCCL và `ThreadLocal`
+### TCCL and `ThreadLocal`
 
-Thread pool có thể sống lâu hơn version plugin. Nếu framework đặt `Thread.currentThread().setContextClassLoader(loaderV1)` mà không khôi phục, thread có thể giữ loader cũ qua TCCL. Nếu plugin có `ThreadLocal` giữ provider/bundle/implementation v1, cần `remove()` trên chính thread liên quan. Cả hai là **vấn đề lifecycle riêng**, không được giải quyết tự động bằng `ResourceBundle.clearCache`.
+Thread pools can outlive a plugin version. If a framework sets `Thread.currentThread().setContextClassLoader(loaderV1)` without restoring it, the thread can retain the old loader via TCCL. If a plugin stores v1 providers/bundles/implementations in a `ThreadLocal`, it must call `remove()` on the relevant thread. Both are **separate lifecycle concerns**, not solved automatically by `ResourceBundle.clearCache`.
 
-Mã minh họa có thể dùng:
+Illustrative code pattern:
 
 ~~~java
 ClassLoader before = Thread.currentThread().getContextClassLoader();
@@ -344,11 +344,11 @@ try {
 }
 ~~~
 
-Đoạn này đặt trong method với `pluginLoader`, `performPluginAction()` do ứng dụng cung cấp. Nhớ rằng chỉ đặt TCCL không có nghĩa `ResourceBundle.getBundle(baseName, locale)` sẽ mặc định chọn TCCL: các overload không truyền loader hoạt động theo caller module.
+This snippet sits inside a method with `pluginLoader` and `performPluginAction()` provided by the application. Remember that setting TCCL alone does not mean `ResourceBundle.getBundle(baseName, locale)` will default to searching TCCL: overloads without a loader parameter operate using the caller module.
 
-## 8. Fallback locale và scope cache thường bị hiểu sai
+## 8. Commonly Misunderstood Fallback Locales and Cache Scopes
 
-Một bundle được chọn theo locale **có thể dùng parent** cho key bị thiếu. Ví dụ:
+A bundle selected for a locale **can use parents** for missing keys. For example:
 
 ~~~text
 demo/Messages.properties          title=Default
@@ -356,116 +356,116 @@ demo/Messages_vi.properties       title=Tieu-de
 demo/Messages_vi_VN.properties    country=Viet-Nam
 ~~~
 
-Yêu cầu `Locale.forLanguageTag("vi-VN")` có thể cho một bundle ngoài cùng thuộc `vi_VN`; `getString("title")` lấy giá trị từ parent `vi`. Đây là hành vi fallback hợp lệ, **không phải cache trộn locale**.
+Requesting `Locale.forLanguageTag("vi-VN")` can yield an outermost bundle for `vi_VN`; `getString("title")` retrieves the value from parent `vi`. This is valid fallback behavior, **not cross-locale cache pollution**.
 
-- Nếu không có bundle cho target locale, quy tắc mặc định có thể xét default locale của máy rồi mới base locale.
-- Nhiều bundle có thể chia sẻ parent; cache và TTL cũng liên quan đến parent chain.
-- `getLocale()` cho biết locale bundle được chọn, nhưng không truy vết chính xác nguồn của từng key khi parent fallback.
-- Test phải kiểm soát input files, locale yêu cầu, locale mặc định, loader/module; tránh assert kết quả theo locale của laptop developer.
-- Với tài nguyên có nhiều tenant, cache host chỉ keyed bằng `Locale` sẽ dễ nhầm vì thiếu tenant, version, base name và loader/module scope.
-- Nếu cần content nhất quán trong một request, tránh liên tục gọi `getBundle` giữa các bước khi có concurrent refresh; cấp bundle/version snapshot tại ranh giới request.
+- If no bundle exists for the target locale, default rules may inspect the machine's default locale before the base locale.
+- Multiple bundles can share a parent; caching and TTL also involve the parent chain.
+- `getLocale()` reports the selected bundle's locale, but does not trace the exact source file for each key under parent fallback.
+- Tests must control input files, requested locale, default locale, and loader/module; avoid asserting results based on a developer laptop's locale.
+- With multi-tenant resources, a host cache keyed solely by `Locale` easily collides because it lacks tenant, version, base name, and loader/module scope.
+- When consistent content is needed within a request, avoid calling `getBundle` repeatedly mid-request during concurrent refreshes; hand out a bundle/version snapshot at the request boundary.
 
-## 9. Vận hành: khi nào refresh và khi nào không?
+## 9. Operations: When to Refresh and When Not To
 
-### Tài nguyên bất biến theo phiên bản
+### Versioned Immutable Resources
 
-Nếu translations được phát hành như **JAR/version bất biến**, cách ít rủi ro nhất thường là **loader hoặc module layer mới cho mỗi version**, kiểm tra trước, chuyển active handle và retire bản cũ có điều phối. Không phải poll file trong một JAR đang được sử dụng để cố thay resource tại chỗ.
+If translations are released as **immutable JARs/versions**, the lowest-risk pattern is usually a **new loader or module layer per version**: validate upfront, swap the active handle, and retire the old version cleanly. Avoid polling files inside an active JAR to replace resources in place.
 
-### File tài nguyên có thể thay đổi khi ứng dụng đang chạy
+### Resource Files Mutable at Runtime
 
-Nếu dùng thư mục tài nguyên mutable và loader còn hoạt động, có thể:
-- cập nhật file atomically theo khả năng nền tảng;
-- invalidate `ResourceBundle.clearCache(loader)` **sau** khi bản mới đã hoàn chỉnh;
-- đảm bảo host caches riêng cũng được cập nhật/evict;
-- cân nhắc `Control.getTimeToLive` và `needsReload` trên classpath nếu yêu cầu;
-- thử concurrency, negative cache và consistency giữa các request.
+If using a mutable resource directory while a loader stays active, you can:
+- update files atomically as supported by the platform;
+- invalidate `ResourceBundle.clearCache(loader)` **after** the new version is complete;
+- ensure separate host caches are also updated/evicted;
+- consider `Control.getTimeToLive` and `needsReload` on the classpath if required;
+- test concurrency, negative caching, and cross-request consistency.
 
-Không clear toàn bộ cache trên **mỗi request**: tăng lookup/I/O và có thể làm các thành phần khác chia sẻ loader tái tải tài nguyên ngoài dự kiến.
+Do not clear the entire cache on **every request**: it increases lookup/I/O overhead and can force unrelated components sharing the loader to reload resources unnecessarily.
 
-### Named modules và service provider
+### Named Modules and Service Providers
 
-`ResourceBundleProvider` là hướng modular cho resource bundle services. Resource trong named module chịu **encapsulation**, vì vậy có thể không được tìm thấy từ module khác dù tồn tại. Cần thiết kế `uses`/`provides` và module path đúng theo service interface mà resource bundle family sử dụng. Đừng định nghĩa một loader tùy tiện rồi cho rằng nó có thể vượt qua module encapsulation.
+`ResourceBundleProvider` is the modular approach for resource bundle services. Resources in named modules are subject to **encapsulation**, so they may be invisible to other modules even when present. Design `uses`/`provides` and the module path properly around the bundle family's service interface. Never build an arbitrary loader assuming it can bypass module encapsulation.
 
-### Đừng nhận nguồn bundle không tin cậy như code dữ liệu thông thường
+### Do Not Treat Untrusted Bundle Sources as Plain Data
 
-Classpath ResourceBundle có thể nạp **class-based bundle** như `ListResourceBundle` (Java code), không chỉ tệp `.properties`. Nếu cho phép một JAR plugin không tin cậy chỉ để “đọc chuỗi ngôn ngữ”, class-based bundle trong JAR có thể có code thực thi khi load/khởi tạo. Cần xét duyệt artifact, dependency, resource namespace và policy thực thi. ClassLoader riêng **không phải sandbox OS**.
+Classpath ResourceBundle can load **class-based bundles** such as `ListResourceBundle` (executable Java code), not just `.properties` files. Allowing an untrusted plugin JAR merely to "read language strings" lets class-based bundles inside that JAR execute code upon loading/initialization. Vet artifacts, dependencies, resource namespaces, and execution policies. A separate ClassLoader **is not an OS sandbox**.
 
-## 10. Kiểm thử lifecycle/cache nên có những case nào?
+## 10. What Cases Should Lifecycle/Cache Tests Cover?
 
-| Case | Kỳ vọng / mục đích |
+| Case | Expectation / Purpose |
 | --- | --- |
-| Cùng base name, locale, loader | Cache có thể tái sử dụng; kiểm tra giá trị và tránh assert identity vĩnh viễn |
-| Cùng tên nhưng loader A/B | Test hai dữ liệu khác nhau để xác nhận scope, parent path |
-| Cache sau khi sửa file | Giá trị cũ có thể tồn tại tới khi policy reload/clear |
-| `clearCache(loaderA)` | Lookup A được làm mới, B không bị invalidated trong ví dụ |
-| Bundle object cũ còn tham chiếu | `oldBundle.getString` có thể vẫn là giá trị cũ |
-| Cache âm: file chưa có rồi được tạo | Kiểm tra behavior theo TTL/clear/loader; không mặc định phát hiện tức thời |
-| Target locale và fallback | Kiểm tra `getLocale`, key từ parent, default locale |
-| `Control` không cache và TTL | Test đúng classpath; hết TTL có thể chỉ validation |
-| Named module resource | Test module encapsulation và provider lookup, không dùng overload Control |
-| Nhiều thread cùng refresh | Không crash, biết rõ thời điểm chuyển phiên bản/snapshot |
-| Đóng `URLClassLoader` | Đóng sau drain, không ép class unloading |
-| Cache host / registry | Gỡ v1 và đảm bảo không còn strong-reference từ GC roots |
-| Repeated deploy | Theo dõi số active version, heap/metaspace và old loaders qua nhiều vòng |
-| Unicode properties | Tiếng Việt, UTF-8 và locale files đúng encoding |
-| Exception/missing key | Xử lý `MissingResourceException` có ranh giới rõ, không bỏ qua silently |
+| Same base name, locale, loader | Cache may reuse instance; verify values and avoid asserting permanent identity |
+| Same name, loader A vs loader B | Test distinct data to verify isolation and parent paths |
+| Cache after file edit | Old value may persist until reload/clear policy triggers |
+| `clearCache(loaderA)` | A's lookup refreshes; B is not invalidated in the demo |
+| Old bundle object still referenced | `oldBundle.getString` can still return the old value |
+| Negative cache: file absent then created | Verify behavior per TTL/clear/loader; do not assume instant detection |
+| Target locale and fallback | Check `getLocale`, parent keys, and default locale |
+| No-cache `Control` and TTL | Test accurately on classpath; TTL expiry may only revalidate |
+| Named-module resource | Test module encapsulation and provider lookup without `Control` overloads |
+| Concurrent refreshes across threads | No crashes; clear version/snapshot transition timing |
+| Closing `URLClassLoader` | Close after draining; do not force class unloading |
+| Host cache / registry | Unlink v1 and verify no strong references from GC roots |
+| Repeated deployments | Track active version counts, heap/metaspace, and old loaders across cycles |
+| Unicode properties | Vietnamese text, UTF-8, and locale files properly encoded |
+| Exceptions/missing keys | Handle `MissingResourceException` at clear boundaries; do not swallow silently |
 
-### WeakReference và bằng chứng GC
+### WeakReference and GC Evidence
 
-Một `WeakReference<ClassLoader>` có thể dùng để **quan sát** loader sau khi retire và xóa strong references:
+A `WeakReference<ClassLoader>` can be used to **observe** a loader after retirement and strong-reference cleanup:
 
 ~~~java
 WeakReference<ClassLoader> weak = new WeakReference<>(pluginLoader);
-ClassLoader observed = weak.get(); // Có thể còn sống hoặc đã được GC.
+ClassLoader observed = weak.get(); // May still be alive or already GC'd.
 boolean cleared = observed == null;
-observed = null;                   // Tránh giữ strong reference mới.
+observed = null;                   // Avoid retaining a new strong reference.
 ~~~
 
-Đây là đoạn minh họa trong method có `pluginLoader`, cần import `java.lang.ref.WeakReference`. Không viết test `System.gc()` rồi đòi `weak.get() == null` trong 100 ms: GC không có deadline. Một loader còn sống **không nhất thiết leak** (có thể request cũ chưa drain). Phải tìm **đường giữ reference từ GC roots** sau khi version đã được retire.
+This is an illustrative snippet inside a method with `pluginLoader`, requiring `import java.lang.ref.WeakReference`. Do not write a test calling `System.gc()` and demanding `weak.get() == null` within 100 ms: GC has no deadline. A loader remaining alive **is not automatically a leak** (in-flight requests might not have drained). Always trace **reference paths from GC roots** after a version has been retired.
 
-## 11. Những hiểu lầm dẫn đến lỗi
+## 11. Misconceptions That Lead to Bugs
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “ResourceBundle chỉ cache theo base name.” | Cần xét locale, loader/module và cache policy |
-| “Đổi file là `getBundle` tự thấy nội dung mới.” | Cache mặc định có thể trả dữ liệu cũ |
-| “`clearCache()` sẽ xóa mọi plugin trong JVM.” | Phạm vi theo caller module, không toàn JVM |
-| “`clearCache(loader)` chỉ xóa một key.” | Nó áp dụng cache bundles theo loader, không chọn riêng baseName |
-| “Xóa cache sẽ mutate mọi object đã được phát ra.” | Bundle reference cũ vẫn trả giá trị cũ |
-| “Đóng URLClassLoader là unload class.” | Close resource khác với GC/class unloading |
-| “Nếu v1 chưa được GC tức là leak.” | JVM có thể chưa GC hoặc vẫn còn in-flight work |
-| “TTL 0 nghĩa là reload chắc chắn.” | Chỉ yêu cầu kiểm tra; `needsReload` quyết định |
-| “`TTL_DONT_CACHE` giống `TTL_NO_EXPIRATION_CONTROL`.” | Một bên không cache, một bên cache không đặt expiration |
-| “`ResourceBundle.Control` dùng y hệt trong named modules.” | Overload có Control không được hỗ trợ |
-| “Thay TCCL sẽ khiến mọi getBundle luôn tìm ở TCCL.” | Không đúng cho các overload dựa vào caller module |
-| “Host cache cũng được ResourceBundle.clearCache xóa.” | Cache riêng phải tự invalidate |
-| “Hai loader luôn tách bundle.” | Parent có thể cung cấp cùng resource |
-| “Chỉ dùng bundle để đọc text nên JAR untrusted an toàn.” | Bundle có thể là class-based code, cần trust boundary |
+| "ResourceBundle caches only by base name." | Locale, loader/module, and cache policy all apply |
+| "Editing a file makes `getBundle` automatically see new content." | Default caching can return stale data |
+| "`clearCache()` clears every plugin in the JVM." | Scoped to the caller's module, not JVM-wide |
+| "`clearCache(loader)` clears just one key." | Applies to cached bundles by loader, not a single baseName |
+| "Clearing cache mutates all already-issued objects." | Old bundle references continue returning old values |
+| "Closing `URLClassLoader` unloads classes." | Closing resources is distinct from GC/class unloading |
+| "If v1 isn't GC'd yet, it's a leak." | JVM may not have run GC or in-flight work remains |
+| "TTL 0 guarantees reload." | Only forces recheck; `needsReload` decides |
+| "`TTL_DONT_CACHE` equals `TTL_NO_EXPIRATION_CONTROL`." | One skips caching; the other caches without expiration checks |
+| "`ResourceBundle.Control` works identically in named modules." | `Control` overloads are unsupported |
+| "Changing TCCL makes every `getBundle` search TCCL." | False for overloads using the caller module |
+| "Host caches are cleared by `ResourceBundle.clearCache`." | Separate caches must be invalidated explicitly |
+| "Two loaders always isolate bundles." | A shared parent may supply the same resource |
+| "Untrusted JARs are safe when only reading text bundles." | Bundles can contain class-based code; enforce trust boundaries |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Hai plugin có cùng `demo.Messages` và `Locale.ROOT` có thể trả bundle khác nhau khi nào?** Khi chúng thật sự tìm qua các loader/module scope khác nhau và parent không chiếm bundle trùng tên.
-2. **`ResourceBundle.clearCache()` áp dụng scope nào?** Caller module theo Java SE 25.
-3. **`clearCache(loaderA)` có làm `oldBundleA` đổi `text` không?** Không. Object cũ vẫn có thể được giữ.
-4. **Sửa file trong loader A có luôn hiện ngay không?** Không; phải xét cache/TTL/invalidation.
-5. **`Locale.ROOT` trong demo giúp gì?** Làm lookup chỉ dùng base bundle, tránh phụ thuộc locale mặc định của máy.
-6. **TTL 0 có đồng nghĩa luôn tạo ResourceBundle instance mới?** Không; `needsReload` có thể cho giữ entry cũ.
-7. **Hai hằng TTL đặc biệt khác nhau thế nào?** Không cache so với cache không có expiration control.
-8. **`URLClassLoader.close()` có làm class cũ unload ngay?** Không.
-9. **Trong JPMS named module, nên tùy biến resource bundle bằng API nào?** Thiết kế `ResourceBundleProvider` và module-aware lookup; tránh Control overload.
-10. **Vì sao `Map<Locale, ResourceBundle>` ở singleton có thể nguy hiểm?** Thiếu tenant/version/loader scope và có thể giữ bundle cũ sau clearCache.
-11. **Có thể dùng `System.gc()` để xác nhận lifecycle đã dọn đúng không?** Không, cần theo dõi references, cache host, active jobs và heap/GC roots.
-12. **Nếu bản dịch tiếng Việt thiếu một key, có nhất thiết throw ngay không?** Không; có thể fallback qua parent bundle.
+1. **When can two plugins with the same `demo.Messages` and `Locale.ROOT` return different bundles?** When they genuinely resolve via distinct loader/module scopes and no parent shadows the bundle name.
+2. **What scope does `ResourceBundle.clearCache()` apply to?** The caller module per Java SE 25.
+3. **Does `clearCache(loaderA)` change `oldBundleA`'s `text`?** No. Old objects can still be retained.
+4. **Does editing a file in loader A always take effect immediately?** No; caching/TTL/invalidation must be considered.
+5. **What does `Locale.ROOT` accomplish in the demo?** Forces lookup to use only the base bundle, avoiding dependence on the machine's default locale.
+6. **Does TTL 0 guarantee a new `ResourceBundle` instance is created every time?** No; `needsReload` can keep the existing entry.
+7. **How do the two special TTL constants differ?** Not caching vs caching without expiration control.
+8. **Does `URLClassLoader.close()` unload old classes immediately?** No.
+9. **In a JPMS named module, which APIs should customize resource bundles?** Design `ResourceBundleProvider` and module-aware lookups; avoid `Control` overloads.
+10. **Why can a singleton `Map<Locale, ResourceBundle>` be dangerous?** It lacks tenant/version/loader scope and can retain stale bundles after `clearCache`.
+11. **Can `System.gc()` verify proper lifecycle cleanup?** No; inspect references, host caches, active jobs, and heap/GC roots.
+12. **If a Vietnamese translation lacks a key, must it throw immediately?** No; it can fall back through parent bundles.
 
-## 13. Tài liệu chính thức còn áp dụng
+## 13. Currently Applicable Official Documentation
 
-- [Java SE 25 — ResourceBundle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html): `getBundle`, scope của `clearCache`, cache, fallback và module system.
-- [Java SE 25 — ResourceBundle.Control](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.Control.html): `TTL_NO_EXPIRATION_CONTROL`, `TTL_DONT_CACHE`, `getTimeToLive` và `needsReload`.
-- [Java SE 25 — ResourceBundleProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): service-provider hướng modular.
-- [Java SE 25 — PropertyResourceBundle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PropertyResourceBundle.html): properties-backed bundle và encoding.
-- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): đóng URL/JAR resources và giới hạn của `close()`.
-- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, class/resource namespace.
-- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): `Locale.ROOT`, fallback và locale tags.
-- [Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): quan sát mà không giữ referent sống.
+- [Java SE 25 — ResourceBundle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html): `getBundle`, `clearCache` scope, caching, fallback, and the module system.
+- [Java SE 25 — ResourceBundle.Control](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.Control.html): `TTL_NO_EXPIRATION_CONTROL`, `TTL_DONT_CACHE`, `getTimeToLive`, and `needsReload`.
+- [Java SE 25 — ResourceBundleProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): modular service-provider approach.
+- [Java SE 25 — PropertyResourceBundle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PropertyResourceBundle.html): properties-backed bundles and encoding.
+- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): closing URL/JAR resources and limitations of `close()`.
+- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, class/resource namespaces.
+- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): `Locale.ROOT`, fallback, and locale tags.
+- [Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): observing referents without keeping them alive.
 
-**Tổng kết:** `ResourceBundle` cache theo loading context; ClassLoader/module quyết định nguồn tài nguyên nhìn thấy; ứng dụng quyết định lúc một phiên bản được dùng và lúc dọn nó. `clearCache(loader)` **không** sửa bundle cũ, không đóng loader và không ép GC. Với hot reload, ưu tiên scope/version mới, kiểm thử, chuyển active handle, drain phiên bản cũ, dọn host cache và resource, sau đó để JVM quyết định khi nào có thể thu hồi loader.
+**Summary:** `ResourceBundle` caches by loading context; the ClassLoader/module determines visible resource sources; the application governs when a version is active and when it is retired. `clearCache(loader)` **does not** mutate old bundles, close loaders, or force GC. For hot reload, prefer a fresh scope/version, validate it, swap the active handle, drain old versions, clear host caches and resources, and then let the JVM decide when to reclaim the loader.

@@ -1,27 +1,27 @@
-# Dùng `var` trong vòng lặp for-each của Java
+# Using `var` in Java's for-each Loop
 
-## Mục tiêu
+## Goal
 
-Trong Java 10 trở lên, `var` có thể thay kiểu được viết tường minh của **biến phần tử trong vòng lặp enhanced `for`** (thường gọi là *for-each*). Sau bài học, bạn sẽ biết khi nào viết `for (var item : source)`, trình biên dịch xác định kiểu của `item` ra sao, cách dùng với mảng và collection, và những lỗi cần tránh trong code Java hiện đại.
+In Java 10 and above, `var` can replace the explicitly written type of the **element variable in an enhanced `for` loop** (commonly called *for-each*). After this lesson, you will know when to write `for (var item : source)`, how the compiler determines the type of `item`, how to use it with arrays and collections, and what pitfalls to avoid in modern Java code.
 
-## 1. Cú pháp: `var` thay kiểu của biến phần tử
+## 1. Syntax: `var` Replaces the Element Variable's Type
 
-Cú pháp chuẩn của vòng lặp for-each là:
+The standard syntax for a for-each loop is:
 
 ~~~java
 for (var element : arrayOrIterable) {
-    // Sử dụng element trong thân vòng lặp.
+    // Use element inside the loop body.
 }
 ~~~
 
-Trong đó:
+Where:
 
-- `element` là **biến cục bộ của từng lượt lặp**; phạm vi sử dụng của nó nằm trong thân vòng lặp.
-- `arrayOrIterable` phải là biểu thức hợp lệ cho enhanced `for`: một **mảng** hoặc một đối tượng có kiểu thực thi `Iterable` (ví dụ `List`, `Set`).
-- Dấu `:` nghĩa là lần lượt lấy phần tử từ nguồn lặp; **không phải** cú pháp gán giá trị.
-- `var` yêu cầu Java 10+ và phải đứng ở vị trí khai báo biến phần tử. Viết `for (String element : source)` vẫn hoàn toàn hợp lệ.
+- `element` is a **local variable for each iteration**; its scope is within the loop body.
+- `arrayOrIterable` must be a valid expression for enhanced `for`: an **array** or an object whose type implements `Iterable` (such as `List`, `Set`).
+- The `:` symbol means taking elements sequentially from the iteration source; it is **not** a value assignment syntax.
+- `var` requires Java 10+ and must appear in the element variable declaration position. Writing `for (String element : source)` remains completely valid.
 
-So sánh hai cách viết tương đương về kiểu:
+Compare these two type-equivalent ways of writing it:
 
 ~~~java
 List<String> names = List.of("An", "Binh");
@@ -35,35 +35,35 @@ for (var name : names) {
 }
 ~~~
 
-Trong cả hai vòng lặp, `name` có **kiểu tĩnh `String`**. Trình biên dịch suy luận kiểu đó từ `List<String>`, nên bạn vẫn được kiểm tra kiểu khi gọi phương thức hoặc thực hiện phép gán. `var` không tạo ra một kiểu dữ liệu động.
+In both loops, `name` has the **static type `String`**. The compiler infers that type from `List<String>`, so you still get type checking when calling methods or performing assignments. `var` does not create a dynamic data type.
 
-**Điểm khác so với khai báo `var` cục bộ thông thường:** `var name = "An";` cần biểu thức bên phải để suy luận kiểu; trong `for (var name : names)`, biến được nhận phần tử ở mỗi lượt lặp nên **không có** dấu `=` hoặc giá trị khởi tạo riêng.
+**Difference from a regular local `var` declaration:** `var name = "An";` needs a right-hand expression to infer the type; in `for (var name : names)`, the variable receives an element on each iteration, so there is **no** `=` sign or separate initializer value.
 
-## 2. Kiểu của biến được xác định tại thời điểm biên dịch
+## 2. The Variable's Type Is Determined at Compile Time
 
-Trình biên dịch suy luận kiểu từ **kiểu phần tử của nguồn lặp**, chứ không đợi đến lúc chạy để xem phần tử đang chứa đối tượng gì.
+The compiler infers the type from the **element type of the iteration source**, rather than waiting until runtime to inspect what object an element actually holds.
 
-| Nguồn lặp | Ví dụ | Kiểu của biến `var` |
+| Iteration Source | Example | Type of the `var` Variable |
 | --- | --- | --- |
-| Mảng nguyên thủy | `for (var n : new int[]{1, 2})` | `int` |
-| Mảng tham chiếu | `for (var s : new String[]{"a", "b"})` | `String` |
-| Collection có generic | `for (var s : List.of("a", "b"))` | `String` |
+| Primitive array | `for (var n : new int[]{1, 2})` | `int` |
+| Reference array | `for (var s : new String[]{"a", "b"})` | `String` |
+| Generic collection | `for (var s : List.of("a", "b"))` | `String` |
 | `List<Integer>` | `for (var n : List.of(1, 2))` | `Integer` |
-| `List<Number>` | `for (var n : numbers)` với `numbers` là `List<Number>` | `Number` |
+| `List<Number>` | `for (var n : numbers)` where `numbers` is `List<Number>` | `Number` |
 | `Map<String, Integer>.entrySet()` | `for (var e : map.entrySet())` | `Map.Entry<String, Integer>` |
 
-Hai hệ quả quan trọng:
+Two important consequences:
 
-1. Với mảng `int[]`, `var n` là **`int` nguyên thủy**. Với `List<Integer>`, `var n` là **`Integer` tham chiếu**, vì generic của collection chứa `Integer`; phép toán số học có thể kích hoạt *auto-unboxing*, nhưng không thay đổi kiểu tĩnh của biến.
-2. Nếu nguồn lặp được khai báo là `List<Number>` nhưng phần tử thực tế có thể là `Integer` hoặc `Double`, `var element` vẫn có kiểu tĩnh `Number`. Bạn chỉ gọi trực tiếp được những phương thức mà kiểu `Number` cho phép, dù một phần tử cụ thể là lớp con.
+1. With an `int[]` array, `var n` is a **primitive `int`**. With `List<Integer>`, `var n` is a **reference `Integer`**, because the collection's generic holds `Integer`; arithmetic operations may trigger *auto-unboxing*, without changing the variable's static type.
+2. If the iteration source is declared as `List<Number>` while the actual elements may be `Integer` or `Double`, `var element` still has static type `Number`. You can directly call only methods permitted by `Number`, even if a specific element is a subclass.
 
-Dùng `var` **không tự động biến** một nguồn lặp dùng raw type thành collection có generic an toàn. Hãy khai báo generic rõ ràng cho `List<T>`, `Set<T>` hoặc `Iterable<T>` để kiểu phần tử được suy luận chính xác.
+Using `var` **does not automatically turn** a raw-type iteration source into a type-safe generic collection. Explicitly declare generics for `List<T>`, `Set<T>`, or `Iterable<T>` so the element type is inferred accurately.
 
-## 3. Chương trình Java 17+ hoàn chỉnh
+## 3. Complete Java 17+ Program
 
-Ví dụ dưới đây duyệt `List<String>`, mảng `int[]` và các entry của `LinkedHashMap<String, Integer>`. `LinkedHashMap` giữ thứ tự chèn trong ví dụ để kết quả in ra xác định.
+The example below iterates over a `List<String>`, an `int[]` array, and the entries of a `LinkedHashMap<String, Integer>`. `LinkedHashMap` preserves insertion order in this example so the printed output is deterministic.
 
-Lưu vào file **VarForEachDemo.java**:
+Save to **VarForEachDemo.java**:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -73,7 +73,7 @@ public class VarForEachDemo {
     public static void main(String[] args) {
         List<String> names = List.of("An", "Binh");
 
-        // name được suy luận là String.
+        // name is inferred as String.
         for (var name : names) {
             System.out.println(name.toUpperCase());
         }
@@ -81,17 +81,17 @@ public class VarForEachDemo {
         int[] points = {3, 5, 7};
         var total = 0;
 
-        // point được suy luận là int.
+        // point is inferred as int.
         for (var point : points) {
             total += point;
         }
-        System.out.println("Tong = " + total);
+        System.out.println("Sum = " + total);
 
         var scores = new LinkedHashMap<String, Integer>();
         scores.put("An", 9);
         scores.put("Binh", 8);
 
-        // entry được suy luận là Map.Entry<String, Integer>.
+        // entry is inferred as Map.Entry<String, Integer>.
         for (var entry : scores.entrySet()) {
             System.out.println(entry.getKey() + " -> " + entry.getValue());
         }
@@ -99,61 +99,61 @@ public class VarForEachDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac VarForEachDemo.java
 java VarForEachDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 AN
 BINH
-Tong = 15
+Sum = 15
 An -> 9
 Binh -> 8
 ~~~
 
-**Vì sao mã chạy được?** `names` có kiểu `List<String>`, nên các phần tử `name` là `String` và `toUpperCase()` hợp lệ. `points` là `int[]`, nên mỗi `point` là `int` và cộng được vào `total`. `scores.entrySet()` có kiểu `Set<Map.Entry<String, Integer>>`, cho phép `entry.getKey()` trả về `String` và `entry.getValue()` trả về `Integer` theo khai báo generic.
+**Why does this code work?** `names` has type `List<String>`, so the elements `name` are `String` and `toUpperCase()` is valid. `points` is `int[]`, so each `point` is `int` and can be added to `total`. `scores.entrySet()` has type `Set<Map.Entry<String, Integer>>`, allowing `entry.getKey()` to return `String` and `entry.getValue()` to return `Integer` per the generic declaration.
 
-Chú ý: bạn **không thể** lặp trực tiếp trên `Map` bằng `for (var entry : scores)`, vì `Map` không triển khai `Iterable`. Với `Map`, hãy chọn `entrySet()`, `keySet()` hoặc `values()` tùy mục đích.
+Note: you **cannot** iterate directly over a `Map` using `for (var entry : scores)`, because `Map` does not implement `Iterable`. With a `Map`, choose `entrySet()`, `keySet()`, or `values()` depending on your needs.
 
-## 4. `var` vẫn tuân theo kiểm tra kiểu tĩnh
+## 4. `var` Still Obeys Static Type Checking
 
-Đoạn dưới đây là **ví dụ lỗi biên dịch có chủ ý**, không thuộc chương trình hoàn chỉnh ở mục 3:
+The snippet below is an **intentional compile-time error example**, not part of the complete program in section 3:
 
 ~~~java
 for (var point : new int[]{1, 2, 3}) {
-    // point = "ba"; // Lỗi: không thể gán String cho int.
+    // point = "three"; // Error: cannot assign String to int.
     System.out.println(point + 1);
 }
 
 for (var text : List.of("java", "kotlin")) {
-    // text = 123; // Lỗi: không thể gán int cho String.
+    // text = 123; // Error: cannot assign int to String.
     System.out.println(text.length());
 }
 ~~~
 
-`var` chỉ loại bỏ việc gõ lặp lại tên kiểu, **không loại bỏ kiểm tra kiểu**. Nếu cần làm rõ ý định thiết kế, viết `for (Number number : numbers)` hoặc `for (String name : names)` vẫn là lựa chọn tốt.
+`var` only eliminates typing the type name repeatedly; it **does not eliminate type checking**. If you need to make design intent explicit, writing `for (Number number : numbers)` or `for (String name : names)` remains a good choice.
 
-Với biến được khai báo `final var`, Java cũng cho phép ràng buộc không gán lại trong thân vòng lặp:
+For a variable declared as `final var`, Java also enforces no reassignment within the loop body:
 
 ~~~java
 for (final var name : List.of("An", "Binh")) {
     System.out.println(name);
-    // name = "Khac"; // Lỗi: name là biến final.
+    // name = "Other"; // Error: name is a final variable.
 }
 ~~~
 
-Từ khóa `final` ngăn **gán lại biến**, không tự động làm một đối tượng tham chiếu trở nên bất biến.
+The `final` keyword prevents **reassigning the variable**; it does not automatically make a referenced object immutable.
 
-## 5. Gán lại biến for-each không thay phần tử trong collection
+## 5. Reassigning a for-each Variable Does Not Change Collection Elements
 
-Trong vòng lặp, `var` tạo một **biến cục bộ để nhận lần lượt giá trị/phần tử**. Nếu biến là tham chiếu, nó trỏ đến cùng đối tượng với phần tử lấy từ collection tại thời điểm đó; **gán lại biến** chỉ đổi tham chiếu cục bộ, không thay thế phần tử ở collection.
+In a loop, `var` creates a **local variable to receive each value/element in turn**. If the variable is a reference, it points to the same object as the element fetched from the collection at that moment; **reassigning the variable** only changes the local reference, not the element inside the collection.
 
-Đoạn ví dụ sau có thể đặt trong phương thức `main` với import `java.util.ArrayList` và `java.util.List`:
+The following example snippet can be placed inside `main` with imports `java.util.ArrayList` and `java.util.List`:
 
 ~~~java
 var words = new ArrayList<>(List.of("an", "binh"));
@@ -168,13 +168,13 @@ words.replaceAll(String::toUpperCase);
 System.out.println(words); // [AN, BINH]
 ~~~
 
-Vì `String` bất biến, `word.toUpperCase()` trả về một chuỗi mới. Phép `word = ...` không gọi `set` lên `List`, nên danh sách vẫn chứa giá trị ban đầu. Khi muốn biến đổi từng phần tử trong một `List` **có thể sửa**, `replaceAll` là một cách rõ ràng.
+Because `String` is immutable, `word.toUpperCase()` returns a new string. The assignment `word = ...` does not call `set` on the `List`, so the list retains its original values. When you want to transform each element in a **mutable** `List`, `replaceAll` is a clear approach.
 
-Nếu phần tử là đối tượng **có thể thay đổi trạng thái**, lời gọi phương thức trên chính đối tượng ấy có thể làm thay đổi đối tượng đang được collection tham chiếu; điều này khác với việc gán lại biến `word`. Cũng đừng xóa/thêm phần tử vào nhiều collection ngay trong enhanced `for`: tùy collection, cách đó có thể gây `ConcurrentModificationException`. Khi cần lọc phần tử, phương thức như `removeIf` thường phù hợp hơn.
+If elements are **mutable** objects, calling a mutating method on the object itself can alter the object referenced by the collection; this is different from reassigning the `word` variable. Also avoid removing/adding elements in many collections directly during an enhanced `for`: depending on the collection, doing so may throw `ConcurrentModificationException`. When you need to filter elements, a method such as `removeIf` is usually more appropriate.
 
-## 6. Phân biệt `var` trong for-each với các cú pháp khác
+## 6. Distinguishing `var` in for-each from Other Syntaxes
 
-**Vòng lặp for-each:**
+**for-each loop:**
 
 ~~~java
 for (var name : List.of("An", "Binh")) {
@@ -182,9 +182,9 @@ for (var name : List.of("An", "Binh")) {
 }
 ~~~
 
-Mỗi lượt, Java lấy phần tử kế tiếp từ nguồn lặp. Bạn không thao tác trực tiếp với chỉ số trong cú pháp này.
+On each iteration, Java fetches the next element from the iteration source. You do not directly manipulate an index in this syntax.
 
-**Vòng lặp for truyền thống:**
+**Traditional `for` loop:**
 
 ~~~java
 for (var index = 0; index < 3; index++) {
@@ -192,46 +192,46 @@ for (var index = 0; index < 3; index++) {
 }
 ~~~
 
-Ở đây `index` là `int` được suy luận từ biểu thức khởi tạo `0`; đây là một trường hợp dùng `var` khác với for-each. Hãy chọn `for` truyền thống khi thật sự cần chỉ số, bước nhảy hoặc điều kiện vòng lặp không phụ thuộc vào việc lấy từng phần tử.
+Here `index` is `int`, inferred from the initializer expression `0`; this is a different use case of `var` from for-each. Choose a traditional `for` loop when you actually need an index, a custom step, or a loop condition that does not depend on visiting every element.
 
-**Stream không trực tiếp là Iterable:**
+**A `Stream` is not directly an `Iterable`:**
 
 ~~~java
-// Không hợp lệ: Stream không triển khai Iterable.
+// Invalid: Stream does not implement Iterable.
 // for (var s : java.util.stream.Stream.of("An", "Binh")) { ... }
 
-// Hợp lệ trên Java 17+: chuyển Stream thành List rồi lặp.
+// Valid on Java 17+: convert Stream to List, then iterate.
 for (var s : java.util.stream.Stream.of("An", "Binh").toList()) {
     System.out.println(s);
 }
 ~~~
 
-Cú pháp for-each yêu cầu mảng hoặc `Iterable`; nó không biến một `Stream` hay một `Iterator` thành nguồn enhanced `for` chỉ vì bạn dùng `var`.
+The for-each syntax requires an array or an `Iterable`; it does not turn a `Stream` or an `Iterator` into an enhanced `for` source simply because you used `var`.
 
-## 7. Các lỗi thường gặp
+## 7. Common Errors
 
-| Viết như sau | Vấn đề | Cách khắc phục |
+| Written Like This | Problem | How to Fix |
 | --- | --- | --- |
-| `for (var e = 0 : items)` | For-each không có khai báo `var` kèm phép gán `=`. | `for (var e : items)` |
-| `for (var e : map)` | `Map` không phải `Iterable`. | `for (var e : map.entrySet())` |
-| `for (var e : stream)` | `Stream` không phải `Iterable`. | Sử dụng API `Stream` hoặc chuyển sang một collection để duyệt. |
-| Gán `e = giaTriMoi` để sửa danh sách | Chỉ gán lại biến cục bộ. | Dùng API sửa collection thích hợp, chẳng hạn `List.replaceAll`. |
-| Giả định `var n` trên `List<Integer>` là `int` | Kiểu suy luận là `Integer`. | Nhớ phân biệt generic reference type và primitive array. |
-| Dùng raw `Iterable` rồi kỳ vọng `e` là `String` | Raw type làm mất thông tin phần tử; biến thường có kiểu `Object`. | Khai báo `Iterable<String>` hoặc `List<String>`. |
+| `for (var e = 0 : items)` | For-each does not allow a `var` declaration with `=` assignment. | `for (var e : items)` |
+| `for (var e : map)` | `Map` is not an `Iterable`. | `for (var e : map.entrySet())` |
+| `for (var e : stream)` | `Stream` is not an `Iterable`. | Use the `Stream` API or convert to a collection to iterate. |
+| Assigning `e = newValue` to modify a list | Only reassigns the local variable. | Use an appropriate collection-modifying API, such as `List.replaceAll`. |
+| Assuming `var n` over `List<Integer>` is `int` | The inferred type is `Integer`. | Remember to distinguish generic reference types from primitive arrays. |
+| Using a raw `Iterable` and expecting `e` to be `String` | Raw types lose element information; the variable is typically `Object`. | Declare `Iterable<String>` or `List<String>`. |
 
-Ngoài ra, nếu collection chứa các tham chiếu `null`, khai báo `var element` vẫn có kiểu tĩnh theo generic của collection. Việc gọi phương thức trên `element` khi nó là `null` vẫn có thể gây `NullPointerException` lúc chạy. `var` không tự thêm cơ chế kiểm tra `null`.
+Additionally, if a collection contains `null` references, a `var element` declaration still has its static type from the collection's generic. Calling a method on `element` when it is `null` can still cause a `NullPointerException` at runtime. `var` does not add any `null` checks automatically.
 
-## 8. Khi nào nên dùng?
+## 8. When Should You Use It?
 
-Dùng `var` trong for-each khi **kiểu phần tử rõ từ tên/khai báo nguồn lặp**, ví dụ `List<String>`, mảng `int[]`, hoặc `map.entrySet()`. Điều này đặc biệt gọn với kiểu dài như `Map.Entry<String, Integer>`.
+Use `var` in for-each when the **element type is clear from the iteration source's name or declaration**, such as `List<String>`, an `int[]` array, or `map.entrySet()`. It is especially concise with lengthy types like `Map.Entry<String, Integer>`.
 
-Ưu tiên viết tên kiểu rõ ràng nếu nguồn lặp có generic phức tạp, kiểu suy luận không hiển nhiên hoặc việc nhìn thấy kiểu là điều quan trọng đối với người bảo trì. Tính dễ hiểu của đoạn mã quan trọng hơn độ ngắn của cú pháp.
+Prefer writing the explicit type name if the iteration source has complex generics, the inferred type is non-obvious, or seeing the type directly is important for maintainers. Code clarity matters more than syntactic brevity.
 
-`var` không khiến vòng lặp nhanh hơn hay chậm hơn chỉ vì bỏ tên kiểu; quá trình suy luận kiểu diễn ra lúc biên dịch, và cơ chế duyệt mảng hoặc `Iterable` vẫn theo quy tắc Java thông thường.
+`var` does not make a loop faster or slower just by omitting the type name; type inference happens at compile time, and array or `Iterable` traversal follows standard Java rules.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-Hãy xác định kiểu của biến lặp và dự đoán kết quả:
+Determine the type of the loop variable and predict the output:
 
 ~~~java
 List<Integer> numbers = List.of(2, 4, 6);
@@ -244,6 +244,6 @@ for (var n : numbers) {
 System.out.println(sum);
 ~~~
 
-**Đáp án:** `n` có kiểu tĩnh `Integer` do nguồn là `List<Integer>`. Biểu thức `sum += n` sử dụng auto-unboxing để cộng số nguyên. Kết quả in ra là `12`; `sum` vẫn có kiểu `int`. Nếu đổi nguồn thành `int[]`, biến `n` sẽ được suy luận là `int`.
+**Answer:** `n` has static type `Integer` because the source is `List<Integer>`. The expression `sum += n` uses auto-unboxing to add integers. The printed output is `12`; `sum` remains `int`. If the source is changed to `int[]`, `n` will be inferred as `int`.
 
-**Ghi nhớ:** Với `for (var element : source)`, trình biên dịch xác định **kiểu phần tử từ mảng hoặc `Iterable` tại thời điểm biên dịch**. Biến lặp vẫn được kiểm tra kiểu tĩnh, chỉ có phạm vi trong vòng lặp, và việc gán lại biến ấy không đồng nghĩa sửa phần tử nguồn.
+**Remember:** With `for (var element : source)`, the compiler determines the **element type from the array or `Iterable` at compile time**. The loop variable remains statically type-checked, is scoped strictly to the loop, and reassigning that variable does not modify the source element.

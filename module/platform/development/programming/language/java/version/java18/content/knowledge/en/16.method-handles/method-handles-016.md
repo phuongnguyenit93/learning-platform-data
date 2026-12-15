@@ -1,36 +1,36 @@
-# `invokeWithArguments()`: giao diện đối số động, boxing và chi phí chuyển đổi
+# `invokeWithArguments()`: Dynamic Argument Interface, Boxing, and Conversion Cost
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-Bài này thuộc chương **MethodHandle** của module **JAVA_VERSION_JAVA18**. Trọng tâm là `java.lang.invoke.MethodHandle.invokeWithArguments()`: cách gọi một method handle khi **số lượng và giá trị đối số chỉ có ở thời điểm chạy**, chẳng hạn dữ liệu từ bộ điều phối lệnh, biểu mẫu hoặc hệ thống plugin.
+This lesson belongs to the **MethodHandle** chapter of the **JAVA_VERSION_JAVA18** module. The focus is `java.lang.invoke.MethodHandle.invokeWithArguments()`: how to invoke a method handle when **the number and values of arguments are only available at runtime**, such as data from a command dispatcher, a form, or a plugin system.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng hai overload `invokeWithArguments(Object... arguments)` và `invokeWithArguments(List<?> arguments)`.
-- Giải thích vì sao đối số primitive được boxing khi đi qua `Object`, rồi được chuyển đổi trước khi gọi đích; kết quả primitive cũng trở thành wrapper vì kiểu trả về của API là `Object`.
-- Phân biệt `invokeWithArguments`, `invoke` và `invokeExact` về kiểu lời gọi, số lượng đối số, cơ chế chuyển đổi và phạm vi sử dụng.
-- Nhận diện các lỗi sai arity, giá trị không chuyển được, `null`, tham số mảng và biến thể varargs collector.
-- Đánh giá những nguồn chi phí khi gọi động và lựa chọn giao diện gọi phù hợp cho đường chạy thường xuyên.
+- Choose the right one between the two overloads `invokeWithArguments(Object... arguments)` and `invokeWithArguments(List<?> arguments)`.
+- Explain why primitive arguments are boxed when passing through `Object`, then converted before invoking the target; primitive results also become wrappers because the API's return type is `Object`.
+- Distinguish `invokeWithArguments`, `invoke`, and `invokeExact` in terms of invocation style, number of arguments, conversion mechanism, and usage scope.
+- Identify errors involving wrong arity, unconvertible values, `null`, array parameters, and varargs collector variants.
+- Evaluate the sources of overhead in dynamic invocation and choose an appropriate invocation interface for frequently executed paths.
 
-**Bối cảnh Java 18:** `MethodHandle` và `invokeWithArguments` đã tồn tại từ trước Java 18. JEP 416 trong Java 18 triển khai lại core reflection của JDK dựa trên method handles và variable handles. Đây là mối liên hệ về **cài đặt reflection**; nó không làm đổi hợp đồng công khai của `invokeWithArguments`. Nội dung dưới đây chỉ dùng API được hỗ trợ trên JDK hiện đại.
+**Java 18 Context:** `MethodHandle` and `invokeWithArguments` existed prior to Java 18. JEP 416 in Java 18 reimplements the JDK's core reflection on top of method handles and variable handles. This is a relationship regarding **reflection implementation**; it does not change the public contract of `invokeWithArguments`. The content below only uses APIs supported on modern JDKs.
 
-## 2. Hợp đồng API: hai cách truyền đối số động
+## 2. API Contract: Two Ways to Pass Dynamic Arguments
 
-Các chữ ký quan trọng:
+Key signatures:
 
 ```java
 public Object invokeWithArguments(Object... arguments) throws Throwable;
 public Object invokeWithArguments(java.util.List<?> arguments) throws Throwable;
 ```
 
-Cả hai đều gọi thao tác được biểu diễn bởi handle, lấy số lượng và thứ tự tham số từ một danh sách giá trị ở runtime. Giá trị trả về có kiểu **`Object`**; nếu thao tác đích có kiểu trả về `void`, kết quả của `invokeWithArguments` là `null`.
+Both invoke the operation represented by the handle, taking the number and order of parameters from a list of values at runtime. The return value has type **`Object`**; if the target operation has return type `void`, the result of `invokeWithArguments` is `null`.
 
-| Overload | Nguồn đối số | Khi nào thuận tiện |
+| Overload | Argument Source | When Convenient |
 | --- | --- | --- |
-| `invokeWithArguments(Object...)` | Các đối số viết tại điểm gọi hoặc một `Object[]`. | Có ít đối số, hoặc hệ thống đã nhận một mảng đối số. |
-| `invokeWithArguments(List<?>)` | Danh sách các đối số theo thứ tự. | Đối số động được tập hợp trong `List` từ xử lý dữ liệu, dispatch hoặc plugin. |
+| `invokeWithArguments(Object...)` | Arguments written at the call site or an `Object[]`. | There are few arguments, or the system has already received an argument array. |
+| `invokeWithArguments(List<?>)` | Ordered list of arguments. | Dynamic arguments are collected in a `List` from data processing, dispatch, or plugins. |
 
-Với handle có kiểu `(int,int)int`, ba cách gọi sau đều gửi **hai đối số**:
+For a handle with type `(int,int)int`, all three invocations below send **two arguments**:
 
 ```java
 Object a = sum.invokeWithArguments(2, 3);
@@ -38,13 +38,13 @@ Object b = sum.invokeWithArguments(new Object[] {2, 3});
 Object c = sum.invokeWithArguments(java.util.List.of(2, 3));
 ```
 
-Ở ví dụ này `sum` là `MethodHandle` trỏ tới một phương thức cộng hai số nguyên. Trong mọi lời gọi, kết quả là một `Integer` được nhìn qua biến kiểu `Object`, bởi phương thức `invokeWithArguments` trả `Object`.
+In this example `sum` is a `MethodHandle` pointing to a method that adds two integers. In every invocation, the result is an `Integer` viewed through an `Object`-typed variable, because the `invokeWithArguments` method returns `Object`.
 
-**Không đồng nhất `Object...` với `MethodType` của đích.** Giao diện bên ngoài nhận các giá trị `Object`, nhưng handle vẫn giữ chữ ký thật: `sum.type()` không đổi và vẫn là `(int,int)int`.
+**Do not equate `Object...` with the target's `MethodType`.** The external interface accepts `Object` values, but the handle still retains its true signature: `sum.type()` does not change and remains `(int,int)int`.
 
-## 3. Mô hình chuyển đổi khi gọi
+## 3. Conversion Model During Invocation
 
-Xem xét:
+Consider:
 
 ```java
 static int add(int x, int y) {
@@ -52,7 +52,7 @@ static int add(int x, int y) {
 }
 ```
 
-Tìm handle:
+Find the handle:
 
 ```java
 MethodHandle sum = MethodHandles.lookup().findStatic(
@@ -61,53 +61,53 @@ MethodHandle sum = MethodHandles.lookup().findStatic(
         MethodType.methodType(int.class, int.class, int.class));
 ```
 
-`Example` là lớp khai báo `add` trong đoạn minh họa; ví dụ hoàn chỉnh ở phần sau dùng tên lớp cụ thể.
+`Example` is the class declaring `add` in the illustration snippet; the complete example in a later section uses a concrete class name.
 
-Khi gọi:
+When calling:
 
 ```java
 Object result = sum.invokeWithArguments(3, 4);
 ```
 
-có thể hiểu luồng dữ liệu ở mức hợp đồng như sau:
+the data flow at the contract level can be understood as follows:
 
 ```text
-Tại call site
-    3, 4 (giá trị int trong mã Java)
+At the call site
+    3, 4 (int values in Java code)
        |
        v
-Object...  -->  Integer(3), Integer(4) (boxing để chứa trong Object[])
+Object...  -->  Integer(3), Integer(4) (boxing to store in Object[])
        |
        v
-Lời gọi động: hai đối số kiểu Object
+Dynamic invocation: two arguments of type Object
        |
        v
-Thích nghi theo kiểu handle (int,int)int
-    --> kiểm tra/chuyển kiểu, unboxing Integer thành int
+Adaptation according to handle type (int,int)int
+    --> type checking/conversion, unboxing Integer to int
        |
        v
 add(3, 4) --> int 7
        |
        v
-Kết quả của invokeWithArguments có kiểu Object
-    --> boxing int thành Integer(7)
+Result of invokeWithArguments has type Object
+    --> boxing int to Integer(7)
 ```
 
-Đây là mô hình khái niệm, **không phải sơ đồ bắt buộc về số lượng đối tượng thực sự được JVM cấp phát**. JIT có thể tối ưu hóa một số bước. Tuy nhiên, ở cấp API, caller luôn tương tác với đối số `Object` và kết quả `Object`.
+This is a conceptual model, **not a mandatory diagram of the number of objects actually allocated by the JVM**. The JIT may optimize away some steps. However, at the API level, the caller always interacts with `Object` arguments and an `Object` result.
 
-Hợp đồng chuyển đổi tương ứng việc gọi một handle bằng chữ ký tổng quát nhận `Object` ở từng vị trí và trả về `Object`, với các chuyển đổi được `MethodHandle.asType` hỗ trợ. Điều này có những giới hạn quan trọng:
+The conversion contract corresponds to invoking a handle with a generic signature that accepts `Object` at each position and returns `Object`, with the conversions supported by `MethodHandle.asType`. This has important limitations:
 
-- Chuyển từ reference sang primitive có thể cần kiểm tra kiểu và unboxing; chuyển từ primitive sang `Object` có thể cần boxing.
-- Phép chuyển đổi kiểu primitive có thể làm tròn hoặc thay đổi giá trị theo quy tắc thích nghi được hỗ trợ. Không giả định mọi chuyển đổi đều bảo toàn chính xác.
-- **Không có bước tự phân tích chuỗi số.** Nếu đích cần `int`, truyền `"3"` không tự chuyển thành `3` như một trình phân tích JSON.
-- Với reference, giá trị được cast/kiểm tra tương thích tại runtime; sai kiểu có thể phát sinh `ClassCastException`.
-- Số lượng đối số phải phù hợp với handle tại thời điểm gọi, có xét khả năng thu gom đối số của **varargs collector** khi được sử dụng.
+- Converting from reference to primitive may require type checking and unboxing; converting from primitive to `Object` may require boxing.
+- Primitive type conversions may round or alter values according to supported adaptation rules. Do not assume every conversion preserves exact values.
+- **There is no automatic numeric string parsing step.** If the target needs an `int`, passing `"3"` does not automatically convert to `3` like a JSON parser.
+- For references, the value is cast/checked for compatibility at runtime; a type mismatch may raise `ClassCastException`.
+- The number of arguments must match the handle at invocation time, taking into account the argument-collecting capability of a **varargs collector** when used.
 
-Đừng cố suy diễn khả năng chuyển đổi chỉ từ quy tắc gán biến trong Java source. Khi cần chắc chắn, đối chiếu hợp đồng `asType` của đúng JDK và kiểm thử trên giá trị thực tế.
+Do not attempt to infer conversion capabilities solely from variable assignment rules in Java source. When certainty is needed, check the `asType` contract of the exact JDK and test with actual values.
 
-## 4. Khác biệt với `invokeExact()` và `invoke()`
+## 4. Differences from `invokeExact()` and `invoke()`
 
-Giả sử `sum.type()` là `(int,int)int`:
+Suppose `sum.type()` is `(int,int)int`:
 
 ```java
 int direct = (int) sum.invokeExact(3, 4);
@@ -115,33 +115,33 @@ long widened = (long) sum.invoke(3, 4);
 Object dynamic = sum.invokeWithArguments(3, 4);
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Đặc điểm | `invokeExact` | `invoke` | `invokeWithArguments` |
+| Feature | `invokeExact` | `invoke` | `invokeWithArguments` |
 | --- | --- | --- | --- |
-| Kiểu lời gọi | Call site phải khớp chính xác `handle.type()`, kể cả kiểu trả về. | Call site có kiểu do mã Java xác định; có thể thích nghi theo `asType`. | Số lượng đối số xác định ở runtime; các giá trị đi qua giao diện tổng quát `Object`. |
-| Đối số động từ `List` | Không phải giao diện nhận danh sách. | Không phải giao diện nhận danh sách. | Có overload `List<?>`. |
-| Kết quả primitive | Có thể lấy trực tiếp primitive. | Có thể lấy trực tiếp primitive qua kiểu call site. | API trả `Object`, nên kết quả primitive được boxing về wrapper. |
-| Sai kiểu | `WrongMethodTypeException` khi chữ ký call site không khớp. | Tùy chuyển đổi, có thể lỗi kiểu hoặc `WrongMethodTypeException`. | Tùy arity và giá trị, có thể lỗi kiểu hoặc `WrongMethodTypeException`. |
-| Mục đích tiêu biểu | Đường gọi có kiểu ổn định, rõ ràng. | Điểm gọi có kiểu rõ nhưng cần thích nghi. | Dispatcher với cấu trúc đối số chỉ biết khi chạy. |
+| Invocation type | Call site must match `handle.type()` exactly, including the return type. | Call site has a type determined by Java code; may adapt according to `asType`. | Number of arguments is determined at runtime; values pass through the generic `Object` interface. |
+| Dynamic arguments from `List` | Not an interface that accepts a list. | Not an interface that accepts a list. | Has a `List<?>` overload. |
+| Primitive result | Can obtain primitive directly. | Can obtain primitive directly via call-site type. | API returns `Object`, so primitive result is boxed to wrapper. |
+| Type mismatch | `WrongMethodTypeException` when call-site signature does not match. | Depending on conversion, may throw type error or `WrongMethodTypeException`. | Depending on arity and values, may throw type error or `WrongMethodTypeException`. |
+| Typical purpose | Call path with stable, explicit types. | Call site with explicit types that needs adaptation. | Dispatcher with argument structure known only at runtime. |
 
-Ví dụ quan trọng về **kiểu trả về ở call site**:
+Important example regarding **return type at the call site**:
 
 ```java
 int x = (int) sum.invokeExact(3, 4);   // OK, (int,int)int
 
-// Sai nếu sum.type() là (int,int)int:
+// Invalid if sum.type() is (int,int)int:
 // long y = (long) sum.invokeExact(3, 4);
-// Điểm gọi yêu cầu (int,int)long: WrongMethodTypeException.
+// Call site requests (int,int)long: WrongMethodTypeException.
 
-Object z = sum.invokeWithArguments(3, 4); // OK, nhận Integer
+Object z = sum.invokeWithArguments(3, 4); // OK, receives Integer
 ```
 
-`invokeWithArguments` giảm sự phụ thuộc vào kiểu tĩnh ở điểm gọi nhưng đổi lại cần kiểm tra/thích nghi nhiều hơn. Đây **không** phải API giúp một handle tự nhận mọi số lượng hay mọi kiểu giá trị.
+`invokeWithArguments` reduces dependence on static types at the call site in exchange for requiring more checking/adaptation. This is **not** an API that allows a single handle to accept any number or any type of values.
 
-## 5. Ví dụ Java hoàn chỉnh
+## 5. Complete Java Example
 
-Tạo file **`InvokeWithArgumentsDemo.java`**. Chương trình chỉ sử dụng thư viện chuẩn Java, chạy được trên JDK 18 hoặc JDK hiện đại.
+Create the file **`InvokeWithArgumentsDemo.java`**. The program uses only the Java standard library and runs on JDK 18 or modern JDKs.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -180,11 +180,11 @@ public final class InvokeWithArgumentsDemo {
 
         System.out.println("sum type: " + sum.type());
 
-        // Một lời gọi được kiểm tra kiểu chính xác tại call site.
+        // An invocation checked for exact types at the call site.
         int exact = (int) sum.invokeExact(2, 3);
         System.out.println("invokeExact: " + exact);
 
-        // Hai int được boxing để đi qua Object...
+        // Two ints are boxed to pass through Object...
         Object fromVarargs = sum.invokeWithArguments(2, 3);
         System.out.println("from Object...: " + fromVarargs);
         System.out.println("result wrapper: "
@@ -198,7 +198,7 @@ public final class InvokeWithArgumentsDemo {
         Object fromList = sum.invokeWithArguments(inputRow);
         System.out.println("from List: " + fromList);
 
-        // minh họa thích nghi thủ công sang chữ ký toàn Object
+        // illustrates manual adaptation to an all-Object signature
         MethodHandle generic = sum.asType(MethodType.genericMethodType(2));
         Object fromGeneric = (Object) generic.invokeExact(
                 (Object) Integer.valueOf(10),
@@ -211,7 +211,7 @@ public final class InvokeWithArgumentsDemo {
                 "describe",
                 MethodType.methodType(String.class, String.class));
 
-        // Cast về Object để truyền một đối số null qua Object...
+        // Cast to Object to pass a single null argument through Object...
         Object nullReference = describe.invokeWithArguments((Object) null);
         System.out.println("null reference: " + nullReference);
 
@@ -220,7 +220,7 @@ public final class InvokeWithArgumentsDemo {
                 "size",
                 MethodType.methodType(int.class, int[].class));
 
-        // Truyền một int[] vào một vị trí đối số.
+        // Pass an int[] in a single argument position.
         Object arrayResult =
                 arraySize.invokeWithArguments((Object) new int[] {5, 6, 7});
         System.out.println("array size: " + arrayResult);
@@ -234,14 +234,14 @@ public final class InvokeWithArgumentsDemo {
         System.out.println("void result is null: " + (voidResult == null));
 
         try {
-            sum.invokeWithArguments(1); // thiếu tham số thứ hai
+            sum.invokeWithArguments(1); // missing second parameter
             throw new AssertionError("Expected WrongMethodTypeException");
         } catch (WrongMethodTypeException expected) {
             System.out.println("wrong arity: WrongMethodTypeException");
         }
 
         try {
-            sum.invokeWithArguments("3", 4); // String không tự đổi thành int
+            sum.invokeWithArguments("3", 4); // String does not auto-convert to int
             throw new AssertionError("Expected ClassCastException");
         } catch (ClassCastException expected) {
             System.out.println("wrong value type: ClassCastException");
@@ -250,7 +250,7 @@ public final class InvokeWithArgumentsDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```shell
 java -version
@@ -259,7 +259,7 @@ javac -encoding UTF-8 InvokeWithArgumentsDemo.java
 java InvokeWithArgumentsDemo
 ```
 
-Ví dụ đầu ra dự kiến (không cố định phiên bản JDK):
+Expected output example (JDK version not fixed):
 
 ```text
 sum type: (int,int)int
@@ -278,92 +278,92 @@ wrong arity: WrongMethodTypeException
 wrong value type: ClassCastException
 ```
 
-Chương trình cũng in dòng `JDK: ...` ở đầu. Các thông báo ngoại lệ trên dựa trên kiểu dữ liệu và handle trong ví dụ. Khi dùng dữ liệu khác, lỗi thực tế còn phụ thuộc vào kiểu/chữ ký của handle và phép chuyển đổi cụ thể.
+The program also prints the `JDK: ...` line at the beginning. The exception messages above are based on the data types and handles in the example. When using other data, the actual error also depends on the handle's type/signature and the specific conversion.
 
-**Phần kiểm chứng chính:** `sum.type()` luôn là `(int,int)int` dù caller đã dùng nhiều cách truyền đối số. Việc `generic.type()` là `(Object,Object)Object` cho thấy một handle mới có thể được thích nghi một cách tường minh bằng `asType`, còn handle `sum` gốc không bị sửa đổi.
+**Key verification point:** `sum.type()` is always `(int,int)int` even though the caller used multiple ways to pass arguments. The fact that `generic.type()` is `(Object,Object)Object` shows that a new handle can be explicitly adapted using `asType`, while the original `sum` handle is not modified.
 
-## 6. Bẫy thường gặp với mảng và overload `Object...`
+## 6. Common Pitfalls with Arrays and the `Object...` Overload
 
-Trong Java, `Object...` chính là tham số varargs được đóng gói thành `Object[]`. Điều này khiến **mảng đối số** và **mảng làm một đối số** dễ bị nhầm lẫn.
+In Java, `Object...` is a varargs parameter packaged into an `Object[]`. This makes **an array of arguments** and **an array as a single argument** easy to confuse.
 
-Giả sử `sum` nhận đúng hai tham số `int`:
+Suppose `sum` accepts exactly two `int` parameters:
 
 ```java
 Object[] pair = {2, 3};
-sum.invokeWithArguments(pair);       // Hai đối số: 2 và 3
+sum.invokeWithArguments(pair);       // Two arguments: 2 and 3
 ```
 
-Nhưng handle `arraySize` nhận **một** `int[]`:
+But the `arraySize` handle accepts **one** `int[]`:
 
 ```java
 int[] values = {1, 2, 3};
-arraySize.invokeWithArguments((Object) values); // Một đối số là int[]
+arraySize.invokeWithArguments((Object) values); // One argument, which is int[]
 ```
 
-Ép `values` thành `Object` làm ý định rõ ràng tại điểm gọi. Nếu có một `Object[]` cần truyền như **một** đối số duy nhất, cũng dùng cast:
+Casting `values` to `Object` makes the intent explicit at the call site. If you have an `Object[]` that needs to be passed as **one** single argument, also use a cast:
 
 ```java
 Object[] values = {"a", "b"};
-someHandle.invokeWithArguments((Object) values); // Một đối số Object[]
+someHandle.invokeWithArguments((Object) values); // One Object[] argument
 ```
 
-Trái lại, `someHandle.invokeWithArguments(values)` coi từng phần tử của `Object[]` là đối số riêng ở giao diện varargs.
+In contrast, `someHandle.invokeWithArguments(values)` treats each element of `Object[]` as a separate argument at the varargs interface.
 
-Một trường hợp tinh vi khác là `null`:
+Another subtle case is `null`:
 
 ```java
-describe.invokeWithArguments((Object) null); // Một đối số null
+describe.invokeWithArguments((Object) null); // One null argument
 ```
 
-Dùng cast `(Object)` để làm rõ đây là **một giá trị null**. Nếu muốn biểu diễn chính xác không có đối số, sử dụng `invokeWithArguments()` hoặc một danh sách rỗng; hai trường hợp khác nhau với lời gọi có một đối số null.
+Use the `(Object)` cast to clarify that this is **one null value**. If you want to represent zero arguments precisely, use `invokeWithArguments()` or an empty list; these two cases differ from an invocation with one null argument.
 
-**Varargs collector của chính handle:** Một số handle được đánh dấu là *variable arity* và có khả năng thu gom các đối số cuối vào tham số mảng. Hành vi đó xuất phát từ trạng thái/chữ ký của **handle**, khác với cách Java đóng gói các tham số `Object...` cho phương thức `invokeWithArguments`. Khi cần thực thi với số vị trí tham số cố định, xem `isVarargsCollector()`, `asFixedArity()` và phương thức tạo handle tương ứng. Đừng suy luận quy tắc thu gom chỉ từ việc phương thức đích ban đầu khai báo dấu `...`.
+**The handle's own varargs collector:** Some handles are marked as *variable arity* and have the ability to collect trailing arguments into an array parameter. That behavior stems from the state/signature of the **handle**, which differs from how Java packages `Object...` parameters for the `invokeWithArguments` method. When you need to execute with a fixed number of parameter slots, see `isVarargsCollector()`, `asFixedArity()`, and the corresponding handle creation method. Do not infer collection rules solely from the fact that the original target method declared `...`.
 
-## 7. Kiểu runtime và ngoại lệ cần phân biệt
+## 7. Runtime Types and Exceptions to Distinguish
 
-Không có “tự chuyển đổi bằng mọi giá”. Các thất bại thường đến từ nhiều giai đoạn khác nhau:
+There is no “auto-convert at all costs”. Failures typically come from several different stages:
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `WrongMethodTypeException` | Số lượng vị trí không khớp hoặc không có phép thích nghi chữ ký phù hợp. | In `handle.type()`, kiểm tra số phần tử danh sách và dạng varargs collector. |
-| `ClassCastException` | Giá trị tham chiếu runtime không thể dùng ở kiểu đối số mà handle yêu cầu, ví dụ chuỗi thay cho số nguyên. | Chuẩn hóa/kiểm tra dữ liệu đầu vào trước khi gọi. |
-| `NullPointerException` | Một thao tác đích dereference null, hoặc chuyển đổi/giải nén giá trị null ở nơi không được chấp nhận. | Xác định nơi phát sinh lỗi trong stack trace và hợp đồng của tham số đích. |
-| Ngoại lệ do phương thức đích ném | Ví dụ đích chủ động ném `IllegalArgumentException`. | Xử lý theo hợp đồng nghiệp vụ của phương thức đích; không quy mọi lỗi cho `MethodHandle`. |
-| `NoSuchMethodException` / `IllegalAccessException` khi tìm handle | Tên/chữ ký không tồn tại hoặc `Lookup` không có quyền. | Kiểm tra `MethodType`, caller lookup và `exports`/`opens` của JPMS. |
+| `WrongMethodTypeException` | Slot count mismatch or no suitable signature adaptation exists. | Print `handle.type()`, check the list element count and varargs collector form. |
+| `ClassCastException` | Runtime reference value cannot be used at the argument type required by the handle, e.g., a string instead of an integer. | Normalize/validate input data before invoking. |
+| `NullPointerException` | A target operation dereferences null, or converting/unboxing a null value where it is not accepted. | Locate where the error originates in the stack trace and the contract of the target parameter. |
+| Exception thrown by the target method | For example, the target explicitly throws `IllegalArgumentException`. | Handle according to the business contract of the target method; do not attribute every error to `MethodHandle`. |
+| `NoSuchMethodException` / `IllegalAccessException` when finding the handle | Name/signature does not exist or `Lookup` lacks permission. | Check `MethodType`, caller lookup, and JPMS `exports`/`opens`. |
 
-Quan trọng: `invokeWithArguments` khai báo `throws Throwable`. Khác với `Method.invoke`, nó **không bắt buộc bọc** ngoại lệ của phương thức đích vào `InvocationTargetException`. Nếu dùng trong framework, hãy phân biệt rõ lỗi dữ liệu của caller và lỗi được ném từ thao tác đích.
+Important: `invokeWithArguments` declares `throws Throwable`. Unlike `Method.invoke`, it **does not forcibly wrap** exceptions from the target method into `InvocationTargetException`. When using in a framework, clearly distinguish caller data errors from errors thrown by the target operation.
 
-Khi truy cập member thuộc named module khác, quyền vẫn được kiểm tra khi tìm/tạo handle bằng `MethodHandles.Lookup`. `invokeWithArguments` không cấp thêm quyền truy cập và không làm bypass JPMS.
+When accessing a member belonging to another named module, permissions are still checked when finding/creating the handle via `MethodHandles.Lookup`. `invokeWithArguments` does not grant additional access permissions and does not bypass JPMS.
 
-## 8. Chi phí chuyển đổi và lựa chọn trong ứng dụng thực tế
+## 8. Conversion Cost and Choices in Real-World Applications
 
-`invokeWithArguments` rất tiện khi hệ thống có một tập giá trị động. Nhưng đối với một đường chạy lặp lại hàng triệu lần, cân nhắc các chi phí có thể xuất hiện:
+`invokeWithArguments` is very convenient when a system has a dynamic set of values. However, for a path executed millions of times, consider the costs that may arise:
 
-1. **Tạo hoặc truyền mảng/danh sách đối số:** cú pháp `Object...` có thể yêu cầu một mảng `Object[]`; nếu dữ liệu đã nằm trong `List`, có thể gọi trực tiếp overload `List<?>`.
-2. **Boxing/unboxing:** primitive đi qua đối số `Object`, còn primitive result trở về `Object`. Việc này tạo công việc chuyển đổi và có thể phát sinh object allocation; JVM có thể tối ưu ở một số tình huống.
-3. **Kiểm tra và thích nghi kiểu:** chữ ký tổng quát cần thích nghi tới `MethodType` của handle. Chi phí tùy cấu trúc handle, kiểu dữ liệu và mức tối ưu của JVM.
-4. **Sự ổn định của điểm gọi:** kiểu không ổn định và việc tạo handle liên tục có thể làm JVM khó tối ưu. Nên tạo và lưu handle một lần nếu danh tính thao tác ổn định.
-5. **Chi phí thực của phương thức đích:** I/O, truy cập mạng hay thao tác database thường áp đảo chi phí dispatch; cần đo **toàn bộ luồng ứng dụng** trước khi tối ưu vi mô.
+1. **Creating or passing argument arrays/lists:** the `Object...` syntax may require an `Object[]` array; if the data is already in a `List`, you can call the `List<?>` overload directly.
+2. **Boxing/unboxing:** primitives pass through `Object` arguments, while primitive results return as `Object`. This creates conversion work and may cause object allocation; the JVM may optimize it in some situations.
+3. **Type checking and adaptation:** the generic signature needs to adapt to the handle's `MethodType`. Cost depends on handle structure, data types, and JVM optimization level.
+4. **Call-site stability:** unstable types and repeated handle creation can make it harder for the JVM to optimize. You should create and store the handle once if the operation's identity is stable.
+5. **Actual cost of the target method:** I/O, network access, or database operations often dominate dispatch cost; you need to measure **the entire application flow** before micro-optimizing.
 
-| Trường hợp sử dụng | Lựa chọn hợp lý |
+| Use Case | Reasonable Choice |
 | --- | --- |
-| Plugin dispatcher nhận `List<?>` có số phần tử do runtime quyết định | `invokeWithArguments(List<?>)` giúp mã rõ ràng. |
-| Luồng xử lý có kiểu ổn định và gọi nhiều lần | Cân nhắc handle được lưu và `invokeExact` với chữ ký nhất quán. |
-| Kiểu call site ổn định nhưng cần chuyển đổi có kiểm soát | `asType` một lần, sau đó dùng `invokeExact` trên handle đã thích nghi. |
-| Tham số có thể không đúng kiểu | Kiểm tra/chuẩn hóa dữ liệu trước lời gọi, kèm thông báo lỗi theo từng tham số. |
-| Cần so sánh hiệu năng | Benchmark bằng JMH với warmup, dữ liệu thực tế và cùng JDK/cấu hình; tránh kết luận từ một lượt `System.nanoTime()`. |
+| Plugin dispatcher receiving a `List<?>` whose element count is decided at runtime | `invokeWithArguments(List<?>)` keeps code clear. |
+| Processing flow with stable types and called repeatedly | Consider a cached handle and `invokeExact` with a consistent signature. |
+| Call-site types are stable but controlled conversion is needed | `asType` once, then use `invokeExact` on the adapted handle. |
+| Parameters may have incorrect types | Validate/normalize data before the call, with per-parameter error messages. |
+| Performance comparison needed | Benchmark using JMH with warmup, realistic data, and the same JDK/configuration; avoid drawing conclusions from a single `System.nanoTime()` run. |
 
-**Không có tỷ lệ chậm cố định** giữa `invokeWithArguments` và `invokeExact`: triển khai JDK, tối ưu JIT, cách lấy handle, dữ liệu và môi trường thực thi đều ảnh hưởng. Chọn theo tính rõ ràng và hợp đồng kiểu trước, rồi đo khi có yêu cầu hiệu năng cụ thể.
+**There is no fixed slowdown ratio** between `invokeWithArguments` and `invokeExact`: JDK implementation, JIT optimizations, how the handle is obtained, data, and execution environment all have an effect. Choose based on clarity and type contract first, then measure when there are specific performance requirements.
 
-## 9. Mẫu áp dụng: biên giới giữa dữ liệu động và API có kiểu
+## 9. Application Pattern: Boundary Between Dynamic Data and Typed API
 
-Khi đọc từ một nguồn dữ liệu ngoài, chuỗi `"17"` vẫn là `String`. `invokeWithArguments` **không** có nghĩa vụ parse nó thành số. Ở lớp tiếp nhận dữ liệu, có thể kiểm tra rồi chuyển thành giá trị mà đích thực sự nhận:
+When reading from an external data source, the string `"17"` is still a `String`. `invokeWithArguments` has **no** obligation to parse it into a number. At the data ingestion layer, you can validate and then convert it into the value the target actually accepts:
 
 ```java
 static Object callAdd(MethodHandle sum, List<String> input)
         throws Throwable {
     if (input.size() != 2) {
-        throw new IllegalArgumentException("Cần đúng 2 đối số");
+        throw new IllegalArgumentException("Exactly 2 arguments required");
     }
 
     int a = Integer.parseInt(input.get(0));
@@ -373,42 +373,42 @@ static Object callAdd(MethodHandle sum, List<String> input)
 }
 ```
 
-Ví dụ này là một đoạn trích độc lập để áp dụng trong chương trình có handle `sum` kiểu `(int,int)int`. Phần kiểm tra kiểu, tính hợp lệ và lỗi parse dữ liệu là trách nhiệm của lớp nghiệp vụ, còn `MethodHandle` chịu trách nhiệm gọi thao tác có kiểu.
+This example is a standalone snippet to apply in a program that has a `sum` handle of type `(int,int)int`. Type checking, validation, and data parsing errors are the responsibility of the business layer, while `MethodHandle` is responsible for invoking the typed operation.
 
-Điểm thiết kế quan trọng: giữ cho **ranh giới dữ liệu động** có trách nhiệm chuẩn hóa dữ liệu; sau đó thực hiện lời gọi trên chữ ký đã biết. Nếu luồng chạy nhiều lần và luôn cùng chữ ký, có thể cân nhắc đưa dữ liệu vào một API typed hơn để giảm chuyển đổi khi gọi.
+Important design point: keep the **dynamic data boundary** responsible for normalizing data; then perform the invocation on a known signature. If the flow runs many times and always with the same signature, consider routing the data into a more typed API to reduce conversion on invocation.
 
-## 10. Bài tập kiểm chứng
+## 10. Verification Exercises
 
-1. Chạy chương trình `InvokeWithArgumentsDemo.java` trên **đúng JDK ứng dụng đang dùng**; ghi lại `java -version`, `sum.type()` và kiểu runtime của `fromVarargs`.
-2. Thay `List.of(7, 8)` bằng `List.of("7", "8")`. Quan sát ngoại lệ, sau đó parse chuỗi thành số trước khi gọi và giải thích lý do.
-3. Chạy `sum.invokeWithArguments(1)` và `sum.invokeWithArguments(1, 2, 3)` trong hai JVM/lần kiểm thử; xác minh có bao nhiêu đối số và kiểu lỗi phù hợp.
-4. Tạo handle nhận `Object[]` làm **một** tham số, rồi thử `invokeWithArguments(values)` và `invokeWithArguments((Object) values)`; so sánh arity tại runtime.
-5. Tạo handle cho một phương thức trả về `void`, kiểm tra giá trị trả từ `invokeWithArguments`.
-6. So sánh code path dùng `invokeExact`, `asType + invokeExact` và `invokeWithArguments` với đầu vào giống nhau. Nêu các bước boxing, adaptation và lý do cần benchmark trước khi tuyên bố ưu thế hiệu năng.
+1. Run the `InvokeWithArgumentsDemo.java` program on **the exact JDK the application uses**; record `java -version`, `sum.type()`, and the runtime type of `fromVarargs`.
+2. Replace `List.of(7, 8)` with `List.of("7", "8")`. Observe the exception, then parse the strings into numbers before calling and explain why.
+3. Run `sum.invokeWithArguments(1)` and `sum.invokeWithArguments(1, 2, 3)` in two JVMs/test runs; verify how many arguments there are and the corresponding error type.
+4. Create a handle accepting `Object[]` as **one** parameter, then try `invokeWithArguments(values)` and `invokeWithArguments((Object) values)`; compare the arity at runtime.
+5. Create a handle for a method returning `void`, check the return value from `invokeWithArguments`.
+6. Compare the code paths using `invokeExact`, `asType + invokeExact`, and `invokeWithArguments` with the same input. State the boxing and adaptation steps and why benchmarking is needed before claiming a performance advantage.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao `invokeWithArguments` trả `Object` trong khi phương thức đích trả `int`?**
+**1. Why does `invokeWithArguments` return `Object` while the target method returns `int`?**
 
-Vì giao diện phương thức được thiết kế để dùng trong lời gọi động, không biết trước kiểu trả về của mọi handle. Kết quả primitive được boxing để trả qua `Object`.
+Because the method interface is designed for use in dynamic invocation, where the return type of every handle is not known in advance. The primitive result is boxed to be returned via `Object`.
 
-**2. `invokeWithArguments(List.of(3, 4))` có thay đổi `MethodType` gốc của handle không?**
+**2. Does `invokeWithArguments(List.of(3, 4))` change the original `MethodType` of the handle?**
 
-Không. Handle giữ nguyên `type()`. Việc chuyển đổi xảy ra khi lời gọi thích nghi từ danh sách giá trị tới chữ ký của handle.
+No. The handle keeps its `type()`. Conversion occurs when the call adapts from the list of values to the handle's signature.
 
-**3. Đã truyền `Object[]` có hai phần tử thì handle luôn nhận đúng hai tham số chứ?**
+**3. If an `Object[]` with two elements is passed, does the handle always receive exactly two parameters?**
 
-Với overload `Object...`, một `Object[]` thường cung cấp các đối số theo phần tử. Tuy nhiên nếu handle là varargs collector, quy tắc thu gom phần tử vào tham số mảng còn phụ thuộc trạng thái handle. Muốn truyền cả mảng như một đối số, dùng `(Object) array` hoặc tạo một danh sách có đúng một phần tử là mảng.
+With the `Object...` overload, an `Object[]` normally supplies arguments element by element. However, if the handle is a varargs collector, the rules for collecting elements into an array parameter also depend on the handle's state. To pass the entire array as a single argument, use `(Object) array` or create a list containing the array as its single element.
 
-**4. Tại sao `sum.invokeWithArguments("3", 4)` không tự tính được `7`?**
+**4. Why doesn't `sum.invokeWithArguments("3", 4)` automatically compute `7`?**
 
-Vì API làm chuyển đổi kiểu có kiểm soát, không thực hiện parse các chuỗi số. Caller phải chuyển `"3"` thành giá trị số trước khi gọi.
+Because the API performs controlled type conversion, not parsing of numeric strings. The caller must convert `"3"` to a numeric value before invoking.
 
-**5. Khi nào nên tránh `invokeWithArguments` trên đường chạy nóng?**
+**5. When should `invokeWithArguments` be avoided on a hot path?**
 
-Khi số lượng và kiểu đối số đã cố định và phép đo cho thấy việc tạo mảng, boxing hoặc thích nghi lời gọi trở thành chi phí đáng kể. Khi đó, dùng handle ổn định với chữ ký rõ ràng có thể phù hợp hơn.
+When the number and types of arguments are fixed and measurements show that array creation, boxing, or call adaptation becomes a significant cost. In that case, using a stable handle with an explicit signature may be more appropriate.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - Java SE API — `MethodHandle.invokeWithArguments`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html#invokeWithArguments(java.lang.Object...)
 - Java SE API — `MethodHandle.asType`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html#asType(java.lang.invoke.MethodType)
@@ -416,4 +416,4 @@ Khi số lượng và kiểu đối số đã cố định và phép đo cho th�
 - Java SE API — `MethodHandles`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html
 - OpenJDK JEP 416 — *Reimplement Core Reflection with Method Handles* (Java 18): https://openjdk.org/jeps/416
 
-Các liên kết Java SE 25 là tài liệu cho một JDK hiện đại. Khi xây dựng hợp đồng chuyển đổi kiểu, xử lý ngoại lệ hoặc đo hiệu năng, hãy đối chiếu với **Javadoc và runtime của chính phiên bản JDK đang sử dụng**.
+The Java SE 25 links are documentation for a modern JDK. When building type conversion contracts, exception handling, or performance measurements, cross-check against the **Javadoc and runtime of the exact JDK version being used**.

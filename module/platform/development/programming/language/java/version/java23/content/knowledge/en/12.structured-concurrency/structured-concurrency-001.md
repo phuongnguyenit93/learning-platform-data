@@ -1,61 +1,61 @@
-# Trạng thái phát triển của Structured Concurrency: preview 3 ở Java 23 và preview 7 ở Java 27
+# Evolution Status of Structured Concurrency: Preview 3 in Java 23 and Preview 7 in Java 27
 
-> Cập nhật theo trạng thái nền tảng ngày 29-11-2026.
+> Updated to platform status as of 29-11-2026.
 
-Structured Concurrency (đồng thời có cấu trúc) là API trong `java.util.concurrent` giúp một tác vụ quản lý một nhóm tác vụ con như một đơn vị công việc. Các tác vụ con được tạo trong một phạm vi có chủ sở hữu và vòng đời rõ ràng; chủ sở hữu chờ kết quả tại một điểm `join()`, còn việc đóng phạm vi bảo đảm các luồng con đã kết thúc trước khi luồng cha tiếp tục ra ngoài phạm vi đó.
+Structured Concurrency is an API in `java.util.concurrent` that helps a task manage a group of subtasks as a single unit of work. Subtasks are created within a scope that has a clear owner and lifecycle; the owner waits for the result at a `join()` point, and closing the scope ensures that the child threads have terminated before the parent thread proceeds beyond that scope.
 
-Mốc “preview lần 3 ở Java 23” trong tiêu đề chương là trạng thái lịch sử của tính năng ở JDK 23. Sau đó API tiếp tục được thử nghiệm qua các bản phát hành kế tiếp. Đến JDK 27, tính năng ở preview lần 7 theo JEP 533. JEP 543 đã được tích hợp vào JDK 28 để hoàn tất API mà không thay đổi API so với preview lần 7. Tuy nhiên, tại ngày cập nhật, JDK 28 vẫn là bản Early Access và chưa phát hành GA; lịch phát hành công bố ngày GA dự kiến là 09-03-2027. Vì vậy cần phân biệt trạng thái hoàn tất của API với trạng thái phát hành của JDK 28.
+The "3rd preview in Java 23" milestone in the chapter title reflects the historical status of the feature in JDK 23. Afterward, the API continued to evolve through subsequent preview releases. By JDK 27, the feature is in its 7th preview under JEP 533. JEP 543 has been integrated into JDK 28 to finalize the API without changing the API relative to the 7th preview. However, as of the update date, JDK 28 is still an Early Access build and has not yet reached GA; the release schedule lists 09-03-2027 as the expected GA date. Therefore, it is necessary to distinguish the finalization status of the API from the release status of JDK 28.
 
-## Lịch sử và trạng thái hiện tại
+## History and Current Status
 
-| JDK | JEP | Trạng thái của Structured Concurrency |
+| JDK | JEP | Status of Structured Concurrency |
 | --- | --- | --- |
-| 19 | [JEP 428](https://openjdk.org/jeps/428) | Incubator lần đầu |
-| 20 | [JEP 437](https://openjdk.org/jeps/437) | Incubator lần thứ hai |
-| 21 | [JEP 453](https://openjdk.org/jeps/453) | Preview lần 1 |
-| 22 | [JEP 462](https://openjdk.org/jeps/462) | Preview lần 2 |
-| 23 | [JEP 480](https://openjdk.org/jeps/480) | Preview lần 3 |
-| 24 | [JEP 499](https://openjdk.org/jeps/499) | Preview lần 4 |
-| 25 | [JEP 505](https://openjdk.org/jeps/505) | Preview lần 5; API được tổ chức lại quanh `Joiner` và các factory method `open(...)` |
-| 26 | [JEP 525](https://openjdk.org/jeps/525) | Preview lần 6 |
-| 27 | [JEP 533](https://openjdk.org/jeps/533) | Preview lần 7 |
-| 28 | [JEP 543](https://openjdk.org/jeps/543) | Đã tích hợp để hoàn tất API, giữ nguyên hình dạng API của preview lần 7 ở JDK 27; JDK 28 vẫn đang Early Access |
+| 19 | [JEP 428](https://openjdk.org/jeps/428) | First Incubator |
+| 20 | [JEP 437](https://openjdk.org/jeps/437) | Second Incubator |
+| 21 | [JEP 453](https://openjdk.org/jeps/453) | 1st Preview |
+| 22 | [JEP 462](https://openjdk.org/jeps/462) | 2nd Preview |
+| 23 | [JEP 480](https://openjdk.org/jeps/480) | 3rd Preview |
+| 24 | [JEP 499](https://openjdk.org/jeps/499) | 4th Preview |
+| 25 | [JEP 505](https://openjdk.org/jeps/505) | 5th Preview; API reorganized around `Joiner` and `open(...)` factory methods |
+| 26 | [JEP 525](https://openjdk.org/jeps/525) | 6th Preview |
+| 27 | [JEP 533](https://openjdk.org/jeps/533) | 7th Preview |
+| 28 | [JEP 543](https://openjdk.org/jeps/543) | Integrated to finalize the API, keeping the same API shape as the 7th preview in JDK 27; JDK 28 is still in Early Access |
 
-Tại ngày 29-11-2026, JDK 27 là bản phát hành GA mới nhất và `StructuredTaskScope` trong JDK 27 vẫn là preview. JDK 28 đang ở giai đoạn Early Access; JEP 543 đã hoàn tất API trong dòng JDK 28, nhưng JDK 28 chưa phải bản phát hành GA. Do đó:
+As of 29-11-2026, JDK 27 is the latest GA release, and `StructuredTaskScope` in JDK 27 is still a preview API. JDK 28 is in Early Access; JEP 543 has finalized the API in the JDK 28 line, but JDK 28 is not yet a GA release. Therefore:
 
-- Khi ứng dụng chạy trên JDK 25, 26 hoặc 27 đã phát hành, `StructuredTaskScope` vẫn là preview của đúng phiên bản JDK đó. Với JDK 27, cần bật preview khi biên dịch và chạy.
-- Có thể thử nghiệm API đã hoàn tất bằng JDK 28 Early Access mà không bật cờ preview cho Structured Concurrency. Bản Early Access phù hợp để kiểm tra tương thích và thử nghiệm, chưa phải lựa chọn triển khai production.
-- Khi JDK 28 phát hành GA, đây sẽ là bản GA đầu tiên mang API Structured Concurrency ổn định. Lịch phát hành hiện công bố ngày 09-03-2027 là ngày GA dự kiến; hãy kiểm tra lịch mới nhất trước khi lập kế hoạch nâng cấp.
+- When an application runs on released JDK 25, 26, or 27, `StructuredTaskScope` remains a preview feature of that specific JDK version. With JDK 27, preview must be enabled at both compile time and runtime.
+- You can test the finalized API using JDK 28 Early Access without enabling preview flags for Structured Concurrency. An Early Access build is suitable for compatibility testing and experimentation, not yet a production deployment choice.
+- When JDK 28 reaches GA, it will be the first GA release to carry the stable Structured Concurrency API. The release schedule currently lists 09-03-2027 as the expected GA date; check the latest schedule before planning an upgrade.
 
-## Vì sao tính năng trải qua nhiều vòng preview?
+## Why Did the Feature Go Through Multiple Preview Rounds?
 
-Đồng thời có cấu trúc thay đổi cách chương trình tổ chức các tác vụ song song. Với mô hình `ExecutorService` và `Future`, một phương thức có thể gửi nhiều tác vụ rồi trả về trong khi một số tác vụ vẫn chạy. Nếu một tác vụ thất bại, mã gọi thường phải tự theo dõi các `Future`, hủy những tác vụ còn lại và bảo đảm chúng đã kết thúc. Nếu luồng cha bị ngắt, việc truyền hủy xuống các tác vụ con cũng cần được phối hợp thủ công.
+Structured concurrency changes how programs organize parallel tasks. With the `ExecutorService` and `Future` model, a method can submit multiple tasks and then return while some tasks are still running. If a task fails, calling code often has to track the `Future` instances manually, cancel the remaining tasks, and ensure they have finished. If the parent thread is interrupted, propagating cancellation down to subtasks also needs manual coordination.
 
-Structured Concurrency biểu diễn quan hệ cha-con ngay trong cấu trúc mã. Một scope gom các tác vụ con liên quan, quy định chính sách hoàn tất và hủy, đồng thời giới hạn thời gian sống của các tác vụ trong scope. Cách tổ chức này giúp:
+Structured Concurrency expresses the parent-child relationship directly in code structure. A scope groups related subtasks, defines completion and cancellation policies, and bounds the lifetime of tasks within the scope. This organization helps with:
 
-- **Quản lý vòng đời:** luồng cha không đi ra khỏi scope trong khi luồng con do scope tạo vẫn còn chạy.
-- **Xử lý lỗi và hủy:** một chính sách `Joiner` có thể hủy các tác vụ còn lại khi một điều kiện hoàn tất được đáp ứng, chẳng hạn một tác vụ thất bại hoặc một tác vụ thành công đầu tiên.
-- **Quan sát:** quan hệ giữa scope và các luồng con có thể được thể hiện trong thông tin chẩn đoán luồng, giúp lần theo nhóm công việc đang chạy.
+- **Lifecycle management:** the parent thread does not exit the scope while child threads created by the scope are still running.
+- **Error handling and cancellation:** a `Joiner` policy can cancel remaining tasks when a completion condition is met, such as one task failing or one task succeeding first.
+- **Observability:** the relationship between the scope and its child threads can be represented in thread diagnostic information, making it easier to trace running work groups.
 
-Các vòng preview cho phép OpenJDK điều chỉnh mô hình API, chính sách hoàn tất, cách biểu diễn lỗi và cấu hình trước khi cố định hợp đồng công khai. Đặc biệt, từ JDK 25, API chuyển sang mô hình `StructuredTaskScope` kết hợp với `Joiner` và các factory method `open(...)`. Vì vậy, ví dụ Java 23 dùng `StructuredTaskScope.ShutdownOnFailure` hoặc `ShutdownOnSuccess` mô tả một phiên bản preview cũ; không nên lấy các lớp đó làm mẫu cho API hiện hành.
+The preview rounds allowed OpenJDK to refine the API model, completion policies, error representation, and configuration before locking down the public contract. In particular, starting from JDK 25, the API shifted to the `StructuredTaskScope` model combined with `Joiner` and `open(...)` factory methods. Therefore, Java 23 examples using `StructuredTaskScope.ShutdownOnFailure` or `ShutdownOnSuccess` describe an older preview version; those classes should not be used as models for the current API.
 
-## API hiện hành
+## Current API
 
-API được JEP 543 hoàn tất cho JDK 28 nằm trong package `java.util.concurrent`, với các thành phần chính sau:
+The API finalized by JEP 543 for JDK 28 resides in the `java.util.concurrent` package, with the following main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `StructuredTaskScope<T, R, R_X>` | Scope quản lý các tác vụ con; `T` là kiểu kết quả tác vụ con, `R` là kiểu kết quả của `join()`, `R_X` là kiểu ngoại lệ mà `join()` có thể ném |
-| `open(...)` | Mở scope với chính sách hoàn tất và cấu hình được chọn |
-| `fork(Callable)` / `fork(Runnable)` | Tạo tác vụ con; mặc định mỗi tác vụ chạy trên một virtual thread |
-| `join()` | Chờ kết quả theo chính sách của `Joiner` |
-| `Joiner<T, R, R_X>` | Xác định khi nào scope hoàn tất hoặc bị hủy và kết quả mà `join()` trả về |
-| `Configuration` | Cấu hình `ThreadFactory`, tên scope và thời hạn chờ |
-| `close()` | Đóng scope và chờ các luồng thực thi tác vụ con kết thúc |
+| `StructuredTaskScope<T, R, R_X>` | Scope managing subtasks; `T` is the subtask result type, `R` is the return type of `join()`, `R_X` is the exception type that `join()` can throw |
+| `open(...)` | Opens a scope with the chosen completion policy and configuration |
+| `fork(Callable)` / `fork(Runnable)` | Creates a subtask; by default, each task runs on a virtual thread |
+| `join()` | Waits for results according to the `Joiner` policy |
+| `Joiner<T, R, R_X>` | Determines when the scope completes or is cancelled and the result returned by `join()` |
+| `Configuration` | Configures `ThreadFactory`, scope name, and timeout |
+| `close()` | Closes the scope and waits for the threads executing subtasks to finish |
 
-`open()` không tham số dùng chính sách mặc định: chờ tất cả tác vụ con thành công; nếu một tác vụ thất bại, scope hủy các tác vụ còn lại và `join()` ném `ExecutionException`. Sau khi `join()` trả về bình thường, mã gọi có thể lấy kết quả từ từng `Subtask`. `try-with-resources` đóng scope tự động khi rời khối lệnh.
+The parameterless `open()` uses the default policy: wait for all subtasks to succeed; if one task fails, the scope cancels the remaining tasks and `join()` throws `ExecutionException`. After `join()` returns normally, the calling code can retrieve the result from each `Subtask`. `try-with-resources` closes the scope automatically upon leaving the block.
 
-Ví dụ sau dùng API đã hoàn tất theo JEP 543, phù hợp với JDK 28:
+The following example uses the finalized API according to JEP 543, suitable for JDK 28:
 
 ```java
 import java.util.List;
@@ -89,18 +89,18 @@ class DashboardService {
 }
 ```
 
-Hai lời gọi độc lập chạy đồng thời. Nếu cả hai thành công, `join()` hoàn tất và phương thức tổng hợp hai kết quả. Nếu một tác vụ thất bại, chính sách mặc định hủy tác vụ còn lại; lỗi gốc được giữ làm `cause` của `ExecutionException`.
+The two independent calls run concurrently. If both succeed, `join()` completes and the method combines the two results. If one task fails, the default policy cancels the remaining task; the original error is preserved as the `cause` of `ExecutionException`.
 
-### Chọn chính sách hoàn tất bằng Joiner
+### Choosing a Completion Policy with Joiner
 
-Các `Joiner` dựng sẵn phục vụ những kiểu phối hợp thường gặp:
+Built-in `Joiner` implementations serve common coordination patterns:
 
-- `Joiner.awaitAllSuccessfulOrThrow()` chờ mọi tác vụ thành công và không trả về danh sách kết quả. Cách này hữu ích khi các tác vụ có kiểu kết quả khác nhau và chương trình cần giữ từng `Subtask` để đọc kết quả sau `join()`.
-- `Joiner.allSuccessfulOrThrow()` trả về danh sách kết quả theo thứ tự gọi `fork()` khi tất cả tác vụ cùng kiểu thành công.
-- `Joiner.anySuccessfulOrThrow()` trả về kết quả của một tác vụ thành công và hủy các tác vụ còn lại. Nếu tất cả tác vụ đều thất bại, `join()` ném `ExecutionException`.
-- `Joiner.allUntil(predicate)` cho phép định nghĩa điều kiện hủy dựa trên trạng thái của một tác vụ đã hoàn tất.
+- `Joiner.awaitAllSuccessfulOrThrow()` waits for all tasks to succeed and does not return a list of results. This is useful when tasks have different result types and the program needs to keep each `Subtask` to read its result after `join()`.
+- `Joiner.allSuccessfulOrThrow()` returns a list of results in `fork()` invocation order when all tasks of the same type succeed.
+- `Joiner.anySuccessfulOrThrow()` returns the result of one succeeding task and cancels the remaining tasks. If all tasks fail, `join()` throws `ExecutionException`.
+- `Joiner.allUntil(predicate)` allows defining a cancellation condition based on the state of a completed task.
 
-Ví dụ chọn kết quả thành công đầu tiên, phù hợp khi có hai nguồn dữ liệu dự phòng:
+Example of picking the first successful result, suitable when there are two redundant data sources:
 
 ```java
 try (var scope = StructuredTaskScope.open(
@@ -113,11 +113,11 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-`Joiner` cũng có thể được tự triển khai cho chính sách chuyên biệt, chẳng hạn chờ đủ số lượng phản hồi từ nhiều replica. Khi tự triển khai, cần tạo một đối tượng `Joiner` riêng cho mỗi scope và bảo đảm an toàn luồng: `onComplete(...)` có thể được gọi đồng thời từ nhiều luồng. Phần xử lý nghiệp vụ nên nằm ở mã gọi; `Joiner` tập trung vào chính sách thu thập kết quả và hủy tác vụ.
+`Joiner` can also be custom-implemented for specialized policies, such as waiting for a quorum of responses from multiple replicas. When implementing your own, you must create a separate `Joiner` instance per scope and ensure thread safety: `onComplete(...)` may be called concurrently from multiple threads. Business logic should reside in the caller; `Joiner` focuses on the policy for collecting results and cancelling tasks.
 
-### Cấu hình tên và thời hạn
+### Configuring Name and Timeout
 
-Có thể truyền một `UnaryOperator<Configuration>` vào `open(...)` để cấu hình scope mà vẫn giữ chính sách mặc định:
+You can pass a `UnaryOperator<Configuration>` to `open(...)` to configure the scope while keeping the default policy:
 
 ```java
 import java.time.Duration;
@@ -131,45 +131,45 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Thời hạn bắt đầu tính từ lúc mở scope. Nếu hết thời hạn trước hoặc trong khi `join()` chờ, scope bị hủy. Với các `Joiner` dựng sẵn có chính sách ném lỗi, `join()` ném `ExecutionException` và `CancelledByTimeoutException` là `cause`. Một `Joiner` tự triển khai có thể định nghĩa kết quả riêng cho tình huống timeout thông qua `timeout()`.
+The timeout starts counting from when the scope is opened. If the timeout expires before or while `join()` is waiting, the scope is cancelled. For built-in `Joiner` policies that throw on error, `join()` throws `ExecutionException` with `CancelledByTimeoutException` as its `cause`. A custom `Joiner` can define its own result for the timeout case via `timeout()`.
 
-## Những thay đổi cần biết ở preview lần 7
+## Key Changes in the 7th Preview
 
-JEP 533 giữ nguyên hướng thiết kế của JDK 25 và tinh chỉnh hợp đồng kiểu, lỗi và cấu hình:
+JEP 533 keeps the design direction of JDK 25 and refines the type, error, and configuration contracts:
 
-1. `StructuredTaskScope` và `Joiner` có thêm tham số kiểu `R_X`, biểu diễn chính xác kiểu ngoại lệ mà `join()` ném. Điều này đặc biệt hữu ích khi viết `Joiner` tùy chỉnh vì ngoại lệ checked được thể hiện ngay trong kiểu.
-2. Các `Joiner` dựng sẵn có chính sách ném lỗi sử dụng `ExecutionException` khi tác vụ con thất bại. Ngoại lệ thực tế nằm trong `getCause()`.
-3. Có thêm `open(UnaryOperator<Configuration>)`, cho phép cấu hình tên, timeout hoặc `ThreadFactory` cùng chính sách mặc định mà không cần truyền `Joiner` tường minh.
-4. Xử lý timeout được biểu diễn qua phương thức `Joiner.timeout()`; ngoại lệ do timeout có `CancelledByTimeoutException` làm nguyên nhân. Khi chuyển mã từ preview cũ, cần đối chiếu lại chữ ký `Joiner` và kiểu ngoại lệ thay vì chỉ đổi cờ biên dịch.
+1. `StructuredTaskScope` and `Joiner` gain the `R_X` type parameter, accurately representing the exception type thrown by `join()`. This is especially useful when writing custom `Joiner` implementations because checked exceptions are expressed directly in the type.
+2. Built-in `Joiner` implementations with throwing policies use `ExecutionException` when a subtask fails. The actual exception is found in `getCause()`.
+3. `open(UnaryOperator<Configuration>)` is added, allowing configuration of name, timeout, or `ThreadFactory` with the default policy without explicitly passing a `Joiner`.
+4. Timeout handling is represented through the `Joiner.timeout()` method; an exception caused by timeout has `CancelledByTimeoutException` as its cause. When migrating code from older previews, verify the `Joiner` signature and exception types instead of merely changing compiler flags.
 
-JEP 543 được tích hợp vào JDK 28 để hoàn tất API mà không thay đổi API so với JEP 533. Tại ngày cập nhật, đây là trạng thái của API trong dòng JDK 28 Early Access; bản JDK 28 GA vẫn đang ở phía trước. Mã đã viết đúng theo preview lần 7 của JDK 27 có thể được biên dịch lại trên JDK 28 mà không cần cờ `--enable-preview`. Mã từ JDK 23 hoặc các preview trước JDK 27 cần được rà soát kỹ hơn vì API đã trải qua thay đổi thiết kế và hợp đồng ngoại lệ.
+JEP 543 has been integrated into JDK 28 to finalize the API without changing the API relative to JEP 533. As of the update date, this is the state of the API in the JDK 28 Early Access line; JDK 28 GA is still ahead. Code written properly against JDK 27's 7th preview can be recompiled on JDK 28 without the `--enable-preview` flag. Code from JDK 23 or previews prior to JDK 27 needs more careful review because the API underwent design and exception contract changes.
 
-## Giới hạn và lưu ý khi áp dụng
+## Limitations and Adoption Notes
 
-Structured Concurrency quản lý quan hệ giữa tác vụ cha và tác vụ con trong một scope; nó không làm cho mọi thao tác I/O tự động có thể hủy. Khi scope bị hủy, các luồng con nhận tín hiệu ngắt. Tác vụ cần phản hồi interruption và giải phóng tài nguyên đúng cách. Nếu tác vụ bị kẹt trong API không hỗ trợ interruption hoặc bỏ qua tín hiệu ngắt, `close()` vẫn phải chờ luồng đó kết thúc và có thể chờ rất lâu.
+Structured Concurrency manages the relationship between a parent task and subtasks within a scope; it does not make all I/O operations automatically cancellable. When a scope is cancelled, child threads receive an interrupt signal. Tasks must respond to interruption and release resources properly. If a task is stuck in an API that does not support interruption or ignores the interrupt signal, `close()` must still wait for that thread to finish and may wait for a very long time.
 
-Chỉ luồng sở hữu scope mới được gọi `fork()`, `join()` và `close()`. Không được gọi `fork()` sau `join()`, và sau khi đã tạo tác vụ con thì phải gọi `join()` để thu nhận kết quả trước khi đóng scope. Các ràng buộc này giúp giữ cấu trúc vòng đời nhất quán.
+Only the thread owning the scope may call `fork()`, `join()`, and `close()`. `fork()` must not be called after `join()`, and after creating subtasks, `join()` must be called to collect the outcome before closing the scope. These constraints help maintain a consistent lifecycle structure.
 
-Structured Concurrency bổ sung cho virtual threads. Virtual threads làm cho việc tạo một luồng cho mỗi tác vụ I/O trở nên nhẹ hơn; Structured Concurrency quản lý vòng đời, lỗi và hủy của một nhóm tác vụ. Khi scope được mở trong một binding của `ScopedValue`, các tác vụ con kế thừa binding đó. Giá trị được chia sẻ giữa nhiều luồng nên là bất biến hoặc mọi truy cập cần được đồng bộ hóa phù hợp.
+Structured Concurrency complements virtual threads. Virtual threads make creating a thread per I/O task lighter; Structured Concurrency manages the lifecycle, errors, and cancellation of a group of tasks. When a scope is opened within a `ScopedValue` binding, subtasks inherit that binding. Values shared across multiple threads should be immutable or all access must be appropriately synchronized.
 
-API này phù hợp với mô hình fan-out/fan-in: một yêu cầu chia thành nhiều lời gọi độc lập, chờ kết quả rồi tổng hợp trong cùng một phương thức. `ExecutorService` và `Future` vẫn phù hợp với tác vụ được lập lịch độc lập, hàng đợi công việc nền hoặc công việc có vòng đời không gắn với phương thức gọi. Không nên chuyển mọi luồng xử lý sang Structured Concurrency nếu chúng không có quan hệ cha-con và điểm chờ chung.
+This API fits the fan-out/fan-in pattern: a single request splits into multiple independent calls, waits for results, and aggregates them within the same method. `ExecutorService` and `Future` remain appropriate for independently scheduled tasks, background job queues, or work whose lifecycle is not tied to the calling method. Do not convert all processing flows to Structured Concurrency if they lack a parent-child relationship and a shared wait point.
 
-## Bật preview trên JDK 27
+## Enabling Preview on JDK 27
 
-Nếu cần thử API preview lần 7 trên JDK 27, phải dùng đúng JDK 27 cho cả bước biên dịch và chạy:
+If you need to try the 7th preview API on JDK 27, you must use JDK 27 for both the compile and run steps:
 
 ```bash
 javac --release 27 --enable-preview Main.java
 java --enable-preview Main
 ```
 
-Preview được bật tường minh và gắn với phiên bản JDK tương ứng. Không dùng bytecode preview của JDK 27 như một artifact có thể chạy tùy ý trên JDK khác. Trên JDK 28 Early Access, API theo JEP 543 đã được hoàn tất nên không cần cờ preview cho Structured Concurrency; tuy nhiên JDK 28 chưa GA và vẫn là bản Early Access, cần đánh giá rủi ro của toàn bộ JDK trước khi dùng trong môi trường thật.
+Preview is explicitly enabled and tied to the corresponding JDK version. Do not treat JDK 27 preview bytecode as an artifact that can run arbitrarily on another JDK. On JDK 28 Early Access, the API under JEP 543 is finalized so no preview flag is needed for Structured Concurrency; however, JDK 28 is not yet GA and remains Early Access, so assess the risks of the entire JDK before using it in a real environment.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 480 — Structured Concurrency (Third Preview), JDK 23](https://openjdk.org/jeps/480)
 - [JEP 505 — Structured Concurrency (Fifth Preview), JDK 25](https://openjdk.org/jeps/505)
 - [JEP 533 — Structured Concurrency (Seventh Preview), JDK 27](https://openjdk.org/jeps/533)
 - [JEP 543 — Structured Concurrency, JDK 28](https://openjdk.org/jeps/543)
 - [StructuredTaskScope — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
-- [JDK Releases — lịch phát hành và ngày GA dự kiến](https://ops.java/releases/?lang=en)
+- [JDK Releases — release schedule and expected GA date](https://ops.java/releases/?lang=en)

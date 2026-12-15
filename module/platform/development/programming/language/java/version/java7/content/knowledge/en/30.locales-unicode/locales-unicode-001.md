@@ -1,33 +1,33 @@
-# Locale và Unicode trong Java: Thẻ ngôn ngữ BCP 47 trong trao đổi dữ liệu
+# Locale and Unicode in Java: BCP 47 Language Tags in Data Exchange
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Một ứng dụng đa ngôn ngữ có thể nhận yêu cầu từ trình duyệt, ứng dụng di động, hệ thống quản lý nội dung và dịch vụ bên ngoài. Các bên cần **thống nhất cách biểu diễn ngôn ngữ của nội dung** thay vì truyền các tên tự đặt như `vietnamese`, `English_UK` hay `中文繁體`. Chuẩn **IETF BCP 47** cung cấp những chuỗi language tag như `vi-VN`, `en-US`, `sr-Latn-RS` và `zh-Hant-TW`.
+A multilingual application may receive requests from browsers, mobile apps, content management systems, and external services. All parties need to **agree on a standard way to represent the language of content** rather than passing ad-hoc names like `vietnamese`, `English_UK`, or `中文繁體`. The **IETF BCP 47** standard provides language tag strings such as `vi-VN`, `en-US`, `sr-Latn-RS`, and `zh-Hant-TW`.
 
-Bài **“Thẻ ngôn ngữ BCP 47 trong trao đổi dữ liệu”** thuộc chủ đề **“Locale và Unicode”** của Java 7; các API trong bài vẫn được dùng trong **Java 17+**. Người học cần nắm:
+The lesson **"BCP 47 Language Tags in Data Exchange"** belongs to the **"Locale and Unicode"** topic of Java 7; the APIs covered remain in use in **Java 17+**. Learners should master:
 
-1. Cấu tạo language tag, gồm **language / script / region / variant / extension / private-use** và các quy tắc viết.
-2. Phân biệt **mã tag dùng để trao đổi dữ liệu** với object `java.util.Locale` và dữ liệu Unicode thực tế.
-3. Sử dụng `Locale.forLanguageTag(...)`, `Locale.toLanguageTag()`, `Locale.Builder.setLanguageTag(...)`, `getLanguage()`, `getScript()`, `getCountry()`.
-4. Biết khác biệt giữa parser **dễ dãi** và validator **báo lỗi cú pháp**, cũng như giới hạn của IANA registry validation.
-5. Hiểu ngữ nghĩa **`Accept-Language`**, **`Content-Language`** và trọng số ưu tiên `q` trong HTTP hiện hành (RFC 9110).
-6. Dùng `Locale.LanguageRange.parse(...)`, `Locale.lookupTag(...)`, `Locale.filterTags(...)` để chọn ngôn ngữ thật sự được hệ thống hỗ trợ theo RFC 4647.
-7. Thiết kế JSON/API/database có trường language tag nhất quán; tránh nhầm **ngôn ngữ**, **encoding** và **vị trí địa lý**.
-8. Kiểm thử code Java 17+ đầy đủ với stdout có thể tái lập, gồm các trường hợp tag sai và fallback.
+1. The structure of a language tag, including **language / script / region / variant / extension / private-use** and writing rules.
+2. Distinguishing **exchange tags** from `java.util.Locale` objects and actual Unicode text data.
+3. Using `Locale.forLanguageTag(...)`, `Locale.toLanguageTag()`, `Locale.Builder.setLanguageTag(...)`, `getLanguage()`, `getScript()`, and `getCountry()`.
+4. Knowing the difference between a **lenient** parser and a **syntax-validating** strict parser, as well as the limits of IANA registry validation.
+5. Understanding the semantics of **`Accept-Language`**, **`Content-Language`**, and `q` priority weights in modern HTTP (RFC 9110).
+6. Using `Locale.LanguageRange.parse(...)`, `Locale.lookupTag(...)`, and `Locale.filterTags(...)` to select languages actually supported by the system per RFC 4647.
+7. Designing JSON/APIs/databases with consistent language tag fields; avoiding confusion among **language**, **encoding**, and **geographic location**.
+8. Testing Java 17+ code thoroughly with reproducible stdout, including malformed tags and fallbacks.
 
-**Kết luận trước:** dữ liệu trao đổi nên dùng BCP 47 tag dạng string (ví dụ `zh-Hant-TW`); phía Java chuyển sang `Locale` bằng API chuyên dụng, rồi dùng matching theo ngôn ngữ thực sự có sẵn. Đừng xem `Locale.toString()` hoặc tên hiển thị của ngôn ngữ là định dạng trao đổi chuẩn.
+**Up-front conclusion:** data exchange should use string BCP 47 tags (e.g. `zh-Hant-TW`); on the Java side, convert to `Locale` using dedicated APIs, then match against languages actually available. Never treat `Locale.toString()` or a localized language display name as a standard exchange format.
 
-## 2. BCP 47 là gì, có phải “một RFC” không?
+## 2. What Is BCP 47, and Is It "One RFC"?
 
-**BCP 47** là *Best Current Practice 47* của IETF; khái niệm này được mô tả bởi **RFC 5646** (cấu trúc/đăng ký language tags) **cùng RFC 4647** (cách so khớp language tags). Vì vậy:
+**BCP 47** is an IETF *Best Current Practice*; it is defined by **RFC 5646** (structure/registration of language tags) **together with RFC 4647** (matching of language tags). Specifically:
 
-- **RFC 5646:** Chuỗi tag hợp lệ có cấu trúc gì, subtag nào mang ý nghĩa gì, IANA Language Subtag Registry quản lý những subtag đã đăng ký ra sao.
-- **RFC 4647:** Cách biểu diễn **language ranges** và cách *filter/lookup* giữa những ưu tiên của người dùng với các ngôn ngữ ứng dụng có sẵn.
-- **RFC 9110:** Cách HTTP hiện đại dùng những tag/ranges trong `Content-Language` và `Accept-Language`; gồm trọng số `q` và quy tắc truyền nhận.
+- **RFC 5646:** What structure a valid tag string has, what each subtag means, and how the IANA Language Subtag Registry manages registered subtags.
+- **RFC 4647:** How to represent **language ranges** and how to *filter/lookup* between user preferences and the languages an application has available.
+- **RFC 9110:** How modern HTTP uses those tags/ranges in `Content-Language` and `Accept-Language`, including `q` weights and transmission semantics.
 
-BCP 47 **không phải character encoding**. Nó không bắt buộc chuỗi tiếng Việt phải được mã hóa bằng UTF-8, không biến `zh-Hant` thành một bộ font, và không xác định ngôn ngữ lập trình Java hay JSON.
+BCP 47 **is not a character encoding**. It does not require Vietnamese strings to be UTF-8 encoded, does not turn `zh-Hant` into a font set, and does not dictate the Java programming language or JSON.
 
-### 2.1. Một tag mẫu
+### 2.1. Sample Tags
 
 ```text
 sr-Latn-RS
@@ -41,26 +41,26 @@ zh-Hant-TW
 └────────── language: zh
 ```
 
-**`sr-Latn-RS`** thể hiện tiếng Serbia dùng chữ Latin và được gắn với vùng RS; **`zh-Hant-TW`** gắn tiếng Trung với chữ Hán phồn thể và vùng TW. Script và region là hai thông tin độc lập: **`zh-Hant` không đồng nghĩa `zh-TW`**, dù chúng có thể liên quan trong sản phẩm cụ thể. Khi phân phối bản dịch, phân biệt script có thể quan trọng hơn region.
+**`sr-Latn-RS`** represents Serbian using Latin script associated with region RS; **`zh-Hant-TW`** associates Chinese with Traditional Han script and region TW. Script and region are two independent pieces of information: **`zh-Hant` is not synonymous with `zh-TW`**, even though they may correlate in a specific product. When distributing translations, distinguishing script can be more important than region.
 
-### 2.2. Dấu nối phải là `-`, không phải `_`
+### 2.2. The Separator Must Be `-`, Not `_`
 
-BCP 47 dùng **dấu gạch nối ASCII `-`** giữa subtags. `en-US` là dạng thông dụng; `en_US` là cách biểu diễn locale kiểu cũ trong nhiều thư viện/hệ thống, **không phải BCP 47 tag có cú pháp hợp lệ**.
+BCP 47 uses an **ASCII hyphen `-`** between subtags. `en-US` is the standard form; `en_US` is a legacy locale representation in many libraries/systems and **is not a syntactically valid BCP 47 tag**.
 
-Trong Java:
-- `locale.toLanguageTag()` dùng dấu `-`.
-- `locale.toString()` thường dùng dấu `_` và có thêm biểu diễn đặc thù Java, dùng cho debug, **không gửi lên wire như BCP 47**.
-- Không thay mọi dấu gạch dưới bằng dấu nối một cách mù quáng khi chưa kiểm tra protocol cũ, variant và private-use.
+In Java:
+- `locale.toLanguageTag()` uses `-`.
+- `locale.toString()` typically uses `_` and includes Java-specific representation intended for debugging; **do not send it over the wire as BCP 47**.
+- Do not blindly replace every underscore with a hyphen without checking legacy protocols, variants, and private-use tags.
 
-## 3. Cấu trúc của một language tag
+## 3. Structure of a Language Tag
 
-Một biểu diễn rút gọn của cấu trúc thông dụng là:
+A simplified representation of the common structure is:
 
 ```text
 language [- script] [- region] [- variant ...]
          [- extension ...] [- private-use ...]
 
-Ví dụ:
+Examples:
 en
 en-US
 sr-Latn-RS
@@ -70,95 +70,95 @@ en-US-u-ca-gregory
 de-DE-x-company
 ```
 
-**Đây là sơ đồ học tập**, không thay thế toàn bộ ABNF của RFC 5646; RFC còn có *extlang*, các grandfathered tags, trường hợp chỉ có private-use và các quy tắc thứ tự chi tiết.
+**This is a learning diagram**, not a replacement for the full ABNF in RFC 5646; the RFC also includes *extlang*, grandfathered tags, private-use-only tags, and detailed ordering rules.
 
-| Thành phần | Dạng thông dụng | Ví dụ | Ý nghĩa |
+| Component | Common form | Examples | Meaning |
 | --- | --- | --- | --- |
-| Language | Mã ngôn ngữ ISO 639 (thường 2–3 ký tự chữ cái) | `vi`, `en`, `zh` | Ngôn ngữ chính |
-| Extlang | Subtag lịch sử/đặc thù với ràng buộc cú pháp | `zh-cmn` | Một phần của cú pháp BCP 47; không phải lúc nào cũng cần |
-| Script | 4 chữ cái ISO 15924 | `Latn`, `Cyrl`, `Hant`, `Hans` | Hệ chữ viết |
-| Region | 2 chữ cái hoặc 3 chữ số theo registry | `VN`, `US`, `419` | Vùng địa lý/đăng ký |
-| Variant | Thông thường 5–8 ký tự chữ-số hoặc 4 ký tự bắt đầu bằng số | `1901` | Biến thể được chỉ định theo quy tắc |
-| Extension | Một singleton rồi các subtags hợp lệ | `u-ca-gregory` | Bổ sung thông tin có cơ chế đăng ký |
-| Private use | `x` rồi subtags riêng | `x-company` | Có ý nghĩa theo thỏa thuận giữa hai bên |
+| Language | ISO 639 language code (often 2–3 letters) | `vi`, `en`, `zh` | Primary language |
+| Extlang | Historical/specialized subtag with syntactic constraints | `zh-cmn` | Part of BCP 47 syntax; not always needed |
+| Script | 4 ISO 15924 letters | `Latn`, `Cyrl`, `Hant`, `Hans` | Writing system |
+| Region | 2 letters or 3 digits per registry | `VN`, `US`, `419` | Geographical/registered region |
+| Variant | Typically 5–8 alphanumeric chars or 4 chars starting with a digit | `1901` | Rule-governed dialect/orthography variant |
+| Extension | A singleton followed by valid subtags | `u-ca-gregory` | Registered supplemental information |
+| Private use | `x` followed by private subtags | `x-company` | Meaningful by private agreement between parties |
 
-Các subtag không nhất thiết xuất hiện đủ. `vi` có thể dùng khi nội dung chỉ phân loại theo tiếng Việt; `vi-VN` dùng khi ứng dụng chủ động phân biệt phiên bản liên quan đến vùng VN.
+Not all subtags need to appear. `vi` can be used when content is classified simply as Vietnamese; `vi-VN` is used when the application actively distinguishes a version associated with region VN.
 
-### 3.1. Language không nhất thiết hai chữ cái
+### 3.1. Language Is Not Always Two Letters
 
-RFC 5646 cho phép những language subtags hợp lệ không chỉ là hai ký tự. Java `Locale` cũng có thể chứa language code ba chữ cái hoặc dài hơn theo cú pháp phù hợp. Không viết validator cứng:
+RFC 5646 permits valid language subtags that are not only two characters. Java `Locale` can also hold three-letter or longer language codes with appropriate syntax. Do not write a rigid validator:
 
 ```java
-// KHÔNG ĐÚNG làm validator BCP 47 tổng quát:
+// INCORRECT as a general BCP 47 validator:
 tag.matches("[a-z]{2}-[A-Z]{2}");
 ```
 
-Regex này loại bỏ `en`, `zh-Hant`, `sr-Latn-RS`, `es-419`, các extensions và nhiều tag hợp lệ khác.
+This regex rejects `en`, `zh-Hant`, `sr-Latn-RS`, `es-419`, extensions, and many other valid tags.
 
-### 3.2. Script rất quan trọng
+### 3.2. Script Matters Greatly
 
-`zh-Hans` (chữ Hán giản thể) và `zh-Hant` (chữ Hán phồn thể) là hai tag khác nhau về script; không tự suy script từ region với một mapping tùy tiện. `sr-Latn` và `sr-Cyrl` cũng khác nhau. Việc ứng dụng phân biệt khi nào cần hai bản dịch là quyết định nội dung, không phải việc Java tự dịch văn bản.
+`zh-Hans` (Simplified Han) and `zh-Hant` (Traditional Han) are two tags differing in script; do not deduce script from region using an arbitrary mapping. `sr-Latn` and `sr-Cyrl` also differ. Deciding when an application needs separate translations is a content decision, not something Java translates automatically.
 
-### 3.3. Region không chứng minh nơi ở của người dùng
+### 3.3. Region Does Not Prove the User's Physical Location
 
-`en-US` là tag xác định variety/vùng liên quan ngôn ngữ, **không phải tín hiệu vị trí GPS**, quốc tịch hoặc thông tin an toàn để phân quyền. Một người ở Việt Nam hoàn toàn có thể chọn nội dung `en-US`. Không dùng tag làm bằng chứng nguồn gốc danh tính.
+`en-US` identifies a language variety/region, **not a GPS location signal**, citizenship, or safe authorization attribute. Someone in Vietnam can perfectly well choose `en-US` content. Do not use a tag as proof of identity origin.
 
-### 3.4. Variant theo registry
+### 3.4. Variants Follow the Registry
 
-`de-CH-1901` có variant `1901` liên quan tới quy ước chính tả; không được thêm những variant tùy ý chỉ vì trông đúng về số ký tự. Cú pháp hợp lệ chưa chắc subtag đã có ý nghĩa được đăng ký cho ngôn ngữ ấy.
+`de-CH-1901` includes the variant `1901` related to spelling conventions; do not add arbitrary variants simply because they match the character count. Valid syntax does not guarantee a subtag has registered semantics for that language.
 
-### 3.5. Unicode locale extension `u`
+### 3.5. Unicode Locale Extension `u`
 
-`en-US-u-ca-buddhist-nu-thai` có Unicode locale extension:
-- `u`: singleton cho loại extension này.
+`en-US-u-ca-buddhist-nu-thai` carries a Unicode locale extension:
+- `u`: singleton for this extension type.
 - `ca-buddhist`: calendar keyword.
 - `nu-thai`: numbering-system keyword.
 
-Những extension này có thể hữu ích cho **locale formatting**, nhưng **không đồng nghĩa nguồn văn bản được viết bằng ngôn ngữ khác**. Một văn bản vẫn có thể bằng tiếng Anh dù UI dùng một lịch hoặc hệ chữ số khác.
+These extensions can be useful for **locale formatting**, yet **do not imply the source text is written in another language**. A document can still be in English even when the UI uses a different calendar or numbering system.
 
-### 3.6. Private-use `x`
+### 3.6. Private-Use `x`
 
-`de-DE-x-internal` là ví dụ có private-use subtag. Bên ngoài giao thức riêng giữa hai hệ thống, subtag `internal` không có ngữ nghĩa chung được chuẩn hóa. Không đưa các giá trị private-use làm giả định mặc định cho public API nếu không có thỏa thuận rõ.
+`de-DE-x-internal` is an example with a private-use subtag. Outside a private protocol between two systems, the subtag `internal` has no standardized universal meaning. Do not treat private-use values as default assumptions in a public API without an explicit agreement.
 
-## 4. Viết hoa/thường và canonical form
+## 4. Casing and Canonical Form
 
-BCP 47 tag được so sánh **không phân biệt chữ hoa/chữ thường** trong cú pháp thông thường. Nhưng dạng trình bày nhất quán giúp code review và lưu trữ:
+BCP 47 tags are compared **case-insensitively** in standard syntax. However, consistent formatting helps code review and storage:
 
-- Language thường **chữ thường**: `sr`, `en`, `vi`.
-- Script thường **Title Case**: `Latn`, `Hant`, `Cyrl`.
-- Region thường **CHỮ HOA**: `RS`, `TW`, `VN`.
-- Extensions thường được chuẩn hóa chữ thường.
+- Language is usually **lowercase**: `sr`, `en`, `vi`.
+- Script is usually **Title Case**: `Latn`, `Hant`, `Cyrl`.
+- Region is usually **UPPERCASE**: `RS`, `TW`, `VN`.
+- Extensions are typically normalized to lowercase.
 
-Ví dụ:
+Example:
 
 ```java
 Locale locale = Locale.forLanguageTag("SR-latn-rs");
 String canonical = locale.toLanguageTag(); // "sr-Latn-RS"
 ```
 
-Đây là snippet trong method có import `java.util.Locale`. `Locale` normalize case trong quá trình parse/tag rendering.
+This is a snippet inside a method with `java.util.Locale` imported. `Locale` normalizes case during parsing and tag rendering.
 
-**Không nhầm “canonical về cách viết” với “đã được IANA xác nhận mọi subtag”.** `Locale.toLanguageTag()` có thể tạo tag *well-formed* từ dữ liệu đầu vào nhưng không tra cứu đầy đủ IANA registry để bảo đảm mọi mã ngôn ngữ/vùng đã được đăng ký.
+**Do not confuse "canonical spelling" with "every subtag verified by IANA."** `Locale.toLanguageTag()` can produce a *well-formed* tag from input without consulting the full IANA registry to guarantee every language/region code is registered.
 
-### 4.1. Một tag trông hợp lệ vẫn có thể vô nghĩa trong ứng dụng
+### 4.1. A Plausible-Looking Tag Can Still Be Meaningless in the Application
 
-Ví dụ `xx-YY` có thể đáp ứng hình thức language/region (hai chữ cái), nhưng các subtag không nhất thiết có registration hợp lệ hay ứng dụng có nội dung tương ứng. Nếu hệ thống chỉ có bản dịch `vi-VN`, `en-US`, `zh-Hant-TW` thì phải **allowlist các tag được hỗ trợ** thay vì nhận mọi chuỗi regex-pass làm ngôn ngữ khả dụng.
+For example, `xx-YY` satisfies the two-letter language/region form, yet the subtags need not have valid registrations or corresponding application content. If the system only has translations for `vi-VN`, `en-US`, and `zh-Hant-TW`, you must **allowlist supported tags** instead of accepting any regex-passing string as an available language.
 
-### 4.2. Grandfathered/legacy tags
+### 4.2. Grandfathered/Legacy Tags
 
-BCP 47 còn giữ đường tương thích cho một số grandfathered tags. `Locale.forLanguageTag(...)` có quy tắc chuyển đổi những mã cũ đã có preferred value. Đừng tự duy trì một bảng ánh xạ đầy đủ bằng trí nhớ hoặc giả định việc canonicalization của hai JDK versions luôn giữ nguyên chuỗi ban đầu. Nếu cần bảo toàn nguyên văn tag người gửi, lưu riêng raw input và phiên bản canonical.
+BCP 47 retains compatibility paths for certain grandfathered tags. `Locale.forLanguageTag(...)` has rules to convert legacy codes that have preferred values. Do not maintain a full mapping from memory or assume canonicalization across two JDK versions always preserves the initial string verbatim. If preserving the sender's exact text is required, store the raw input alongside the canonical version.
 
-### 4.3. Empty/undetermined tag
+### 4.3. Empty/Undetermined Tag
 
-`und` là mã cho **undetermined language**. Nó có ngữ nghĩa hợp lệ trong BCP 47, nhưng một API “chọn ngôn ngữ bản dịch bắt buộc” có thể không chấp nhận nó. Hãy phân biệt:
-- **Cú pháp:** `und` có thể là tag well-formed.
-- **Chính sách sản phẩm:** trường `preferredLanguage` phải là một language thực và có bản dịch hay không?
+`und` is the code for **undetermined language**. It has valid semantics in BCP 47, but a "mandatory translation language" API may reject it. Distinguish:
+- **Syntax:** `und` can be a well-formed tag.
+- **Product policy:** should the `preferredLanguage` field be an actual language with translations?
 
-Ví dụ demo mục 13 có **application policy** từ chối `und` khi bắt buộc có ngôn ngữ chính, không khẳng định `und` là BCP 47 sai.
+The demo in Section 13 has an **application policy** that rejects `und` when a primary language is required; it does not claim `und` is invalid BCP 47.
 
-## 5. BCP 47 trong Java 17+: `Locale` và bộ API cơ bản
+## 5. BCP 47 in Java 17+: `Locale` and Core APIs
 
-### 5.1. Từ wire string sang `Locale`
+### 5.1. From Wire String to `Locale`
 
 ```java
 Locale locale = Locale.forLanguageTag("zh-Hant-TW");
@@ -169,42 +169,42 @@ System.out.println(locale.getCountry());     // TW
 System.out.println(locale.toLanguageTag());  // zh-Hant-TW
 ```
 
-Đây là snippet runnable trong `main` với `import java.util.Locale;`; chương trình hoàn chỉnh được cung cấp ở mục 13.
+This is a runnable snippet inside `main` with `import java.util.Locale;`; the complete program is provided in Section 13.
 
-`Locale` đại diện cho lựa chọn locale, không bao gồm bản dịch hoặc business rules. Muốn định dạng ngày/số/tiền tệ, chuyển `Locale` cho `DateTimeFormatter`, `NumberFormat`, `Collator` hoặc API tương ứng, với các giới hạn locale data của runtime.
+`Locale` represents a locale selection, not translations or business rules. To format dates, numbers, or currencies, pass `Locale` to `DateTimeFormatter`, `NumberFormat`, `Collator`, or the appropriate API, subject to the runtime's locale data limitations.
 
-### 5.2. Đưa `Locale` về string trao đổi
+### 5.2. Turning `Locale` Back into an Exchange String
 
 ```java
 String wireTag = locale.toLanguageTag();
 ```
 
-Dùng `toLanguageTag` thay vì `toString` khi ghi metadata ngôn ngữ lên HTTP headers, JSON, database hoặc message bus. `Locale.toString` cho biểu diễn Java dành cho debug, có thể có `_`, dấu `#` hoặc các thông tin khác không phải BCP 47 wire format.
+Use `toLanguageTag` instead of `toString` when writing language metadata to HTTP headers, JSON, databases, or message buses. `Locale.toString` returns a Java debug representation that may include `_`, `#`, or other details that are not BCP 47 wire format.
 
-### 5.3. `Locale` immutable và thread-safe cho việc đọc
+### 5.3. `Locale` Is Immutable and Thread-Safe for Reading
 
-`Locale` là immutable class; có thể chia sẻ một instance như giá trị cấu hình, nhưng **không nên thay `Locale.setDefault(...)` global** để xử lý các requests khác ngôn ngữ trong cùng server. Default locale của JVM có phạm vi quá rộng và dễ gây data races/misformat. Truyền `Locale` tường minh xuống formatter/service trong request context.
+`Locale` is an immutable class; an instance can be shared as a configuration value, yet **you should not mutate `Locale.setDefault(...)` globally** to handle requests in different languages on the same server. The JVM's default locale has too broad a scope and invites data races and misformatting. Pass `Locale` explicitly down to formatters and services within the request context.
 
-### 5.4. Không phụ thuộc default locale để tạo tag
+### 5.4. Do Not Rely on the Default Locale to Produce Tags
 
-`Locale.getDefault()` phản ánh cấu hình môi trường process, không đồng nghĩa preference của user. Một service container có default `en-US` không được mặc nhiên kết luận mọi khách hàng đều muốn tiếng Anh. Chuỗi tag được lấy từ **user setting đã xác minh**, negotiated request hoặc content metadata rõ ràng.
+`Locale.getDefault()` reflects the process environment configuration, not user preferences. A container service defaulting to `en-US` must not assume every customer wants English. Tag strings should come from **verified user settings**, negotiated requests, or explicit content metadata.
 
-## 6. Phân biệt parser dễ dãi và validator nghiêm ngặt
+## 6. Distinguishing a Lenient Parser from a Strict Validator
 
-Đây là **điểm nguy hiểm nhất** khi đưa tag qua API, vì một input sai có thể bị “sửa thành hợp lệ” mà caller không hay biết.
+This is **the most dangerous trap** when accepting tags across an API, because malformed input can be silently "repaired into validity" without the caller noticing.
 
-### 6.1. `Locale.forLanguageTag` là parser tolerant
+### 6.1. `Locale.forLanguageTag` Is a Tolerant Parser
 
-Theo Javadoc, `Locale.forLanguageTag(tag)` **bỏ qua subtag ill-formed đầu tiên và tất cả subtags phía sau**. Do đó:
+Per the Javadoc, `Locale.forLanguageTag(tag)` **ignores the first ill-formed subtag and all following subtags**. Thus:
 
 ```java
 String result = Locale.forLanguageTag("en_US").toLanguageTag();
-// "und" trên JDK 17 trong ví dụ.
+// "und" on JDK 17 in this example.
 ```
 
-Vì `en_US` không có cấu trúc BCP 47 hợp lệ, parser không ném exception mà tạo một locale tương ứng với phần parse được (ở đây không có language hợp lệ). Nếu code sử dụng `forLanguageTag` rồi không kiểm tra có thể silently đổi ý nghĩa dữ liệu.
+Because `en_US` lacks valid BCP 47 structure, the parser throws no exception and instead creates a locale from whatever prefix could be parsed (here, no valid language). Code that uses `forLanguageTag` without verification can silently alter data meaning.
 
-### 6.2. `Locale.Builder.setLanguageTag` dùng để kiểm tra well-formed
+### 6.2. `Locale.Builder.setLanguageTag` Checks Well-Formedness
 
 ```java
 try {
@@ -212,36 +212,36 @@ try {
             .setLanguageTag("en_US")  // IllformedLocaleException
             .build();
 } catch (IllformedLocaleException expected) {
-    // Báo lỗi input có cú pháp sai.
+    // Reject syntactically invalid input.
 }
 ```
 
-Dùng `Locale.Builder` khi **không muốn bỏ qua phần sai cú pháp**. Exception là `java.util.IllformedLocaleException` (subclass của `RuntimeException`).
+Use `Locale.Builder` when **you do not want malformed portions silently ignored**. The exception is `java.util.IllformedLocaleException` (a subclass of `RuntimeException`).
 
-### 6.3. Strict syntax ≠ registry/allowlist validation
+### 6.3. Strict Syntax ≠ Registry/Allowlist Validation
 
-`Builder.setLanguageTag` kiểm tra *well-formed syntax*, chứ **không xác minh mọi subtag đã tồn tại trong IANA Language Subtag Registry**. Ứng dụng cần thêm các lớp kiểm soát nếu nghiệp vụ yêu cầu:
+`Builder.setLanguageTag` checks *well-formed syntax*, **not whether every subtag exists in the IANA Language Subtag Registry**. Applications need additional layers of control if business logic requires it:
 
-1. Không chấp nhận `null` hoặc chuỗi rỗng cho trường bắt buộc.
-2. Giới hạn độ dài input (để tránh parser abuse).
-3. Kiểm tra cú pháp bằng `Locale.Builder.setLanguageTag`.
-4. Yêu cầu có language chính nếu trường `preferredLanguage` không chấp nhận `und` hoặc pure private-use.
-5. So với **allowlist các tag mà hệ thống thật sự có bản dịch**.
-6. Nếu cần semantics registry đầy đủ, dùng dữ liệu registry/thư viện đã được quản lý và cập nhật, không tự dùng một regex thiếu subtag rules.
+1. Reject `null` or empty strings for mandatory fields.
+2. Bound input length (to prevent parser abuse).
+3. Validate syntax via `Locale.Builder.setLanguageTag`.
+4. Require a primary language if `preferredLanguage` disallows `und` or pure private-use tags.
+5. Check against an **allowlist of tags for which the system actually has translations**.
+6. If full registry semantics are needed, use managed, up-to-date registry data/libraries rather than a regex missing subtag rules.
 
-### 6.4. Xử lý input sai nên là quyết định API
+### 6.4. Handling Bad Input Should Be an API Policy Decision
 
-Đối với request tạo dữ liệu có trường ngôn ngữ không hợp lệ, có thể trả lỗi validation phù hợp (ví dụ HTTP 400) thay vì silent fallback. Đối với **UI language negotiation** từ một header tùy chọn, có thể dùng fallback mà không làm fail toàn request. Hai chính sách khác nhau có mục đích khác nhau; đừng áp dụng một cách xử lý cho mọi endpoint.
+For requests that create or mutate data with an invalid language field, return an appropriate validation error (e.g., HTTP 400) rather than silently falling back. For **UI language negotiation** from an optional header, falling back without failing the entire request is reasonable. The two policies serve different purposes; do not apply one behavior to every endpoint.
 
-### 6.5. Đừng dùng `new Locale(...)` chỉ để phân tích wire tag
+### 6.5. Do Not Use `new Locale(...)` Just to Parse Wire Tags
 
-Constructor legacy với `language`/`country`/`variant` sử dụng tham số khác cú pháp BCP 47 và không thay thế parser. Nên tạo:
+The legacy constructor taking `language`/`country`/`variant` uses arguments differing from BCP 47 syntax and is no substitute for a parser. Instead, construct via:
 
 ```java
 Locale locale = Locale.forLanguageTag("sr-Latn-RS");
 ```
 
-hoặc:
+or:
 
 ```java
 Locale locale = new Locale.Builder()
@@ -249,11 +249,11 @@ Locale locale = new Locale.Builder()
         .build();
 ```
 
-Không cố tách `sr-Latn-RS` thủ công thành `language, country, variant` bằng `split("-")` rồi đoán index, vì script, region, variants và extensions đều optional.
+Do not attempt to split `sr-Latn-RS` manually into `language, country, variant` via `split("-")` and guess indexes, because script, region, variants, and extensions are all optional.
 
-## 7. Unicode locale extensions và ý nghĩa định dạng
+## 7. Unicode Locale Extensions and Formatting Meaning
 
-BCP 47 có cơ chế extension; `u` dùng các Unicode locale keywords, ví dụ:
+BCP 47 has an extension mechanism; `u` carries Unicode locale keywords, for example:
 
 ```java
 Locale locale = Locale.forLanguageTag(
@@ -262,45 +262,45 @@ String calendar = locale.getUnicodeLocaleType("ca"); // buddhist
 String numbering = locale.getUnicodeLocaleType("nu"); // thai
 ```
 
-Có thể đọc `calendar`, `numbering` từ locale object. Nhưng:
-- `u-ca` mô tả một **calendar preference**; không có nghĩa văn bản được viết bằng tiếng Thái.
-- `u-nu` mô tả **numbering system**; không nói người dùng thuộc quốc tịch nào.
-- Một formatting API có thể hỗ trợ một subset locale data theo JDK/provider. **Đừng khẳng định mọi Unicode extension bắt buộc tạo định dạng riêng** trên mọi hệ thống.
-- Nếu API sản phẩm chỉ cho phép `language-script-region`, có thể chọn loại bỏ extensions theo một **chính sách được tài liệu hóa**, nhưng đừng silently xóa thông tin mang ý nghĩa khi schema đã hứa giữ full tag.
+You can read `calendar` and `numbering` from the locale object. However:
+- `u-ca` describes a **calendar preference**; it does not mean the text is written in Thai.
+- `u-nu` describes a **numbering system**; it does not state the user's nationality.
+- A formatting API may support only a subset of locale data depending on the JDK/provider. **Do not claim every Unicode extension necessarily produces distinct formatting** on every system.
+- If a product API permits only `language-script-region`, you may strip extensions according to a **documented policy**, but do not silently discard meaningful data when the schema promised to preserve full tags.
 
-### 7.1. Lưu cả tag hay chỉ các trường riêng?
+### 7.1. Store the Whole Tag or Separate Fields?
 
-Nếu ý định là giữ full locale preferences, lưu **một BCP 47 string duy nhất** giúp giữ script, variant và extensions. Nếu ứng dụng cần tìm kiếm/filter theo language/region riêng, có thể tạo các trường chỉ mục dẫn xuất, nhưng phải xác định field nào là source of truth.
+If the intent is to preserve full locale preferences, storing **a single BCP 47 string** keeps script, variant, and extensions intact. If the application needs to search/filter by language or region separately, derive index columns while keeping a clear source of truth.
 
-### 7.2. Không tự suy Unicode normalization từ tag
+### 7.2. Do Not Infer Unicode Normalization from a Tag
 
-`vi-VN` không xác định chuỗi Unicode là NFC hay NFD. Hai chuỗi hiển thị giống nhau có thể khác các code points. Nếu cần so sánh/lưu trữ Unicode theo một normalization form, dùng `java.text.Normalizer` theo contract nghiệp vụ. **BCP 47 không tự normalize text và không tự translate.**
+`vi-VN` does not specify whether Unicode strings are NFC or NFD. Two visually identical strings can have different code points. When text must be compared or stored in a specific normalization form, use `java.text.Normalizer` per business contract. **BCP 47 neither normalizes text nor translates it.**
 
-## 8. Trao đổi trong JSON, message bus và database
+## 8. Exchange in JSON, Message Buses, and Databases
 
-Một schema dữ liệu đơn giản có thể chứa:
+A simple data schema might contain:
 
 ```json
 {
   "id": "article-42",
   "languageTag": "vi-VN",
-  "title": "Ví dụ về BCP 47",
-  "body": "Nội dung được viết bằng tiếng Việt."
+  "title": "BCP 47 Example",
+  "body": "Content written in Vietnamese."
 }
 ```
 
-Đây là **mẫu dữ liệu**; `languageTag` là tên trường do hệ thống tự đặt, không phải tên field bắt buộc của mọi chuẩn JSON. Giao thức giữa hai dịch vụ phải thỏa thuận:
-- Tên field, dạng string, nullability.
-- Cho phép ngôn ngữ chung như `vi` hay chỉ cụ thể như `vi-VN`.
-- Có chấp nhận script/region/variant/extensions không?
-- Mức độ strict syntax và allowlist/registry validation.
-- Cách phản hồi khi tag không có bản dịch tương ứng.
-- Có canonicalize khi lưu không? Có cần giữ raw input để audit không?
-- Mức độ tin cậy giữa metadata ngôn ngữ và văn bản thật.
+This is a **sample payload**; `languageTag` is an application-chosen field name, not a mandatory field name across all JSON standards. A contract between two services should agree on:
+- Field name, string type, and nullability.
+- Whether generic languages like `vi` are allowed or only specific ones like `vi-VN`.
+- Whether script/region/variant/extensions are accepted.
+- Strictness of syntax and allowlist/registry validation.
+- How to respond when no translation exists for a tag.
+- Whether to canonicalize on storage, and whether raw input must be retained for auditing.
+- Trust level between language metadata and actual text content.
 
-### 8.1. Lưu metadata của từng bản dịch
+### 8.1. Storing Metadata per Translation
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -313,31 +313,31 @@ Ví dụ:
 }
 ```
 
-Những keys là BCP 47 tags; frontend/backend có thể truyền nhất quán. Nếu **nhóm dịch thuật** đổi nội dung một bản dịch, tag cho biết nhãn của bản dịch, không tự bảo đảm câu chữ thực sự đúng language.
+The keys are BCP 47 tags; frontend and backend can exchange them consistently. If the **translation team** updates the wording of a translation, the tag labels the translation entry without guaranteeing the prose actually matches that language.
 
-Nếu dùng language tags làm JSON keys:
-- Chuẩn hóa trước khi ghi và có unique constraint phù hợp.
-- Xác định policy case-insensitive comparison để tránh `en-US` và `en-us` thành hai keys logic khác nhau.
-- Không trộn `en_US` vào cùng bảng.
-- Định nghĩa cách fallback khi không có exact key.
+When using language tags as JSON keys:
+- Normalize before writing and enforce an appropriate unique constraint.
+- Define a case-insensitive comparison policy so `en-US` and `en-us` do not become two distinct logical keys.
+- Do not mix `en_US` into the same map.
+- Define fallback behavior when an exact key is absent.
 
-### 8.2. Database schema nên chọn gì?
+### 8.2. What Should the Database Schema Choose?
 
-Một cột `language_tag VARCHAR(...)` có thể lưu canonical BCP 47 string và index cho lookup. Không chọn `CHAR(2)` chỉ vì vài ngôn ngữ có hai ký tự. Độ dài cần theo schema/app policy (BCP 47 cho phép nhiều subtags); nếu giới hạn, phải validate có thông báo lỗi thay vì cắt chuỗi.
+A `language_tag VARCHAR(...)` column can store canonical BCP 47 strings and be indexed for lookup. Do not pick `CHAR(2)` merely because some languages have two letters. Column length should follow schema/application policy (BCP 47 allows multiple subtags); if bounded, validate with an error message instead of truncating the string.
 
-Nếu có `locale_region` hoặc `script` riêng, derive chúng bằng parser nhất quán và giữ source-of-truth rõ ràng. Không dùng location của IP để lặng lẽ ghi đè language tag khách hàng đã chọn.
+If separate `locale_region` or `script` columns exist, derive them with a consistent parser and maintain a clear source of truth. Do not silently overwrite a customer's chosen language tag based on IP geolocation.
 
-### 8.3. Event/message contracts
+### 8.3. Event/Message Contracts
 
-Một event có thể chứa cả `contentLanguage` (ngôn ngữ của payload) và `preferredLanguage` (ngôn ngữ người nhận mong muốn). Đừng dùng một field `locale` đa nghĩa khiến một consumer hiểu nó là nơi ở hoặc timezone. Với hệ thống bất đồng bộ, phiên bản schema và fallback policy cần nhất quán giữa producer/consumer.
+An event can carry both `contentLanguage` (language of the payload) and `preferredLanguage` (language desired by the recipient). Avoid a single ambiguous `locale` field that a consumer might interpret as physical location or time zone. In asynchronous systems, schema versions and fallback policies must remain consistent between producer and consumer.
 
-### 8.4. Không dùng tag làm cơ chế phân quyền
+### 8.4. Do Not Use Tags as an Authorization Mechanism
 
-Language tag được cung cấp từ user/header là **dữ liệu không tin cậy**. `Accept-Language: en-US` không chứng minh quyền truy cập vào nội dung giới hạn cho khu vực Mỹ. Authorization, residency, licensing và locale negotiation là những chính sách khác nhau.
+Language tags supplied by users or headers are **untrusted input**. `Accept-Language: en-US` does not prove permission to access US-restricted content. Authorization, data residency, licensing, and locale negotiation are distinct policies.
 
-## 9. HTTP `Accept-Language`: không phải một language tag đơn lẻ
+## 9. HTTP `Accept-Language`: Not a Single Language Tag
 
-HTTP `Accept-Language` (RFC 9110 `12.5.4`) là một **danh sách language ranges được ưu tiên**, có thể kèm trọng số `q`:
+HTTP `Accept-Language` (RFC 9110 `12.5.4`) is a **prioritized list of language ranges**, optionally with `q` weights:
 
 ```http
 GET /articles HTTP/1.1
@@ -345,18 +345,18 @@ Host: example.test
 Accept-Language: fr-CA, en-GB;q=0.8, vi-VN;q=0.5
 ```
 
-Đây là **ví dụ giao thức**, `example.test` là tên miền minh họa. Ý nghĩa:
-- Ưu tiên hàng đầu `fr-CA` (q mặc định `1.0`).
-- Chấp nhận `en-GB` với ưu tiên `0.8`.
-- Chấp nhận `vi-VN` với ưu tiên `0.5`.
-- Nếu server **chỉ có `en-GB` và `vi-VN`**, lựa chọn hợp lý theo lookup là `en-GB`, không tự bịa bản dịch `fr-CA`.
-- Header không nói rằng body request của client nhất thiết bằng `fr-CA`.
+This is a **protocol example**, where `example.test` is an illustrative domain. Meaning:
+- Highest priority is `fr-CA` (default `q` is `1.0`).
+- Accepts `en-GB` with priority `0.8`.
+- Accepts `vi-VN` with priority `0.5`.
+- If the server **only has `en-GB` and `vi-VN`**, the sensible lookup choice is `en-GB`, without fabricating an `fr-CA` translation.
+- The header does not imply the client's request body is necessarily in `fr-CA`.
 
-### 9.1. Trọng số `q`
+### 9.1. `q` Weights
 
-RFC 9110 định nghĩa `qvalue` trong khoảng `0` đến `1`. Không khai báo `q` thì weight mặc định là `1`. `q=0` thể hiện không chấp nhận representation đó; sender không nên tạo hơn ba chữ số thập phân của qvalue.
+RFC 9110 defines `qvalue` in the range `0` to `1`. Omitting `q` defaults the weight to `1`. `q=0` indicates that representation is unacceptable; senders should not generate more than three decimal digits in a qvalue.
 
-Ví dụ:
+Examples:
 
 ```text
 Accept-Language: en-US;q=0.9, vi-VN;q=0.8
@@ -364,23 +364,23 @@ Accept-Language: de, en;q=0.5
 Accept-Language: *
 ```
 
-`*` là language-range wildcard trong matching, không phải tag cụ thể của nội dung. Không lưu `*` vào trường `Content-Language` hoặc vào database field đòi **một** BCP 47 language tag.
+`*` is a wildcard language range used in matching, not a concrete content tag. Do not store `*` in `Content-Language` or in a database column requiring **a single** BCP 47 language tag.
 
-### 9.2. Khai báo language preference có thể tiết lộ thông tin
+### 9.2. Language Preference Declarations Can Leak Information
 
-`Accept-Language` thường được gửi bởi browser theo cấu hình người dùng. Một danh sách chi tiết nhiều tags có thể góp phần fingerprinting, nên server tránh lưu đầy đủ raw header vô thời hạn nếu không cần thiết. Không coi header là định danh chắc chắn hoặc một thông tin luôn chính xác; client có thể không gửi, gửi sai hoặc cố tình sửa.
+`Accept-Language` is typically sent by browsers according to user configuration. A detailed list of many tags can contribute to fingerprinting, so servers should avoid storing full raw headers indefinitely when unnecessary. Do not treat the header as a reliable identifier or always-accurate fact; clients can omit, misconfigure, or intentionally alter it.
 
-### 9.3. Ranges khác tags
+### 9.3. Ranges Differ from Tags
 
-`Accept-Language: en` là một **range yêu cầu ngôn ngữ Anh**. Một representation có tag `en-US` hoặc `en-GB` có thể nằm trong tập ứng viên theo matching policy. **`Content-Language: en-US`** lại là một **tag gắn nội dung thực sự**. Hai header có vai trò khác nhau.
+`Accept-Language: en` is a **range requesting English**. A representation tagged `en-US` or `en-GB` may belong to the candidate set depending on matching policy. By contrast, **`Content-Language: en-US`** is a **tag attached to actual content**. The two headers have different roles.
 
-### 9.4. Server có thể có preference khác
+### 9.4. Servers May Have Other Preferences
 
-Một số dịch vụ ưu tiên lựa chọn ngôn ngữ đã lưu trong profile, lựa chọn rõ ràng qua route (`/vi/...`) hoặc query param hơn browser header. Đây là **quy tắc sản phẩm** cần tài liệu hóa. `Accept-Language` không nên im lặng ghi đè lựa chọn đã lưu của người dùng.
+Some services prioritize a language saved in the user profile, an explicit route choice (`/vi/...`), or a query parameter over the browser header. This is a **product rule** that should be documented. `Accept-Language` should not silently override a user's saved selection.
 
-## 10. HTTP `Content-Language`: metadata của representation
+## 10. HTTP `Content-Language`: Representation Metadata
 
-RFC 9110 `8.5` mô tả `Content-Language` là thông tin **ngôn ngữ của nội dung representation** và có thể chứa một hoặc nhiều language tags.
+RFC 9110 `8.5` describes `Content-Language` as metadata for the **audience language of the representation**, which can contain one or more language tags.
 
 ```http
 HTTP/1.1 200 OK
@@ -389,37 +389,37 @@ Content-Language: vi-VN
 Vary: Accept-Language
 ```
 
-Đây là ví dụ response:
-- `Content-Language: vi-VN` nói payload được gắn với tiếng Việt.
-- `Content-Type: application/json; charset=utf-8` nói media type/encoding, **không quyết định ngôn ngữ tự nhiên**.
-- `Vary: Accept-Language` nói cho caches rằng representation có thể biến đổi theo header request đó; thêm `Vary` chỉ khi thực sự dùng header để chọn response.
+In this response example:
+- `Content-Language: vi-VN` states the payload is associated with Vietnamese.
+- `Content-Type: application/json; charset=utf-8` states the media type/encoding and **does not determine natural language**.
+- `Vary: Accept-Language` informs caches that the representation may vary based on that request header; add `Vary` only when that header actually drives response selection.
 
-### 10.1. Không lẫn `Content-Language` với `Accept-Language`
+### 10.1. Do Not Confuse `Content-Language` with `Accept-Language`
 
-| Header | Xuất hiện ở đâu? | Ý nghĩa |
+| Header | Where does it appear? | Meaning |
 | --- | --- | --- |
-| `Accept-Language` | Thường request | Client muốn các ngôn ngữ nào, ưu tiên như thế nào |
-| `Content-Language` | Request hoặc response khi thích hợp | Ngôn ngữ phục vụ đối tượng đọc của representation hiện có |
-| `Content-Type` | Request/response | Media type và một số tham số như charset |
-| `Vary` | Response | Những request headers ảnh hưởng việc chọn representation để cache |
+| `Accept-Language` | Usually request | Which languages the client prefers and in what priority |
+| `Content-Language` | Request or response when appropriate | Language(s) of the intended audience for the attached representation |
+| `Content-Type` | Request/response | Media type and parameters such as charset |
+| `Vary` | Response | Request headers affecting representation selection for caching |
 
-Nếu một JSON response chứa nhiều bản dịch, `Content-Language` có thể không thể hiện đầy đủ ngữ nghĩa từng field. Khi đó metadata cấp trường/translation map là quan trọng hơn. Không tùy tiện gắn `Content-Language` một tag rồi giả định mọi chuỗi trong JSON đều theo tag đó.
+If a JSON response contains multiple translations, `Content-Language` may not capture field-level semantics. In such cases, field-level metadata or a translation map matters more. Do not arbitrarily attach a single `Content-Language` tag and assume every string inside the JSON uses that tag.
 
-### 10.2. Ngôn ngữ, script, region và encoding tách biệt
+### 10.2. Language, Script, Region, and Encoding Are Separate
 
-`zh-Hant-TW` diễn đạt language/script/region; `UTF-8` là cách mã hóa byte cho Unicode. `zh-Hant` không định nghĩa codepage riêng, không yêu cầu một font duy nhất và không thay thế header/mime encoding.
+`zh-Hant-TW` expresses language/script/region; `UTF-8` is a byte encoding for Unicode. `zh-Hant` does not define a separate codepage, does not mandate a single font, and does not replace charset/MIME encoding headers.
 
-### 10.3. Thêm `Vary` phù hợp
+### 10.3. Add `Vary` Appropriately
 
-Nếu response body phụ thuộc `Accept-Language`, `Vary: Accept-Language` là cơ chế HTTP thích hợp cho cache. Nếu ứng dụng có cache keys theo user profile hoặc nội dung cá nhân hóa, cần thêm privacy/cache controls phù hợp, không chỉ `Vary`. Không dùng mỗi language tag để phân chia dữ liệu được phân quyền.
+If the response body depends on `Accept-Language`, `Vary: Accept-Language` is the proper HTTP caching mechanism. If the application varies responses by user profile or personalized content, appropriate privacy/cache controls are needed beyond `Vary` alone. Never rely solely on language tags to partition access-controlled data.
 
-## 11. RFC 4647: Lookup và Filtering là hai mục tiêu khác nhau
+## 11. RFC 4647: Lookup and Filtering Have Different Goals
 
-RFC 4647 quy định các kỹ thuật *language matching*.
+RFC 4647 specifies *language matching* techniques.
 
-### 11.1. Lookup: cần chọn **một** representation
+### 11.1. Lookup: Selecting **One** Representation
 
-Một dịch vụ chỉ trả một bản dịch có thể sử dụng `Locale.lookupTag`:
+A service returning a single translation can use `Locale.lookupTag`:
 
 ```java
 List<Locale.LanguageRange> priorities =
@@ -430,52 +430,52 @@ List<String> supported =
         List.of("vi-VN", "en-GB", "en-US", "zh-Hant-TW");
 
 String selected = Locale.lookupTag(priorities, supported);
-// "en-GB" với các ứng viên trên.
+// "en-GB" given the candidates above.
 ```
 
-Snippet cần import `java.util.*`. Hàm `lookupTag` trả **tag phù hợp nhất trong tập được cung cấp**, hoặc `null` khi không có match. Không tự tạo tag mà server không có nội dung thật.
+The snippet requires `import java.util.*`. `lookupTag` returns **the best-matching tag from the supplied set**, or `null` when nothing matches. Never synthesize a tag for which the server lacks real content.
 
-**Chú ý:** Những tag như `fr-CA` có thể không match một ứng viên `fr-FR` theo lookup mà bạn kỳ vọng bằng trực giác; thuật toán RFC 4647 có quy tắc thu ngắn range riêng. Nếu muốn fallback dialect bằng language-family, phải thiết kế/kiểm thử policy rõ, không tự tin rằng mọi biến thể cùng language luôn hoán đổi được.
+**Note:** Tags like `fr-CA` might not match a candidate like `fr-FR` in lookup the way intuition expects; the RFC 4647 algorithm follows specific range-truncation rules. If you want dialect fallback within a language family, explicitly design and test that policy rather than assuming all variants of a language are interchangeable.
 
-### 11.2. Filtering: cần trả **nhiều** representations hợp lệ
+### 11.2. Filtering: Returning **Multiple** Matching Representations
 
-`Locale.filterTags` trả danh sách các tag match ranges theo filter mechanism:
+`Locale.filterTags` returns a list of tags matching the ranges per the filtering mechanism:
 
 ```java
 List<String> matches = Locale.filterTags(
     Locale.LanguageRange.parse("zh, en;q=0.5"),
     List.of("en-US", "zh-Hant-TW", "vi-VN", "zh-Hans-CN"));
 
-// Với ứng viên/test hiện tại:
+// With the current candidates/test:
 // [zh-Hant-TW, zh-Hans-CN, en-US]
 ```
 
-Điểm khác biệt:
-- Lookup: chọn **một** candidate hoặc không có kết quả.
-- Filtering: trả **một tập** candidates phù hợp theo priority policy.
-- Filtering không tự dịch bản `zh-Hans-CN` sang `zh-Hant-TW`.
-- Không để một candidate bị lọc từ tag lạ nhưng lại tự coi như “có content” khi hệ thống không có file/string translation tương ứng.
+Key differences:
+- Lookup: selects **one** candidate or yields no result.
+- Filtering: returns **a set** of matching candidates ordered by priority policy.
+- Filtering does not automatically translate `zh-Hans-CN` into `zh-Hant-TW`.
+- Do not let an unfamiliar filtered tag be treated as "content exists" when the system has no corresponding translation file/strings.
 
-### 11.3. Ngôn ngữ priority list từ header
+### 11.3. Language Priority Lists from Headers
 
-`Locale.LanguageRange.parse` có sẵn từ Java 8 và vẫn hợp lệ trên Java 17. Nó hỗ trợ cú pháp priority list, q weights và có thể mở rộng những equivalent language ranges theo JDK registry mapping. Không tự viết parser `header.split(",")` cho mọi trường hợp rồi bỏ qua `q`; cách này dễ sai với extensions, whitespace và cú pháp xấu.
+`Locale.LanguageRange.parse` has been available since Java 8 and remains valid on Java 17. It supports priority list syntax, q-weights, and can expand equivalent language ranges via JDK registry mappings. Do not write your own `header.split(",")` parser that ignores `q`; such approaches break easily on extensions, whitespace, and malformed syntax.
 
-### 11.4. Không có match thì sao?
+### 11.4. What If There Is No Match?
 
-`Locale.lookupTag(...)` có thể trả `null`; ứng dụng cần **fallback được quyết định trước**. Ví dụ:
-- Default của ứng dụng: `vi-VN`.
-- Bản dịch gốc của bài viết: `en-US`.
-- Một tag do người dùng chọn và đã kiểm tra hiện có content.
+`Locale.lookupTag(...)` can return `null`; the application needs a **predefined fallback**. For example:
+- Application default: `vi-VN`.
+- Original source language of the article: `en-US`.
+- A user-selected tag verified to have content.
 
-Không có một fallback duy nhất do BCP 47 áp đặt cho mọi sản phẩm. Nếu một tag bị `q=0` (không chấp nhận), đừng cố chọn lại đúng tag đó chỉ để có response; thiết kế chính sách RFC 9110 và nội dung tối thiểu hợp lý.
+BCP 47 imposes no single universal fallback across all products. If a tag has `q=0` (not acceptable), avoid picking that exact rejected tag just to produce a response; design sensible RFC 9110 and minimal-content policies.
 
-### 11.5. Không dùng matching như access control
+### 11.5. Do Not Use Matching as Access Control
 
-Nếu người dùng yêu cầu `fr` nhưng không có bản dịch, một số ứng dụng sẽ trả default, một số hiện giao diện chọn ngôn ngữ và một số có thể trả `406 Not Acceptable` tùy HTTP semantics/chính sách. **Không** được để negotiation xác định quyền truy cập vào dữ liệu bí mật.
+If a user requests `fr` and no translation exists, some applications return the default, some show a language picker, and some may return `406 Not Acceptable` depending on HTTP semantics and policy. **Never** let negotiation control access to confidential data.
 
-## 12. Lựa chọn ngôn ngữ trong backend: quy trình có thể bảo trì
+## 12. Language Selection in the Backend: A Maintainable Flow
 
-Một request điển hình:
+A typical request flow:
 
 ```text
 HTTP request
@@ -499,41 +499,41 @@ Set Vary: Accept-Language when request header drives selection
 Serialize UTF-8 response with explicit metadata if needed
 ```
 
-Đây là **mô hình ứng dụng**, không phải thứ tự bắt buộc của RFC. Nếu người dùng chủ động chọn language trong tài khoản, ứng dụng có thể đặt lựa chọn đó cao hơn browser header.
+This is an **application pattern**, not a mandatory RFC ordering. If the user explicitly picks a language in their account, the application can prioritize that choice above the browser header.
 
-### 12.1. Dữ liệu vào phải có giới hạn
+### 12.1. Input Must Be Bounded
 
-`Accept-Language` là header do client điều khiển. Đặt giới hạn kích thước và số lượng elements phù hợp để tránh input parsing quá lớn. Catch exceptions cụ thể và quyết định fallback/HTTP error rõ. Không log nguyên raw header trong mọi request khi không cần.
+`Accept-Language` is a client-controlled header. Enforce reasonable size and element-count limits to prevent oversized input parsing. Catch specific exceptions and apply a clear fallback or HTTP error policy. Avoid logging raw headers on every request unnecessarily.
 
-### 12.2. Supported tags nên lấy từ nội dung thật
+### 12.2. Supported Tags Should Reflect Real Content
 
-`List.of("vi-VN","en-GB","en-US",...)` phải phản ánh những bản dịch **đã triển khai**, không phải tất cả locales mà JDK nhận ra. Việc `Locale.forLanguageTag("eo")` thành công không có nghĩa ứng dụng của bạn đã có bản dịch Esperanto.
+`List.of("vi-VN","en-GB","en-US",...)` must reflect **deployed translations**, not every locale recognized by the JDK. Just because `Locale.forLanguageTag("eo")` succeeds does not mean your application has an Esperanto translation.
 
-### 12.3. Fallback không được biến thành silent data corruption
+### 12.3. Fallback Must Not Become Silent Data Corruption
 
-Trong UI negotiation, việc header sai và chọn default có thể chấp nhận. Trong database mutation, nếu client gửi `languageTag=en_US`, chuẩn hóa thành `und` rồi lưu là sai nghiệp vụ. Hãy trả validation error với trường cụ thể.
+In UI negotiation, falling back to a default on a bad header may be acceptable. In a database mutation, if a client sends `languageTag=en_US`, normalizing it to `und` and persisting that is a business bug. Return a field-specific validation error instead.
 
-### 12.4. Chọn đúng tag cho response
+### 12.4. Set the Right Tag on the Response
 
-Giả sử client yêu cầu `fr-CA` nhưng server chọn `en-GB`. Header response phải phản ánh **bản dịch đã gửi** (ví dụ `Content-Language: en-GB`), không sao chép yêu cầu `fr-CA` như thể response đang bằng tiếng Pháp.
+Suppose a client requests `fr-CA` while the server selects `en-GB`. The response header must reflect **the translation actually sent** (e.g., `Content-Language: en-GB`), rather than echoing the requested `fr-CA` as if the response were in French.
 
-## 13. Chương trình Java 17+ hoàn chỉnh: parse, validate, negotiate và serialize tags
+## 13. Complete Java 17+ Program: Parse, Validate, Negotiate, and Serialize Tags
 
-File **`Bcp47ExchangeDemo.java`** dùng **JDK 17+** và không cần thư viện ngoài. Nó kiểm chứng:
+File **`Bcp47ExchangeDemo.java`** uses **JDK 17+** with no external libraries. It verifies:
 
-1. `Locale.forLanguageTag("SR-latn-rs")` chuẩn hóa thành `sr-Latn-RS`, tách language/script/region.
-2. Unicode extension `u-ca-buddhist-nu-thai` cung cấp calendar và numbering keywords.
-3. Parser tolerant biến `en_US` thành `und`; validator `Locale.Builder` nghiêm ngặt **từ chối `en_US`**.
-4. Validation policy của ứng dụng có thể từ chối `und` khi bắt buộc có ngôn ngữ chính.
-5. `Accept-Language` với q-weights chọn `en-GB` khi `fr-CA` không có trong supported list.
-6. Script-aware lookup chọn `zh-Hant-TW`.
-7. Không có match hoặc header bị lỗi thì chọn fallback `vi-VN` trong **UI selection policy**.
-8. `filterTags` trả các ứng viên theo preference.
-9. Chuẩn hóa tag trước khi tạo `Content-Language` của response.
+1. `Locale.forLanguageTag("SR-latn-rs")` normalizes to `sr-Latn-RS` and extracts language/script/region.
+2. Unicode extension `u-ca-buddhist-nu-thai` provides calendar and numbering keywords.
+3. The tolerant parser turns `en_US` into `und`; strict `Locale.Builder` validation **rejects `en_US`**.
+4. Application validation policy can reject `und` when a primary language is required.
+5. `Accept-Language` with q-weights selects `en-GB` when `fr-CA` is absent from the supported list.
+6. Script-aware lookup selects `zh-Hant-TW`.
+7. No match or malformed header falls back to `vi-VN` under the **UI selection policy**.
+8. `filterTags` returns candidates ordered by preference.
+9. Normalizing a tag before generating the response `Content-Language`.
 
-**Mức độ xác minh:** chương trình đã được biên dịch và thực thi bằng `javac/java` trên JDK 17+, exit code 0, với stdout chính xác dưới đây. Đây là test cho **hành vi API** và chính sách demo, không xác nhận IANA registry semantic của mọi tag hoặc nội dung bản dịch của một ứng dụng thực.
+**Verification scope:** the program was compiled and executed with `javac/java` on JDK 17+, exit code 0, producing the exact stdout below. This tests **API behavior** and the demo policy; it does not verify IANA registry semantics for arbitrary tags or real application translation content.
 
-### 13.1. Mã đầy đủ `Bcp47ExchangeDemo.java`
+### 13.1. Complete Code `Bcp47ExchangeDemo.java`
 
 ```java
 import java.util.*;
@@ -655,16 +655,16 @@ public final class Bcp47ExchangeDemo {
 }
 ```
 
-### 13.2. Lệnh chạy
+### 13.2. Run Commands
 
 ```bash
 javac -encoding UTF-8 Bcp47ExchangeDemo.java
 java Bcp47ExchangeDemo
 ```
 
-Chỉ cần JDK 17+. Không cần web server, HTTP client, database, ICU4J, thư viện i18n hay bất kỳ JAR bên ngoài. Code tự chứa chính sách giả lập chọn ngôn ngữ từ các dữ liệu cho trước.
+Only JDK 17+ is required. No web server, HTTP client, database, ICU4J, i18n library, or external JARs are needed. The code is self-contained and simulates language selection policy from supplied inputs.
 
-### 13.3. Stdout chính xác đã kiểm chứng
+### 13.3. Verified Exact Stdout
 
 ```text
 canonical.tag=sr-Latn-RS
@@ -684,226 +684,226 @@ http.contentLanguage=vi-VN
 checks=PASS
 ```
 
-Kết quả được in không phụ thuộc thời gian, network hay locale mặc định của hệ điều hành. Đây là stdout thật của Java demo đã compile/run, không phải ví dụ output suy đoán.
+The printed output is independent of time, network, or the OS default locale. This is actual stdout from compiling and running the Java demo, not speculative output.
 
-### 13.4. Giải thích `canonical.*`
+### 13.4. Explaining `canonical.*`
 
-Locale nhận input `SR-latn-rs` nhưng `toLanguageTag()` trả `sr-Latn-RS`. `getLanguage()`, `getScript()` và `getCountry()` trả từng thành phần tương ứng. **Chuẩn hóa cách viết** không xác nhận người dùng hiện ở quốc gia RS.
+Locale receives `SR-latn-rs`, yet `toLanguageTag()` returns `sr-Latn-RS`. `getLanguage()`, `getScript()`, and `getCountry()` return each respective component. **Spelling normalization** does not confirm the user is physically in RS.
 
-### 13.5. Giải thích `unicode.*`
+### 13.5. Explaining `unicode.*`
 
-`en-US-u-ca-buddhist-nu-thai` được Java tách thành calendar preference `buddhist` và numbering-system preference `thai`. Demo chỉ đọc keywords; **không giả định formatter nào cũng support và thực thi chúng y hệt**.
+`en-US-u-ca-buddhist-nu-thai` is parsed by Java into calendar preference `buddhist` and numbering-system preference `thai`. The demo only reads the keywords; **do not assume every formatter supports and applies them identically**.
 
-### 13.6. Giải thích `parse.*`
+### 13.6. Explaining `parse.*`
 
-`Locale.forLanguageTag("en_US")` không ném mà bỏ phần sai, trả locale biểu diễn `und` trong test. `new Locale.Builder().setLanguageTag("en_US")` ném exception, được ứng dụng chuyển thành validation failure. `und` là tag có nghĩa “undetermined”, nhưng demo cố tình từ chối theo **chính sách trường bắt buộc xác định ngôn ngữ**.
+`Locale.forLanguageTag("en_US")` throws no exception, drops the invalid portion, and returns a locale serialized as `und` in this test. `new Locale.Builder().setLanguageTag("en_US")` throws an exception, which the application converts into a validation failure. `und` is a valid tag meaning "undetermined," yet the demo intentionally rejects it under a **policy requiring an identified language**.
 
-### 13.7. Giải thích `http.weightedLookup`
+### 13.7. Explaining `http.weightedLookup`
 
-Danh sách supported: `vi-VN`, `en-GB`, `en-US`, `zh-Hant-TW`. Người dùng thích `fr-CA` nhất, nhưng server không có bản tương ứng; `en-GB` là ứng viên match có ưu tiên tiếp theo, nên được chọn. Không tự sinh chuỗi nội dung tiếng Pháp bằng một tag giả.
+Supported list: `vi-VN`, `en-GB`, `en-US`, `zh-Hant-TW`. The user prefers `fr-CA` most, yet the server has no matching version; `en-GB` is the next-highest matching candidate, so it is selected. Do not serve English content disguised under a fake `fr-CA` tag.
 
-### 13.8. Giải thích `http.scriptLookup`
+### 13.8. Explaining `http.scriptLookup`
 
-Một requested range `zh-Hant-TW` match representation có sẵn. Đây là minh họa cần phân biệt `Hant` và `Hans`; đừng dùng `zh` chung rồi vô tình gửi bản chữ giản thể cho người yêu cầu phồn thể nếu sản phẩm có chính sách tách hai bản.
+The requested range `zh-Hant-TW` matches an available representation. This illustrates why `Hant` and `Hans` must remain distinct; do not use bare `zh` and accidentally send Simplified Chinese to someone requesting Traditional Chinese when the product separates the two.
 
-### 13.9. Giải thích `http.filter`
+### 13.9. Explaining `http.filter`
 
-`Locale.filterTags(...)` trả ba candidates phù hợp theo thứ tự preference của input/test. `vi-VN` không nằm trong kết quả vì không match `zh` hoặc `en`. Đó là **filtering**, không phải “translate” hay tạo kết quả từ một model.
+`Locale.filterTags(...)` returns three matching candidates ordered by preference in the input/test. `vi-VN` is excluded because it matches neither `zh` nor `en`. This is **filtering**, not "translating" or generating results from a model.
 
-### 13.10. Giải thích `http.contentLanguage`
+### 13.10. Explaining `http.contentLanguage`
 
-Chính sách output gọi `canonicalTag("VI-vn")`, nhận `vi-VN`. Đó là tag thích hợp để gắn làm metadata cho một response đã chọn là bản tiếng Việt. **Không nhất thiết** lấy tag này từ raw `Accept-Language`; phải dựa trên bản nội dung thực sự được gửi.
+The output policy calls `canonicalTag("VI-vn")`, producing `vi-VN`. That is the appropriate tag to attach as metadata to a response chosen to be the Vietnamese version. **Do not blindly take this tag from raw `Accept-Language`**; base it on the actual content being sent.
 
-## 14. Thiết kế tests cho BCP 47
+## 14. Designing Tests for BCP 47
 
-### 14.1. Ma trận test tối thiểu
+### 14.1. Minimum Test Matrix
 
-| Input / tình huống | Mục tiêu test |
+| Input / scenario | Test objective |
 | --- | --- |
-| `vi-VN` | Parse thành language `vi`, region `VN` |
-| `en` | Tag không cần region vẫn hợp lệ |
-| `sr-Latn-RS` | Tách script và region |
-| `zh-Hant-TW` | Giữ phân biệt script |
-| `es-419` | Region có thể là 3 chữ số |
+| `vi-VN` | Parse into language `vi`, region `VN` |
+| `en` | Tag without region remains valid |
+| `sr-Latn-RS` | Extract script and region |
+| `zh-Hant-TW` | Preserve script distinction |
+| `es-419` | Region can be 3 digits |
 | `en-US-u-ca-buddhist` | Unicode calendar extension |
 | `en-US-u-nu-thai` | Unicode numbering extension |
-| `de-CH-1901` | Variant và registered semantics |
-| `en_US` | Strict validation từ chối |
-| `und` | Policy tùy trường, không mặc nhiên BCP 47 sai |
-| `null`, chuỗi trắng | Trả validation error khi trường bắt buộc |
-| Tag rất dài | Giới hạn input |
-| Unsupported nhưng syntactically well-formed | Không giả định có bản dịch |
-| `Accept-Language` có `q` | Ưu tiên theo quality values |
-| `Accept-Language` có `*` | Xử lý wildcard theo matching/fallback policy |
-| `Accept-Language` sai | Chính sách fallback hoặc validation rõ |
-| Không có candidate | Kết quả null + fallback có tài liệu |
-| `Content-Language` | Tag phản ánh nội dung thực tế |
-| Các keys JSON khác case | Canonicalize / unique constraint |
-| Nội dung NFC/NFD | Unicode normalization là vấn đề riêng |
-| API giới hạn supported tags | Chỉ chọn nội dung thực tồn tại |
+| `de-CH-1901` | Variant and registered semantics |
+| `en_US` | Strict validation rejects |
+| `und` | Field-dependent policy; not inherently invalid BCP 47 |
+| `null`, blank strings | Return validation error on required fields |
+| Very long tag | Bound input length |
+| Unsupported yet syntactically well-formed | Do not assume translation exists |
+| `Accept-Language` with `q` | Prioritize by quality values |
+| `Accept-Language` with `*` | Handle wildcard per matching/fallback policy |
+| Malformed `Accept-Language` | Clear fallback or validation policy |
+| No matching candidate | Null result + documented fallback |
+| `Content-Language` | Tag reflects actual content |
+| JSON keys with mixed casing | Canonicalize / enforce uniqueness constraint |
+| NFC/NFD content | Unicode normalization is a separate concern |
+| API restricting supported tags | Select only content that actually exists |
 
-### 14.2. Property-based checks hữu ích
+### 14.2. Useful Property-Based Checks
 
-Một số properties:
-- Với tag được app chấp nhận, `Locale.toLanguageTag()` trả chuỗi không rỗng theo cú pháp BCP 47.
-- Sau canonicalization, không tạo hai keys logic khác nhau chỉ vì case input khác.
-- Matching không trả tag ngoài **supported list**.
-- Fallback luôn là tag thực sự được service hỗ trợ.
-- `Content-Language` của response tương ứng resource/translation đã chọn.
-- Khi input sai, hệ thống không silently lưu `und` như thể đó là language hợp lệ của bài viết.
+Some useful properties:
+- For any app-accepted tag, `Locale.toLanguageTag()` returns a non-empty string with BCP 47 syntax.
+- After canonicalization, different input casings do not create two distinct logical keys.
+- Matching never returns a tag outside the **supported list**.
+- Fallback is always a tag actually supported by the service.
+- Response `Content-Language` matches the selected resource/translation.
+- On invalid input, the system never silently persists `und` as if it were a valid article language.
 
-**Chú ý:** Java Javadoc không bảo đảm mọi language tags *round-trip* giữ nguyên chuỗi gốc do legacy mappings/variants. Không assert `tag.equals(Locale.forLanguageTag(tag).toLanguageTag())` cho **mọi** tag có thể tồn tại.
+**Note:** Java Javadoc does not guarantee every language tag *round-trips* preserving the original string identically due to legacy mappings/variants. Do not assert `tag.equals(Locale.forLanguageTag(tag).toLanguageTag())` for **every** possible tag.
 
-### 14.3. Kiểm thử nội dung, không chỉ parser
+### 14.3. Test Content, Not Only Parsers
 
-BCP 47 xác định nhãn ngôn ngữ, **không kiểm tra câu chữ dịch thuật**. Một endpoint trả header `Content-Language: vi-VN` nhưng body thực là tiếng Anh có thể pass syntax test mà vẫn sai nghiệp vụ. Integration test nên lấy một key đã biết, so bản dịch/metadata thực với translation catalog và policy fallback.
+BCP 47 identifies language labels; **it does not check translation prose**. An endpoint returning `Content-Language: vi-VN` with an English body can pass syntax tests while failing business correctness. Integration tests should check a known key and compare the actual translation/metadata against the translation catalog and fallback policy.
 
-### 14.4. Test HTTP cache negotiation
+### 14.4. Testing HTTP Cache Negotiation
 
-Nếu body thay đổi theo `Accept-Language`, xác minh response có `Vary: Accept-Language` và CDN/cache key được thiết kế đúng. Đừng chia sẻ cached response cá nhân hóa giữa users chỉ vì ngôn ngữ giống nhau.
+If the response body varies with `Accept-Language`, verify the response includes `Vary: Accept-Language` and that CDN/cache keys are properly designed. Do not share personalized cached responses across users simply because their language matches.
 
-## 15. Các lỗi phổ biến và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Truyền `en_US` như một BCP 47 tag | Sai cú pháp, parser có thể bỏ phần lỗi | Dùng `en-US` |
-| Lưu `Locale.toString()` trong API | Không bảo đảm wire tag, có dấu `_` | `toLanguageTag()` |
-| Dùng `split("-")` và đoán field thứ hai là region | Script/variants/extensions là optional | `Locale.forLanguageTag` / Builder |
-| Chỉ chấp nhận regex `xx-YY` | Loại bỏ nhiều tag hợp lệ | Dùng parser BCP 47 |
-| Coi `forLanguageTag` là validator strict | Silently bỏ ill-formed subtags | `Locale.Builder.setLanguageTag` |
-| Coi Builder syntax pass là có IANA registration | Có thể well-formed nhưng không registered | Registry data/allowlist theo requirement |
-| Coi `und` là một lỗi RFC | `und` có nghĩa undetermined | Policy sản phẩm quyết định |
-| Coi region là nơi ở/quốc tịch | Sai ngữ nghĩa | Chỉ xem metadata language variety |
-| Coi script là region | Mất khác biệt `Hant/Hans`, `Latn/Cyrl` | Lưu và match script |
-| Coi BCP 47 là encoding | Lẫn ngôn ngữ với charset | UTF-8 và Content-Language độc lập |
-| Thấy tag hợp lệ nên cho rằng có bản dịch | Có thể không có resources | Supported list từ catalog |
-| Tự viết `Accept-Language.split(",")` mà bỏ q | Sai thứ tự ưu tiên | `Locale.LanguageRange.parse` |
-| Coi `Accept-Language` như một tag | Có danh sách và wildcard | RFC 4647 ranges |
-| Bỏ qua `q=0` | Có thể chọn representation không chấp nhận | Áp dụng HTTP negotiation policy |
-| Lấy raw preference làm `Content-Language` | Header có thể không khớp body đã chọn | Set theo thực tế response |
-| Không có fallback rõ | Lỗi null/khác ngôn ngữ ngẫu nhiên | Documented default |
-| Coi filter và lookup là một | Một cái nhiều kết quả, một cái một | Chọn API theo mục tiêu |
-| Dùng `Locale.setDefault` cho từng request | Tác dụng global, dễ race | Truyền Locale per request |
-| Coi language tag là authorization | Lỗ hổng quyền/giấy phép | Phân quyền độc lập |
-| Log mọi raw header dài | Tốn storage, có rủi ro privacy | Giới hạn/lọc logs |
-| Nghĩ `u-nu` đổi ngôn ngữ văn bản | Nó biểu diễn preference numbering | Phân biệt language và formatting |
-| Dùng tag để thay Unicode Normalizer | NFC/NFD không liên quan trực tiếp | Normalize text khi cần |
-| Sao chép header locale không có encoding | Data transport có thể fail | UTF-8/media type riêng |
+| Passing `en_US` as a BCP 47 tag | Invalid syntax; parser may drop bad parts | Use `en-US` |
+| Storing `Locale.toString()` in APIs | Not guaranteed wire tag; uses `_` | `toLanguageTag()` |
+| Using `split("-")` and guessing field 2 is region | Script/variants/extensions are optional | `Locale.forLanguageTag` / Builder |
+| Accepting only regex `xx-YY` | Rejects many valid tags | Use a BCP 47 parser |
+| Treating `forLanguageTag` as a strict validator | Silently drops ill-formed subtags | `Locale.Builder.setLanguageTag` |
+| Assuming Builder syntax pass means IANA registration | Can be well-formed yet unregistered | Registry data/allowlist per requirements |
+| Treating `und` as an RFC error | `und` means undetermined | Product policy decides |
+| Treating region as residence/citizenship | Wrong semantics | Treat only as language variety metadata |
+| Treating script as region | Loses `Hant/Hans`, `Latn/Cyrl` distinction | Store and match script |
+| Treating BCP 47 as encoding | Confuses language with charset | UTF-8 and Content-Language are independent |
+| Assuming valid tag implies a translation exists | Resources may not exist | Supported list from catalog |
+| Writing `Accept-Language.split(",")` ignoring `q` | Wrong priority order | `Locale.LanguageRange.parse` |
+| Treating `Accept-Language` as a single tag | Contains lists and wildcards | RFC 4647 ranges |
+| Ignoring `q=0` | May select unacceptable representation | Apply HTTP negotiation policy |
+| Copying raw preference into `Content-Language` | Header may mismatch selected body | Set according to actual response |
+| Lacking a clear fallback | Null errors or random languages | Documented default |
+| Confusing filter and lookup | One returns many, one returns one | Pick API by goal |
+| Calling `Locale.setDefault` per request | Global effect, prone to races | Pass Locale per request |
+| Treating language tag as authorization | Permission/licensing flaw | Authorize independently |
+| Logging every long raw header | Storage waste and privacy risk | Bound/filter logs |
+| Thinking `u-nu` changes text language | Represents numbering preference | Separate language and formatting |
+| Using tags instead of Unicode Normalizer | NFC/NFD are unrelated directly | Normalize text when needed |
+| Copying locale headers without encoding | Transport may fail | Separate UTF-8/media type |
 
-## 16. Checklist ứng dụng thực tế
+## 16. Practical Application Checklist
 
-- [ ] Schema ghi rõ field là **BCP 47 language tag**, không phải display name.
-- [ ] Giá trị dùng dấu `-`, không dùng `_` trên wire.
-- [ ] Có phân biệt language/script/region khi sản phẩm cần.
-- [ ] Không ép region cho tag chỉ có language.
-- [ ] Có thể lưu Unicode extensions nếu hợp đồng yêu cầu.
-- [ ] Không suy quốc tịch/vị trí từ tag.
-- [ ] Sử dụng `Locale.toLanguageTag()` để serialize.
-- [ ] Có `Locale.Builder.setLanguageTag` nếu cần strict syntax.
-- [ ] Không tự coi cú pháp hợp lệ là IANA registry validity.
-- [ ] Có allowlist những bản dịch ứng dụng thực sự hỗ trợ.
-- [ ] Có giới hạn kích thước input.
-- [ ] Có chính sách riêng cho `und` và private-use tags.
-- [ ] Đọc `Accept-Language` như priority list, không phải single tag.
-- [ ] Xử lý weights/qvalues theo RFC 9110.
-- [ ] Dùng `Locale.LanguageRange.parse` và `lookupTag` / `filterTags` theo mục tiêu.
-- [ ] Có fallback documented khi không match.
-- [ ] Không dùng request language làm header response khi content khác.
-- [ ] Có `Content-Language` phản ánh actual representation khi phù hợp.
-- [ ] Có `Vary: Accept-Language` khi header ảnh hưởng response cached.
-- [ ] Encoding (UTF-8) và language metadata được xử lý riêng.
-- [ ] Không mutate global default locale mỗi request.
-- [ ] Nếu API lưu user preference, lỗi sai cú pháp không silent convert thành `und`.
-- [ ] Đã kiểm tra JSON/database canonicalization và uniqueness.
-- [ ] Language tag không được dùng làm bằng chứng authorization/region access.
-- [ ] Test cases bao gồm scripts, variants, extensions và invalid syntax.
-- [ ] Test flow trên chính supported translations của sản phẩm.
-- [ ] Java code JDK 17+ đã compile/run; stdout matches.
+- [ ] Schema explicitly defines the field as a **BCP 47 language tag**, not a display name.
+- [ ] Values use `-`, not `_`, on the wire.
+- [ ] Language/script/region are distinguished when needed by the product.
+- [ ] A region is not forced onto language-only tags.
+- [ ] Unicode extensions are preserved if required by contract.
+- [ ] Nationality/location is never inferred from a tag.
+- [ ] `Locale.toLanguageTag()` is used for serialization.
+- [ ] `Locale.Builder.setLanguageTag` is used when strict syntax is needed.
+- [ ] Valid syntax is not equated with IANA registry validity.
+- [ ] An allowlist exists for translations the app actually supports.
+- [ ] Input size bounds are enforced.
+- [ ] Explicit policies exist for `und` and private-use tags.
+- [ ] `Accept-Language` is read as a priority list, not a single tag.
+- [ ] Weights/qvalues are handled per RFC 9110.
+- [ ] `Locale.LanguageRange.parse` and `lookupTag` / `filterTags` are chosen by goal.
+- [ ] Documented fallback exists when no match is found.
+- [ ] Request language is never echoed in response headers when content differs.
+- [ ] `Content-Language` reflects the actual representation when appropriate.
+- [ ] `Vary: Accept-Language` is set when the header affects cached responses.
+- [ ] Encoding (UTF-8) and language metadata are handled separately.
+- [ ] Global default locale is never mutated per request.
+- [ ] In APIs storing user preferences, syntax errors never silently turn into `und`.
+- [ ] JSON/database canonicalization and uniqueness have been verified.
+- [ ] Language tags are never used as proof of authorization/region access.
+- [ ] Test cases cover scripts, variants, extensions, and invalid syntax.
+- [ ] Flow is tested against the product's actual supported translations.
+- [ ] JDK 17+ Java code compiles/runs and stdout matches.
 
 ## 17. FAQ
 
-**1. BCP 47 có phải tên của một ngôn ngữ không?**  
-Không. Đây là thực hành chuẩn về cách **gắn nhãn ngôn ngữ**, gồm RFC 5646 và RFC 4647.
+**1. Is BCP 47 the name of a language?**  
+No. It is a standard best practice for **labeling languages**, comprising RFC 5646 and RFC 4647.
 
-**2. `en_US` là BCP 47 tag hợp lệ không?**  
-Không. Dạng BCP 47 dùng `en-US`. `en_US` có thể xuất hiện trong biểu diễn locale cũ nhưng không nên dùng trên API mới.
+**2. Is `en_US` a valid BCP 47 tag?**  
+No. The BCP 47 form uses `en-US`. `en_US` can appear in legacy locale representations, but should not be used in new APIs.
 
-**3. `Locale.forLanguageTag` có ném exception khi tag sai không?**  
-Không theo cách strict: nó bỏ ill-formed subtag đầu và phần còn lại. Muốn báo lỗi syntax dùng `Locale.Builder.setLanguageTag`.
+**3. Does `Locale.forLanguageTag` throw an exception on invalid tags?**  
+Not strictly: it drops the first ill-formed subtag and everything after it. To report syntax errors, use `Locale.Builder.setLanguageTag`.
 
-**4. `Locale.toString` có tương đương `toLanguageTag` không?**  
-Không. `toLanguageTag` cho chuỗi IETF BCP 47 phù hợp trao đổi dữ liệu.
+**4. Is `Locale.toString` equivalent to `toLanguageTag`?**  
+No. `toLanguageTag` yields an IETF BCP 47 string suitable for data exchange.
 
-**5. `zh-Hant` có giống `zh-TW` không?**  
-Không. Cái đầu xác định script, cái sau xác định region. Không tự hoán đổi.
+**5. Is `zh-Hant` the same as `zh-TW`?**  
+No. The former specifies script, while the latter specifies region. Do not interchange them blindly.
 
-**6. `sr-Latn-RS` tách được thành những gì?**  
+**6. What does `sr-Latn-RS` split into?**  
 Language `sr`, script `Latn`, region `RS`.
 
-**7. Có cần luôn gửi region như `VN` không?**  
-Không. `vi` có thể đủ. Chọn độ cụ thể theo nội dung/hợp đồng sản phẩm.
+**7. Do we always need to send a region like `VN`?**  
+No. `vi` can be sufficient. Choose specificity according to content and product contract.
 
-**8. `und` là lỗi không?**  
-Không mặc nhiên. Nó biểu thị ngôn ngữ chưa xác định; ứng dụng có thể từ chối theo policy riêng.
+**8. Is `und` an error?**  
+Not inherently. It represents an undetermined language; an application can reject it per its own policy.
 
-**9. Cú pháp hợp lệ có nghĩa đã được IANA đăng ký?**  
-Không. Cần kiểm tra registry/validity hoặc allowlist riêng nếu quan trọng.
+**9. Does valid syntax mean IANA registered?**  
+No. Separate registry/validity checks or an allowlist are needed if it matters.
 
-**10. `Accept-Language` có phải chỉ một tag không?**  
-Không. Nó là tập **ranges có thứ tự/trọng số**, có thể có wildcard.
+**10. Is `Accept-Language` just a single tag?**  
+No. It is a **weighted/ordered set of ranges**, possibly including wildcards.
 
-**11. `q=0.8` nghĩa là gì?**  
-Một quality weight thể hiện ưu tiên tương đối; không phải xác suất một user biết ngôn ngữ.
+**11. What does `q=0.8` mean?**  
+A quality weight expressing relative preference; not the probability that a user knows the language.
 
-**12. Lookup và filtering khác nhau gì?**  
-Lookup chọn một tag hoặc null; filtering trả một danh sách tags phù hợp.
+**12. How do lookup and filtering differ?**  
+Lookup picks one tag or null; filtering returns a list of matching tags.
 
-**13. Nếu client muốn `fr-CA` nhưng server chỉ có `en-GB`?**  
-Áp dụng matching và fallback policy đã công bố. Không tạo ra translation mà hệ thống không có.
+**13. What if a client wants `fr-CA` but the server only has `en-GB`?**  
+Apply your published matching and fallback policy. Do not fabricate a translation the system does not have.
 
-**14. `Content-Language` có nên sao chép nguyên `Accept-Language` không?**  
-Không. Nó mô tả representation thực sự gửi.
+**14. Should `Content-Language` copy `Accept-Language` verbatim?**  
+No. It describes the representation actually sent.
 
-**15. `Content-Language` có thay `charset=utf-8` không?**  
-Không. Language và character encoding là hai đặc tính khác nhau.
+**15. Does `Content-Language` replace `charset=utf-8`?**  
+No. Language and character encoding are two separate properties.
 
-**16. Có phải `Locale.setDefault` nên được gọi theo từng request?**  
-Không. Nó ảnh hưởng phạm vi JVM; truyền Locale tường minh theo request.
+**16. Should `Locale.setDefault` be called per request?**  
+No. It affects the entire JVM; pass `Locale` explicitly per request.
 
-**17. `u-ca`, `u-nu` làm gì?**  
-Chúng là Unicode locale extension keywords liên quan calendar và numbering preferences; không tự dịch văn bản.
+**17. What do `u-ca` and `u-nu` do?**  
+They are Unicode locale extension keywords for calendar and numbering preferences; they do not translate text.
 
-**18. `x-private` có dùng được trên API public không?**  
-Có cú pháp private-use hợp lệ trong các trường hợp quy định, nhưng ý nghĩa chỉ tồn tại theo thỏa thuận; không nên dùng thay tag chuẩn nếu không cần.
+**18. Can `x-private` be used on public APIs?**  
+It has valid private-use syntax in defined cases, yet its meaning exists only by mutual agreement; avoid using it instead of standard tags unless necessary.
 
-**19. Language tag có cho biết user đang ở đâu không?**  
-Không. Đừng dùng cho authorization, thuế, residency hoặc giấy phép nội dung.
+**19. Does a language tag reveal where a user is located?**  
+No. Do not use it for authorization, taxes, residency, or content licensing.
 
-**20. Làm sao kiểm chứng ứng dụng thật?**  
-Kiểm tra parser, matching, translation catalog, response header và cache behavior; test demo chỉ xác nhận một tập hành vi API.
+**20. How do I verify a real application?**  
+Test the parser, matching, translation catalog, response headers, and cache behavior; the demo tests only confirm a subset of API behaviors.
 
-## 18. Kết luận và tài liệu chuẩn còn áp dụng
+## 18. Conclusion and Current Standards
 
-Để trao đổi metadata ngôn ngữ bền vững giữa các hệ thống:
+For durable language metadata exchange across systems:
 
-1. **Dùng BCP 47 tag** như `vi-VN`, `sr-Latn-RS`, `zh-Hant-TW`.
-2. **Serialize bằng `Locale.toLanguageTag()`**, không dùng `Locale.toString()`.
-3. **Tách parse và validation:** `forLanguageTag` tolerant; `Locale.Builder.setLanguageTag` strict syntax, nhưng chưa thay registry/allowlist checks.
-4. **Phân biệt tag và range:** `Content-Language` mô tả ngôn ngữ nội dung, `Accept-Language` cung cấp priorities/ranges.
-5. **Match bằng API Java 17+** như `Locale.LanguageRange.parse`, `Locale.lookupTag` hoặc `Locale.filterTags`, rồi chỉ phục vụ những bản dịch thực tế có sẵn.
-6. **Có fallback rõ** và không dùng language preference làm dữ liệu phân quyền.
-7. **Đừng nhầm ngôn ngữ với encoding/Unicode normalization/timezone/quốc gia**.
-8. **Dùng RFC 5646, RFC 4647, RFC 9110 và IANA registry** làm chuẩn để kiểm tra semantics.
+1. **Use BCP 47 tags** such as `vi-VN`, `sr-Latn-RS`, and `zh-Hant-TW`.
+2. **Serialize with `Locale.toLanguageTag()`**, not `Locale.toString()`.
+3. **Separate parsing and validation:** `forLanguageTag` is tolerant; `Locale.Builder.setLanguageTag` enforces strict syntax, yet does not replace registry/allowlist checks.
+4. **Distinguish tags from ranges:** `Content-Language` describes content language; `Accept-Language` conveys priorities/ranges.
+5. **Match using Java 17+ APIs** such as `Locale.LanguageRange.parse`, `Locale.lookupTag`, or `Locale.filterTags`, serving only translations that actually exist.
+6. **Have a clear fallback** and never use language preferences as authorization data.
+7. **Do not confuse language with encoding, Unicode normalization, time zone, or country**.
+8. **Use RFC 5646, RFC 4647, RFC 9110, and the IANA registry** as standards to verify semantics.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Oracle Java SE 17 — `Locale`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `toLanguageTag`, `forLanguageTag`, `lookupTag`, `filterTags`.
-- [Oracle Java SE 17 — `Locale.Builder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): `setLanguageTag` và `IllformedLocaleException`.
-- [Oracle Java SE 17 — `Locale.LanguageRange`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): `parse` và language priority lists.
-- [Oracle Java SE 17 — `IllformedLocaleException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IllformedLocaleException.html): exception khi cú pháp tag sai.
-- [RFC 5646 — Tags for Identifying Languages (BCP 47)](https://www.rfc-editor.org/rfc/rfc5646): cấu trúc language tags, registry, script/region/variant/extensions/private-use.
-- [RFC 4647 — Matching of Language Tags (BCP 47)](https://www.rfc-editor.org/rfc/rfc4647): matching, lookup và filtering.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `8.5 Content-Language`, `12.5.4 Accept-Language`, `12.4.2 Quality Values` và `Vary`.
-- [IANA Language Subtag Registry](https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry): dữ liệu subtag đã được đăng ký và preferred values.
-- [Unicode UTS #35 — Locale Data Markup Language](https://unicode.org/reports/tr35/): Unicode locale extensions và cách trao đổi locale preferences.
-- [Oracle Java SE 17 — `Normalizer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Unicode normalization là chức năng riêng, không phải language tagging.
+- [Oracle Java SE 17 — `Locale.Builder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): `setLanguageTag` and `IllformedLocaleException`.
+- [Oracle Java SE 17 — `Locale.LanguageRange`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): `parse` and language priority lists.
+- [Oracle Java SE 17 — `IllformedLocaleException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IllformedLocaleException.html): exception when tag syntax is malformed.
+- [RFC 5646 — Tags for Identifying Languages (BCP 47)](https://www.rfc-editor.org/rfc/rfc5646): language tag structure, registry, script/region/variant/extensions/private-use.
+- [RFC 4647 — Matching of Language Tags (BCP 47)](https://www.rfc-editor.org/rfc/rfc4647): matching, lookup, and filtering.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `8.5 Content-Language`, `12.5.4 Accept-Language`, `12.4.2 Quality Values`, and `Vary`.
+- [IANA Language Subtag Registry](https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry): registered subtags and preferred values.
+- [Unicode UTS #35 — Locale Data Markup Language](https://unicode.org/reports/tr35/): Unicode locale extensions and exchanging locale preferences.
+- [Oracle Java SE 17 — `Normalizer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Unicode normalization is a separate function, not language tagging.

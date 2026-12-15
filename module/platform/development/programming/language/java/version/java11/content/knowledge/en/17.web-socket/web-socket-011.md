@@ -1,72 +1,72 @@
-# sendClose, abort và đóng kết nối đúng trạng thái (WebSocket, Java 11+)
+# sendClose, abort, and Properly Closing Stateful WebSocket Connections (Java 11+)
 
-**Chủ đề cha: WebSocket.** Khi dùng `java.net.http.WebSocket` (API chuẩn từ Java 11), đóng kết nối không đơn giản là gọi một hàm `close()`. WebSocket là giao thức hai chiều; Java theo dõi **chiều gửi (output)** và **chiều nhận (input)** riêng biệt. Phương thức `sendClose(...)` bắt đầu đóng **có trật tự** bằng Close control frame; `abort()` thì **đóng đột ngột cả hai chiều**. Muốn kết thúc đúng, ứng dụng còn phải xử lý `WebSocket.Listener.onClose(...)`, tương tác bất đồng bộ và tình huống phía bên kia không bao giờ phản hồi Close.
+**Parent Topic: WebSocket.** When using `java.net.http.WebSocket` (standard API since Java 11), closing a connection is not as simple as calling a `close()` method. WebSocket is a bidirectional protocol; Java tracks the **output side** and **input side** separately. `sendClose(...)` initiates an **orderly closure** using a Close control frame; `abort()` **abruptly closes both sides**. To terminate properly, an application must also handle `WebSocket.Listener.onClose(...)`, asynchronous interactions, and scenarios where the peer never replies with Close.
 
-Bài học giải thích chính xác hợp đồng Java 11, giới hạn close code/reason, sơ đồ trạng thái, cách quản lý futures, quy trình graceful shutdown có hạn chót, và bài kiểm thử với WebSocket server nhỏ chạy trên loopback. Những API được sử dụng vẫn được hỗ trợ trên Java hiện đại.
+This lesson explains the exact Java 11 contract, close code/reason limits, state transitions, future management, graceful shutdown with deadlines, and tests against a small loopback WebSocket server. The APIs used remain supported on modern Java.
 
-## 1. Một WebSocket có hai chiều đóng độc lập
+## 1. A WebSocket Has Two Independent Closing Directions
 
-Java định nghĩa mỗi WebSocket có **input side** và **output side**. Từng chiều có thể ở trạng thái mở hoặc đóng. Khi một chiều đã đóng, nó **không mở lại** trên chính WebSocket đó.
+Java defines each WebSocket as having an **input side** and an **output side**. Each side can be open or closed. Once a side is closed, it **cannot be reopened** on that same WebSocket.
 
-- **Input mở:** client còn có thể nhận các sự kiện từ server thông qua `WebSocket.Listener`.
-- **Output mở:** client còn có thể gửi text, binary, ping, pong hoặc Close frame phù hợp.
-- **Output đóng:** không thể tiếp tục gửi data frame bình thường; các lời gọi gửi mới sẽ không được xử lý như khi còn mở.
-- **Input đóng:** không còn nhận thông điệp từ bên kia trên WebSocket đó.
-- **Hai chiều đóng:** WebSocket đó kết thúc; muốn kết nối lại phải tạo WebSocket mới bằng builder.
+- **Input open:** the client can still receive events from the server via `WebSocket.Listener`.
+- **Output open:** the client can still send text, binary, ping, pong, or an appropriate Close frame.
+- **Output closed:** normal data frames can no longer be sent; new send calls will not succeed as they do when open.
+- **Input closed:** no further messages will be received from the peer on that WebSocket.
+- **Both sides closed:** that WebSocket has ended; reconnecting requires creating a new WebSocket via the builder.
 
-Kiểm tra bằng hai phương thức:
+Check with two methods:
 
 ```java
 boolean inputClosed = webSocket.isInputClosed();
 boolean outputClosed = webSocket.isOutputClosed();
 ```
 
-Đây là đoạn minh họa với biến `webSocket` kiểu `java.net.http.WebSocket`. Không có phương thức `webSocket.isClosed()` bao quát cả hai chiều trong API này.
+This is an illustrative snippet with `webSocket` of type `java.net.http.WebSocket`. There is no single `webSocket.isClosed()` method covering both directions in this API.
 
-| `isInputClosed()` | `isOutputClosed()` | Diễn giải |
+| `isInputClosed()` | `isOutputClosed()` | Interpretation |
 | :---: | :---: | --- |
-| `false` | `false` | Còn nhận và còn gửi |
-| `false` | `true` | Đã đóng chiều gửi, **vẫn có thể chờ Close từ peer** |
-| `true` | `false` | Peer đã gửi Close; chiều gửi có thể còn đang xử lý phản hồi theo `onClose` |
-| `true` | `true` | Đã đóng cả hai chiều |
+| `false` | `false` | Still receiving and still sending |
+| `false` | `true` | Output closed, **may still be waiting for peer's Close** |
+| `true` | `false` | Peer sent Close; output may still be processing reply per `onClose` |
+| `true` | `true` | Both directions closed |
 
-Hai phép kiểm tra là **ảnh chụp trạng thái tại thời điểm gọi**, không phải khóa đồng bộ. Trong ứng dụng nhiều thread, trạng thái có thể đổi ngay sau `if (!webSocket.isOutputClosed())`; mã vẫn cần xử lý lỗi hoặc future thất bại khi thao tác gửi.
+These two checks are **instantaneous snapshots at call time**, not synchronization locks. In multithreaded apps, state may change right after `if (!webSocket.isOutputClosed())`; code must still handle errors or failed futures on send operations.
 
-### Sơ đồ close handshake
+### Close Handshake Diagram
 
 ```text
 Client                                      Server
   |                                            |
-  |               (đang trao đổi)              |
+  |             (exchanging data)              |
   |                                            |
   |------ Close(code=1000, reason="") -------->|
-  |       client output: closed                 |
-  |       client input:  open                   |
+  |       client output: closed                |
+  |       client input:  open                  |
   |                                            |
   |<----- Close(code=1000, reason="") ---------|
-  |       client input: closed                  |
+  |       client input: closed                 |
   |                                            |
-  +-- cả input và output đều đóng ------------>+
+  +-- both input and output closed ----------->+
 ```
 
-Đây là tiến trình **lý tưởng khi client chủ động đóng và server phản hồi**. WebSocket peer có thể chủ động gửi Close trước hoặc hai đầu gửi Close gần đồng thời. Không được suy ra “Close được gửi thành công” đồng nghĩa “Close đáp lại đã nhận”.
+This is the **ideal progression when the client initiates closure and the server replies**. A WebSocket peer may initiate Close first, or both ends may send Close nearly simultaneously. Never assume "Close sent successfully" equals "reciprocal Close already received".
 
-## 2. sendClose(int statusCode, String reason): đóng chiều gửi có trật tự
+## 2. sendClose(int statusCode, String reason): Orderly Output Closure
 
-Chữ ký Java 11:
+Java 11 signature:
 
 ```java
 CompletableFuture<WebSocket> sendClose(int statusCode, String reason);
 ```
 
-Phương thức khởi tạo gửi WebSocket **Close control frame**, mang code và reason. Nó trả `CompletableFuture<WebSocket>`:
+This method initiates sending a WebSocket **Close control frame** carrying a code and reason. It returns a `CompletableFuture<WebSocket>`:
 
-- Future **hoàn tất bình thường** khi thao tác gửi Close frame hoàn tất.
-- Future **hoàn tất exceptionally** nếu thao tác gửi thất bại (ví dụ I/O, output đã đóng, status/reason không hợp lệ).
-- Theo Javadoc, trừ tình huống tham số không hợp lệ khiến future hoàn tất với `IllegalArgumentException` hoặc có `NullPointerException`, chiều **output** sẽ bị đóng theo hợp đồng `sendClose`, kể cả khi một lỗi gửi khác xảy ra.
-- **Chiều input vẫn có thể mở**, chờ peer gửi Close, hoặc cho đến khi `abort()` hay lỗi làm nó đóng.
+- The future **completes normally** when sending the Close frame finishes.
+- The future **completes exceptionally** if sending fails (e.g., I/O error, output already closed, invalid status/reason).
+- Per the Javadoc, except when invalid arguments cause the future to fail with `IllegalArgumentException` or `NullPointerException` occurs, the **output** side becomes closed under the `sendClose` contract, even if another send error happens.
+- **The input side may stay open**, waiting for the peer to send Close, or until `abort()` or an error closes it.
 
-Cách dùng thường gặp:
+Common usage:
 
 ```java
 webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "")
@@ -74,57 +74,57 @@ webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "")
         .join();
 ```
 
-Đoạn minh họa cần import `java.net.http.WebSocket` và `java.util.concurrent.TimeUnit`. `WebSocket.NORMAL_CLOSURE` có giá trị **1000**. `CompletableFuture.orTimeout` có từ Java 9 nên tương thích Java 11.
+This illustrative snippet requires importing `java.net.http.WebSocket` and `java.util.concurrent.TimeUnit`. `WebSocket.NORMAL_CLOSURE` has the value **1000**. `CompletableFuture.orTimeout` was added in Java 9, so it is compatible with Java 11.
 
-**Giới hạn quan trọng:** Future này báo rằng **Close đã được gửi**, **không phải** đã nhận Close phản hồi hoặc đóng cả hai chiều. Một thao tác `join()` với future đó không đủ để bảo đảm kết nối đã kết thúc toàn bộ.
+**Important limitation:** This future indicates **Close was sent**, **not** that a reciprocal Close was received or both sides are closed. Calling `join()` on that future alone does not guarantee the entire connection has finished closing.
 
-## 3. abort(): đóng đột ngột input và output
+## 3. abort(): Abruptly Closing Input and Output
 
-Chữ ký:
+Signature:
 
 ```java
 void abort();
 ```
 
-`abort()` đóng cả hai phía của WebSocket **ngay theo hợp đồng**. Khi `abort()` trả về, `isInputClosed()` và `isOutputClosed()` đều là `true`. Các lệnh gửi đang chờ có thể thất bại với `IOException`; gọi `abort()` thêm lần nữa không có tác dụng.
+`abort()` closes both sides of the WebSocket **immediately per contract**. Once `abort()` returns, both `isInputClosed()` and `isOutputClosed()` are `true`. Any pending send calls may fail with `IOException`; calling `abort()` again has no effect.
 
-**Khác biệt cốt lõi:**
+**Core differences:**
 
-| Tiêu chí | `sendClose(...)` | `abort()` |
+| Criterion | `sendClose(...)` | `abort()` |
 | --- | --- | --- |
-| Bản chất | Gửi WebSocket Close frame, đóng chiều output theo trình tự | Đóng cả hai chiều đột ngột |
-| Có trao đổi Close theo giao thức? | Có, nếu gửi được | Không cam kết hoàn tất close handshake |
-| Kết quả trả về | `CompletableFuture<WebSocket>` | `void` |
-| Input còn mở sau lời gọi? | **Có thể còn mở** để đợi phản hồi | Không; input đóng khi `abort()` trả về |
-| Lệnh gửi đang chờ | Có thể hoàn tất hoặc lỗi theo thứ tự trạng thái/I/O | Thất bại với `IOException` |
-| Thích hợp khi | Kết thúc phiên thông thường | Timeout, lỗi nghiêm trọng, peer không phản hồi, dọn tài nguyên khẩn cấp |
+| Nature | Sends WebSocket Close frame, closes output side in order | Abruptly closes both sides |
+| Protocol Close exchange? | Yes, if sendable | Does not guarantee completing close handshake |
+| Return type | `CompletableFuture<WebSocket>` | `void` |
+| Input still open after call? | **May remain open** awaiting reply | No; input is closed when `abort()` returns |
+| Pending sends | May complete or fail per state/I/O order | Fail with `IOException` |
+| Appropriate when | Normal session termination | Timeouts, fatal errors, unresponsive peer, urgent resource cleanup |
 
-Đừng gọi `abort()` ngay lập tức sau mỗi `sendClose()` rồi gọi đó là graceful closure: bạn có thể hủy khả năng nhận Close phản hồi. Hướng tốt hơn là **sendClose → chờ peer Close có hạn chót → abort nếu không thể hoàn tất**.
+Do not call `abort()` right after every `sendClose()` and call it graceful closure: doing so can cancel receiving the reciprocal Close. The better flow is **`sendClose` → wait for peer Close with deadline → `abort` if unable to complete**.
 
-Cũng đừng tưởng `abort()` bảo đảm `Listener.onClose(...)` được gọi. `onClose` tương ứng với **Close message được nhận**, còn abort là kết thúc đột ngột. Trong trường hợp lỗi, listener có thể nhận `onError`; không dựa vào một callback cụ thể sau khi chính chương trình gọi abort để hoàn tất mọi promise.
+Also do not assume `abort()` guarantees `Listener.onClose(...)` will run. `onClose` corresponds to a **received Close message**, whereas `abort` is an abrupt shutdown. On errors, the listener may receive `onError`; do not rely on a specific callback after your own code calls `abort` to resolve every promise.
 
-## 4. Close code và reason có quy tắc riêng
+## 4. Close Codes and Reasons Have Specific Rules
 
-WebSocket Close frame không dùng **HTTP status code** 200/404/500. Nó dùng WebSocket closure code.
+WebSocket Close frames do not use **HTTP status codes** like 200/404/500. They use WebSocket closure codes.
 
-`WebSocket.NORMAL_CLOSURE` là **1000**, biểu thị đóng bình thường. Trong Java 11:
+`WebSocket.NORMAL_CLOSURE` is **1000**, indicating normal closure. In Java 11:
 
-- `statusCode` gửi bằng `sendClose` phải nằm trong khoảng **1000–4999**.
-- Javadoc chỉ rõ các mã **1002, 1003, 1006, 1007, 1009, 1010, 1012, 1013, 1015** không hợp lệ khi truyền vào phương thức này.
-- Hành vi với một số mã khác phụ thuộc implementation; đừng xem mọi con số trong khoảng là mã ứng dụng tùy ý, hay trộn lẫn code theo RFC với việc API Java 11 chấp nhận.
-- Theo RFC 6455, **1005, 1006, 1015 là các mã dành riêng để mô tả trạng thái, không được gửi nguyên dạng trên wire**. Dù cách xử lý từng mã khác nhau theo API/implementation, hãy tránh sử dụng các mã này cho lời gọi sendClose.
-- Với đóng thông thường, nên dùng **`WebSocket.NORMAL_CLOSURE` và `""`**. Dùng mã khác chỉ khi hợp đồng ứng dụng và JDK thực sự cho phép.
+- `statusCode` passed to `sendClose` must be in the range **1000–4999**.
+- The Javadoc explicitly specifies that codes **1002, 1003, 1006, 1007, 1009, 1010, 1012, 1013, 1015** are invalid when passed to this method.
+- Behavior with certain other codes depends on implementation; do not treat arbitrary numbers in the range as custom app codes, nor conflate RFC-defined codes with what the Java 11 API permits sending.
+- Per RFC 6455, **1005, 1006, and 1015 are reserved status-description codes and must not be sent literally on the wire**. Regardless of per-implementation handling, avoid passing these codes to `sendClose`.
+- For normal closure, use **`WebSocket.NORMAL_CLOSURE` and `""`**. Use other codes only when both the application contract and the JDK permit them.
 
-**Giới hạn `reason` là 123 byte UTF-8, KHÔNG phải 123 ký tự Java.** Close control frame tối đa 125 byte: 2 byte status code và tối đa 123 byte reason.
+**The `reason` limit is 123 UTF-8 bytes, NOT 123 Java characters.** A Close control frame is at most 125 bytes: 2 bytes for the status code and up to 123 bytes for the reason.
 
-| Reason | Số ký tự UTF-16 (`length()`) | Độ dài UTF-8 |
+| Reason | UTF-16 Characters (`length()`) | UTF-8 Length |
 | --- | :---: | :---: |
-| `"ok"` | 2 | 2 byte |
-| `"đóng"` | 4 | 6 byte |
-| 30 lần emoji `😀` | 60 | 120 byte |
-| 31 lần emoji `😀` | 62 | 124 byte — **quá giới hạn** |
+| `"ok"` | 2 | 2 bytes |
+| `"đóng"` | 4 | 6 bytes |
+| 30× emoji `😀` | 60 | 120 bytes |
+| 31× emoji `😀` | 62 | 124 bytes — **exceeds limit** |
 
-### Ví dụ chạy độc lập: `CloseReasonBytes.java`
+### Standalone Runnable Example: `CloseReasonBytes.java`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -163,26 +163,26 @@ Vietnamese bytes: 6
 31 eligible: false
 ```
 
-Đây là bài kiểm thử **độ dài byte của reason**, không thay thế validation thực tế của `sendClose`. Nếu truyền reason không hợp lệ, Java 11 có thể hoàn tất future gửi một cách exceptionally với `IllegalArgumentException`. Không để người dùng không tin cậy tự quyết định code/reason vượt hạn mức; cũng không đưa token, credential hoặc chi tiết nội bộ nhạy cảm vào reason gửi qua mạng.
+This tests the **byte length of the reason**, not a replacement for `sendClose`'s actual validation. Passing an invalid reason can cause Java 11 to fail the send future exceptionally with `IllegalArgumentException`. Never allow untrusted users to supply arbitrary codes/reasons exceeding the limit; also never place tokens, credentials, or sensitive internal details inside wire-transmitted reasons.
 
-## 5. onClose: ghi nhận Close từ phía bên kia
+## 5. onClose: Recording Close from the Peer
 
-`WebSocket.Listener` có callback:
+`WebSocket.Listener` provides the callback:
 
 ```java
 CompletionStage<?> onClose(
         WebSocket webSocket, int statusCode, String reason);
 ```
 
-Đây là callback **khi nhận Close message từ peer**. Theo Javadoc:
+This is the callback **when a Close message is received from the peer**. Per the Javadoc:
 
-1. Khi `onClose` bắt đầu, **input đã đóng**.
-2. Đây là **lần gọi cuối** từ WebSocket đó đến listener.
-3. Nếu **output chưa đóng**, `CompletionStage` mà listener trả về được dùng để xác định khi nào WebSocket được phép đóng output. Nếu trả `null`, coi như đã hoàn tất ngay.
-4. Nếu chương trình muốn tự phản hồi bằng một mã/reason khác, có thể gọi `sendClose(...)` trong `onClose` theo đúng hợp đồng. Không để stage trả về không hoàn tất vô hạn: điều đó có thể ngăn output đóng.
-5. Nếu output **đã** đóng vì client từng gọi `sendClose`, việc nhận `onClose` hoàn tất quá trình đóng hai chiều.
+1. When `onClose` begins, **input is already closed**.
+2. This is the **final call** from that WebSocket to the listener.
+3. If **output is not yet closed**, the `CompletionStage` returned by the listener determines when WebSocket is allowed to close output. Returning `null` is treated as immediately completed.
+4. If the program wants to reply with a specific allowed code/reason, it may call `sendClose(...)` inside `onClose` per the contract. Never return a stage that hangs forever: that can prevent output from closing.
+5. If output was **already** closed because the client previously called `sendClose`, receiving `onClose` completes the bidirectional closure.
 
-Ví dụ một listener chỉ ghi nhận mã đóng:
+Example of a listener that records the close code:
 
 ```java
 static final class CloseListener implements WebSocket.Listener {
@@ -214,24 +214,24 @@ static final class CloseListener implements WebSocket.Listener {
 }
 ```
 
-Đây là **đoạn khai báo lớp lồng minh họa**, cần import `WebSocket`, `CompletableFuture` và `CompletionStage` trong một lớp Java. `ws.request(1)` rất quan trọng: Java WebSocket dùng **bộ đếm nhu cầu nhận callback** cho các receive methods, bao gồm `onClose`. Listener phải tiếp tục yêu cầu callback khi xử lý dữ liệu và chờ Close.
+This is an **illustrative nested class declaration**, requiring imports for `WebSocket`, `CompletableFuture`, and `CompletionStage` inside a Java class. `ws.request(1)` is essential: Java WebSocket uses a **receive callback demand counter** for receive methods, including `onClose`. The listener must keep requesting callbacks while handling data and awaiting Close.
 
-Không nhầm `request(1)` với “đọc một byte”: nó cho phép **một callback nhận** (text có thể phân mảnh, Close chỉ một callback). `onOpen` và `onError` không tiêu thụ bộ đếm nhận. Khi `onClose` hoặc `onError` đã xảy ra, không có thêm callback nào từ chính WebSocket đó.
+Do not confuse `request(1)` with "reading one byte": it permits **one receive callback** (text can be fragmented; Close is a single callback). `onOpen` and `onError` do not consume the receive counter. Once `onClose` or `onError` has occurred, no further callbacks arrive from that same WebSocket.
 
-## 6. onError khác onClose
+## 6. onError Differs from onClose
 
-`onClose` và `onError` đều kết thúc luồng callbacks trên một WebSocket nhưng không giống nhau:
+`onClose` and `onError` both end the callback stream on a WebSocket, yet they are not the same:
 
-- **`onClose(ws, code, reason)`:** có Close control frame từ peer; input đã đóng, và code/reason phản ánh message nhận được.
-- **`onError(ws, Throwable)`:** báo lỗi trong quá trình vận hành hoặc callback. Khi callback này bắt đầu, cả input và output đã đóng theo hợp đồng; không có Close code từ peer bắt buộc phải tồn tại.
-- `onError` không phải tín hiệu rằng một `abort()` do ứng dụng gọi **luôn** sinh callback này. Khi cleanup, hãy bảo đảm tương lai chờ đóng của ứng dụng được kết thúc ngay cả nếu listener không có callback nữa.
-- Không ném exception từ `onError`. Javadoc lưu ý hành vi khi `onError` tự ném lỗi là không xác định; hãy ghi nhận, hoàn tất promises và giải phóng tài nguyên riêng.
+- **`onClose(ws, code, reason)`:** a Close control frame arrived from the peer; input is closed, and code/reason reflect the received message.
+- **`onError(ws, Throwable)`:** reports an operational or callback error. When this callback starts, both input and output are already closed per contract; no peer Close code is guaranteed to exist.
+- `onError` is not a guarantee that an application-initiated `abort()` will **always** generate this callback. During cleanup, ensure application close futures complete even if the listener receives no further callbacks.
+- Never throw an exception from `onError`. The Javadoc notes behavior when `onError` itself throws is undefined; record it, complete promises, and clean up resources separately.
 
-Đừng chỉ chờ `onClose` vô thời hạn trong khi peer đã mất mạng hoặc bị abort. Nên thiết kế một deadline và một đường lỗi rõ ràng cho mọi futures ở tầng ứng dụng.
+Do not wait indefinitely for `onClose` while the peer lost connectivity or was aborted. Always design a deadline and a clear error path for all application-layer futures.
 
-## 7. Ngữ nghĩa các futures: “đã gửi” khác “đã nhận”
+## 7. Future Semantics: "Sent" Differs from "Received"
 
-Khi gọi:
+When calling:
 
 ```java
 CompletableFuture<WebSocket> sent =
@@ -240,23 +240,23 @@ CompletableFuture<WebSocket> sent =
 sent.thenRun(() -> System.out.println("Close frame was sent"));
 ```
 
-Future `sent` **không phải** tương lai cho sự kiện peer đã gửi Close phản hồi. Nó chỉ theo dõi **thao tác gửi Close ở client**. Muốn biết peer đã phản hồi, tạo một `CompletableFuture` riêng và hoàn tất nó trong `Listener.onClose` như ở mục trước.
+The `sent` future is **not** the future for the peer sending a reciprocal Close. It tracks only the **client-side Close send operation**. To know when the peer replied, create a separate `CompletableFuture` and complete it inside `Listener.onClose` as in the previous section.
 
-Nên phân biệt ba cột mốc:
+Distinguish three milestones:
 
-| Mốc | Nguồn tín hiệu | Có thể kết luận |
+| Milestone | Signal Source | What You Can Conclude |
 | --- | --- | --- |
-| Close send future hoàn tất bình thường | `sendClose(...)` | Close frame phía client đã gửi xong |
-| Listener nhận `onClose` | Peer gửi Close | Input phía client đã đóng |
-| `isInputClosed() && isOutputClosed()` | Trạng thái hai chiều | WebSocket đó không còn gửi/nhận |
+| Close send future completes normally | `sendClose(...)` | Client-side Close frame finished sending |
+| Listener receives `onClose` | Peer sent Close | Client input side is closed |
+| `isInputClosed() && isOutputClosed()` | Bidirectional state | That WebSocket can no longer send or receive |
 
-Dùng `CompletableFuture.orTimeout(...)` hoặc công cụ deadline tương ứng để tránh chờ vô hạn. **Lưu ý:** `orTimeout` chỉ khiến future chờ hoàn tất exceptionally khi hết hạn; nó **không tự gọi `ws.abort()`**. Nếu hệ thống phải giải phóng tài nguyên thật sự khi timeout, cần chủ động abort hoặc đóng theo chính sách.
+Use `CompletableFuture.orTimeout(...)` or an equivalent deadline tool to avoid waiting forever. **Note:** `orTimeout` only completes the awaited future exceptionally on expiry; it **does not automatically call `ws.abort()`**. If the system must actually release resources on timeout, proactively abort or close per policy.
 
-## 8. Ví dụ client hoàn chỉnh: sendClose rồi đợi phản hồi có giới hạn
+## 8. Complete Client Example: sendClose Followed by Bounded Wait for Reply
 
-Ví dụ yêu cầu có WebSocket server đang chạy tại URI được cung cấp, như `ws://127.0.0.1:8080/ws`. Server cần chấp nhận một text message và đáp ứng Close handshake. Vì phụ thuộc server, **không có stdout cố định**; bài kiểm thử local có đầu ra xác định nằm ở mục tiếp theo.
+This example requires a running WebSocket server at the supplied URI, such as `ws://127.0.0.1:8080/ws`. The server must accept one text message and reply to the Close handshake. Because it depends on an external server, **it has no fixed stdout**; a self-contained local test with deterministic output follows in the next section.
 
-### Tệp `WebSocketGracefulClient.java`
+### File `WebSocketGracefulClient.java`
 
 ```java
 import java.net.URI;
@@ -333,32 +333,32 @@ public class WebSocketGracefulClient {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 11 -encoding UTF-8 WebSocketGracefulClient.java
 ```
 
-Chạy khi có một server WebSocket thực sự:
+Run against an actual WebSocket server:
 
 ```bash
 java WebSocketGracefulClient ws://127.0.0.1:8080/ws
 ```
 
-**Cơ chế:** `sendText("hello", true)` kết thúc một text message; tiếp đó gửi Close. Future riêng trong listener đợi Close phản hồi. `finally` dùng `abort()` làm đường cleanup nếu chưa đóng đủ hai chiều, ví dụ server không trả Close hoặc một thao tác bị lỗi.
+**Mechanism:** `sendText("hello", true)` finishes a text message; next it sends Close. A separate future in the listener waits for the reciprocal Close. `finally` uses `abort()` as the cleanup path if both directions are not yet closed—for example, if the server failed to return Close or an operation failed.
 
-**Giới hạn của ví dụ:** Lời gọi `buildAsync(...).join()` xảy ra **trước** khối `try` vì chưa có WebSocket để abort nếu connect thất bại. Deadline này áp dụng khi thiết lập kết nối, không thay thế toàn bộ heartbeat/idle timeout của ứng dụng. Nếu server tự gửi Close trước khi client gọi `sendClose`, futures gửi có thể lỗi; caller phải quyết định chính sách xử lý thay vì cố gửi tiếp.
+**Example limitations:** `buildAsync(...).join()` occurs **before** the `try` block because there is no WebSocket to abort if connecting fails. This deadline applies to connection setup, not as a substitute for full application heartbeats/idle timeouts. If the server sends Close before the client calls `sendClose`, send futures may fail; the caller must define handling policy instead of trying to keep sending.
 
-## 9. Integration test local: quan sát cả graceful close lẫn abort
+## 9. Local Integration Test: Observing Both Graceful Close and Abort
 
-Để kiểm chứng **trạng thái thực tế của WebSocket Java 11** mà không phụ thuộc Internet, ta sử dụng một server WebSocket tối thiểu trên loopback. Server này chỉ phục vụ fixture: đọc HTTP opening handshake, gửi `101 Switching Protocols`, nhận một **Close frame đã mask** từ Java client, rồi:
+To verify the **actual state of Java 11 WebSocket** without depending on the Internet, we use a minimal WebSocket server on loopback. This server exists solely as a fixture: it reads the HTTP opening handshake, sends `101 Switching Protocols`, receives a **masked Close frame** from the Java client, and then:
 
-- Ở lượt **graceful**, gửi lại Close frame code 1000.
-- Ở lượt **không phản hồi**, giữ kết nối mở để phía client phát hiện rằng `sendClose` **chỉ đóng output** rồi chủ động gọi `abort()`.
+- In the **graceful** run, replies with Close frame code 1000.
+- In the **unresponsive** run, holds the connection open so the client observes `sendClose` **only closed output** and explicitly calls `abort()`.
 
-Server test cố tình không triển khai toàn bộ RFC 6455 (không xử lý nhiều message, phân mảnh, extension, compression...). **Không sử dụng làm WebSocket server production.** Lợi ích là nó đủ để kiểm tra close handshake mà không cần dependency bên ngoài.
+The test server deliberately omits full RFC 6455 support (multiple messages, fragmentation, extensions, compression, etc.). **Do not use it as a production WebSocket server.** Its advantage is verifying the close handshake with zero external dependencies.
 
-### Tệp `LocalWebSocketCloseTest.java`
+### File `LocalWebSocketCloseTest.java`
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -501,9 +501,9 @@ public class LocalWebSocketCloseTest {
                     });
                     out.flush();
                 } else {
-                    // Đợi client abort/đóng socket; không phản hồi Close.
+                    // Wait for client abort/close; do not reply with Close.
                     while (in.read() != -1) {
-                        // Không có thêm data frame trong fixture này.
+                        // No further data frames in this fixture.
                     }
                 }
             } catch (Throwable error) {
@@ -587,7 +587,7 @@ public class LocalWebSocketCloseTest {
                     + !ws.isInputClosed());
 
             ws.abort();
-            ws.abort(); // Lần thứ hai không làm gì.
+            ws.abort(); // Second call does nothing.
             System.out.println("abort both closed: "
                     + (ws.isInputClosed() && ws.isOutputClosed()));
         }
@@ -600,7 +600,7 @@ javac --release 11 -encoding UTF-8 LocalWebSocketCloseTest.java
 java LocalWebSocketCloseTest
 ```
 
-Stdout kỳ vọng khi loopback socket được phép mở và hai lượt thử thành công:
+Expected stdout when loopback sockets are allowed and both runs succeed:
 
 ```text
 graceful peer code: 1000
@@ -611,28 +611,28 @@ input still open: true
 abort both closed: true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Ở lượt đầu, `sendClose` gửi code 1000, fixture server đọc Close frame đã mask và gửi lại Close 1000. Listener nhận `onClose`, vì thế client có cả hai chiều đóng.
-2. Ở lượt hai, server nhận Close nhưng **không gửi Close trả lời**; Java client đã đóng output nhưng còn input. `abort()` kết thúc cả hai chiều và lần gọi lặp là no-op.
-3. `MiniServer` chỉ dành cho test; không có xác thực origin, xử lý dữ liệu tổng quát hoặc kiểm soát resource của server production.
-4. Server dùng một thread daemon cho mỗi fixture; môi trường không cho kết nối loopback có thể khiến ví dụ lỗi, không phải bằng chứng `sendClose` sai.
-5. Trong production, luôn dùng `wss://` khi có thể và xác minh TLS/certificate phù hợp. `ws://127.0.0.1` ở đây chỉ phục vụ test loopback.
+1. In the first run, `sendClose` sent code 1000, the fixture server read the masked Close frame, and returned Close 1000. The listener received `onClose`, so both sides of the client closed.
+2. In the second run, the server received Close yet **did not send a Close reply**; the Java client closed output while keeping input open. `abort()` closed both sides, and the second call was a no-op.
+3. `MiniServer` is solely for testing; it lacks origin validation, general data handling, and production server resource controls.
+4. The server uses a daemon thread per fixture; environments forbidding loopback connections may fail the example, which is not evidence that `sendClose` is broken.
+5. In production, always use `wss://` when possible and verify TLS/certificates properly. `ws://127.0.0.1` here is strictly for loopback testing.
 
-## 10. Đóng có hạn chót: bắt buộc có lối thoát
+## 10. Closing with a Deadline: An Escape Hatch Is Mandatory
 
-Một ứng dụng dài hạn cần quy trình có deadline vì peer có thể chết, mất kết nối mạng hoặc không trả Close. Quy trình thường dùng:
+A long-lived application needs a deadline-bounded procedure because a peer may crash, lose connectivity, or fail to return Close. Typical workflow:
 
-1. **Ngừng tạo data messages mới** cho session đang đóng. Với nhiều producers, khóa trạng thái ứng dụng để tránh race.
-2. **Đợi những message quan trọng đã gửi xong**, theo một thời hạn hợp lý. Tránh gọi `sendClose` trước khi gửi xong một chuỗi frame text/binary phân mảnh.
-3. **Gọi `sendClose(WebSocket.NORMAL_CLOSURE, "")`** và theo dõi future gửi Close.
-4. **Chờ `Listener.onClose`** hoặc tín hiệu `onError`, với hạn chót riêng/hạn chót chung.
-5. Nếu quá thời hạn, operation lỗi hoặc không còn khả năng hoàn tất, **`abort()`** để dọn tài nguyên.
-6. **Đóng promises/trạng thái của ứng dụng** để waiter không tiếp tục treo; ghi log tình trạng kết thúc và không hứa đã nhận Close nếu chỉ gửi Close.
+1. **Stop accepting new data messages** for the closing session. With multiple producers, lock application state to prevent races.
+2. **Wait for critical in-flight messages to finish sending**, up to a reasonable deadline. Avoid calling `sendClose` before finishing a fragmented text/binary message sequence.
+3. **Call `sendClose(WebSocket.NORMAL_CLOSURE, "")`** and observe the send-Close future.
+4. **Wait for `Listener.onClose`** or `onError`, with per-step/overall deadlines.
+5. On timeout, failed operation, or inability to finish, call **`abort()`** to clean up resources.
+6. **Complete application promises/states** so waiters do not hang; log termination status and never claim Close was received when it was only sent.
 
-### Lớp tái sử dụng: `GracefulCloseWithDeadline.java`
+### Reusable Class: `GracefulCloseWithDeadline.java`
 
-Đây là lớp tiện ích **biên dịch được** với Java 11, không có `main`. Nó giả định một `CompletionStage<?> peerClose` do listener quản lý: stage hoàn tất bình thường khi nhận `onClose` và hoàn tất exceptionally nếu `onError` xảy ra.
+This is a **compilable** utility class for Java 11 with no `main`. It assumes a listener-managed `CompletionStage<?> peerClose` that completes normally on `onClose` and exceptionally if `onError` occurs.
 
 ```java
 import java.net.http.WebSocket;
@@ -681,26 +681,26 @@ public final class GracefulCloseWithDeadline {
 javac --release 11 -encoding UTF-8 GracefulCloseWithDeadline.java
 ```
 
-Ví dụ tích hợp khi đã có `WebSocket ws`, `CloseListener listener` và import `Duration`:
+Integration example given `WebSocket ws`, `CloseListener listener`, and `Duration` imported:
 
 ```java
 GracefulCloseWithDeadline.close(
         ws, listener.peerClose, Duration.ofSeconds(5)).join();
 ```
 
-**Các điều cần hiểu khi áp dụng:**
+**Important points when applying:**
 
-- `thenCombine` đợi **hai điều kiện**: future gửi Close hoàn tất bình thường và stage nhận Close hoàn tất bình thường.
-- `orTimeout` đặt thời hạn cho future kết hợp, **không tự đóng socket**; `whenComplete` gọi `abort()` khi thất bại.
-- Nếu `onError` làm stage thất bại, hoặc `sendClose` thất bại, cũng dọn WebSocket bằng `abort`.
-- `isOutputClosed` là snapshot; nếu output chuyển trạng thái ngay lúc gọi, send future có thể lỗi và nhánh cleanup sẽ xử lý.
-- `timeout.toMillis()` có thể thành 0 với thời lượng nhỏ hơn 1 ms hoặc vượt miền biểu diễn ở giá trị quá lớn; trong ứng dụng thực, hãy ràng buộc thời hạn vào miền hợp lệ (ví dụ 1–60 giây).
-- Đoạn này thể hiện **chính sách một lần đóng trên một session**. Nếu nhiều thread cùng gọi close, cần điều phối idempotency ở tầng ứng dụng, ví dụ lưu một future đóng duy nhất trên session.
-- Với peer chủ động Close, listener có thể tự động đóng output trước khi bạn gọi tiện ích; cần xét state và không đợi một sendClose vô nghĩa.
+- `thenCombine` waits for **two conditions**: normal completion of the send-Close future and normal completion of the receive-Close stage.
+- `orTimeout` sets a deadline on the combined future, **without closing the socket itself**; `whenComplete` calls `abort()` on failure.
+- If `onError` fails the stage or `sendClose` fails, the WebSocket is also cleaned up via `abort`.
+- `isOutputClosed` is a snapshot; if output changes state right at the call, the send future may fail and the cleanup branch handles it.
+- `timeout.toMillis()` can become 0 for sub-millisecond durations or overflow for huge values; in real apps, clamp timeouts to a sensible range (e.g., 1–60 seconds).
+- This reflects a **single-close-per-session policy**. If multiple threads invoke close concurrently, coordinate idempotency at the application layer, such as storing one shared close future per session.
+- When the peer initiates Close first, the listener may automatically close output before you call the utility; account for state and avoid waiting on a pointless `sendClose`.
 
-## 11. onClose phản hồi custom code và nguy cơ CompletionStage không hoàn tất
+## 11. onClose Replying with a Custom Code and the Risk of Incomplete CompletionStage
 
-Mặc định `WebSocket.Listener.onClose` trả `null`, báo rằng có thể đóng output ngay. Nếu ứng dụng muốn tự gửi một Close với mã/reason được phép, Javadoc cho phép gọi `sendClose` ngay **trong callback**:
+By default, `WebSocket.Listener.onClose` returns `null`, signaling output may close immediately. If the application wants to send a Close with an allowed code/reason itself, the Javadoc permits calling `sendClose` directly **inside the callback**:
 
 ```java
 @Override
@@ -714,108 +714,108 @@ public CompletionStage<?> onClose(
 }
 ```
 
-Đây là đoạn minh họa bên trong `WebSocket.Listener`. Nó giả định `CompletionStage` đã import. Future `sendClose` hoàn tất khi Close frame được gửi; trả nó như stage của callback giúp diễn đạt rằng listener xử lý hành động trả lời trước khi công việc kết thúc. Không ném lỗi vô kiểm soát từ listener.
+This is an illustrative snippet inside `WebSocket.Listener`. It assumes `CompletionStage` is imported. The `sendClose` future completes when the Close frame is sent; returning it as the callback's stage expresses that the listener finishes the reply action before closing completes. Never throw unhandled errors from the listener.
 
-**Cảnh báo:** Đừng trả về một `CompletableFuture` không bao giờ được hoàn tất từ `onClose` mà không có chủ đích và cơ chế dọn dẹp; theo Javadoc, điều đó có thể **ngăn chiều output đóng**. Ứng dụng phải quản lý completion hoặc tự gửi Close/abort theo hợp đồng.
+**Warning:** Never return a `CompletableFuture` from `onClose` that never completes without explicit intent and a cleanup mechanism; per the Javadoc, doing so can **prevent the output side from closing**. The application must manage completion or explicitly send Close/abort per contract.
 
-**Peer đóng trước:** Khi nhận Close, input đã đóng. Nếu output chưa đóng, ứng dụng nên để cơ chế của listener hoặc `sendClose` phản hồi phù hợp; không gửi thêm message data rồi mới phản hồi Close. Khi output đã đóng trước đó, không gửi Close lần hai.
+**Peer closes first:** When Close arrives, input is already closed. If output is not yet closed, the application should let the listener mechanism or `sendClose` reply appropriately; never send more data messages before replying to Close. If output was already closed earlier, do not send Close a second time.
 
-## 12. Trạng thái gửi và thứ tự message đang chờ
+## 12. Send State and Ordering of Pending Messages
 
-Một số điều dễ gây lỗi:
+Common pitfalls:
 
-- `sendText(data, false)` biểu thị **chưa hoàn tất text message**. Nếu chuỗi message bị phân mảnh, cần kết thúc đúng bằng `sendText(..., true)` trước lúc đóng theo luồng nghiệp vụ phù hợp.
-- `sendText`/`sendBinary`/`sendPing`/`sendPong` đều trả futures. Không gửi ồ ạt rồi giả định thứ tự xử lý nghiệp vụ khi nhiều producers đua nhau.
-- `sendClose` đóng output theo hợp đồng. Các thao tác gửi data **sau khi output đóng** không thành công; xử lý future exceptional thay vì coi dữ liệu đã gửi.
-- `abort` có thể làm những lệnh gửi đang chờ thất bại. Đừng bỏ qua lỗi futures hoặc coi chúng là đã được peer nhận.
-- Một request close đang được gửi **không bảo đảm dữ liệu gửi trước đó đã được ứng dụng peer xử lý**. Nếu nghiệp vụ cần xác nhận nhận hàng/commit, phải có **ACK ở tầng ứng dụng trước khi đóng**.
-- Listener callbacks trên **một WebSocket** được thực thi theo thứ tự không chồng lặp, nhưng callbacks từ **các WebSocket khác nhau** có thể chạy đồng thời. Trạng thái chia sẻ giữa các session phải được đồng bộ phù hợp.
-- Đóng session WebSocket rồi **kết nối lại** cần xây một WebSocket mới; không có `reopen()` cho session đã đóng.
+- `sendText(data, false)` indicates an **unfinished text message**. If a message is fragmented, terminate it properly with `sendText(..., true)` before closing along the proper business flow.
+- `sendText`/`sendBinary`/`sendPing`/`sendPong` all return futures. Never fire off sends in bulk and assume business ordering when multiple producers race.
+- `sendClose` closes output per contract. Data send operations **after output closes** do not succeed; handle exceptional futures rather than treating the data as sent.
+- `abort` can fail pending sends. Never ignore failed futures or treat them as received by the peer.
+- Sending a close request **does not guarantee prior sent data has been processed by the peer application**. If business logic requires delivery/commit confirmation, require an **application-level ACK before closing**.
+- Listener callbacks on a **single WebSocket** run sequentially without overlap, yet callbacks across **different WebSockets** can run concurrently. State shared across sessions must be synchronized properly.
+- Closing a WebSocket session and **reconnecting** requires building a new WebSocket; there is no `reopen()` on a closed session.
 
-### Bảng chọn hành động theo tình huống
+### Action Selection Table by Scenario
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 | --- | --- |
-| Người dùng bấm Disconnect bình thường | Ngừng gửi mới → `sendClose(1000,"")` → đợi `onClose` có hạn chót |
-| Server gửi Close trước | Nhận `onClose`; nếu cần phản hồi, dùng cơ chế callback/`sendClose` đúng hợp đồng |
-| Client đã gửi Close, peer không phản hồi | Timeout → `abort()` và ghi nhận đóng không hoàn tất handshake |
-| Lỗi I/O nghiêm trọng | Ghi nhận `onError`/future exceptional, dọn tài nguyên; `abort` khi cần |
-| Nhiều luồng cùng yêu cầu đóng | Điều phối một future/trạng thái đóng duy nhất |
-| App shutdown nhưng còn data chưa gửi | Quyết định drain hay bỏ có kiểm soát, sau đó đóng với deadline |
-| Close code hoặc reason không hợp lệ | Sửa tham số, không tắt kiểm tra API |
-| Có yêu cầu kết nối lại | Tạo WebSocket mới và state machine mới |
+| User clicks Disconnect normally | Stop new sends → `sendClose(1000,"")` → wait for `onClose` with deadline |
+| Server sends Close first | Receive `onClose`; if custom reply needed, use callback/`sendClose` per contract |
+| Client sent Close, peer never replies | Timeout → `abort()` and record incomplete handshake closure |
+| Fatal I/O error | Record `onError`/exceptional future, clean up resources; `abort` as needed |
+| Multiple threads request close simultaneously | Coordinate one shared close future/state |
+| App shutting down with unsent data | Decide controlled drain vs. drop, then close with deadline |
+| Invalid Close code or reason | Fix arguments; do not bypass API checks |
+| Reconnect requested | Create a new WebSocket and a fresh state machine |
 
-## 13. Kịch bản kiểm thử và những sai lầm thường gặp
+## 13. Test Scenarios and Common Mistakes
 
-### Các trường hợp nên kiểm tra
+### Cases to Test
 
-| Test case | Cách tạo | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Graceful close hai chiều | Server gửi Close phản hồi | `onClose` được ghi nhận, hai cờ đóng là `true` |
-| Peer im lặng sau Close | Server giữ socket mở | `isOutputClosed()==true`, input có thể vẫn mở; timeout/abort đóng cả hai |
-| `abort()` lặp lại | Gọi hai lần | Không lỗi hoặc thay đổi sau lần đầu |
-| Close status sai | Truyền mã ngoài phạm vi/thuộc tập cấm | Lỗi `IllegalArgumentException` theo API |
-| Reason quá 123 byte UTF-8 | Chuỗi nhiều emoji | Lỗi tham số; không tính theo `String.length()` |
-| Output đã đóng | Gọi gửi data/Close mới | Future có thể hoàn tất exceptionally với `IOException` |
-| Peer Close trước | Server gửi Close bất ngờ | Input đóng và listener không tiếp tục nhận messages |
-| `onError` | Cắt mạng/đóng kết nối sai quy trình | Error path giải phóng waiter; không báo nhầm graceful |
-| Timeout khi chờ peer | Không có Close trả lời | Tác vụ không treo vô hạn, gọi abort theo chính sách |
-| Multiple producers | Gửi trong lúc đang đóng | Không mất ACK nghiệp vụ do race; trạng thái được điều phối |
+| Bidirectional graceful close | Server sends reciprocal Close | `onClose` recorded, both closed flags are `true` |
+| Silent peer after Close | Server holds socket open | `isOutputClosed()==true`, input may stay open; timeout/abort closes both |
+| Repeated `abort()` | Call twice | No error or change after the first call |
+| Invalid Close status | Pass out-of-range or forbidden code | `IllegalArgumentException` per API |
+| Reason > 123 UTF-8 bytes | String with many emojis | Argument error; do not measure with `String.length()` |
+| Output already closed | Call new data/Close send | Future can complete exceptionally with `IOException` |
+| Peer closes first | Server sends unexpected Close | Input closes and listener stops receiving messages |
+| `onError` | Sever network / improper connection drop | Error path releases waiters; never misreport as graceful |
+| Timeout waiting for peer | No Close reply | Task does not hang forever; `abort` called per policy |
+| Multiple producers | Sending while closing | No lost business ACKs from races; state coordinated |
 
-### Những sai lầm phổ biến
+### Common Mistakes
 
-1. **Dùng `sendClose` và cho rằng cả hai chiều đã đóng.** Thực tế input có thể còn mở; cần listener hoặc timeout/abort.
-2. **Gọi `abort` ngay sau `sendClose` mọi lúc.** Làm mất ý nghĩa graceful handshake; dùng abort như fallback.
-3. **Chờ `sendClose(...).join()` không timeout.** Peer/network có thể treo; quản lý deadline và dọn tài nguyên.
-4. **Dùng `String.length()` kiểm tra close reason.** Giới hạn tính bằng UTF-8 bytes.
-5. **Gửi code 1006 vì nghĩ đó là “abnormal closure” hợp lệ để gửi.** Đây là mã dự trữ và Java 11 từ chối.
-6. **Nhầm WebSocket code 1000 với HTTP 200.** Hai miền mã khác nhau.
-7. **Không gọi `request(n)` trong listener.** Các receive callbacks, gồm `onClose`, có thể không được phân phối khi demand bằng 0.
-8. **Tin rằng `onError` sẽ luôn xảy ra do chính mình gọi `abort`.** Đừng lấy một callback không được hứa làm cơ chế cleanup duy nhất.
-9. **Trả một stage không bao giờ hoàn tất từ `onClose`.** Có thể trì hoãn đóng output vô thời hạn.
-10. **Không quản lý lệnh gửi đang chờ.** `abort()` có thể làm futures gửi lỗi; phải có chiến lược quan sát/hoàn tất chúng.
-11. **Giả định kiểm tra `isOutputClosed` trước gửi loại bỏ mọi race.** Đây chỉ là snapshot, xử lý lỗi asynchronous vẫn cần.
-12. **Dùng lại WebSocket đã đóng.** Hãy tạo kết nối mới nếu cần reconnect.
+1. **Calling `sendClose` and assuming both sides closed.** Input may still be open; wait on listener or timeout/abort.
+2. **Calling `abort` immediately after `sendClose` every time.** Defeats the graceful handshake; use `abort` as fallback.
+3. **Waiting on `sendClose(...).join()` without a timeout.** Peer/network may hang; enforce deadlines and cleanup.
+4. **Using `String.length()` to validate close reason.** The limit is measured in UTF-8 bytes.
+5. **Sending code 1006 thinking it is a valid "abnormal closure" code to send.** It is reserved and rejected by Java 11.
+6. **Confusing WebSocket code 1000 with HTTP 200.** Two completely different code spaces.
+7. **Not calling `request(n)` in the listener.** Receive callbacks, including `onClose`, can go undelivered when demand is 0.
+8. **Believing `onError` will always fire after calling `abort` yourself.** Never rely on an unguaranteed callback as the sole cleanup path.
+9. **Returning a never-completing stage from `onClose`.** Can stall output closure indefinitely.
+10. **Failing to manage pending sends.** `abort()` can fail pending send futures; observe and complete them cleanly.
+11. **Assuming checking `isOutputClosed` before sending eliminates all races.** It is only a snapshot; async error handling is still required.
+12. **Reusing a closed WebSocket.** Always create a new connection to reconnect.
 
-## 14. Câu hỏi tự luyện
+## 14. Practice Questions
 
-**A.** Future của `sendClose(1000,"")` hoàn tất bình thường. Client có thể kết luận đã nhận Close từ peer chưa?
+**A.** `sendClose(1000,"")`'s future completes normally. Can the client conclude a Close was received from the peer?
 
-**B.** Sau `sendClose`, nếu `isOutputClosed()==true` nhưng `isInputClosed()==false` thì điều gì đang xảy ra?
+**B.** After `sendClose`, if `isOutputClosed()==true` yet `isInputClosed()==false`, what is happening?
 
-**C.** Gọi `abort()` có giống trao đổi Close bình thường không?
+**C.** Is calling `abort()` the same as a normal Close exchange?
 
-**D.** `sendClose(1006,"")` có phải cách hợp lệ để thông báo “abnormal close” không?
+**D.** Is `sendClose(1006,"")` a valid way to signal "abnormal close"?
 
-**E.** Chuỗi reason gồm 31 emoji `😀` có hợp lệ chỉ vì `String.length()==62` không?
+**E.** Is a reason string of 31 `😀` emojis valid just because `String.length()==62`?
 
-**F.** `onClose` có nhất thiết được gọi sau khi chương trình tự gọi `abort` không?
+**F.** Is `onClose` guaranteed to be invoked after the program calls `abort` itself?
 
-**G.** Để nhận Close message qua `Listener`, có cần duy trì receive demand bằng `request(n)` không?
+**G.** To receive a Close message via `Listener`, do you need to maintain receive demand with `request(n)`?
 
-**H.** Nếu `onClose` trả stage không bao giờ hoàn tất trong khi output chưa đóng, điều gì có thể xảy ra?
+**H.** If `onClose` returns a stage that never completes while output is still open, what can happen?
 
-**I.** Nếu chưa nhận được ACK nghiệp vụ cho một lệnh gửi, `sendClose` thành công có chứng minh server đã xử lý lệnh không?
+**I.** If no business ACK was received for a sent command, does a successful `sendClose` prove the server processed the command?
 
-**Đáp án:** A. Chưa, chỉ biết Close phía client đã gửi. B. Đã đóng chiều gửi nhưng vẫn chờ chiều nhận kết thúc, thường là Close từ peer. C. Không, abort đóng đột ngột cả hai chiều. D. Không, code 1006 bị cấm theo Java 11. E. Không, 31 emoji UTF-8 dùng 124 byte, vượt 123. F. Không; callback onClose dành cho Close nhận được. G. Có, request counter điều khiển receive callbacks. H. Có thể trì hoãn đóng output vô thời hạn. I. Không, ACK nghiệp vụ là cơ chế riêng.
+**Answers:** A. Not yet; it only proves the client-side Close was sent. B. Output is closed while still waiting for input to end, typically via peer Close. C. No, `abort` abruptly closes both sides. D. No, code 1006 is forbidden in Java 11. E. No, 31 emojis take 124 UTF-8 bytes, exceeding 123. F. No; `onClose` is for received Close frames. G. Yes, the request counter governs receive callbacks. H. It can delay output closure indefinitely. I. No, business ACKs are a separate mechanism.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- **State model:** Có cờ/trạng thái đóng ở tầng ứng dụng và một future đóng để các callers chia sẻ, tránh gửi mới khi bắt đầu shutdown.
-- **Close reason:** Mã theo hợp đồng; thường là `WebSocket.NORMAL_CLOSURE` và chuỗi rỗng; giới hạn 123 UTF-8 bytes.
-- **Tương lai thao tác:** Theo dõi futures của data sends, `sendClose` và promise cho peer `onClose` như **những sự kiện khác nhau**.
-- **Inbound demand:** Listener gọi `request(n)` hợp lý; không làm mất `onClose` do không xin receive callbacks.
-- **Deadline:** Chờ peer có hạn chót; `orTimeout` không tự abort WebSocket.
-- **Error path:** Hoàn tất các futures/promise lỗi và dọn tài nguyên; không nuốt `onError`, không giả lập Close thành công.
-- **Fallback:** Gọi `abort()` sau deadline hoặc lỗi nghiêm trọng, không dùng để thay graceful close thường xuyên.
-- **Security:** Với hệ thống thật, ưu tiên `wss://`, xác thực TLS đúng và hạn chế nơi kết nối; không log close reason chứa thông tin mật.
-- **Tests:** Có ít nhất test graceful, peer im lặng, abort, close code/reason sai, ranh giới nhiều luồng và application-level ACK.
-- **Compatibility:** Dùng `java.net.http.WebSocket` chuẩn từ Java 11, không sử dụng những API incubator cũ.
+- **State model:** Maintain an application-level closing flag/state and a shared close future for callers, preventing new sends once shutdown starts.
+- **Close reason:** Code per contract; normally `WebSocket.NORMAL_CLOSURE` and empty string; 123 UTF-8 byte cap.
+- **Operation futures:** Track data-send futures, `sendClose`, and peer `onClose` promises as **distinct events**.
+- **Inbound demand:** Listener calls `request(n)` sensibly; never drop `onClose` by failing to request receive callbacks.
+- **Deadline:** Waiting on the peer has a deadline; `orTimeout` does not automatically abort the WebSocket.
+- **Error path:** Complete error futures/promises and release resources; never swallow `onError`, never fake a successful Close.
+- **Fallback:** Call `abort()` after deadline or fatal error; do not use it in place of normal graceful close.
+- **Security:** For real systems, prefer `wss://`, validate TLS properly, and restrict targets; never log close reasons containing secrets.
+- **Tests:** Cover at least graceful close, silent peer, abort, invalid close code/reason, multi-thread races, and application-level ACK.
+- **Compatibility:** Use standard `java.net.http.WebSocket` from Java 11, avoiding old incubator APIs.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 11 — WebSocket: sendClose, abort, input/output states, request](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html).
 - [Java SE 11 — WebSocket.Listener: onClose, onError, CompletionStage](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html).
 - [Java SE 11 — WebSocket.Builder: buildAsync, connectTimeout](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html).
-- [Java SE 25 — WebSocket API tiếp tục được duy trì](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html).
-- [RFC 6455 — The WebSocket Protocol: Closing Handshake và status codes](https://www.rfc-editor.org/rfc/rfc6455).
+- [Java SE 25 — WebSocket API continues to be maintained](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html).
+- [RFC 6455 — The WebSocket Protocol: Closing Handshake and status codes](https://www.rfc-editor.org/rfc/rfc6455).

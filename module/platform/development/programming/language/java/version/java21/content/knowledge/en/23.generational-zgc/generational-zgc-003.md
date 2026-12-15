@@ -1,218 +1,218 @@
-# Các pha xử lý đồng thời và tác động đến ứng dụng
+# Concurrent Processing Phases and Application Impact
 
-Generational ZGC chia heap thành hai thế hệ: **young generation** dành cho đối tượng mới tạo và **old generation** dành cho đối tượng sống lâu hơn. Collector có thể thu gom young generation thường xuyên, trong khi old generation được xử lý theo nhịp ít thường xuyên hơn. Cách tổ chức này tận dụng thực tế rằng phần lớn object trong nhiều ứng dụng có vòng đời ngắn.
+Generational ZGC divides the heap into two generations: **young generation** for newly created objects and **old generation** for longer-lived objects. The collector can collect the young generation frequently, while the old generation is handled at a less frequent cadence. This organization takes advantage of the fact that most objects in many applications have short lifetimes.
 
-ZGC thực hiện phần lớn công việc đánh dấu và di chuyển object đồng thời với ứng dụng (concurrently). Ứng dụng vẫn chạy trong nhiều pha GC, nhưng phải chia sẻ CPU và băng thông bộ nhớ với collector; một số điểm đồng bộ vẫn tạo ra các khoảng dừng ngắn (stop-the-world pauses). Vì vậy, “concurrent” không có nghĩa là GC hoàn toàn không ảnh hưởng đến ứng dụng.
+ZGC performs most object marking and relocation work concurrently with the application. The application continues running during many GC phases, though it must share CPU and memory bandwidth with the collector; certain synchronization points still introduce short stop-the-world pauses. Therefore, "concurrent" does not mean GC has zero impact on the application.
 
-## 1. Chu kỳ thu gom nhìn ở mức tổng quát
+## 1. Collection Cycle at a High Level
 
-Một chu kỳ thu gom có thể được hiểu qua các công việc chính sau:
+A collection cycle can be understood through the following main tasks:
 
-1. **Bắt đầu đánh dấu:** JVM đồng bộ nhanh với application threads và ghi nhận trạng thái gốc cần thiết để bắt đầu mark.
-2. **Đánh dấu đồng thời:** GC duyệt đồ thị object có thể truy cập để xác định object còn sống trong khi application threads tiếp tục chạy.
-3. **Hoàn tất đánh dấu và xử lý reference:** JVM hoàn tất thông tin mark, xử lý các loại reference đặc biệt và xác định vùng nhớ có thể thu hồi.
-4. **Chọn relocation set:** collector chọn các vùng chứa object sống cần di chuyển để thu hồi được vùng nhớ hiệu quả.
-5. **Bắt đầu relocation:** JVM đồng bộ ngắn để chuẩn bị cho việc di chuyển object.
-6. **Di chuyển đồng thời:** GC chuyển object còn sống sang vị trí mới trong khi ứng dụng vẫn có thể chạy.
-7. **Thu hồi vùng cũ:** khi các tham chiếu được xử lý phù hợp, vùng nhớ cũ được đưa trở lại khả năng cấp phát.
+1. **Mark start:** The JVM briefly synchronizes with application threads and records the root state needed to begin marking.
+2. **Concurrent marking:** GC traverses the reachable object graph to identify live objects while application threads continue running.
+3. **Mark end and reference processing:** The JVM finalizes mark information, processes special reference types, and determines reclaimable memory regions.
+4. **Relocation set selection:** The collector selects regions containing live objects to relocate in order to reclaim memory effectively.
+5. **Relocation start:** The JVM performs a brief synchronization to prepare for moving objects.
+6. **Concurrent relocation:** GC moves surviving objects to new locations while the application can still run.
+7. **Old region reclamation:** Once references are handled appropriately, old memory regions are returned to the allocation pool.
 
-Đây là mô hình khái niệm để hiểu luồng công việc. Tên pha, số pha và cách chúng được nhóm trong GC log có thể khác nhau theo phiên bản JDK, loại collection (young hoặc old) và tình trạng heap.
+This is a conceptual model to understand the workflow. Phase names, phase counts, and how they are grouped in GC logs may vary by JDK version, collection type (young or old), and heap state.
 
-## 2. Marking: xác định object còn sống
+## 2. Marking: Identifying Live Objects
 
-Marking xác định object nào còn reachable từ các GC roots, chẳng hạn stack của thread, static fields và các tham chiếu gốc do JVM quản lý. Những object không còn reachable có thể được thu hồi khi vùng chứa chúng được xử lý.
+Marking determines which objects remain reachable from GC roots, such as thread stacks, static fields, and JVM-managed root references. Objects that are no longer reachable can be reclaimed when their containing regions are processed.
 
-Trong Generational ZGC, marking được thực hiện riêng theo nhu cầu của các thế hệ. Young collection tập trung vào object thuộc young generation; old collection xử lý old generation. Việc tách thế hệ giúp collector tránh phải quét toàn bộ heap cho mọi chu kỳ ngắn.
+In Generational ZGC, marking is performed separately according to generational needs. Young collections focus on objects in the young generation; old collections handle the old generation. Separating generations helps the collector avoid scanning the entire heap for every short cycle.
 
-Phần lớn marking diễn ra đồng thời. Application threads vẫn có thể tạo object và thay đổi tham chiếu trong khi GC đang duyệt heap. ZGC dùng các barrier và metadata tham chiếu để duy trì tính đúng đắn của quá trình này; collector không đơn giản quét một heap đứng yên rồi giả định ứng dụng không thay đổi dữ liệu.
+Most marking happens concurrently. Application threads can still create objects and mutate references while GC traverses the heap. ZGC uses barriers and reference metadata to maintain correctness during this process; the collector does not simply scan a static heap assuming the application makes no changes.
 
-Các điểm pause ngắn ở đầu hoặc cuối pha marking cho phép JVM đồng bộ trạng thái cần thiết. Thời gian pause thực tế phụ thuộc vào số lượng root, số thread, cấu trúc heap và workload; không nên giả định mọi pause đều có cùng độ dài.
+Short pause points at the start or end of the marking phase allow the JVM to synchronize necessary state. Actual pause duration depends on root count, thread count, heap structure, and workload; you should not assume all pauses have the same length.
 
-## 3. Reference processing
+## 3. Reference Processing
 
-Java có các loại reference đặc biệt như `SoftReference`, `WeakReference` và `PhantomReference`. Việc xử lý chúng cần tuân theo semantics của Java và có thể tạo thêm công việc cho collector.
+Java has special reference types such as `SoftReference`, `WeakReference`, and `PhantomReference`. Processing them must follow Java semantics and can add work for the collector.
 
-Generational ZGC xử lý các reference này như một phần của chu kỳ GC. Một số công việc có thể chạy đồng thời, nhưng các bước cần đồng bộ với trạng thái marking vẫn có thể góp phần vào pause. Ứng dụng tạo quá nhiều reference đặc biệt hoặc dùng chúng như cơ chế quản lý cache không có giới hạn có thể làm tăng chi phí GC.
+Generational ZGC handles these references as part of a GC cycle. Some work can run concurrently, though steps requiring synchronization with marking state can still contribute to pauses. Applications that create excessive special references or use them as an unbounded cache management mechanism can increase GC overhead.
 
-Không dùng `System.gc()` để điều khiển chính xác thời điểm reference được xử lý. Đây chỉ là gợi ý cho JVM và không thay thế thiết kế vòng đời object rõ ràng.
+Do not use `System.gc()` to precisely control when references are processed. It is only a hint to the JVM and does not replace clear object lifecycle design.
 
-## 4. Relocation set: chọn vùng cần di chuyển
+## 4. Relocation Set: Selecting Regions to Move
 
-Sau khi biết object nào còn sống, ZGC chọn các vùng nhớ phù hợp để relocate. Vùng có tỷ lệ object chết cao thường có thể thu hồi nhiều dung lượng bằng cách di chuyển số object còn sống sang nơi khác.
+After knowing which objects are alive, ZGC selects suitable memory regions to relocate. Regions with a high ratio of dead objects can often yield substantial free space by moving the remaining live objects elsewhere.
 
-Relocation set là tập các vùng được chọn cho một chu kỳ di chuyển. Việc lựa chọn cân bằng giữa lượng bộ nhớ có thể thu hồi, số object cần di chuyển, chi phí CPU và áp lực cấp phát của ứng dụng.
+The relocation set is the group of regions selected for a relocation cycle. Selection balances the amount of reclaimable memory, the number of objects to move, CPU cost, and application allocation pressure.
 
-Không phải mọi object sống đều cần được di chuyển trong mọi chu kỳ. Collector có thể để lại một số vùng nếu chi phí di chuyển không hợp lý hoặc vùng đó không thuộc tập được chọn.
+Not every live object needs to be moved in every cycle. The collector can leave some regions untouched if moving cost is unfavorable or the region is not part of the selected set.
 
-## 5. Concurrent relocation: di chuyển object khi ứng dụng tiếp tục chạy
+## 5. Concurrent Relocation: Moving Objects While the Application Keeps Running
 
-Trong pha relocation, ZGC chuyển object còn sống từ vùng được chọn sang vùng mới. Ứng dụng vẫn có thể truy cập object trong lúc di chuyển; load barriers giúp phát hiện và xử lý tham chiếu cần được cập nhật khi application thread đọc một reference.
+During the relocation phase, ZGC moves surviving objects from selected regions to new regions. The application can still access objects while relocation is underway; load barriers detect and handle references that need updating when an application thread reads a reference.
 
-Có thể hình dung quá trình như sau:
+The process can be pictured as follows:
 
 ```text
-Application thread đọc reference
+Application thread reads reference
              |
              v
        Load barrier
              |
-     Kiểm tra trạng thái reference
+      Check reference state
              |
        +-----+-----+
        |           |
   Reference     Reference
-  còn hợp lệ    cần remap/fix
+  still valid   needs remap/fix
        |           |
        v           v
-     Dùng object ở vị trí hiện hành
+     Use object at current location
 ```
 
-Barrier là một phần của chi phí thực thi ứng dụng. Nó giúp GC và application threads phối hợp an toàn, nhưng các lần đọc/ghi reference có thể tốn thêm công việc so với trường hợp không có GC đồng thời.
+Barriers are part of application execution overhead. They enable GC and application threads to coordinate safely, though reading/writing references can incur extra work compared to having no concurrent GC.
 
-Khi relocation hoàn tất và các tham chiếu cũ không còn cần thiết, vùng nhớ cũ có thể được thu hồi và đưa trở lại pool cấp phát. Cách cập nhật tham chiếu chi tiết là cơ chế nội bộ của ZGC; ứng dụng không cần tự sửa reference hoặc giữ địa chỉ object.
+When relocation finishes and old references are no longer needed, the old regions can be reclaimed and returned to the allocation pool. Detailed reference updating is an internal ZGC mechanism; applications do not manually fix references or hold raw object addresses.
 
-## 6. Generational ZGC xử lý young và old generation
+## 6. How Generational ZGC Handles Young and Old Generations
 
-Young generation nhận phần lớn object mới được tạo. Nhiều object chết sớm, vì vậy young collection có thể chạy thường xuyên và xử lý một phần heap tương đối nhỏ.
+The young generation receives most newly created objects. Many objects die early, so young collections can run frequently and process a relatively small portion of the heap.
 
-Object sống qua nhiều chu kỳ young collection có thể được promote sang old generation. Old collection xảy ra ít thường xuyên hơn và xử lý các object sống lâu. Khi cần theo dõi tham chiếu từ old object đến young object, collector duy trì thông tin qua các write barriers/metadata phù hợp để young collection không bỏ sót object còn reachable.
+Objects surviving multiple young collection cycles can be promoted to the old generation. Old collections occur less frequently and process long-lived objects. When references from old objects to young objects need tracking, the collector maintains information via appropriate write barriers/metadata so young collections do not miss reachable objects.
 
-| Hoạt động | Young generation | Old generation |
+| Activity | Young generation | Old generation |
 |---|---|---|
-| Mục tiêu | Thu gom object mới tạo, phần lớn có vòng đời ngắn | Thu gom object sống lâu hơn |
-| Nhịp thu gom | Thường xuyên hơn | Ít thường xuyên hơn |
-| Phạm vi công việc | Tập trung vào young objects và thông tin tham chiếu liên thế hệ | Tập trung vào old objects |
-| Tác động thường thấy | Giúp thu hồi nhanh vùng cấp phát mới | Kiểm soát tăng trưởng của tập object sống lâu |
+| Goal | Collect newly created objects, mostly short-lived | Collect longer-lived objects |
+| Collection cadence | More frequent | Less frequent |
+| Scope of work | Focused on young objects and cross-generation reference info | Focused on old objects |
+| Typical effect | Helps quickly reclaim newly allocated regions | Controls growth of the long-lived object set |
 
-Phân thế hệ không bảo đảm mọi young collection đều rẻ hoặc old collection luôn hiếm. Nếu ứng dụng giữ lại nhiều object mới tạo, có lượng tham chiếu liên thế hệ lớn hoặc old generation tăng nhanh, collector vẫn cần xử lý lượng công việc đáng kể.
+Generational separation does not guarantee every young collection is cheap or every old collection is rare. If the application retains many newly created objects, has heavy cross-generation references, or the old generation grows rapidly, the collector still has substantial work to process.
 
-## 7. Các barrier và chi phí ứng dụng phải trả
+## 7. Barriers and the Cost Paid by the Application
 
-GC đồng thời cần phối hợp với application threads. Generational ZGC dùng các barrier để duy trì thông tin tham chiếu và xử lý object trong quá trình marking/relocation.
+Concurrent GC needs to coordinate with application threads. Generational ZGC uses barriers to maintain reference information and handle objects during marking/relocation.
 
-- **Load barriers:** được thực thi khi ứng dụng đọc reference; chúng giúp phát hiện reference cần xử lý, ví dụ reference đến object đã relocate.
-- **Store barriers:** được thực thi khi ứng dụng ghi reference; chúng giúp collector theo dõi các thay đổi cần thiết, bao gồm thông tin tham chiếu giữa các thế hệ.
-- **Metadata và remembered information:** hỗ trợ collector biết những vùng hoặc object nào cần xem xét khi thu gom một thế hệ riêng lẻ.
+- **Load barriers:** executed when the application reads a reference; they help detect references needing handling, such as references to relocated objects.
+- **Store barriers:** executed when the application writes a reference; they help the collector track required changes, including cross-generation reference info.
+- **Metadata and remembered information:** help the collector know which regions or objects need inspection when collecting a single generation.
 
-Barrier thường được tối ưu để chi phí trên mỗi thao tác nhỏ, nhưng tổng chi phí có thể đáng kể với workload có mật độ đọc/ghi reference cao. Ứng dụng cũng chia sẻ CPU, cache và memory bandwidth với các GC threads.
+Barriers are typically optimized for small per-operation cost, yet aggregate cost can be noticeable in workloads with high reference read/write density. Applications also share CPU, caches, and memory bandwidth with GC threads.
 
-Do đó, Generational ZGC có thể giảm pause nhưng không đồng nghĩa mọi workload đều tăng throughput. Hãy đánh giá cả latency lẫn tổng tài nguyên tiêu thụ.
+Thus, Generational ZGC can reduce pauses without guaranteeing higher throughput for every workload. Evaluate both latency and total resource consumption.
 
-## 8. Những khoảng dừng stop-the-world còn tồn tại
+## 8. Stop-the-World Pauses That Still Exist
 
-Generational ZGC là concurrent collector, nhưng vẫn có các pha cần dừng application threads trong thời gian ngắn để đồng bộ. Các pause thường liên quan đến việc bắt đầu/kết thúc marking hoặc chuẩn bị relocation.
+Generational ZGC is a concurrent collector, yet it still has phases requiring short application-thread stops for synchronization. Pauses are typically related to starting/finishing marking or preparing relocation.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Phần lớn thời gian marking và relocation có thể chạy đồng thời với ứng dụng.
-- Pause không biến mất hoàn toàn; số lượng thread, root set, trạng thái heap và công việc đồng bộ ảnh hưởng đến thời gian pause.
-- Concurrent work có thể làm giảm thời gian dừng nhưng vẫn tiêu thụ CPU trong lúc ứng dụng đang chạy.
-- Nếu hệ thống thiếu CPU hoặc GC không theo kịp tốc độ cấp phát, ứng dụng có thể gặp allocation stalls dù pause ngắn.
+- Most of marking and relocation time can run concurrently with the application.
+- Pauses do not disappear completely; thread count, root set, heap state, and synchronization work affect pause duration.
+- Concurrent work can reduce stop times while still consuming CPU as the application runs.
+- If the system lacks CPU or GC cannot keep up with allocation rate, the application can hit allocation stalls even with short pauses.
 
-Không đánh giá ZGC chỉ bằng một con số “max pause”. Cần xem thêm allocation stalls, throughput, CPU, heap occupancy và độ trễ đầu-cuối của request.
+Do not evaluate ZGC by a single "max pause" figure. Also examine allocation stalls, throughput, CPU, heap occupancy, and end-to-end request latency.
 
-## 9. Allocation stalls và áp lực bộ nhớ
+## 9. Allocation Stalls and Memory Pressure
 
-Ứng dụng cấp phát object liên tục. Nếu tốc độ cấp phát cao hơn khả năng thu hồi và bổ sung vùng nhớ, JVM có thể phải chờ GC giải phóng đủ không gian trước khi tiếp tục cấp phát. Thời gian chờ này được gọi là allocation stall.
+Applications allocate objects continuously. If the allocation rate exceeds the rate at which memory regions are reclaimed and replenished, the JVM may have to wait for GC to free sufficient space before continuing allocation. This wait time is called an allocation stall.
 
-Allocation stall không giống stop-the-world pause. Nó có thể xảy ra khi collector đang chạy đồng thời nhưng chưa kịp cung cấp vùng nhớ cho nhu cầu cấp phát hiện tại.
+An allocation stall is not the same as a stop-the-world pause. It can occur while the collector is running concurrently yet has not supplied enough memory regions for current allocation demand.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Heap quá nhỏ so với live set và tốc độ cấp phát.
-- Tạo object tạm thời với tốc độ rất cao.
-- GC threads thiếu CPU vì ứng dụng hoặc tiến trình khác chiếm phần lớn CPU.
-- Old generation tăng nhanh do object được giữ tham chiếu lâu hơn dự kiến.
-- Workload có peak allocation lớn nhưng cấu hình heap hoặc headroom không đủ.
+- Heap is too small relative to live set and allocation rate.
+- Creating temporary objects at a very high rate.
+- GC threads are starved of CPU because the application or other processes consume most CPU.
+- Old generation grows rapidly because objects remain referenced longer than expected.
+- Workload has large allocation peaks without sufficient heap or headroom configuration.
 
-Khi gặp allocation stalls, cần xem lại heap sizing, tốc độ cấp phát, live set, CPU headroom và vòng đời object. Chỉ tăng số GC threads hoặc giảm pause target không chắc giải quyết được nguyên nhân gốc.
+When allocation stalls occur, review heap sizing, allocation rate, live set, CPU headroom, and object lifetimes. Increasing GC thread count or lowering pause targets alone will not necessarily fix the root cause.
 
-## 10. Ảnh hưởng đến latency và throughput
+## 10. Impact on Latency and Throughput
 
-| Thành phần | Tác động tích cực có thể có | Chi phí hoặc giới hạn |
+| Component | Potential positive impact | Cost or limitation |
 |---|---|---|
-| Concurrent marking | Giảm lượng công việc phải thực hiện trong pause | Dùng CPU và băng thông bộ nhớ khi ứng dụng vẫn chạy |
-| Young collection | Thu hồi object chết sớm thường xuyên | Workload tạo nhiều object vẫn cần cấp phát và xử lý barrier liên tục |
-| Concurrent relocation | Giảm thời gian dừng do di chuyển object | Load barriers và di chuyển object tiêu tốn tài nguyên |
-| Short pauses | Hỗ trợ workload nhạy với latency | Pause vẫn tồn tại và không phải giới hạn cứng cho mọi tình huống |
-| Old generation collection | Kiểm soát tập object sống lâu | Live set lớn có thể làm tăng công việc marking/relocation |
+| Concurrent marking | Reduces work done during pauses | Uses CPU and memory bandwidth while the application runs |
+| Young collection | Reclaims early-dying objects frequently | High-allocation workloads still require continuous allocation and barrier handling |
+| Concurrent relocation | Reduces stop times from moving objects | Load barriers and object movement consume resources |
+| Short pauses | Supports latency-sensitive workloads | Pauses still exist and are not a hard guarantee for every situation |
+| Old generation collection | Controls the long-lived object set | Large live sets can increase marking/relocation work |
 
-ZGC thường phù hợp khi mục tiêu quan trọng là độ trễ GC thấp, đặc biệt với heap lớn hoặc ứng dụng nhạy với pause. Nếu ưu tiên throughput tối đa và ứng dụng chịu được pause dài hơn, hãy benchmark với các collector khác trên workload thật thay vì mặc định ZGC luôn tốt hơn.
+ZGC is often suitable when low GC latency is a priority, especially with large heaps or pause-sensitive applications. If maximum throughput is prioritized and the application can tolerate longer pauses, benchmark against other collectors on the real workload instead of assuming ZGC is always better.
 
-## 11. Theo dõi các pha bằng unified GC logging
+## 11. Tracking Phases with Unified GC Logging
 
-Java 21 dùng unified logging để ghi thông tin GC. Có thể bật log khi khởi chạy:
+Java 21 uses unified logging to record GC information. Logging can be enabled at startup:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -Xms4g -Xmx4g -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Các tag `gc` và `safepoint` giúp quan sát chu kỳ GC, các pha và thời gian pause. Tùy nhu cầu, có thể tăng mức chi tiết của log khi điều tra trên môi trường thử nghiệm; tránh bật log quá chi tiết trong production nếu chưa đánh giá chi phí I/O và dung lượng log.
+The `gc` and `safepoint` tags help observe GC cycles, phases, and pause times. Depending on needs, log verbosity can be raised when investigating in a test environment; avoid leaving overly verbose logging enabled in production without evaluating I/O cost and log volume.
 
-Khi đọc log, hãy tìm:
+When reading logs, look for:
 
-- Loại collection đang chạy: young hay old.
-- Thời gian các pha concurrent và các pause.
-- Heap occupancy trước/sau collection và lượng bộ nhớ thu hồi.
-- Dấu hiệu allocation stall hoặc GC liên tục không theo kịp cấp phát.
-- Các thay đổi về CPU và latency ứng dụng trong cùng khoảng thời gian.
+- Which collection type is running: young or old.
+- Duration of concurrent phases and pauses.
+- Pre/post-collection heap occupancy and reclaimed memory volume.
+- Signs of allocation stalls or GC continuously failing to keep up with allocation.
+- CPU and application latency changes over the same time window.
 
-Không so sánh trực tiếp tên pha hoặc số liệu giữa các JDK khác nhau nếu chưa đối chiếu định dạng log và implementation của từng phiên bản.
+Do not directly compare phase names or numbers across different JDKs without cross-checking the log format and implementation of each version.
 
-## 12. Đo bằng Java Flight Recorder và workload thực tế
+## 12. Measuring with Java Flight Recorder and Real Workloads
 
-Java Flight Recorder (JFR) có thể bổ sung dữ liệu về GC, allocation và hoạt động của ứng dụng. Có thể bắt đầu recording khi chạy ứng dụng:
+Java Flight Recorder (JFR) can supplement data on GC, allocation, and application behavior. A recording can be started when launching the application:
 
 ```bash
 java -XX:StartFlightRecording=filename=zgc.jfr,settings=profile,dumponexit=true -XX:+UseZGC -XX:+ZGenerational -jar app.jar
 ```
 
-Phân tích recording cùng GC log để trả lời các câu hỏi:
+Analyze the recording alongside GC logs to answer questions:
 
-- Allocation rate và live set có ổn định không?
-- Young collection diễn ra với nhịp nào và thu hồi được bao nhiêu?
-- Old generation có tăng liên tục hay không?
-- CPU có đủ headroom cho concurrent GC không?
-- Latency p95/p99 có thay đổi khi GC chạy không?
-- Có allocation stalls hoặc thời gian chờ cấp phát đáng kể không?
+- Are allocation rate and live set stable?
+- At what cadence do young collections run and how much do they reclaim?
+- Is the old generation growing continuously?
+- Is there enough CPU headroom for concurrent GC?
+- Does p95/p99 latency shift while GC runs?
+- Are there significant allocation stalls or allocation wait times?
 
-Benchmark cần dùng dữ liệu và concurrency gần với production. Một microbenchmark nhỏ không đại diện cho workload có heap lớn, nhiều thread, cache nóng và nhiều object sống lâu.
+Benchmarks should use data and concurrency close to production. A small microbenchmark does not represent workloads with large heaps, many threads, warm caches, and many long-lived objects.
 
-## 13. Cấu hình theo phiên bản JDK
+## 13. Configuration by JDK Version
 
-Generational ZGC được giới thiệu trong JDK 21 qua JEP 439. Trên JDK 21, cần bật rõ chế độ generational:
+Generational ZGC was introduced in JDK 21 via JEP 439. On JDK 21, generational mode must be explicitly enabled:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -jar app.jar
 ```
 
-Các bản JDK mới đã thay đổi mặc định: JDK 23 đặt Generational ZGC làm chế độ mặc định của ZGC (JEP 474), và JDK 24 loại bỏ chế độ non-generational (JEP 490). Vì vậy, khi chạy JDK mới, không nên sao chép cấu hình cũ để tắt generational mode hoặc dựa vào tùy chọn của chế độ non-generational đã bị loại bỏ.
+Newer JDKs changed the default: JDK 23 made Generational ZGC the default mode for ZGC (JEP 474), and JDK 24 removed the non-generational mode (JEP 490). Thus, when running newer JDKs, do not copy old configurations to disable generational mode or rely on removed non-generational mode options.
 
-Luôn kiểm tra tài liệu của đúng JDK triển khai. `--release 21` khi biên dịch chỉ đặt mức ngôn ngữ/API mục tiêu; nó không quyết định collector hay các mặc định của JVM lúc chạy.
+Always check documentation for the exact deployed JDK. `--release 21` during compilation only sets the target language/API level; it does not determine the runtime collector or JVM defaults.
 
-## 14. Nguyên tắc vận hành
+## 14. Operational Principles
 
-1. Xác định mục tiêu chính là latency, throughput hay chi phí CPU trước khi chọn collector.
-2. Đo allocation rate, live set và heap headroom bằng workload đại diện.
-3. Bật GC logging có kiểm soát và phân biệt pause với concurrent phase.
-4. Theo dõi allocation stalls; pause ngắn không đảm bảo ứng dụng không phải chờ cấp phát.
-5. Giữ CPU headroom cho GC threads để concurrent work theo kịp tốc độ cấp phát.
-6. Đánh giá cả young và old collection, đặc biệt khi old generation tăng liên tục.
-7. Benchmark lại sau khi đổi heap size, concurrency, JDK hoặc cấu hình GC.
-8. Dùng cấu hình Generational ZGC tương ứng với runtime; tránh các tùy chọn non-generational đã bị loại bỏ ở JDK mới.
+1. Identify whether the primary goal is latency, throughput, or CPU cost before choosing a collector.
+2. Measure allocation rate, live set, and heap headroom with a representative workload.
+3. Enable GC logging in a controlled manner and distinguish pauses from concurrent phases.
+4. Monitor allocation stalls; short pauses do not guarantee the application will not wait to allocate.
+5. Keep CPU headroom for GC threads so concurrent work keeps pace with allocation speed.
+6. Evaluate both young and old collections, especially when the old generation grows continuously.
+7. Re-benchmark after changing heap size, concurrency, JDK, or GC settings.
+8. Use Generational ZGC configuration matching the runtime; avoid non-generational options removed in newer JDKs.
 
-## 15. Biên dịch và chạy với Java 21
+## 15. Compiling and Running with Java 21
 
-Generational ZGC là tính năng được giới thiệu trong Java 21. Ví dụ dưới đây bật ZGC generational trên JDK 21:
+Generational ZGC is a feature introduced in Java 21. The example below enables generational ZGC on JDK 21:
 
 ```bash
 javac --release 21 -d out src/ZgcWorkload.java
 java -XX:+UseZGC -XX:+ZGenerational -Xms4g -Xmx4g -Xlog:gc*,safepoint -cp out ZgcWorkload
 ```
 
-Không cần `--enable-preview`. Khi chạy trên JDK 23 trở lên, kiểm tra mặc định và tùy chọn theo tài liệu runtime tương ứng; không giả định cấu hình JDK 21 phải được giữ nguyên.
+`--enable-preview` is not required. When running on JDK 23 or later, verify defaults and options against the corresponding runtime documentation; do not assume JDK 21 configuration must remain unchanged.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [JEP 439 — Generational ZGC](https://openjdk.org/jeps/439)
 - [JEP 474 — ZGC: Generational Mode by Default](https://openjdk.org/jeps/474)

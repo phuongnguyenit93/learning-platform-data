@@ -1,113 +1,113 @@
-# Giới hạn xử lý Unicode escape của String.translateEscapes() trong Java 15+
+# Unicode Escape Limitation of String.translateEscapes() in Java 15+
 
-## 1. Quy tắc cốt lõi
+## 1. The Core Rule
 
-Phương thức **`String.translateEscapes()`** được đưa vào Java 15 như một API chính thức và vẫn tồn tại trong Java hiện đại. Nó nhận một `String` **đã có ở thời điểm chạy** và chuyển các chuỗi escape thông thường, ví dụ hai ký tự `\` và `n`, thành ký tự xuống dòng thực.
+The **`String.translateEscapes()`** method was introduced in Java 15 as an official API and remains in modern Java. It takes a `String` **already existing at runtime** and converts ordinary escape sequences, such as the two characters `\` and `n`, into an actual newline character.
 
-**Giới hạn quan trọng: `translateEscapes()` KHÔNG giải mã Unicode escape dạng `\uXXXX`**, kể cả khi `XXXX` là bốn chữ số thập lục phân hợp lệ. Trong Java, Unicode escape của *mã nguồn* được trình biên dịch xử lý ở giai đoạn đọc ký tự đầu vào, trước khi nhận diện chuỗi literal; nó không thuộc tập escape mà phương thức này xử lý ở thời điểm chạy.
+**Important limitation: `translateEscapes()` DOES NOT decode `\uXXXX` Unicode escapes**, even when `XXXX` are four valid hexadecimal digits. In Java, *source-code* Unicode escapes are processed by the compiler during the input character reading phase, before recognizing string literals; they are not part of the escape set this method processes at runtime.
 
 ~~~java
 String ordinary = "\\n";
-String lineFeed = ordinary.translateEscapes(); // một ký tự xuống dòng LF
+String lineFeed = ordinary.translateEscapes(); // one LF newline character
 
-String unicodeText = "\\u0041"; // sáu ký tự: \, u, 0, 0, 4, 1
-// unicodeText.translateEscapes(); // ném IllegalArgumentException
+String unicodeText = "\\u0041"; // six characters: \, u, 0, 0, 4, 1
+// unicodeText.translateEscapes(); // throws IllegalArgumentException
 ~~~
 
-Dấu `\u0041` biểu diễn ký tự `A` khi xuất hiện **như một Unicode escape hợp lệ trong mã nguồn Java được biên dịch**. Tuy nhiên, việc một `String` đang chứa ký tự backslash rồi đến `u0041` hoàn toàn **không kích hoạt lại** bước tiền xử lý của trình biên dịch.
+`\u0041` represents character `A` when it appears **as a valid Unicode escape in compiled Java source code**. However, having a `String` contain a backslash followed by `u0041` **does not re-trigger** the compiler's preprocessing step.
 
-Đây là hành vi được tài liệu `String.translateEscapes()` của Java SE quy định rõ, không phải lỗi của Java 15, IDE hay bảng mã UTF-8.
+This behavior is explicitly specified in the Java SE `String.translateEscapes()` documentation, not a bug in Java 15, your IDE, or UTF-8 encoding.
 
-## 2. Phân biệt ba cơ chế dễ bị nhầm
+## 2. Distinguishing Three Easily Confused Mechanisms
 
-| Cơ chế | Thời điểm xử lý | Ví dụ | Kết quả |
+| Mechanism | When Processed | Example | Result |
 | --- | --- | --- | --- |
-| **Unicode escape trong mã nguồn Java** | Khi `javac` đọc và phân tích mã nguồn, **trước khi nhận diện token/literal** | `String s = "\u0041";` | `s` chứa `"A"`. |
-| **Escape thông thường trong Java string literal** | Trong quá trình xử lý literal khi biên dịch | `String s = "\n";` | `s` chứa một ký tự LF, có độ dài 1. |
-| **`String.translateEscapes()`** | Khi chương trình chạy, trên chuỗi đã được tạo | `"\\n".translateEscapes()` | Chuỗi gồm hai ký tự `\` + `n` được chuyển thành một LF. |
-| **`String.translateEscapes()` với Unicode escape dạng văn bản** | Khi chương trình chạy | `"\\u0041".translateEscapes()` | Ném `IllegalArgumentException`; không trả về `"A"`. |
+| **Unicode escape in Java source code** | When `javac` reads and scans source code, **before token/literal recognition** | `String s = "\u0041";` | `s` holds `"A"`. |
+| **Ordinary escape in a Java string literal** | During literal processing at compile time | `String s = "\n";` | `s` holds one LF character, length 1. |
+| **`String.translateEscapes()`** | At runtime, on an already created string | `"\\n".translateEscapes()` | The two characters `\` + `n` are converted into one LF. |
+| **`String.translateEscapes()` with textual Unicode escape** | At runtime | `"\\u0041".translateEscapes()` | Throws `IllegalArgumentException`; does not return `"A"`. |
 
-**Hai đoạn mã gần giống nhau nhưng khác kết quả:**
+**Two nearly identical lines of code with different results:**
 
 ~~~java
-String processedByCompiler = "\u0041";  // trình biên dịch chuyển thành "A"
-String keptAsText       = "\\u0041";    // tại runtime là sáu ký tự \u0041
+String processedByCompiler = "\u0041";  // compiler converts to "A"
+String keptAsText       = "\\u0041";    // at runtime: six characters \u0041
 ~~~
 
-`processedByCompiler` đã là `"A"` và không cần `translateEscapes()`. Trong `keptAsText`, hai dấu backslash liên tiếp trong mã nguồn biểu diễn một dấu backslash thực trong `String`. Điều đó ngăn chuỗi `\u0041` được coi là Unicode escape của mã nguồn, nhưng để lại văn bản mà `translateEscapes()` không biết giải mã.
+`processedByCompiler` is already `"A"` and does not need `translateEscapes()`. In `keptAsText`, two consecutive backslashes in source code represent one literal backslash in the `String`. That prevents `\u0041` from being treated as a source Unicode escape, leaving text that `translateEscapes()` does not know how to decode.
 
-Theo **Java Language Specification `3.2–`3.3**, Unicode escape được xử lý sớm, trước cả khi Java phân biệt đoạn nào là string, comment hay mã lệnh. Vì vậy không nên hình dung `\uXXXX` là một biến thể có thể dùng tùy ý của `\n` trong chuỗi runtime.
+According to **Java Language Specification `3.2–`3.3**, Unicode escapes are processed early, even before Java distinguishes strings, comments, or code statements. Therefore, do not imagine `\uXXXX` as an arbitrary runtime counterpart to `\n`.
 
-## 3. Những escape mà translateEscapes() thực sự hỗ trợ
+## 3. Escapes That translateEscapes() Actually Supports
 
-API tuân theo danh sách escape thông thường của Java:
+The API follows Java's ordinary escape list:
 
-| Văn bản escape ở thời điểm chạy | Kết quả khi gọi `translateEscapes()` |
+| Runtime Escape Text | Result When Calling `translateEscapes()` |
 | --- | --- |
 | `\b` | Backspace, U+0008 |
 | `\t` | Horizontal tab, U+0009 |
 | `\n` | Line feed, U+000A |
 | `\f` | Form feed, U+000C |
 | `\r` | Carriage return, U+000D |
-| `\s` | Một dấu cách, U+0020 |
-| `\"` | Dấu nháy kép `"` |
-| `\'` | Dấu nháy đơn `'` |
-| `\\` | Một dấu backslash `\` |
-| Octal, ví dụ `\101` | Ký tự có mã bát phân tương ứng (`\101` → `A`); tuân theo cú pháp octal escape của Java |
-| Backslash ngay trước dấu kết thúc dòng | Bỏ dấu backslash và dấu kết thúc dòng để nối dòng |
+| `\s` | One space, U+0020 |
+| `\"` | Double quote `"` |
+| `\'` | Single quote `'` |
+| `\\` | One backslash `\` |
+| Octal, e.g., `\101` | Character with corresponding octal code (`\101` → `A`); follows Java octal escape syntax |
+| Backslash immediately before a line terminator | Drops the backslash and line terminator for line continuation |
 
-**Không hỗ trợ:** `\u0041`, `\u2022`, `\uD83D\uDE42`, `\U0001F642` và các cú pháp tương tự để biểu diễn Unicode bằng số trong dữ liệu runtime. `\x41` cũng không phải escape được API này công nhận.
+**Unsupported:** `\u0041`, `\u2022`, `\uD83D\uDE42`, `\U0001F642`, and similar syntaxes for representing Unicode numerically in runtime data. `\x41` is also not recognized by this API.
 
-Chú ý: `\uXXXX` **không được giữ nguyên một cách âm thầm**. Khi gặp backslash ngay trước `u` trong dữ liệu chưa giải mã, phương thức xem đó là escape không hợp lệ và ném `IllegalArgumentException`. Dù nhiều chữ số hex có vẻ hợp lệ, API không dùng chúng để quyết định giải mã Unicode.
+Note: `\uXXXX` **is not silently kept as-is**. Upon encountering a backslash followed immediately by `u` in undecoded data, the method treats it as an invalid escape and throws `IllegalArgumentException`. Even if the hex digits look valid, the API does not use them to decode Unicode.
 
-Một ví dụ đối chiếu đơn giản:
+A simple contrasting example:
 
 ~~~java
-String a = "\\101".translateEscapes();  // "A", nhờ octal escape
-String b = "\\n".translateEscapes();    // chứa ký tự xuống dòng
+String a = "\\101".translateEscapes();  // "A", via octal escape
+String b = "\\n".translateEscapes();    // contains newline character
 // String c = "\\u0041".translateEscapes(); // IllegalArgumentException
 ~~~
 
-Đừng suy ra rằng vì API hiểu `\101` nên nó cũng hiểu `\u0041`; đây là **hai cú pháp khác nhau**, được xử lý ở các giai đoạn khác nhau.
+Do not deduce that because the API understands `\101` it must also understand `\u0041`; these are **two different syntaxes** processed at different stages.
 
-## 4. Vì sao chỉ có \uXXXX trong file dữ liệu vẫn thất bại?
+## 4. Why Merely Having \uXXXX in a Data File Still Fails
 
-Giả sử một file, một dòng trong cơ sở dữ liệu hoặc một thông điệp mạng chứa đúng các ký tự:
+Suppose a file, a database row, or a network message contains these exact characters:
 
 ~~~text
 \u0041
 ~~~
 
-Khi đọc chúng bằng một API như `Files.readString(...)`, chương trình nhận một `String` chứa **sáu ký tự**: một backslash, chữ `u` và bốn chữ số `0041`. Trình biên dịch đã hoàn tất từ trước; nó **không đọc lại** nội dung của giá trị runtime để tìm Unicode escape.
+When reading them with an API such as `Files.readString(...)`, the program receives a `String` containing **six characters**: a backslash, the letter `u`, and four digits `0041`. The compiler finished long ago; it **does not re-read** runtime values looking for Unicode escapes.
 
-Do đó:
+Therefore:
 
 ~~~java
-String fromExternalInput = "\\u0041"; // mô phỏng dữ liệu vừa đọc
+String fromExternalInput = "\\u0041"; // simulates freshly read data
 int length = fromExternalInput.length(); // 6
 
-// SAI nếu mục tiêu là giải mã Unicode escape:
+// WRONG if the goal is to decode Unicode escapes:
 String decoded = fromExternalInput.translateEscapes();
-// Lệnh trên ném IllegalArgumentException.
+// Throws IllegalArgumentException.
 ~~~
 
-Đây là lỗi **ở runtime**, khác với lỗi biên dịch do viết escape không hợp lệ trực tiếp trong string literal Java. Chẳng hạn `String s = "\q";` là một literal không hợp lệ ngay từ khi biên dịch, còn `String s = "\\q";` là literal hợp lệ tạo ra một backslash và chữ `q`, rồi `s.translateEscapes()` mới ném lỗi lúc chạy.
+This is a **runtime** error, different from a compile-time error caused by writing an invalid escape directly inside a Java string literal. For instance, `String s = "\q";` is an invalid literal right at compile time, whereas `String s = "\\q";` is a valid literal producing a backslash and `q`, and only `s.translateEscapes()` throws an error at runtime.
 
-Vì vậy, khi gặp dữ liệu có cấu trúc khác (chẳng hạn **JSON** với chuỗi Unicode escape), hãy dùng **bộ giải mã đúng của định dạng đó**. `translateEscapes()` không phải trình đọc JSON hay bộ giải mã Unicode tổng quát.
+Thus, when encountering data in another structured format (such as **JSON** with Unicode escape sequences), use **the proper decoder for that format**. `translateEscapes()` is neither a JSON reader nor a general Unicode decoder.
 
-## 5. Unicode ngoài BMP: không thể dùng translateEscapes() để ghép surrogate
+## 5. Non-BMP Unicode: translateEscapes() Cannot Combine Surrogates
 
-Unicode có các ký tự nằm ngoài Basic Multilingual Plane (BMP), ví dụ code point **U+1F642**. Java `String` lưu trữ bằng UTF-16, nên một code point như vậy chiếm **hai `char` (hai code unit)**, còn gọi là một cặp surrogate.
+Unicode includes characters outside the Basic Multilingual Plane (BMP), such as code point **U+1F642**. Java `String` stores text in UTF-16, so such a code point occupies **two `char`s (two code units)**, known as a surrogate pair.
 
-Văn bản giống Unicode escape theo kiểu Java:
+Text resembling Java-style Unicode escapes:
 
 ~~~text
 \uD83D\uDE42
 ~~~
 
-gồm hai phần mã hóa các code unit UTF-16. Nếu `String` runtime chứa chính văn bản này, `translateEscapes()` sẽ lỗi ngay từ escape `\u` đầu tiên. Nó không giải mã `\uD83D` và `\uDE42` để ghép thành ký tự.
+consists of two parts encoding UTF-16 code units. If a runtime `String` contains this exact text, `translateEscapes()` fails immediately on the first `\u` escape. It does not decode `\uD83D` and `\uDE42` to assemble a character.
 
-Khi **đã có một code point hợp lệ ở runtime**, hãy sử dụng API Unicode của Java thay vì ghép chuỗi escape:
+When you **already have a valid code point at runtime**, use Java's Unicode APIs instead of building escape strings:
 
 ~~~java
 int codePoint = Integer.parseInt("1F642", 16);
@@ -116,11 +116,11 @@ System.out.println(result.length());                           // 2 (UTF-16 code
 System.out.println(result.codePointCount(0, result.length())); // 1 (Unicode code point)
 ~~~
 
-`Character.toChars(int)` nhận code point, không nhận chuỗi `\uXXXX`. Nếu dữ liệu đầu vào thực sự theo định dạng chứa **nhiều** escape `\uXXXX`, bộ giải mã của định dạng phải xử lý đúng từng nhóm bốn chữ số và cặp surrogate. Đừng dùng `replace("\\u", "")` hoặc ép mỗi nhóm hex thành một ký tự một cách tùy tiện: cách đó dễ làm sai dữ liệu và không giải quyết được các trường hợp Unicode bổ sung.
+`Character.toChars(int)` accepts a code point, not a `\uXXXX` string. If input data truly follows a format containing **multiple** `\uXXXX` escapes, that format's decoder must properly handle each four-hex group and surrogate pairs. Never crudely run `replace("\\u", "")` or cast each hex group to a character: that easily corrupts data and fails on supplementary Unicode characters.
 
-## 6. Chương trình Java 17+ chạy độc lập
+## 6. Standalone Runnable Java 17+ Program
 
-Tạo file **`TranslateEscapesUnicodeDemo.java`**. Ví dụ phân biệt dấu xuống dòng thường, chuỗi escape Unicode runtime, Unicode escape đã xử lý khi biên dịch, octal escape và một code point ngoài BMP.
+Create a file **`TranslateEscapesUnicodeDemo.java`**. The example contrasts an ordinary newline, a runtime Unicode escape string, a compile-time processed Unicode escape, an octal escape, and a supplementary code point.
 
 ~~~java
 public class TranslateEscapesUnicodeDemo {
@@ -164,14 +164,14 @@ public class TranslateEscapesUnicodeDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17 trở lên, lưu tệp bằng UTF-8:
+Compile and run with JDK 17 or later, saving the file as UTF-8:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TranslateEscapesUnicodeDemo.java
 java TranslateEscapesUnicodeDemo
 ~~~
 
-**Stdout chính xác** khi chạy:
+**Exact stdout** when run:
 
 ~~~text
 newlineIsLF=true
@@ -187,52 +187,52 @@ utf16Length=2
 emojiSequence=IllegalArgumentException
 ~~~
 
-Giải thích kết quả:
+Output explanation:
 
-- `newlineIsLF=true` chứng minh `"\\n"` đã được chuyển thành đúng **một ký tự LF**.
-- `rawUnicodeLength=6` xác nhận `"\\u0041"` còn nguyên văn bản sáu ký tự tại runtime; phương thức sau đó ném lỗi, không tạo `A`.
-- `compileTime=A` chứng minh `"\u0041"` được **trình biên dịch** xử lý thành `A` trước khi chương trình chạy.
-- `octal=A` cho thấy octal escape được hỗ trợ, khác với Unicode escape.
-- `supplementaryCodePoint=1F642` và `utf16Length=2` cho thấy API `Character` làm việc với code point và UTF-16 đúng cách.
-- `emojiSequence=IllegalArgumentException` xác nhận hai mã surrogate viết dưới dạng văn bản `\u...` vẫn không được `translateEscapes()` giải mã.
+- `newlineIsLF=true` proves `"\\n"` was converted into **one LF character**.
+- `rawUnicodeLength=6` confirms `"\\u0041"` remained six literal characters at runtime; the method then threw an error rather than producing `A`.
+- `compileTime=A` proves `"\u0041"` was processed into `A` by **the compiler** before the program ran.
+- `octal=A` shows octal escapes are supported, unlike Unicode escapes.
+- `supplementaryCodePoint=1F642` and `utf16Length=2` show the `Character` API handles code points and UTF-16 properly.
+- `emojiSequence=IllegalArgumentException` confirms two surrogates written as `\u...` text are still not decoded by `translateEscapes()`.
 
-Để bài chạy ổn định trên nhiều môi trường, ví dụ in mã code point bằng hệ thập lục phân thay vì in ký tự emoji trực tiếp, tránh phụ thuộc font hiển thị của terminal.
+To keep the output deterministic across environments, the example prints the hex code point rather than printing the emoji character directly, avoiding dependence on terminal font support.
 
-## 7. Phân biệt lựa chọn xử lý theo nguồn dữ liệu
+## 7. Choosing Handling by Data Source
 
-| Nguồn và nhu cầu | Cách làm phù hợp |
+| Source and Need | Appropriate Approach |
 | --- | --- |
-| Muốn ghi một ký tự Unicode cố định trực tiếp trong mã nguồn | Dùng ký tự Unicode trong file nguồn (với encoding đúng) hoặc Unicode escape của **mã nguồn** như `"\u0041"`. |
-| Có chuỗi runtime chứa ký hiệu escape thông thường như `\n`, `\t` | Có thể dùng `String.translateEscapes()` khi dữ liệu tuân theo đúng cú pháp escape được hỗ trợ. |
-| Có mã Unicode code point ở runtime, ví dụ giá trị hex `1F642` | Parse hex thành số nguyên hợp lệ rồi dùng `Character.toChars(...)` để tạo `String`. |
-| Đọc JSON chứa Unicode escape `\uXXXX` | Dùng parser JSON có xử lý escape và surrogate theo chuẩn JSON. |
-| Đọc một định dạng tùy biến dùng `\uXXXX` | Viết/chọn bộ phân tích phù hợp với định dạng, quy tắc kiểm tra chính xác bốn chữ số hex, xử lý code unit UTF-16 và cặp surrogate; không dùng `translateEscapes()`. |
+| Write a fixed Unicode character directly in source code | Use the Unicode character in the source file (with matching encoding) or a **source** Unicode escape like `"\u0041"`. |
+| Runtime string contains ordinary escapes like `\n`, `\t` | `String.translateEscapes()` can be used when data strictly follows supported escape syntax. |
+| Have a Unicode code point at runtime, e.g., hex value `1F642` | Parse hex into a valid integer and use `Character.toChars(...)` to create a `String`. |
+| Read JSON containing `\uXXXX` Unicode escapes | Use a JSON parser that handles escapes and surrogates per JSON spec. |
+| Read a custom format using `\uXXXX` | Write/choose a parser matching the format, validating four hex digits, handling UTF-16 code units and surrogate pairs; do not use `translateEscapes()`. |
 
-Lưu ý về bảo toàn dữ liệu: không nên tự động gọi `translateEscapes()` cho mọi văn bản từ bên ngoài. Chuỗi chứa dấu backslash chưa chắc có chủ ý mã hóa escape; một escape không được hỗ trợ có thể gây `IllegalArgumentException`. Hãy xác định rõ dữ liệu đầu vào có sử dụng cú pháp escape nào và yêu cầu đầu ra là gì.
+Data preservation note: never call `translateEscapes()` automatically on all external text. A string containing backslashes may not be intended as escape encoding; an unsupported escape will throw `IllegalArgumentException`. Verify clearly which escape syntax the input uses and what output is required.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| `translateEscapes()` có chữ “Escapes”, nên giải mã mọi `\uXXXX` | API chỉ giải mã danh sách escape thông thường mà `String` Javadoc công bố; **không giải mã Unicode escape**. |
-| `"\\u0041"` và `"\u0041"` là cùng một chuỗi | Chuỗi thứ nhất chứa sáu ký tự, chuỗi thứ hai chứa `A`; khác ngay từ quá trình biên dịch. |
-| `translateEscapes()` sẽ bỏ qua `\uXXXX` không hiểu | Nó **ném `IllegalArgumentException`** khi gặp escape không hợp lệ. |
-| `\uD83D\uDE42` ở runtime sẽ tự ghép thành một emoji | Không; cần bộ giải mã đúng của định dạng hoặc code point API. |
-| Unicode escape chỉ được xem xét bên trong dấu nháy kép | Trong mã nguồn Java, giai đoạn xử lý Unicode escape diễn ra **trước nhận diện literal và comment**. |
-| Cứ thay `\u` bằng chuỗi rỗng rồi parse hex là đủ | Không; còn giới hạn bốn hex, cặp surrogate, escape backslash và quy tắc định dạng dữ liệu. |
-| `translateEscapes()` chỉ là tính năng preview của text block đời cũ | Từ **Java 15**, đây là phương thức chính thức được hỗ trợ trong API hiện hành. |
+| `translateEscapes()` has "Escapes" in its name, so it decodes all `\uXXXX` | The API only decodes ordinary escapes published in the `String` Javadoc; **it does not decode Unicode escapes**. |
+| `"\\u0041"` and `"\u0041"` are the same string | The first contains six characters, the second contains `A`; they differ at compile time. |
+| `translateEscapes()` will skip `\uXXXX` it does not understand | It **throws `IllegalArgumentException`** upon encountering an invalid escape. |
+| `\uD83D\uDE42` at runtime will combine into an emoji | No; a proper format decoder or code point API is needed. |
+| Unicode escapes are only considered inside double quotes | In Java source code, Unicode escape processing happens **before literal and comment recognition**. |
+| Just stripping `\u` and parsing hex is enough | No; four-hex boundaries, surrogate pairs, backslash escaping, and format rules also matter. |
+| `translateEscapes()` is just a legacy preview text-block feature | Since **Java 15**, it is an official method supported in current APIs. |
 
-## 9. Kết luận áp dụng
+## 9. Practical Conclusion
 
-Một cách kiểm tra trước khi gọi API:
+A checklist before calling the API:
 
-1. **Đây có phải Java source đang được `javac` biên dịch?** Nếu có, `\uXXXX` hợp lệ thuộc bước xử lý Unicode escape của **ngôn ngữ Java**.
-2. **Đây là một `String` đã tồn tại khi chạy?** Nếu có, `translateEscapes()` chỉ xử lý những escape được Javadoc liệt kê.
-3. **Chuỗi runtime có `\uXXXX`?** Nếu có, đừng dùng `translateEscapes()` để giải mã nó; hãy chọn parser theo định dạng đầu vào hoặc dùng Unicode code point API khi bạn đã có mã code point.
+1. **Is this Java source code being compiled by `javac`?** If yes, valid `\uXXXX` belongs to the **Java language** Unicode escape step.
+2. **Is this a `String` already existing at runtime?** If yes, `translateEscapes()` handles only the escapes listed in the Javadoc.
+3. **Does the runtime string contain `\uXXXX`?** If yes, do not use `translateEscapes()` to decode it; choose a parser for the input format or use Unicode code point APIs when you already have code points.
 
-**Tài liệu chuẩn còn hiệu lực:**
+**Authoritative Current Documentation:**
 
-- [Java SE 26 — `String.translateEscapes()`: danh sách escape, ngoại lệ và giới hạn Unicode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#translateEscapes())
+- [Java SE 26 — `String.translateEscapes()`: escape list, exceptions, and Unicode limitation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#translateEscapes())
 - [Java Language Specification, `3.2 — Lexical Translations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.2)
 - [Java Language Specification, `3.3 — Unicode Escapes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.3)
 - [Java Language Specification, `3.10.7 — Escape Sequences](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.7)

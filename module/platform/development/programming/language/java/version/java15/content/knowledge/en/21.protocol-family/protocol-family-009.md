@@ -1,102 +1,102 @@
-# Giữ tương thích hệ điều hành bằng kiểm tra khả năng thực tế trong Java 15+: Protocol family và UDP
+# Maintaining OS Compatibility via Runtime Capability Probing in Java 15+: Protocol Family and UDP
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi viết ứng dụng mạng với Java NIO, một lựa chọn tưởng chừng đơn giản như **`StandardProtocolFamily.INET` hay `INET6`** có thể cho kết quả khác nhau trên Windows, Linux, macOS, máy ảo, container, VPN và các môi trường cloud. Ngay cả hai máy dùng **cùng JDK** cũng có thể khác nhau vì IPv6 bị tắt, interface không có địa chỉ phù hợp, firewall chặn lưu lượng, chính sách kernel hoặc socket option không được hỗ trợ.
+When writing network applications with Java NIO, a seemingly simple choice like **`StandardProtocolFamily.INET` vs. `INET6`** can yield different results on Windows, Linux, macOS, VMs, containers, VPNs, and cloud environments. Even two machines running the **same JDK** can behave differently because IPv6 is disabled, an interface lacks a suitable address, a firewall drops traffic, kernel policies differ, or a socket option is unsupported.
 
-Cách xây dựng chương trình **portable** không phải là viết bảng luật “nếu OS là Windows thì…, nếu Linux thì…”. Cách bền vững hơn là **kiểm tra khả năng thật ở đúng cấp độ cần dùng**, xử lý kết quả trong runtime, và có chiến lược fallback **không làm thay đổi ý nghĩa của giao thức**.
+The way to build a **portable** program is not writing a rule table like “if OS is Windows then…, if Linux then…”. A more sustainable approach is **probing real capabilities at the exact layer needed**, handling results at runtime, and having a fallback strategy **that does not alter the protocol's semantics**.
 
-Trong ngữ cảnh **Protocol family** của Java 15+, bài học giúp bạn:
+In the context of Java 15+'s **Protocol family**, this lesson helps you:
 
-1. Phân biệt **platform, protocol family, address family, socket options, network interface** và **kết nối thực sự có truyền dữ liệu**.
-2. Mở `DatagramChannel` với `StandardProtocolFamily.INET` (IPv4) hoặc `INET6` (IPv6) thay vì đoán mặc định.
-3. Nhận ra `DatagramChannel.open()` **không chỉ rõ family** nên tùy platform/cấu hình; multicast nên chọn family theo địa chỉ group.
-4. Dùng `NetworkChannel.supportedOptions()` để **khảo sát tùy chọn**, rồi kiểm tra `setOption(...)`/`getOption(...)` thay vì mặc định mọi option đều hoạt động.
-5. Thử **bind và send/receive loopback thực tế** để biết IPv4/IPv6 đang vận hành được trong môi trường hiện tại.
-6. Kiểm tra `NetworkInterface` và thử `MembershipKey` theo cơ chế tự nguyện khi ứng dụng cần multicast.
-7. Phân loại **không hỗ trợ**, **có hỗ trợ nhưng lỗi cấu hình**, **không nhận được packet**, và **lỗi lập trình**; biết khi nào fallback hợp lý, khi nào phải thất bại rõ ràng.
-8. Viết kiểm thử và quan sát production có thể chẩn đoán, không phụ thuộc tên OS hoặc tên adapter cố định.
+1. Distinguish **platform, protocol family, address family, socket options, network interfaces**, and **actual data-transferring connectivity**.
+2. Open `DatagramChannel` with `StandardProtocolFamily.INET` (IPv4) or `INET6` (IPv6) instead of guessing defaults.
+3. Recognize that parameterless `DatagramChannel.open()` **does not specify a family**, making it platform/configuration dependent; multicast should pick a family matching the group address.
+4. Use `NetworkChannel.supportedOptions()` to **discover options**, then test `setOption(...)`/`getOption(...)` rather than assuming every option works.
+5. Test **actual loopback bind and send/receive** to verify whether IPv4/IPv6 operates in the current environment.
+6. Inspect `NetworkInterface` and optionally test `MembershipKey` when the application needs multicast.
+7. Classify **unsupported**, **supported but misconfigured**, **no packet received**, and **programming bugs**; know when fallback is reasonable and when to fail explicitly.
+8. Write diagnostic tests and production observability without relying on fixed OS names or adapter names.
 
-Bài chỉ sử dụng các API Java SE **chính thức vẫn tồn tại trong Java hiện đại**. Đoạn code biên dịch được với `--release 15`, nhưng môi trường triển khai mới nên dùng JDK/JVM đang được hỗ trợ. Không dùng `sun.*`, API nội bộ, `SecurityManager` đã lỗi thời hoặc lời khuyên giả định một platform cụ thể sẽ mãi giữ nguyên hành vi.
+This lesson uses only official Java SE APIs **still present in modern Java**. The code compiles with `--release 15`, though new deployments should run on a supported JDK/JVM. Do not use `sun.*`, internal APIs, deprecated `SecurityManager`, or advice assuming a specific platform will preserve behavior forever.
 
-## 2. “Có hỗ trợ” phải được chia thành nhiều tầng
+## 2. “Supported” Must Be Broken Down into Multiple Layers
 
-Một sai lầm phổ biến là thấy `open(INET6)` trả về channel và kết luận “IPv6 hoàn toàn hoạt động”. Trên thực tế có ít nhất **năm tầng**:
+A common mistake is seeing `open(INET6)` return a channel and concluding “IPv6 works completely”. In reality, there are at least **five layers**:
 
-| Tầng | Điều cần biết | Cách quan sát | Điều **chưa thể** kết luận |
+| Layer | What to know | How to observe | What **cannot** yet be concluded |
 | --- | --- | --- | --- |
-| **JDK API** | Class và method có tồn tại? | `DatagramChannel.open(ProtocolFamily)`, `StandardProtocolFamily.INET6` | OS đã bật IPv6? |
-| **Socket family** | OS/JVM mở được socket family này? | Thử `DatagramChannel.open(INET6)` | Bind được mọi địa chỉ hoặc có route? |
-| **Local bind** | Có thể gắn socket vào địa chỉ/cổng local? | Thử `bind(new InetSocketAddress(loopback, 0))` | Packet sẽ tới được peer khác? |
-| **Option/interface** | Tùy chọn và interface sử dụng được? | `supportedOptions()`, `setOption`, `isUp`, `supportsMulticast`, `join` | Toàn bộ mạng đã forward multicast? |
-| **End-to-end behavior** | Datagram được gửi và nhận với đúng yêu cầu? | Loopback test, integration test giữa hai nodes, auth/protocol check | Lần sau luôn thành công; UDP vẫn có packet loss |
+| **JDK API** | Do the class and method exist? | `DatagramChannel.open(ProtocolFamily)`, `StandardProtocolFamily.INET6` | Is IPv6 enabled in the OS? |
+| **Socket family** | Can the OS/JVM open this socket family? | Try `DatagramChannel.open(INET6)` | Can it bind any address or route? |
+| **Local bind** | Can the socket attach to a local address/port? | Try `bind(new InetSocketAddress(loopback, 0))` | Will packets reach another peer? |
+| **Option/interface** | Are options and interfaces usable? | `supportedOptions()`, `setOption`, `isUp`, `supportsMulticast`, `join` | Does the whole network forward multicast? |
+| **End-to-end behavior** | Are datagrams sent and received per requirements? | Loopback tests, two-node integration tests, auth/protocol checks | Future sends always succeed; UDP still has packet loss |
 
-**Capability discovery chỉ có ý nghĩa tại nơi sẽ dùng nó.** Ví dụ: `NetworkInterface.supportsMulticast()` thông báo interface được OS báo hỗ trợ multicast, nhưng **không** chứng minh switch sẽ forward group, firewall cho qua hay một host khác đã nhận được gói.
+**Capability discovery is only meaningful where it will actually be used.** For instance, `NetworkInterface.supportsMulticast()` reports that the OS indicates multicast support on the interface, yet **does not** prove switches forward the group, firewalls permit it, or another host received packets.
 
-Tương tự, việc `setOption(SO_REUSEPORT, true)` không ném lỗi **không** chứng minh mọi socket cùng port sẽ nhận bản tin theo cách ứng dụng muốn trên mọi OS. Cần thử **đúng hành vi** mà ứng dụng dựa vào.
+Likewise, `setOption(SO_REUSEPORT, true)` succeeding without error **does not** prove every socket on that port receives packets the way the app expects on every OS. Test **the exact behavior** the application relies on.
 
-### Nhớ ngắn gọn
+### Short Summary
 
-- **Có API** ≠ **có socket hỗ trợ**.
-- **Mở socket được** ≠ **bind được địa chỉ cần thiết**.
-- **Bind được** ≠ **gửi/nhận được packet**.
-- **Option có trong danh sách** ≠ **set thành công với giá trị đó**.
-- **Option set thành công** ≠ **hành vi network đã được đảm bảo**.
-- **Multicast join thành công** ≠ **các receiver thực sự nhận được datagram**.
+- **API exists** ≠ **socket is supported**.
+- **Socket opens** ≠ **required address can be bound**.
+- **Bind succeeds** ≠ **packets can be sent/received**.
+- **Option is listed** ≠ **setting it with that value succeeds**.
+- **Option set succeeds** ≠ **network behavior is guaranteed**.
+- **Multicast join succeeds** ≠ **receivers actually receive datagrams**.
 
-## 3. Protocol family: `INET`, `INET6` và mặc định
+## 3. Protocol Family: `INET`, `INET6`, and Default
 
-`java.net.StandardProtocolFamily` cung cấp các tên family cần dùng trong bài:
+`java.net.StandardProtocolFamily` provides the family names used in this lesson:
 
-| Family | Mục đích | Dùng với địa chỉ | Cách mở UDP channel |
+| Family | Purpose | Used with address | How to open UDP channel |
 | --- | --- | --- | --- |
 | `INET` | Internet Protocol IPv4 | `Inet4Address` | `DatagramChannel.open(StandardProtocolFamily.INET)` |
 | `INET6` | Internet Protocol IPv6 | `Inet6Address` | `DatagramChannel.open(StandardProtocolFamily.INET6)` |
 
-Ví dụ:
+Example:
 
 ```java
 try (DatagramChannel ipv4 =
         DatagramChannel.open(StandardProtocolFamily.INET)) {
-    // Các thao tác UDP IPv4.
+    // IPv4 UDP operations.
 }
 
 try (DatagramChannel ipv6 =
         DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // Các thao tác UDP IPv6.
+    // IPv6 UDP operations.
 }
 ```
 
-Đây là đoạn minh họa nằm trong một method có `throws IOException`, cần import `java.net.StandardProtocolFamily` và `java.nio.channels.DatagramChannel`. Hai lệnh phải được xử lý **độc lập** nếu chương trình cần xác định trường hợp một family khả dụng còn family kia không.
+This is an illustrative snippet inside a method declaring `throws IOException`, requiring imports for `java.net.StandardProtocolFamily` and `java.nio.channels.DatagramChannel`. The two statements must be handled **independently** if the program needs to distinguish one family being available while the other is not.
 
-### 3.1. `DatagramChannel.open()` không truyền family
+### 3.1. Parameterless `DatagramChannel.open()`
 
-`DatagramChannel.open()` yêu cầu provider tạo channel bằng **protocol family do platform/cấu hình quyết định**; Javadoc nói rõ family thực tế không được đặc tả cố định. Không sử dụng kết quả của `open()` để khẳng định “JVM mặc định luôn dùng IPv6” hoặc “IPv4 sẽ luôn dùng được”.
+`DatagramChannel.open()` asks the provider to create a channel with a **platform/configuration-determined protocol family**; the Javadoc explicitly states the actual family is unspecified. Do not use `open()`'s result to claim “the JVM always defaults to IPv6” or “IPv4 will always work”.
 
-Với ứng dụng chủ động chọn IPv4/IPv6, **nên truyền family tường minh**. Với **multicast**, Javadoc đặc biệt khuyến nghị family của channel phải tương ứng với address family của group tham gia; ví dụ group `239.255.42.99` thuộc IPv4 nên mở `INET`.
+For applications deliberately choosing IPv4/IPv6, **pass the family explicitly**. For **multicast**, the Javadoc specifically recommends the channel's family match the address family of the joined group; e.g., group `239.255.42.99` is IPv4, so open `INET`.
 
-### 3.2. `INET6` không được bảo đảm trên mọi môi trường
+### 3.2. `INET6` Is Not Guaranteed in Every Environment
 
-`DatagramChannel.open(StandardProtocolFamily.INET6)` có thể ném `UnsupportedOperationException` khi IPv6 không có/không được bật. `IOException` có thể xuất hiện do lỗi tạo socket. Ngay cả khi mở thành công, bind tới một địa chỉ cụ thể vẫn có thể thất bại vì địa chỉ đó không được hệ điều hành cấu hình hoặc policy không cho.
+`DatagramChannel.open(StandardProtocolFamily.INET6)` may throw `UnsupportedOperationException` when IPv6 is absent or disabled. `IOException` can occur due to socket creation failures. Even if opening succeeds, binding a specific address can still fail because the address is not configured on the OS or policy forbids it.
 
-**Đừng kiểm tra bằng cách chỉ xem chuỗi `os.name`.** Một máy Linux có thể tắt IPv6 trong namespace của container; một Windows host có thể bật IPv6 nhưng ứng dụng chạy với networking policy hạn chế; một VM có thể có IPv6 loopback nhưng không có IPv6 route ra ngoài. Tên OS không xác định được trạng thái ấy.
+**Do not check capability solely by inspecting the `os.name` string.** A Linux machine may disable IPv6 inside a container's network namespace; a Windows host may have IPv6 enabled while an app runs under restricted networking policy; a VM may have IPv6 loopback yet no external IPv6 route. An OS name cannot determine those states.
 
-### 3.3. Dual stack IPv4/IPv6 không phải hợp đồng portable
+### 3.3. IPv4/IPv6 Dual-Stack Is Not a Portable Contract
 
-Trên một số hệ thống, một socket IPv6 có thể chấp nhận một số lưu lượng IPv4 qua cơ chế **dual stack/IPv4-mapped IPv6 addresses**, nhưng điều này phụ thuộc native stack, JDK configuration và socket behavior. **Không** mặc định rằng channel `INET6` sẽ nhận/gửi IPv4 ở mọi OS.
+On some systems, an IPv6 socket can accept some IPv4 traffic via **dual-stack / IPv4-mapped IPv6 addresses**, yet this depends on native stack, JDK configuration, and socket behavior. **Do not** assume an `INET6` channel receives/sends IPv4 on every OS.
 
-Nếu dịch vụ cần cả hai protocol families, có thể:
+If a service needs both protocol families, you can:
 
-- Khảo sát **cả `INET` lẫn `INET6`** và chọn family dựa trên địa chỉ đích được cấu hình/resolve.
-- Dùng hai sockets/channels riêng khi kiến trúc, OS và port binding policy cho phép.
-- Phân loại rõ mục tiêu có thể “IPv4-only fallback” hay bắt buộc IPv6.
-- Test chính xác cách bind wildcard/loopback/remote và behavior port reuse trong môi trường vận hành.
+- Probe **both `INET` and `INET6`** and choose the family based on configured/resolved target addresses.
+- Use two separate sockets/channels when architecture, OS, and port-binding policies allow.
+- Clearly distinguish whether the target allows “IPv4-only fallback” or mandates IPv6.
+- Test the exact wildcard/loopback/remote bind behavior and port reuse semantics in the operational environment.
 
-Không dùng hành vi dual stack tình cờ làm điều kiện duy nhất cho khả năng tương tác dài hạn.
+Do not rely on accidental dual-stack behavior as the sole basis for long-term interoperability.
 
-## 4. Đừng đánh giá IPv6 bằng hostname `localhost` một cách mơ hồ
+## 4. Do Not Ambiguously Evaluate IPv6 via the `localhost` Hostname
 
-`InetAddress.getByName("localhost")` có thể trả về `127.0.0.1` hoặc `::1` tùy host resolution, cấu hình IPv4/IPv6 và thứ tự địa chỉ được ưu tiên. Nếu bạn muốn **kiểm thử cụ thể** từng family, hãy chọn địa chỉ bằng cấu trúc rõ ràng:
+`InetAddress.getByName("localhost")` may return `127.0.0.1` or `::1` depending on host resolution, IPv4/IPv6 configuration, and address preference order. If you want to **specifically test** each family, construct addresses explicitly:
 
 ```java
 InetAddress v4Loopback =
@@ -107,33 +107,33 @@ rawV6[15] = 1;
 InetAddress v6Loopback = InetAddress.getByAddress(rawV6);
 ```
 
-Đây là đoạn minh họa trong một method có `throws UnknownHostException` hoặc `throws Exception`. Tạo `InetAddress` **không** chứng minh OS có thể bind/gửi vào địa chỉ ấy. Phải thử socket thật.
+This is an illustrative snippet inside a method declaring `throws UnknownHostException` or `throws Exception`. Creating an `InetAddress` **does not** prove the OS can bind or send to that address. You must test with real sockets.
 
-### 4.1. `InetAddress.getLoopbackAddress()` tiện nhưng không thay thế test family
+### 4.1. `InetAddress.getLoopbackAddress()` Is Convenient but Does Not Replace Family Tests
 
-API `InetAddress.getLoopbackAddress()` lấy loopback thích hợp cho hệ thống, phù hợp khi **không cần lựa chọn rõ IPv4/IPv6**. Nhưng bài này cần so sánh từng family độc lập, nên dùng explicit `127.0.0.1` và `::1`.
+`InetAddress.getLoopbackAddress()` fetches an appropriate loopback for the system, suitable when **explicit IPv4/IPv6 selection is not needed**. However, this lesson needs to compare each family independently, so explicit `127.0.0.1` and `::1` are used.
 
-### 4.2. Cấu hình JVM liên quan IPv4/IPv6
+### 4.2. JVM Configuration Related to IPv4/IPv6
 
-Một số JVM networking properties còn hiện hành:
+Some current JVM networking properties:
 
-- **`java.net.preferIPv4Stack`:** khi bật ở startup, chọn IPv4-only stack trong những trường hợp áp dụng; không được kỳ vọng vẫn truy cập IPv6-only host qua stack này.
-- **`java.net.preferIPv6Addresses`:** thay thứ tự ưu tiên địa chỉ khi hostname có cả A và AAAA records (giá trị thường dùng là `true`, `false` hoặc `system` trên JDK hiện đại). Đây là **policy lựa chọn địa chỉ của resolver**, không phải thao tác tự mở tuyến IPv6 trong OS.
-- Các property này được **đọc khi JVM khởi động** theo tài liệu networking properties. Dùng `-D...` ở lệnh `java` khi cần; đừng trông chờ `System.setProperty` trong lúc chương trình đang chạy sẽ làm thay đổi mọi socket đã tạo.
+- **`java.net.preferIPv4Stack`:** when enabled at startup, selects an IPv4-only stack where applicable; do not expect to reach IPv6-only hosts through this stack.
+- **`java.net.preferIPv6Addresses`:** changes address preference order when a hostname has both A and AAAA records (common values are `true`, `false`, or `system` on modern JDKs). This is a **resolver address-selection policy**, not an operation that opens IPv6 routes in the OS.
+- These properties are **read at JVM startup** per the networking properties documentation. Pass `-D...` on the `java` command when needed; do not expect `System.setProperty` at runtime to alter already-created sockets.
 
-Ví dụ để **chạy một phép thử riêng**:
+Example to **run a separate probe**:
 
 ```bash
 java -Djava.net.preferIPv4Stack=true UdpFamilyProbe
 ```
 
-Lệnh này chủ động thay cấu hình JVM cho một lần chạy, không phải khuyến nghị luôn bật IPv4-only. Nếu ứng dụng buộc hỗ trợ IPv6, đừng sử dụng property trên như cách “chữa” một lỗi tạm thời rồi bỏ qua yêu cầu giao thức.
+This command intentionally alters JVM configuration for a single run, and is not a recommendation to always enable IPv4-only. If an application requires IPv6 support, do not use that property as a “workaround” for a transient bug and bypass protocol requirements.
 
-## 5. `supportedOptions()`: khảo sát option trước khi dùng
+## 5. `supportedOptions()`: Inspect Options Before Using Them
 
-`java.nio.channels.NetworkChannel.supportedOptions()` trả về tập `Set<SocketOption<?>>` được channel khai báo hỗ trợ. `DatagramChannel` triển khai `NetworkChannel` nên dùng được API này.
+`java.nio.channels.NetworkChannel.supportedOptions()` returns the `Set<SocketOption<?>>` declared as supported by the channel. `DatagramChannel` implements `NetworkChannel`, so this API applies.
 
-Ví dụ với `SO_REUSEPORT`:
+Example with `SO_REUSEPORT`:
 
 ```java
 try (DatagramChannel channel =
@@ -147,45 +147,45 @@ try (DatagramChannel channel =
 }
 ```
 
-Đây là đoạn minh họa, cần import `java.net.StandardProtocolFamily`, `java.net.StandardSocketOptions`, `java.nio.channels.DatagramChannel` và xử lý exception từ `setOption`.
+This is an illustrative snippet requiring imports for `java.net.StandardProtocolFamily`, `java.net.StandardSocketOptions`, and `java.nio.channels.DatagramChannel`, plus exception handling for `setOption`.
 
-**Cực kỳ quan trọng:** `supportedOptions()` chỉ là một **capability hint** ở cấp channel/provider. Ngay cả khi listed, một giá trị cụ thể vẫn có thể bị từ chối do quyền, trạng thái socket, OS policy hoặc option đó không được triển khai như ứng dụng kỳ vọng. Vì vậy:
+**Crucially:** `supportedOptions()` is only a channel/provider-level **capability hint**. Even when listed, a specific value can still be rejected due to permissions, socket state, OS policy, or the option not behaving as the application expects. Therefore:
 
-1. Kiểm tra `supportedOptions().contains(option)`.
-2. Thử `setOption(option, value)` **trong đúng thứ tự/trạng thái**; một số option cần thiết lập **trước `bind`**.
-3. Khi cần, đọc `getOption(option)` để xem giá trị được báo lại.
-4. Chạy integration test cho **hành vi** phụ thuộc option (ví dụ nhiều listeners cùng bind một port) thay vì chỉ dừng ở bước 1–3.
-5. Nếu option là **tùy chọn tăng hiệu suất**, có thể disable chức năng ấy khi không hỗ trợ. Nếu option là **điều kiện bắt buộc để đúng giao thức**, phải fail rõ ràng hoặc chọn một thiết kế tương đương đã kiểm thử.
+1. Check `supportedOptions().contains(option)`.
+2. Try `setOption(option, value)` **in the right order/state**; some options must be set **before `bind`**.
+3. When needed, read `getOption(option)` to inspect the reported value.
+4. Run integration tests for the **behavior** relying on the option (e.g., multiple listeners binding the same port) instead of stopping at steps 1–3.
+5. If the option is an **optional performance enhancement**, disable that feature when unsupported. If the option is a **mandatory condition for protocol correctness**, fail clearly or pick an equivalent tested design.
 
-### 5.1. Những option có ý nghĩa với UDP
+### 5.1. Meaningful Options for UDP
 
-| Socket option | Ý nghĩa | Kiểm tra cần làm |
+| Socket option | Meaning | Checks to perform |
 | --- | --- | --- |
-| `SO_RCVBUF` | Kích thước buffer nhận theo gợi ý cho OS | `getOption` sau `setOption`, kiểm tra packet loss dưới tải |
-| `SO_SNDBUF` | Buffer gửi theo gợi ý | Kiểm tra giá trị OS trả và hiệu năng thực tế |
-| `SO_REUSEADDR` | Cho phép một số hình thức tái sử dụng địa chỉ/port | Đặt **trước bind** khi multicast có nhiều receiver; OS semantics có thể khác |
-| `SO_REUSEPORT` | Tính năng tái sử dụng port có thể không được hỗ trợ | Có tên chuẩn không đồng nghĩa platform hỗ trợ; kiểm tra danh sách, set và thử bind thực tế |
-| `SO_BROADCAST` | Cho phép gửi UDP broadcast khi network hỗ trợ | Chỉ cần cho broadcast, **không thay `join` của multicast** |
-| `IP_TOS` | Traffic class/Type of Service ở IP layer | Có thể bị OS/router làm tròn hoặc thay đổi; không coi đây là quality-of-service guarantee |
-| `IP_MULTICAST_IF` | Interface **gửi** multicast | Chọn đúng NIC; receiver join phải thực hiện riêng |
-| `IP_MULTICAST_TTL` | Time-to-live/hop limit cho multicast | Đặt phạm vi hợp lý; không phải security boundary |
-| `IP_MULTICAST_LOOP` | Yêu cầu local multicast loopback | Tác dụng phụ thuộc platform; không bảo đảm self-delivery |
+| `SO_RCVBUF` | Receive buffer size hint for the OS | `getOption` after `setOption`; test packet loss under load |
+| `SO_SNDBUF` | Send buffer size hint | Check OS-reported value and actual throughput |
+| `SO_REUSEADDR` | Allows certain forms of address/port reuse | Set **before bind** for multi-receiver multicast; OS semantics may vary |
+| `SO_REUSEPORT` | Port reuse feature that may be unsupported | Having a standard constant does not mean platform support; check list, set, and test actual bind |
+| `SO_BROADCAST` | Allows sending UDP broadcasts when network supports it | Needed only for broadcast; **does not replace multicast `join`** |
+| `IP_TOS` | Traffic class / Type of Service at IP layer | May be rounded or altered by OS/routers; do not treat as a QoS guarantee |
+| `IP_MULTICAST_IF` | **Outgoing** multicast interface | Select the right NIC; receiver join must be done separately |
+| `IP_MULTICAST_TTL` | Time-to-live / hop limit for multicast | Set reasonable scope; not a security boundary |
+| `IP_MULTICAST_LOOP` | Requests local multicast loopback | Effect is platform-dependent; does not guarantee self-delivery |
 
-Không sử dụng `SO_REUSEPORT` mặc định chỉ vì tên option hiện diện trong `StandardSocketOptions`. Trong môi trường kiểm thử minh họa JDK 24/Windows, `supportedOptions()` của một IPv4 `DatagramChannel` **không liệt kê `SO_REUSEPORT`**, nên ví dụ bỏ qua thao tác set. Trên một số Linux, option có thể được khai báo/cho set, nhưng cách phân phối datagrams giữa listeners vẫn cần thử.
+Do not use `SO_REUSEPORT` unconditionally just because the option name exists in `StandardSocketOptions`. In the JDK 24/Windows illustrative test environment, an IPv4 `DatagramChannel`'s `supportedOptions()` **does not list `SO_REUSEPORT`**, so the example skips setting it. On some Linux systems, the option may be advertised and settable, yet how datagrams are distributed across listeners still needs testing.
 
-### 5.2. Ngoại lệ phải hiểu đúng
+### 5.2. Exceptions You Must Understand Properly
 
-- `UnsupportedOperationException`: family/option không được hỗ trợ, thường là tín hiệu để thử phương án tương thích **nếu yêu cầu cho phép**.
-- `IllegalArgumentException`: giá trị option hoặc địa chỉ không phù hợp; thường phản ánh **đầu vào sai** chứ không phải cứ fallback âm thầm.
-- `IOException`: OS hoặc networking layer báo lỗi; có thể là permission, resource, bind conflict hay route; cần log metadata và phân loại trước khi chọn giải pháp.
-- `ClosedChannelException`: code thao tác với channel đã đóng; cần sửa lifecycle, không phải đổi IP family để “chữa”.
-- `SecurityException`: quyền hoặc policy môi trường từ chối thao tác; không giải quyết bằng cách bỏ hết kiểm soát truy cập.
+- `UnsupportedOperationException`: family/option unsupported; typically a signal to try a compatible alternative **if requirements allow**.
+- `IllegalArgumentException`: invalid option value or address; usually indicates **bad input** rather than something to silently fall back from.
+- `IOException`: OS or networking layer error; could be permissions, resources, bind conflict, or routing; log metadata and classify before choosing a remedy.
+- `ClosedChannelException`: code operated on a closed channel; fix lifecycle rather than switching IP families as a “fix”.
+- `SecurityException`: permissions or environment policy denied the operation; do not solve by disabling access controls.
 
-**Cẩn thận:** không phải mọi lỗi có từ `setOption` đều nói rằng cả family không dùng được. Ví dụ một performance option không hỗ trợ không nhất thiết khiến chức năng UDP cơ bản thất bại.
+**Be careful:** not every error from `setOption` means the entire family is unusable. For example, an unsupported performance option does not necessarily break basic UDP functionality.
 
-## 6. Kiểm tra hành vi bằng loopback chứ không chỉ bằng API discovery
+## 6. Test Behavior with Loopback Rather Than API Discovery Alone
 
-Khi một dịch vụ bắt buộc IPv6, **thành công khi open** chưa đủ. Một phép thử thực tế có thể thực hiện như sau:
+When a service mandates IPv6, **opening successfully** is not enough. A practical probe can work like this:
 
 ```text
 open(channel, family)
@@ -196,32 +196,32 @@ open(sender, family)
     |
 send("probe", receiver.localAddress)
     |
-receive() với deadline / Selector
+receive() with deadline / Selector
     |
-decode đúng số byte
+decode exact byte count
     |
-PASS nếu nhận đúng "probe"; ngược lại report không dùng được
+PASS if exact "probe" received; otherwise report unusable
 ```
 
-Trong phép thử này:
+In this test:
 
-- `port=0` cho phép OS tự chọn cổng tạm, tránh hard-code một port có thể đang bị chiếm.
-- Dùng địa chỉ `127.0.0.1` hoặc `::1` để không phụ thuộc DNS hay server bên ngoài.
-- Dùng `Selector.select(timeout)` để không bị treo vô hạn nếu packet không về.
-- Kết quả “không nhận được” là **tín hiệu môi trường**, không tự suy ra IPv6 hoàn toàn không tồn tại: có thể do policy, timeout, packet loss, race hoặc lỗi xử lý buffer.
-- Loopback thành công **không chứng minh** kết nối remote Internet, multicast routing hay firewall giữa hai máy hoạt động. Cần integration test riêng cho luồng thực tế.
+- `port=0` lets the OS pick an ephemeral port, avoiding hardcoded ports that might be in use.
+- Use `127.0.0.1` or `::1` to avoid DNS or external server dependencies.
+- Use `Selector.select(timeout)` to avoid hanging forever if no packet returns.
+- A “not received” outcome is an **environment signal**, and does not automatically prove IPv6 is completely absent: it may stem from policy, timeout, packet loss, races, or buffer handling bugs.
+- Loopback success **does not prove** remote Internet connections, multicast routing, or cross-host firewalls work. Separate integration tests are needed for real traffic flows.
 
-Một TCP connection test đến server đang chạy có ý nghĩa khác; ở đây chúng ta kiểm tra **UDP datagram**, không phải TCP handshake.
+A TCP connection test to a running server means something different; here we are testing **UDP datagrams**, not a TCP handshake.
 
-## 7. Chương trình đầy đủ Java 15+: probe IPv4/IPv6, option và multicast
+## 7. Complete Java 15+ Program: Probing IPv4/IPv6, Options, and Multicast
 
-Chương trình `UdpFamilyProbe.java` có ba chức năng:
+`UdpFamilyProbe.java` has three functions:
 
-- **Mặc định:** thử `INET` và `INET6` bằng **open → bind loopback → send → receive**; in kết quả có căn cứ vào chạy thật.
-- **Mặc định:** khảo sát `SO_REUSEPORT` và chỉ thử set khi channel nói có hỗ trợ.
-- **Tùy chọn với một argument:** lấy `NetworkInterface` từ tên do người chạy cung cấp, kiểm tra `isUp`/`supportsMulticast`/IPv4 address, thử join/drop một nhóm multicast IPv4 **không gửi datagram**.
+- **Default:** probes `INET` and `INET6` via **open → bind loopback → send → receive**, printing evidence-based results.
+- **Default:** inspects `SO_REUSEPORT` and attempts to set it only if the channel reports support.
+- **Optional with one argument:** retrieves a `NetworkInterface` by user-supplied name, checks `isUp`/`supportsMulticast`/IPv4 address, and attempts to join/drop an IPv4 multicast group **without sending datagrams**.
 
-Không có hard-coded tên OS hoặc network interface. Một số kết quả **phụ thuộc platform**, vì chính đó là điều bài đang đo.
+No OS names or network interface names are hardcoded. Some outputs **depend on the platform**, because that is precisely what the program measures.
 
 ### 7.1. File `UdpFamilyProbe.java`
 
@@ -347,20 +347,20 @@ public class UdpFamilyProbe {
 }
 ```
 
-**Lưu ý:** nếu interface biến mất hoặc truy xuất `NetworkInterface.isUp()` ném `SocketException`, method `multicastProbe` trong ví dụ có thể báo exception tới `main`. Trong ứng dụng production, cần bắt/log lỗi khảo sát interface theo từng chức năng và quyết định có thể bỏ qua multicast hay không; **đừng nuốt lỗi rồi kết luận multicast được hỗ trợ**.
+**Note:** if an interface disappears or calling `NetworkInterface.isUp()` throws `SocketException`, `multicastProbe` in the example may propagate the exception to `main`. In production applications, catch/log interface-probing errors per feature and decide whether multicast can be skipped; **do not swallow errors and conclude multicast is supported**.
 
-### 7.2. Lệnh biên dịch và chạy
+### 7.2. Compile and Run Commands
 
-Tạo file đúng tên `UdpFamilyProbe.java`. Dùng một JDK hiện đại hỗ trợ target 15, ví dụ JDK 21 hoặc mới hơn:
+Create the file with the exact name `UdpFamilyProbe.java`. Use a modern JDK supporting target 15, such as JDK 21 or newer:
 
 ```bash
 javac --release 15 -encoding UTF-8 UdpFamilyProbe.java
 java UdpFamilyProbe
 ```
 
-Chương trình đã được **biên dịch thành công với `--release 15`** và chạy trên **OpenJDK 24** trong môi trường kiểm thử.
+The program **compiled cleanly with `--release 15`** and ran on **OpenJDK 24** in the test environment.
 
-**Ví dụ stdout thực tế trên một máy Windows/JDK 24 được kiểm thử:**
+**Example actual stdout on a tested Windows/JDK 24 machine:**
 
 ```text
 INET.openBind=OK
@@ -373,15 +373,15 @@ reusePortAdvertised=false
 reusePortSet=SKIPPED
 ```
 
-**Đây là output ghi nhận trên một môi trường, không phải output được bảo đảm trên mọi máy.** Nếu IPv6 bị tắt, có thể xuất hiện `INET6.probe=UNAVAILABLE:UnsupportedOperationException` hoặc một loại lỗi I/O khác. Nếu socket mở/bind được nhưng datagram không về trong 1.5 giây, chương trình có thể in `INET6.loopbackReceive=NO_DATAGRAM`. Trên hệ điều hành khác, `reusePortAdvertised=true` và `reusePortSet=true` cũng có thể xuất hiện.
+**This is observed output in one environment, not output guaranteed on every machine.** If IPv6 is disabled, `INET6.probe=UNAVAILABLE:UnsupportedOperationException` or another error type may appear. If the socket opens/binds yet no datagram returns within 1.5 seconds, the program may print `INET6.loopbackReceive=NO_DATAGRAM`. On another OS, `reusePortAdvertised=true` and `reusePortSet=true` may appear.
 
-**Tại sao lại ghi `sentBytes=5`?** `"probe"` là năm ký tự ASCII, mã hóa UTF-8 thành đúng năm byte. `sender.send(...)` trả về số byte được gửi từ `ByteBuffer`. Tuy nhiên, thành công của send **không tự bảo đảm** receiver đã nhận; chỉ dòng `loopbackReceive=OK` mới là bằng chứng **chương trình thực sự đã đọc đúng payload** trong lần thử ấy.
+**Why does it print `sentBytes=5`?** `"probe"` is five ASCII characters, UTF-8 encoded into exactly five bytes. `sender.send(...)` returns the number of bytes sent from the `ByteBuffer`. However, send succeeding **does not guarantee** the receiver received it; only `loopbackReceive=OK` is evidence that **the program actually read the exact payload** in that test run.
 
-### 7.3. Probe multicast khi thật sự cần
+### 7.3. Probing Multicast When Truly Needed
 
-Chương trình **không tự chọn interface để join nhóm** vì interface trên máy không thể đoán từ tên OS.
+The program **does not guess an interface to join a group** because machine interfaces cannot be guessed from OS names.
 
-Bạn có thể xem các interface đang có bằng công cụ OS hoặc một đoạn Java riêng, ví dụ:
+You can list existing interfaces using OS tools or a small Java snippet, for example:
 
 ```java
 for (NetworkInterface ni :
@@ -392,76 +392,76 @@ for (NetworkInterface ni :
 }
 ```
 
-Đoạn này chỉ là **mảnh minh họa** trong một method có `throws Exception`, với import `java.net.NetworkInterface`, `java.util.Collections`. Chọn một interface thực sự có **IPv4 address** trên mạng mà bạn quản lý. Không hard-code `eth0` hoặc tên adapter Windows vào ứng dụng chung.
+This snippet is only an **illustrative fragment** inside a method declaring `throws Exception`, with imports for `java.net.NetworkInterface` and `java.util.Collections`. Choose an interface that actually has an **IPv4 address** on a network you manage. Do not hardcode `eth0` or Windows adapter names into general applications.
 
-Với tên interface tìm được:
+With the discovered interface name:
 
 ```bash
 java UdpFamilyProbe <interface-name>
 ```
 
-`<interface-name>` ở đây là **placeholder của lệnh terminal**, cần thay bằng tên thật, không gõ các dấu `<` và `>`.
+`<interface-name>` here is a **terminal command placeholder**; replace it with the real name without typing `<` and `>`.
 
-Khi môi trường cho phép join IPv4 group, chương trình in thêm:
+When the environment permits joining the IPv4 group, the program prints additionally:
 
 ```text
 multicastJoin=true
 multicastDropped=true
 ```
 
-Hai dòng này đã được kiểm thử trên một interface multicast-capable của môi trường OpenJDK 24. Chúng xác nhận **`MembershipKey` được tạo, valid trước `drop` và invalid sau `drop`**. Chúng **không** chứng minh một sender ở host khác sẽ chuyển phát đến đây. Nếu interface không phù hợp, output có thể là `multicast=INTERFACE_UNAVAILABLE`, `multicast=NO_IPV4_ADDRESS` hoặc `multicast=UNAVAILABLE:...`.
+These two lines were verified on a multicast-capable interface in the OpenJDK 24 environment. They confirm **`MembershipKey` was created, valid before `drop`, and invalid after `drop`**. They **do not** prove a sender on another host will deliver packets here. If the interface is unsuitable, output may be `multicast=INTERFACE_UNAVAILABLE`, `multicast=NO_IPV4_ADDRESS`, or `multicast=UNAVAILABLE:...`.
 
-**`MulticastChannel.join(...)` chỉ nên được chạy khi multicast thực sự là nhu cầu của ứng dụng.** Không cần join một nhóm bất kỳ trong mọi lần app khởi động chỉ để “kiểm tra xem có mạng không”. Đối với production, thực hiện capability check phù hợp với địa chỉ group/interface, và quản lý membership trong lifecycle rõ ràng.
+**`MulticastChannel.join(...)` should only be run when multicast is truly an application requirement.** Do not join an arbitrary group on every app startup just to “check if there is network”. In production, perform capability checks matching the actual group address/interface, and manage membership with a clear lifecycle.
 
-### 7.4. Từng phần của ví dụ cho ta biết gì?
+### 7.4. What Does Each Part of the Example Tell Us?
 
-| Kết quả | Điều đã kiểm tra thật | Điều vẫn cần kiểm tra riêng |
+| Result | What was genuinely tested | What still needs separate testing |
 | --- | --- | --- |
-| `INET.openBind=OK` | Tạo được IPv4 DatagramChannel và bind loopback local | Kết nối tới remote IPv4 không? |
-| `INET6.openBind=OK` | Tạo được IPv6 DatagramChannel và bind loopback `::1` | Có IPv6 route ra mạng ngoài hay không? |
-| `*.sentBytes=5` | Socket đã chấp nhận thao tác gửi năm byte | Packet có được nhận không? |
-| `*.loopbackReceive=OK` | Receiver nhận và giải mã đúng một datagram loopback | Firewall/routing tới peer khác? |
-| `reusePortAdvertised=true/false` | Danh sách options khai báo hỗ trợ `SO_REUSEPORT` | OS có phân phối giữa nhiều sockets theo yêu cầu không? |
-| `reusePortSet=true` | Giá trị option được set/read lại thành true | Nhiều socket có bind chung port và nhận như thiết kế không? |
-| `multicastJoin=true` | Thao tác join group trên interface thành công | Router/IGMP/firewall chuyển phát group không? |
-| `multicastDropped=true` | MembershipKey invalid sau drop | Packet đã vào receive queue trước drop có còn không? |
+| `INET.openBind=OK` | Created an IPv4 DatagramChannel and bound local loopback | Can it reach remote IPv4? |
+| `INET6.openBind=OK` | Created an IPv6 DatagramChannel and bound `::1` loopback | Is there an external IPv6 route? |
+| `*.sentBytes=5` | Socket accepted sending five bytes | Was the packet received? |
+| `*.loopbackReceive=OK` | Receiver read and decoded an exact loopback datagram | Firewalls/routing to another peer? |
+| `reusePortAdvertised=true/false` | Options list declares `SO_REUSEPORT` support | Does the OS distribute across sockets as required? |
+| `reusePortSet=true` | Option value set and read back as true | Can multiple sockets bind the same port and receive as designed? |
+| `multicastJoin=true` | Joining the group on the interface succeeded | Do routers/IGMP/firewalls forward the group? |
+| `multicastDropped=true` | MembershipKey is invalid after drop | Were packets queued prior to drop still remaining? |
 
-## 8. Thiết kế fallback đúng: chỉ đổi phương án nếu giao thức cho phép
+## 8. Designing Proper Fallback: Switch Alternatives Only If the Protocol Permits
 
-Một chiến lược thường gặp là ưu tiên IPv6, nếu không khả dụng thì dùng IPv4. Nhưng nó chỉ đúng khi **ứng dụng thực sự hỗ trợ IPv4 fallback**.
+A common strategy is preferring IPv6 and using IPv4 if unavailable. However, this is valid only when **the application genuinely supports IPv4 fallback**.
 
-### 8.1. Trường hợp có thể fallback
+### 8.1. Cases Where Fallback Is Valid
 
-Giả sử dịch vụ nội bộ được cấu hình cho **cả IPv4 và IPv6**, server có endpoints theo cả hai family, và giao thức ứng dụng không thay đổi ý nghĩa khi chuyển IP family:
+Suppose an internal service is configured for **both IPv4 and IPv6**, the server exposes endpoints for both families, and the application protocol does not change meaning when switching IP families:
 
 ```text
-Nếu có endpoint IPv6 được phép:
-    thử family INET6 và hoạt động I/O thật
-    nếu thành công -> sử dụng IPv6
+If a permitted IPv6 endpoint exists:
+    try INET6 family and real I/O operations
+    if successful -> use IPv6
 
-Nếu endpoint IPv6 không tồn tại/không dùng được:
-    thử endpoint IPv4 được phép với family INET
-    nếu thành công -> sử dụng IPv4
+If IPv6 endpoint does not exist / cannot be used:
+    try permitted IPv4 endpoint with INET family
+    if successful -> use IPv4
 
-Nếu không có phương án nào hoạt động:
-    báo lỗi rõ, không giả vờ "connected"
+If neither option works:
+    report error clearly; do not pretend "connected"
 ```
 
-Đây là pseudocode kiến trúc. **Không** dùng một lỗi UDP send để tự suy ra có thể thay server identity hoặc bỏ yêu cầu xác thực; fallback phải giữ đúng chính sách trust, key, certificate/credentials, endpoint và protocol version của ứng dụng.
+This is architectural pseudocode. **Do not** take a UDP send error as permission to swap server identity or skip authentication; fallback must preserve the application's trust policy, keys, certificates/credentials, endpoint, and protocol version.
 
-### 8.2. Trường hợp **không được** fallback
+### 8.2. Cases Where Fallback Is **Not Allowed**
 
-- API/giao thức **bắt buộc IPv6**, chẳng hạn remote endpoint chỉ có AAAA record; chuyển sang IPv4 làm không có đúng peer.
-- Ứng dụng sử dụng **IPv6 multicast group** và cần membership/SSM theo IPv6; không được âm thầm đổi sang một group IPv4 không tương ứng.
-- Chính sách mạng bắt buộc interface/segment cụ thể; fallback sang NIC khác có thể làm lộ dữ liệu hoặc đi sai route.
-- Tính năng quan trọng phụ thuộc `SO_REUSEPORT` hoặc multicast source filtering; tự tắt mà không có thiết kế khác có thể gây sai phân phối hoặc mất kiểm soát.
-- Chứng thực/authorization gắn với endpoint và protocol metadata; không dùng bất kỳ endpoint có cùng hostname để bỏ qua bước kiểm tra bảo mật.
+- API/protocol **mandates IPv6**, e.g., the remote endpoint only has an AAAA record; switching to IPv4 fails to target the right peer.
+- Application uses an **IPv6 multicast group** and requires IPv6 membership/SSM; never silently switch to an unrelated IPv4 group.
+- Network policy requires a specific interface/segment; falling back to another NIC could leak data or misroute traffic.
+- Critical functionality depends on `SO_REUSEPORT` or multicast source filtering; turning it off silently without another design can break distribution or lose control.
+- Authentication/authorization is tied to endpoint and protocol metadata; do not use just any endpoint sharing a hostname to bypass security checks.
 
-**Nguyên tắc:** *Optional performance optimization* có thể tắt khi unsupported. *Required protocol/security invariant* phải được thỏa hoặc fail rõ.
+**Principle:** *Optional performance optimizations* can be disabled when unsupported. *Required protocol/security invariants* must be satisfied or fail explicitly.
 
-## 9. Đừng coi `os.name` và phiên bản JDK là bảng khả năng mạng
+## 9. Do Not Treat `os.name` and JDK Version as a Network Capability Table
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 String os = System.getProperty("os.name");
@@ -472,80 +472,80 @@ if (os.contains("Linux")) {
 }
 ```
 
-Đây là **phản ví dụ**; có thể biên dịch khi đặt trong method nhưng **sai về nguyên tắc suy luận**.
+This is a **counter-example**; it compiles inside a method yet is **flawed in reasoning**.
 
-Tại sao?
+Why?
 
-- Linux containers có namespace network và sysctls riêng, có thể tắt IPv6, không cấp quyền join multicast hoặc không có route.
-- Windows có nhiều loại adapter/VPN/virtual switches; IPv6 có thể bật nhưng outbound multicast vẫn không đi được.
-- macOS có thể có `SO_REUSEPORT` nhưng cách distribute UDP datagrams giữa sockets khác Linux.
-- Cloud mạng có thể chặn multicast dù `NetworkInterface.supportsMulticast()` trả `true`.
-- OS firewall, SELinux, endpoint security và quyền process có thể thay đổi thành công/thất bại theo deployment.
-- JDK provider, option set, DNS policy và network properties khác nhau dù OS build giống nhau.
-- Một OS update, cấu hình VPN hoặc container restart có thể thay đổi khả năng thực tế **mà không đổi chuỗi `os.name`**.
+- Linux containers have separate network namespaces and sysctls; IPv6 may be disabled, multicast join disallowed, or routes missing.
+- Windows has diverse adapters/VPNs/virtual switches; IPv6 may be enabled while outbound multicast cannot traverse.
+- macOS may have `SO_REUSEPORT`, yet how it distributes UDP datagrams across sockets differs from Linux.
+- Cloud networks may drop multicast even though `NetworkInterface.supportsMulticast()` returns `true`.
+- OS firewalls, SELinux, endpoint security, and process privileges can change success/failure per deployment.
+- JDK providers, option sets, DNS policies, and network properties vary even on identical OS builds.
+- An OS update, VPN configuration, or container restart can change actual capabilities **without changing the `os.name` string**.
 
-**Dùng `os.name`/version để quan sát, không để tự thay thế runtime feature probing.**
+**Use `os.name`/version for observability, never as a substitute for runtime feature probing.**
 
-## 10. NetworkInterface: khả năng của NIC chưa bằng khả năng của network
+## 10. NetworkInterface: NIC Capability Is Not Network Capability
 
-Các method hữu ích trong `java.net.NetworkInterface`:
+Useful methods in `java.net.NetworkInterface`:
 
-| Method | Trả lời câu hỏi | Giới hạn |
+| Method | Question answered | Limitations |
 | --- | --- | --- |
-| `getNetworkInterfaces()` | Host/container đang nhìn thấy interfaces nào? | Có thể trả interface ảo hoặc cấu hình hạn chế |
-| `getByName(name)` | Interface được chọn có còn tồn tại? | Tên có thể thay đổi sau reboot/deploy |
-| `isUp()` | Interface đang up theo OS? | Không đảm bảo route/multicast delivery |
-| `supportsMulticast()` | OS báo interface hỗ trợ multicast? | Không bảo đảm switch/router/cloud cho qua |
-| `isLoopback()` | Interface là loopback? | Không giống một NIC truyền ra LAN |
-| `getInetAddresses()` | Interface đang có IPv4/IPv6 addresses nào? | Địa chỉ tồn tại không chứng minh peer reachable |
-| `getIndex()` | Index interface, cần chú ý với IPv6 scope | Index cũng có thể thay đổi |
-| `getInterfaceAddresses()` | Địa chỉ và prefix/broadcast metadata | Không thay chính sách mạng thực tế |
+| `getNetworkInterfaces()` | Which interfaces does the host/container see? | May return virtual or restricted interfaces |
+| `getByName(name)` | Does the chosen interface still exist? | Names can change after reboot/redeploy |
+| `isUp()` | Is the interface up per the OS? | Does not guarantee routing or multicast delivery |
+| `supportsMulticast()` | Does the OS report multicast support on the interface? | Does not guarantee switches/routers/cloud pass it |
+| `isLoopback()` | Is the interface a loopback? | Different from a NIC transmitting onto a LAN |
+| `getInetAddresses()` | Which IPv4/IPv6 addresses does the interface currently have? | Address existence does not prove peers are reachable |
+| `getIndex()` | Interface index, important for IPv6 scopes | Indices can also change |
+| `getInterfaceAddresses()` | Addresses and prefix/broadcast metadata | Does not replace real network policy |
 
-### 10.1. Kiểm tra đúng IP family
+### 10.1. Check the Right IP Family
 
-Nếu join IPv4 group, interface nên có **IPv4 address** phù hợp. Nếu join IPv6 multicast group, phải kiểm tra **IPv6 address/scope** tương ứng. Điều kiện `isUp() && supportsMulticast()` **chưa đủ** để suy ra cả hai family được dùng.
+If joining an IPv4 group, the interface should have a suitable **IPv4 address**. If joining an IPv6 multicast group, verify the corresponding **IPv6 address/scope**. The condition `isUp() && supportsMulticast()` **is not enough** to infer both families are usable.
 
-Java cung cấp `Inet4Address` và `Inet6Address` để kiểm tra address family:
+Java provides `Inet4Address` and `Inet6Address` to check address family:
 
 ```java
 boolean hasIPv4 = Collections.list(ni.getInetAddresses()).stream()
         .anyMatch(address -> address instanceof Inet4Address);
 ```
 
-Đoạn này giả định `ni` tồn tại và các import `java.net.Inet4Address`, `java.util.Collections` có sẵn. Không đánh giá family bằng cách tìm dấu `:` hoặc `.` trong `getHostAddress()` vì textual formatting, scope suffix và dạng địa chỉ hỗn hợp dễ khiến code sai.
+This snippet assumes `ni` exists and imports `java.net.Inet4Address` and `java.util.Collections` are present. Do not check the family by looking for `:` or `.` in `getHostAddress()`, because textual formatting, scope suffixes, and mixed address forms easily break string matching.
 
-### 10.2. Chọn source IP và interface khi gửi multicast
+### 10.2. Choosing Source IP and Interface When Sending Multicast
 
-`StandardSocketOptions.IP_MULTICAST_IF` chỉ định **outgoing interface**. Nó không tham gia nhóm để nhận; receiver cần `join(group, ni)` và local bind port. Đặt `IP_MULTICAST_TTL` và `IP_MULTICAST_LOOP` theo nhu cầu, nhưng không dùng những option ấy thay cho routing/security.
+`StandardSocketOptions.IP_MULTICAST_IF` specifies the **outgoing interface**. It does not join a group to receive; receivers need `join(group, ni)` and a local bound port. Set `IP_MULTICAST_TTL` and `IP_MULTICAST_LOOP` as needed, without substituting those options for routing/security.
 
-Nếu hệ thống có nhiều NIC, sender gửi qua A còn receiver join qua B, packet có thể không đến dù cả hai `supportsMulticast()`. Hãy log interface, group, port, family, TTL và quan sát packet delivery trên mạng được phép để chẩn đoán.
+If a host has multiple NICs and the sender transmits via A while the receiver joins via B, packets may never arrive even if both report `supportsMulticast()`. Log interface, group, port, family, and TTL, and observe packet delivery on authorized networks to diagnose.
 
-### 10.3. Kiểm tra thực tế nhưng không tạo traffic mạng tùy ý
+### 10.3. Test Realistically Without Generating Arbitrary Network Traffic
 
-Capability check cho multicast có thể được phân tầng:
+Multicast capability checks can be layered:
 
-1. Xác nhận group IP là multicast và family trùng với channel.
-2. Xác nhận NIC up/multicast và address family phù hợp.
-3. Mở/bind/`join` group trên một interface đã được phép dùng.
-4. **Chỉ khi thực sự cần kiểm chứng delivery**, gửi **test datagram được định danh** đến group/port trong mạng thử nghiệm do bạn quản lý; giới hạn TTL và payload.
-5. Nhận và kiểm tra source/sequence/protocol data, không dựa vào `send()` success.
+1. Verify the group IP is a multicast address and its family matches the channel.
+2. Verify the NIC is up/multicast-capable with the right address family.
+3. Open/bind/`join` the group on an authorized interface.
+4. **Only when delivery truly needs verification**, send an **identified test datagram** to the group/port on a test network you control, bounding TTL and payload.
+5. Receive and verify source/sequence/protocol data rather than relying on `send()` success.
 
-Đừng scan hoặc join hàng loạt groups trên mạng production chỉ để thu thập danh sách khả năng. Chọn phép thử có chi phí và tác động thấp nhất vẫn đủ trả lời câu hỏi kỹ thuật.
+Do not scan or join large numbers of groups on production networks solely to collect capability inventories. Choose the lowest-cost, lowest-impact check that still answers the technical question.
 
-## 11. Khác biệt giữa advertised option và effect thật
+## 11. Difference Between an Advertised Option and Real Effect
 
-Một ví dụ điển hình là **`SO_REUSEPORT`**. Không chỉ hỏi “Option có được khai báo không?” mà cần ba mức:
+A classic example is **`SO_REUSEPORT`**. Do not only ask “Is the option declared?”; check three levels:
 
-### Mức 1 — liệt kê
+### Level 1 — Listed
 
 ```java
 boolean advertised = channel.supportedOptions()
         .contains(StandardSocketOptions.SO_REUSEPORT);
 ```
 
-Kết quả `true` chỉ cho biết implementation báo có option đó. Kết quả `false` nói rằng **trên channel hiện tại** không nên thử `setOption` như một tính năng bình thường.
+`true` only means the implementation declares the option exists. `false` means **on the current channel** you should not try calling `setOption` as a normal feature.
 
-### Mức 2 — thử set/get
+### Level 2 — Try Set/Get
 
 ```java
 if (advertised) {
@@ -554,62 +554,62 @@ if (advertised) {
 }
 ```
 
-Đoạn minh họa chưa có xử lý exception; production phải xử lý `IOException` và `UnsupportedOperationException`. Chọn thời điểm thiết lập trước `bind` nếu behavior reuse cần ở bước bind. Không coi `enabled=true` là bảo đảm hai listeners thực sự có thể bind cùng địa chỉ/cổng.
+This illustrative snippet omits exception handling; production code must handle `IOException` and `UnsupportedOperationException`. Set it before `bind` when reuse behavior is needed at bind time. Do not treat `enabled=true` as a guarantee that two listeners can actually bind the exact same address/port.
 
-### Mức 3 — thử đúng use case
+### Level 3 — Test the Exact Use Case
 
-Nếu tính năng thật cần **nhiều UDP receivers cùng local port**:
+If the real feature requires **multiple UDP receivers on the same local port**:
 
-- Tạo hai sockets/channels trong môi trường test có cùng family, bind address và port.
-- Thiết lập options cần thiết trước `bind`; xác nhận **cả hai bind thành công**.
-- Gửi nhiều datagrams thử nghiệm từ nguồn đủ đa dạng để quan sát cách OS phân phối.
-- Không đưa một số lượng packet cụ thể thành tiêu chí portable nếu OS có chính sách hashing/load distribution khác nhau.
-- Nếu hệ thống bắt buộc nhận **một bản copy trên mỗi listener**, đừng đánh đồng `SO_REUSEPORT` với multicast group subscription; đó có thể là mô hình phân phối khác.
-- Kiểm tra lại sau OS/JDK/provider upgrades.
+- Create two sockets/channels in a test environment with the same family, bind address, and port.
+- Configure required options before `bind`; confirm **both bind successfully**.
+- Send multiple test datagrams from diverse sources to observe how the OS distributes them.
+- Do not make a specific packet distribution count a portable assertion if OSes use different hashing/load-distribution policies.
+- If the system requires **every listener to receive a copy**, do not confuse `SO_REUSEPORT` with multicast group subscription; that is a different delivery model.
+- Re-test after OS/JDK/provider upgrades.
 
-**Những hành vi tầng OS không có trong hợp đồng Java thì không nên biến thành assumption bắt buộc của business logic.**
+**OS-level behaviors outside the Java contract should not be turned into mandatory assumptions of business logic.**
 
-## 12. Phân loại lỗi và fallback có kiểm soát
+## 12. Error Classification and Controlled Fallback
 
-| Triệu chứng | Nơi gặp | Ý nghĩa có thể | Quyết định |
+| Symptom | Where observed | Possible meaning | Decision |
 | --- | --- | --- | --- |
-| `UnsupportedOperationException` với `open(INET6)` | Tạo channel | Family không được hỗ trợ/bật | Fallback IPv4 **nếu protocol cho phép**, nếu không fail rõ |
-| `IOException` với `open` hoặc `bind` | Socket/OS resource | Policy, địa chỉ không có, port conflict, hết tài nguyên | Chẩn đoán cụ thể; không mặc định “IPv6 unsupported” |
-| `BindException` | Local bind | Port/address đã dùng hoặc permission | Thử ephemeral port khi test, sửa cấu hình prod |
-| `UnsupportedAddressTypeException` | Bind/connect/send | Dùng loại `SocketAddress` không hợp lệ | Sửa kiểu/family, không giấu lỗi |
-| `UnsupportedOperationException` với `setOption` | Tùy chọn | Option không được channel hỗ trợ | Bỏ qua **chỉ nếu optional**, nếu required thì fail |
-| `IllegalArgumentException` với `setOption` | Tùy chọn | Giá trị sai hoặc ngoại lệ cụ thể của implementation | Sửa config/value, không “fallback mọi thứ” |
-| `ClosedChannelException` | I/O trên channel | Code đã đóng channel | Sửa lifecycle, không phải lỗi family |
-| `SocketException` khi đọc interface | `NetworkInterface` | Interface bị gỡ, OS policy, vấn đề mạng | Reload cấu hình/interface, retry có giới hạn |
-| `Selector.select(timeout) == 0` | Probe/receive | Chưa có packet ready | Ghi nhận `NO_DATAGRAM`, kiểm tra test/routing/firewall |
-| `send(...) == payload length` | UDP sender | Kernel chấp nhận bytes để gửi | **Chưa** chứng minh receiver nhận |
-| `Network is unreachable` | Send tới network/multicast | Route/interface/network policy không cho | Chọn interface/route phù hợp, không chỉ đổi family |
-| `NoRouteToHostException` | I/O network | Không có đường tới đích/route bị từ chối | Kiểm tra route/firewall, provider, địa chỉ |
-| `MembershipKey.isValid() == true` | Multicast join | Membership được tạo | Vẫn phải kiểm tra delivery ở tầng mạng |
-| `SecurityException` | Cấu hình/policy | Access bị từ chối | Phân quyền đúng, không tắt các biện pháp bảo vệ |
-| `UnknownHostException` | DNS resolution | Không phân giải được hostname hoặc cấu hình name service lỗi | Kiểm tra DNS, policy và endpoints; không tự đổi protocol |
+| `UnsupportedOperationException` with `open(INET6)` | Channel creation | Family unsupported/disabled | Fall back to IPv4 **if protocol allows**; otherwise fail clearly |
+| `IOException` with `open` or `bind` | Socket/OS resource | Policy, missing address, port conflict, resource exhaustion | Diagnose specifically; do not default to “IPv6 unsupported” |
+| `BindException` | Local bind | Port/address in use or permissions | Use ephemeral port in tests; fix prod config |
+| `UnsupportedAddressTypeException` | Bind/connect/send | Invalid `SocketAddress` type used | Fix type/family; do not hide the error |
+| `UnsupportedOperationException` with `setOption` | Options | Option unsupported by channel | Ignore **only if optional**; fail if required |
+| `IllegalArgumentException` with `setOption` | Options | Invalid value or implementation-specific validation | Fix config/value; do not “fall back from everything” |
+| `ClosedChannelException` | Channel I/O | Code closed the channel | Fix lifecycle, not a family issue |
+| `SocketException` reading interface | `NetworkInterface` | Interface removed, OS policy, network issue | Reload config/interface; bounded retry |
+| `Selector.select(timeout) == 0` | Probe/receive | No packet ready yet | Record `NO_DATAGRAM`; inspect test/routing/firewall |
+| `send(...) == payload length` | UDP sender | Kernel accepted bytes to transmit | **Does not** prove receiver received |
+| `Network is unreachable` | Send to network/multicast | Route/interface/network policy forbids it | Select proper interface/route, not just a family switch |
+| `NoRouteToHostException` | Network I/O | No route to destination / route rejected | Inspect route/firewall, provider, address |
+| `MembershipKey.isValid() == true` | Multicast join | Membership created | Still must verify network-layer delivery |
+| `SecurityException` | Config/policy | Access denied | Configure permissions properly; do not disable protections |
+| `UnknownHostException` | DNS resolution | Cannot resolve hostname or broken name service config | Check DNS, policy, and endpoints; do not change protocol |
 
-**Không bắt mọi `Exception` rồi gọi `DatagramChannel.open(INET)` như “cứu vãn”.** Nếu lỗi gốc là permission hoặc không có route, fallback có thể làm giấu sự cố hoặc vô tình đổi transport/security policy. Phân loại lỗi và ràng buộc fallback theo yêu cầu thực tế.
+**Do not catch any `Exception` and call `DatagramChannel.open(INET)` as a “rescue”.** If the root error is permissions or no route, falling back can mask failures or accidentally alter transport/security policy. Classify errors and constrain fallback to real requirements.
 
-### Khi runtime thay đổi trong lúc hoạt động
+### When Runtime Changes During Execution
 
-Ngay cả khi bước startup probe PASS, interface vẫn có thể bị disable, DNS có thể đổi, route có thể mất và firewall có thể cập nhật. Vì vậy:
+Even if the startup probe PASSes, an interface can later be disabled, DNS can change, routes can drop, and firewalls can be updated. Therefore:
 
-- Luôn xử lý `IOException` ở **mỗi I/O operation**, không coi startup probe là sự bảo đảm mãi mãi.
-- Có retry/backoff có giới hạn khi nghiệp vụ cho phép, không loop vô hạn ăn CPU.
-- Nếu socket/channel ở trạng thái không xác định sau lỗi I/O nghiêm trọng, đóng và tạo mới thay vì lạm dụng một object hỏng.
-- Nếu cần failover, revalidate remote endpoint, credentials và application session.
-- Ghi lại lý do thất bại ở mức phù hợp; tránh log dữ liệu nhạy cảm, secrets hoặc payload của người dùng.
+- Always handle `IOException` on **every I/O operation**, never treating startup probing as an eternal guarantee.
+- Use bounded retry/backoff when business logic permits, avoiding infinite CPU-burning loops.
+- If a socket/channel enters an indeterminate state after severe I/O errors, close and recreate it rather than abusing a broken object.
+- When failing over, revalidate the remote endpoint, credentials, and application session.
+- Log failure reasons at an appropriate level; avoid logging sensitive data, secrets, or user payloads.
 
-## 13. Cách tổ chức kiểm thử portable
+## 13. Organizing Portable Testing
 
-Nên tách **ba loại test** để không biến CI thành một bộ kiểm tra phụ thuộc mạng ngoài:
+Separate into **three test layers** so CI does not become a brittle suite dependent on external networks:
 
-### 13.1. Unit tests không phụ thuộc OS/network thật
+### 13.1. Unit Tests Independent of Real OS/Network
 
-Kiểm tra các hàm thuần: lựa chọn family từ `InetAddress`, mapping lỗi → quyết định fallback, validation cấu hình port/group/interface, byte serialization, giới hạn buffer, phân tích output.
+Test pure functions: family selection from `InetAddress`, error-to-fallback mapping, port/group/interface config validation, byte serialization, buffer bounds, and output parsing.
 
-Ví dụ quy tắc thuần:
+Example pure rule:
 
 ```java
 static StandardProtocolFamily familyFor(InetAddress address) {
@@ -623,116 +623,116 @@ static StandardProtocolFamily familyFor(InetAddress address) {
 }
 ```
 
-Đây là method minh họa cần nằm trong class và import `java.net.InetAddress`/`StandardProtocolFamily`. Nó quyết định family dựa trên **loại địa chỉ**, không dùng hostname text.
+This is an illustrative method needing a wrapping class and imports for `java.net.InetAddress`/`StandardProtocolFamily`. It chooses the family based on **address type**, not hostname text.
 
-### 13.2. Capability/integration tests tại môi trường chạy
+### 13.2. Capability/Integration Tests in the Runtime Environment
 
-Thực hiện những probe như chương trình `UdpFamilyProbe`:
+Run probes like `UdpFamilyProbe`:
 
-- IPv4 loopback có được mở/bind/gửi/nhận?
-- IPv6 loopback có được mở/bind/gửi/nhận?
-- `SO_REUSEPORT` có trong `supportedOptions`? Set được không?
-- Nếu cần multicast, interface/group được join/drop không?
-- Có thể chạy một test giữa hai máy cùng network (nếu phạm vi đã được cấp phép) để kiểm tra routing/firewall?
-- Nếu cần NIO nonblocking, `Selector` có báo readiness và ứng dụng xử lý null return không?
+- Can IPv4 loopback open/bind/send/receive?
+- Can IPv6 loopback open/bind/send/receive?
+- Is `SO_REUSEPORT` in `supportedOptions`? Can it be set?
+- If multicast is needed, can the interface/group be joined and dropped?
+- Can a test run between two hosts on the same network (within authorized scope) to check routing/firewalls?
+- If non-blocking NIO is needed, does `Selector` report readiness and does the app handle `null` returns?
 
-Không biến kết quả **một environment** thành sự thật toàn cầu. Chạy test tại những nơi thực sự deploy: dev workstation, CI, staging và production readiness nếu được phép.
+Do not turn the outcome of **one environment** into a universal truth. Run tests where you actually deploy: dev workstations, CI, staging, and production readiness checks where permitted.
 
-### 13.3. Load và failure-injection tests
+### 13.3. Load and Failure-Injection Tests
 
-Cho use case quan trọng:
+For critical use cases:
 
-- Test khi UDP packets bị drop/duplicate/reorder.
-- Test khi interface bị disable hoặc route đổi lúc chương trình chạy.
-- Test cổng đã bị process khác bind.
-- Test IPv6 disabled và IPv4-only environment.
-- Test cùng process có nhiều network interfaces/virtual adapters.
-- Test option từ chối hoặc không có trong danh sách.
-- Test transient I/O failures, deadline và backoff.
-- Test fallback **giữ nguyên security/identity policy**.
+- Test when UDP packets are dropped, duplicated, or reordered.
+- Test when an interface is disabled or routes change at runtime.
+- Test when the port is already bound by another process.
+- Test IPv6-disabled and IPv4-only environments.
+- Test with multiple network interfaces/virtual adapters in the same process.
+- Test rejected or unlisted options.
+- Test transient I/O failures, deadlines, and backoff.
+- Test that fallback **preserves security/identity policies**.
 
-Sử dụng network simulator/lab có kiểm soát, không tự tác động lên mạng production hoặc khiến health probe gửi lưu lượng multicast lớn ngoài yêu cầu.
+Use controlled network simulators/labs rather than impacting production networks or letting health probes send large unintended multicast traffic.
 
-## 14. Quan sát và cấu hình khi triển khai
+## 14. Observability and Configuration in Deployment
 
-Một log capability có giá trị nên chứa:
+A useful capability log should record:
 
-| Thuộc tính | Vì sao hữu ích |
+| Attribute | Why it is useful |
 | --- | --- |
-| JDK runtime/version, OS name/version | Dùng để **đối chiếu**, không quyết định khả năng |
-| Protocol family được yêu cầu | Cho biết application intended IPv4 hay IPv6 |
-| Family đã được mở/bind thành công | Tách lỗi cấp socket và cấp địa chỉ |
-| Local bind address/port (không phải secret) | Chẩn đoán xung đột port và wildcard/loopback |
-| Remote endpoint hoặc group/port đã cấu hình | Tìm lỗi route/address family |
-| Interface name/index và IP family | Tìm lỗi NIC/VPN/IPv6 scope |
-| Socket options được quảng bá và option set result | Xác định thiếu `SO_REUSEPORT`/multicast option |
-| Datagram send count và receive count, bytes, timeouts | Quan sát hành vi thật; không chỉ dựa vào `open` |
-| Exception **type** và bước I/O xảy ra | Phân loại lỗi và khôi phục |
-| Capability mode/fallback đã chọn | Biết ứng dụng đang chạy ở mode nào |
+| JDK runtime/version, OS name/version | Used for **correlation**, not deciding capabilities |
+| Requested protocol family | Shows whether the application intended IPv4 or IPv6 |
+| Family successfully opened/bound | Separates socket-level errors from address-level errors |
+| Local bind address/port (non-secret) | Diagnoses port conflicts and wildcard/loopback binds |
+| Configured remote endpoint or group/port | Spots route/address-family errors |
+| Interface name/index and IP family | Spots NIC/VPN/IPv6-scope issues |
+| Advertised socket options and set results | Identifies missing `SO_REUSEPORT`/multicast options |
+| Datagram send/receive counts, bytes, timeouts | Observes real behavior rather than just `open` |
+| Exception **type** and I/O step where it occurred | Classifies errors and drives recovery |
+| Selected capability mode/fallback | Shows which mode the app is running in |
 
-Với ứng dụng nhiều mạng, tốt nhất **giữ configuration tường minh**: enableIPv4, requireIPv6, preferredFamily, bindAddress, interfaceId, multicastGroup, port, TTL, retry deadlines và feature flags cho những option optional.
+For multi-network apps, it is best to **keep configuration explicit**: `enableIPv4`, `requireIPv6`, `preferredFamily`, `bindAddress`, `interfaceId`, `multicastGroup`, `port`, `TTL`, retry deadlines, and feature flags for optional options.
 
-Không lưu một “capability cache” vĩnh viễn chỉ dựa trên lần startup nếu môi trường có thay đổi interface/route. Cập nhật khi có network change signal phù hợp hoặc khi I/O fail, rồi tạo lại socket/channel theo chính sách.
+Do not hold a permanent “capability cache” based solely on startup if interfaces/routes can change at runtime. Refresh upon appropriate network change signals or I/O failures, then recreate sockets/channels per policy.
 
-### Quyết định fail-fast vs degrade gracefully
+### Fail-Fast vs. Degrade Gracefully Decisions
 
-| Yêu cầu | Nếu probe thất bại | Ví dụ |
+| Requirement | If probe fails | Example |
 | --- | --- | --- |
-| **Optional** diagnostic multicast | Log + tắt multicast mode | Ứng dụng vẫn chạy unicast nếu business cho phép |
-| **Optional** `SO_REUSEPORT` optimization | Chạy một receiver hoặc chiến lược khác đã test | Không giữ giả định multi-process port reuse |
-| **Required** IPv6 endpoint | Fail fast rõ ràng | Không “dịch” IPv6-only thành IPv4 |
-| **Required** multicast group receive | Không phát tín hiệu READY nếu chưa join được | Báo lỗi config/interface |
-| **Required** end-to-end delivery | Phải có application-level health/ACK nếu giao thức cung cấp | `open` hoặc `send` success không đủ |
-| **Security/identity constraint** | Không fallback sang endpoint thiếu xác thực | Giữ đúng TLS/DTLS/credentials và policy |
+| **Optional** diagnostic multicast | Log + disable multicast mode | App continues in unicast if business logic permits |
+| **Optional** `SO_REUSEPORT` optimization | Run one receiver or another tested strategy | Do not preserve multi-process port-reuse assumptions |
+| **Required** IPv6 endpoint | Fail fast clearly | Do not “translate” IPv6-only into IPv4 |
+| **Required** multicast group receive | Do not signal READY until joined | Report config/interface error |
+| **Required** end-to-end delivery | Must have application-level health/ACK if protocol provides it | `open` or `send` success is insufficient |
+| **Security/identity constraint** | Do not fall back to unauthenticated endpoints | Maintain exact TLS/DTLS/credentials and policy |
 
-## 15. Lỗi suy nghĩ thường gặp
+## 15. Common Reasoning Mistakes
 
-1. **“JDK hỗ trợ API nên OS chắc chắn hỗ trợ.”** API Java tồn tại nhưng native socket/network có thể unavailable.
-2. **“Máy là Linux nên `SO_REUSEPORT` luôn có.”** Containers, kernel, policy và providers khác nhau; kiểm tra `supportedOptions` và behavior thật.
-3. **“Có `::1` là có IPv6 Internet.”** IPv6 loopback chỉ chứng minh đường local.
-4. **“`open(INET6)` thành công nên IPv4 cũng nhận được.”** Dual-stack phụ thuộc platform; thử riêng hoặc dùng channels riêng.
-5. **“`supportsMulticast()` là đủ để nhận multicast.”** Cần đúng group/interface/port/join/routing/firewall và sender.
-6. **“`IP_MULTICAST_LOOP=true` chắc chắn tự nhận datagram.”** OS có thể không deliver theo cách trông đợi.
-7. **“`SO_REUSEADDR` và `SO_REUSEPORT` tương đương.”** Tên khác, semantics/platform differences khác; phải test đúng use case.
-8. **“`getOption` true nghĩa toàn bộ hành vi OK.”** Nó chỉ xác nhận value được báo lại, không chứng minh packet distribution.
-9. **“`send` thành công nghĩa peer đã nhận.”** UDP không có ACK ở tầng vận chuyển.
-10. **“Gọi `System.setProperty` rồi sockets cũ tự đổi behavior.”** Nhiều Java networking properties được đọc lúc VM startup.
-11. **“Cứ `catch(IOException)` rồi fallback IPv4 là an toàn.”** Lỗi có thể là permission, route, resource exhaustion hoặc policy bắt buộc IPv6.
-12. **“Test chạy được trên máy mình thì mọi host đều chạy được.”** Feature probe cần chạy ở môi trường deployment thật.
-13. **“Dùng tên hostname để xác định family.”** A/AAAA records và DNS policy có thể đổi; quyết định từ `InetAddress` thực tế.
-14. **“UDP connect là handshake.”** `DatagramChannel.connect` chỉ gắn một remote peer cục bộ; không có bảo đảm remote tồn tại.
-15. **“Capability probe có thể chạy một lần rồi tin mãi.”** Interface/route/firewall có thể thay đổi trong runtime.
+1. **“The JDK supports the API so the OS definitely supports it.”** The Java API exists, yet native sockets/networking may be unavailable.
+2. **“It's Linux so `SO_REUSEPORT` is always available.”** Containers, kernels, policies, and providers vary; check `supportedOptions` and real behavior.
+3. **“Having `::1` means having IPv6 Internet.”** IPv6 loopback only proves local paths.
+4. **“`open(INET6)` succeeded so IPv4 works too.”** Dual-stack is platform-dependent; test separately or use separate channels.
+5. **“`supportsMulticast()` is enough to receive multicast.”** You need the right group/interface/port/join/routing/firewall and sender.
+6. **“`IP_MULTICAST_LOOP=true` guarantees self-delivery of datagrams.”** The OS might not deliver as expected.
+7. **“`SO_REUSEADDR` and `SO_REUSEPORT` are equivalent.”** Different names, semantics, and platform differences; test the exact use case.
+8. **“`getOption` returning true means the entire behavior is OK.”** It only confirms the reported value, not packet distribution.
+9. **“`send` succeeding means the peer received it.”** UDP has no transport-layer ACK.
+10. **“Calling `System.setProperty` makes existing sockets switch behavior.”** Many Java networking properties are read at VM startup.
+11. **“Catching `IOException` and falling back to IPv4 is always safe.”** The error may be permissions, routing, resource exhaustion, or an IPv6-mandatory policy.
+12. **“Tests pass on my machine so every host will pass.”** Feature probes must run in real deployment environments.
+13. **“Using the hostname string to determine the family.”** A/AAAA records and DNS policies can change; decide from the actual `InetAddress`.
+14. **“UDP connect is a handshake.”** `DatagramChannel.connect` only pins a remote peer locally; there is no guarantee the remote exists.
+15. **“A capability probe can run once and be trusted forever.”** Interfaces/routes/firewalls can change at runtime.
 
-## 16. Checklist đưa vào sản phẩm
+## 16. Production Checklist
 
-- [ ] Đã tách **API availability, socket family, bind, option, interface và delivery** thành các kiểm tra riêng chưa?
-- [ ] Chọn `INET` hoặc `INET6` dựa vào nhu cầu thực tế và loại IP địa chỉ đích, thay vì `os.name`?
-- [ ] Với multicast, channel family trùng group family, NIC hỗ trợ và đã join thật?
-- [ ] Đã kiểm tra `supportedOptions()` trước khi dùng những option optional, và xử lý set/get failure?
-- [ ] Với `SO_REUSEADDR`, `SO_REUSEPORT` hay một option phụ thuộc bind, đã thiết lập **trước bind** khi yêu cầu?
-- [ ] Đã dùng explicit IPv4/IPv6 loopback và ephemeral port để test mà không phụ thuộc Internet?
-- [ ] Đã có timeout và không giả định mọi datagram sẽ đến hoặc theo đúng thứ tự?
-- [ ] Đã phân biệt `send succeeded`, `receive succeeded` và **application-level validation succeeded**?
-- [ ] Đã phân loại `UnsupportedOperationException`, `IOException`, `IllegalArgumentException`, `ClosedChannelException` và các lỗi cấu hình khác đúng ý nghĩa?
-- [ ] Fallback IPv4/IPv6 hoặc optional feature có được business/security protocol cho phép?
-- [ ] Đã dùng NetworkInterface thực tế của runtime, quan tâm IPv4/IPv6, VPN, NIC ảo và interface down?
-- [ ] Đã chạy integration test khi nhiều sockets cùng bind, khi cần multicast delivery và khi có firewall/router policy?
-- [ ] Có log/metrics cho family, interface, options, errors, timeouts mà không ghi dữ liệu nhạy cảm?
-- [ ] Có chuẩn bị xử lý lỗi/reconnect khi network thay đổi lúc runtime?
-- [ ] Runtime triển khai có đang được hỗ trợ và đã test trên đúng JDK/OS/container của production chưa?
+- [ ] Separated **API availability, socket family, bind, options, interfaces, and delivery** into distinct checks?
+- [ ] Chosen `INET` or `INET6` based on real requirements and target IP address type, rather than `os.name`?
+- [ ] For multicast, does channel family match group family, does the NIC support it, and did `join` succeed?
+- [ ] Checked `supportedOptions()` before using optional options, and handled set/get failures?
+- [ ] For `SO_REUSEADDR`, `SO_REUSEPORT`, or bind-dependent options, configured **before bind** when required?
+- [ ] Used explicit IPv4/IPv6 loopback and ephemeral ports to test without Internet dependencies?
+- [ ] Configured timeouts and avoided assuming all datagrams arrive or arrive in order?
+- [ ] Distinguished `send succeeded`, `receive succeeded`, and **application-level validation succeeded**?
+- [ ] Properly classified `UnsupportedOperationException`, `IOException`, `IllegalArgumentException`, `ClosedChannelException`, and other config errors?
+- [ ] Are IPv4/IPv6 fallbacks or optional features permitted by business/security protocols?
+- [ ] Used real runtime `NetworkInterface`s, accounting for IPv4/IPv6, VPNs, virtual NICs, and down interfaces?
+- [ ] Run integration tests for multi-socket binding, required multicast delivery, and firewall/router policies?
+- [ ] Added logs/metrics for family, interface, options, errors, and timeouts without logging sensitive data?
+- [ ] Prepared error handling/reconnection if the network changes at runtime?
+- [ ] Is the deployment runtime supported and tested on the exact production JDK/OS/container?
 
-## 17. Tài liệu chính thức đang áp dụng
+## 17. Official Documentation Currently Applicable
 
-- **Java SE 15 — `DatagramChannel`**: `open()` vs `open(ProtocolFamily)`, IPv4/IPv6, `bind`, `send`, `receive`, socket options và exceptions: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- **Java SE 25 — `DatagramChannel`** (API hiện đại, cùng khái niệm family): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- **Java SE 15 — `NetworkChannel`**: `supportedOptions()`, `getOption` và `setOption`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/NetworkChannel.html
+- **Java SE 15 — `DatagramChannel`**: `open()` vs. `open(ProtocolFamily)`, IPv4/IPv6, `bind`, `send`, `receive`, socket options, and exceptions: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- **Java SE 25 — `DatagramChannel`** (modern API, same family concepts): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- **Java SE 15 — `NetworkChannel`**: `supportedOptions()`, `getOption`, and `setOption`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/NetworkChannel.html
 - **Java SE 15 — `StandardProtocolFamily`** (`INET`, `INET6`): https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/StandardProtocolFamily.html
-- **Java SE hiện đại — `StandardSocketOptions`**: `SO_REUSEPORT`, `SO_REUSEADDR` và multicast options: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardSocketOptions.html
-- **Java SE 15 — `NetworkInterface`**: trạng thái NIC, địa chỉ IP, multicast capability: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/NetworkInterface.html
-- **Java SE 15 — `MulticastChannel`**: join group, source filtering và cấu hình interface: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/MulticastChannel.html
-- **Java SE 25 — Networking Properties**: `java.net.preferIPv4Stack` và `java.net.preferIPv6Addresses` đọc từ lúc JVM startup: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/doc-files/net-properties.html
-- **Java SE 15 — `Selector` và `SelectionKey`**: timeout/nonblocking readiness: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/Selector.html
-- **RFC 8085 — UDP Usage Guidelines**: các giới hạn delivery, packet size, flow/congestion và cách sử dụng UDP: https://www.rfc-editor.org/rfc/rfc8085
-- **RFC 1112 — IP Multicasting**: nguyên tắc group/network delivery: https://www.rfc-editor.org/rfc/rfc1112
+- **Modern Java SE — `StandardSocketOptions`**: `SO_REUSEPORT`, `SO_REUSEADDR`, and multicast options: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardSocketOptions.html
+- **Java SE 15 — `NetworkInterface`**: NIC state, IP addresses, multicast capability: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/NetworkInterface.html
+- **Java SE 15 — `MulticastChannel`**: group join, source filtering, and interface configuration: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/MulticastChannel.html
+- **Java SE 25 — Networking Properties**: `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses` read at JVM startup: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/doc-files/net-properties.html
+- **Java SE 15 — `Selector` and `SelectionKey`**: timeouts/non-blocking readiness: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/Selector.html
+- **RFC 8085 — UDP Usage Guidelines**: delivery limits, packet sizes, flow/congestion, and UDP usage: https://www.rfc-editor.org/rfc/rfc8085
+- **RFC 1112 — IP Multicasting**: group/network delivery principles: https://www.rfc-editor.org/rfc/rfc1112
 
-**Kết luận:** Để Java 15+ làm việc ổn định trên nhiều hệ điều hành, hãy **chọn protocol family có chủ đích, kiểm tra socket mở/bind được, khảo sát tùy chọn nhưng không quá tin `supportedOptions()`, thử giao tiếp UDP thực tế trong phạm vi được phép, rồi fallback theo chính sách**. Một ứng dụng mạng portable không phải ứng dụng đoán đúng tên OS — mà là ứng dụng phân biệt được **khả năng có thật**, lỗi môi trường, giới hạn giao thức và quyết định phục hồi an toàn.
+**Conclusion:** For Java 15+ to operate reliably across operating systems, **choose the protocol family intentionally, verify sockets can open and bind, inspect options without over-trusting `supportedOptions()`, test real UDP communication within permitted scope, and fall back according to policy**. A portable network application is not one that guesses OS names accurately — it is one that distinguishes **real capabilities**, environmental errors, protocol limits, and safe recovery decisions.

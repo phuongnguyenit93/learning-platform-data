@@ -1,125 +1,125 @@
-# ArithmeticException khi trị tuyệt đối không thể biểu diễn (Java 15+)
+# ArithmeticException When Absolute Value Cannot Be Represented (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Hiểu tại sao lấy trị tuyệt đối của một số nguyên âm đôi khi **không thể cho kết quả dương cùng kiểu dữ liệu**, vì sao **Math.abs(int/long)** có thể trả về số âm, và cách **Math.absExact(int/long)** phát hiện tình huống này bằng **ArithmeticException**. Biết chọn cách xử lý khi cần báo lỗi tràn số hoặc khi thực sự cần độ lớn chính xác vượt phạm vi int/long.
+Understand why taking the absolute value of a negative integer sometimes **cannot produce a positive result of the same data type**, why **Math.abs(int/long)** can return a negative number, and how **Math.absExact(int/long)** detects this condition with **ArithmeticException**. Know how to choose a handling strategy when overflow must be reported or when an exact magnitude exceeding int/long range is genuinely needed.
 
-**Math.absExact(int)** và **Math.absExact(long)** là API chuẩn được bổ sung từ **Java 15**, vẫn được hỗ trợ trong **Java 17 trở lên**. ArithmeticException là ngoại lệ không bắt buộc phải khai báo trong mệnh đề throws vì kế thừa RuntimeException.
+**Math.absExact(int)** and **Math.absExact(long)** are standard APIs added in **Java 15** and remain supported in **Java 17 and later**. ArithmeticException is an unchecked exception that does not need to be declared in a throws clause because it extends RuntimeException.
 
-## 1. Vấn đề: miền giá trị số nguyên có dấu không đối xứng
+## 1. Problem: Asymmetric Signed Integer Ranges
 
-Java sử dụng biểu diễn số nguyên có dấu kiểu **bù hai (two's complement)**. Với số có N bit, có **một giá trị âm nhiều hơn** số giá trị dương:
+Java uses **two's complement** signed integer representation. For an N-bit integer, there is **one more negative value** than positive values:
 
-| Kiểu | Giá trị nhỏ nhất | Giá trị lớn nhất | Trị tuyệt đối của giá trị nhỏ nhất |
+| Type | Minimum value | Maximum value | Absolute value of minimum value |
 | --- | ---: | ---: | ---: |
-| int (32 bit) | -2.147.483.648 | 2.147.483.647 | 2.147.483.648 (không biểu diễn được bằng int) |
-| long (64 bit) | -9.223.372.036.854.775.808 | 9.223.372.036.854.775.807 | 9.223.372.036.854.775.808 (không biểu diễn được bằng long) |
+| int (32-bit) | -2,147,483,648 | 2,147,483,647 | 2,147,483,648 (not representable as int) |
+| long (64-bit) | -9,223,372,036,854,775,808 | 9,223,372,036,854,775,807 | 9,223,372,036,854,775,808 (not representable as long) |
 
-Về toán học, trị tuyệt đối phải không âm: |x| = x nếu x ≥ 0, và |x| = -x nếu x < 0. Với **Integer.MIN_VALUE = -2^31**, kết quả cần là **2^31**; nhưng số dương lớn nhất của int chỉ là **2^31 - 1**. Tương tự, **Long.MIN_VALUE = -2^63** cần **2^63** khi lấy trị tuyệt đối, cũng vượt phạm vi long.
+Mathematically, the absolute value must be non-negative: |x| = x if x ≥ 0, and |x| = -x if x < 0. For **Integer.MIN_VALUE = -2^31**, the required result is **2^31**, yet the largest positive int is only **2^31 - 1**. Similarly, **Long.MIN_VALUE = -2^63** requires **2^63** for its absolute value, which also exceeds the long range.
 
-**Chỉ một đầu vào nguyên đặc biệt của mỗi kiểu** gây tràn trong phép lấy trị tuyệt đối: **Integer.MIN_VALUE** đối với int và **Long.MIN_VALUE** đối với long. Các số âm khác, số 0 và các số dương trong miền giá trị đều có trị tuyệt đối biểu diễn được.
+**Only one special integer input per type** overflows when taking the absolute value: **Integer.MIN_VALUE** for int and **Long.MIN_VALUE** for long. All other negative numbers, 0, and positive numbers in the range have representable absolute values.
 
-Ví dụ:
+Example:
 
 ~~~java
 Math.absExact(-25);                 // 25
 Math.absExact(0);                   // 0
 Math.absExact(Integer.MAX_VALUE);   // 2147483647
-Math.absExact(Integer.MIN_VALUE);   // ném ArithmeticException
+Math.absExact(Integer.MIN_VALUE);   // throws ArithmeticException
 ~~~
 
-Các dòng trên là **biểu thức minh họa**, không phải một tệp Java độc lập. Chương trình hoàn chỉnh có ở mục 5.
+The lines above are **illustrative expressions**, not a standalone Java file. A complete program is in Section 5.
 
-## 2. Sự khác nhau giữa Math.abs() và Math.absExact()
+## 2. Difference Between Math.abs() and Math.absExact()
 
-### Math.abs(int/long): trả về giá trị âm ở trường hợp MIN_VALUE
+### Math.abs(int/long): Returns a Negative Value at MIN_VALUE
 
-Trong phần lớn trường hợp, **Math.abs(x)** trả về trị tuyệt đối như mong muốn. Tuy nhiên, nếu truyền đúng giá trị thấp nhất của kiểu số nguyên có dấu:
+In most cases, **Math.abs(x)** returns the expected absolute value. However, if passed the exact lowest value of a signed integer type:
 
 ~~~java
 int oldResult = Math.abs(Integer.MIN_VALUE);
 long oldLongResult = Math.abs(Long.MIN_VALUE);
 ~~~
 
-Kết quả tương ứng vẫn là **-2147483648** và **-9223372036854775808**. Phương thức **Math.abs(int/long) không ném ArithmeticException** trong trường hợp này; nó trả về giá trị âm ban đầu. Đây là hành vi được Java quy định, không phải lỗi của JVM.
+The respective results remain **-2147483648** and **-9223372036854775808**. **Math.abs(int/long) does not throw ArithmeticException** in this case; it returns the original negative value. This is specified Java behavior, not a JVM bug.
 
-Điều nguy hiểm là chương trình có thể tiếp tục dùng giá trị âm trong nơi giả định trị tuyệt đối luôn không âm, chẳng hạn tính điểm, đo độ lớn, sắp xếp hoặc kiểm tra ngưỡng.
+The danger is that a program may continue using that negative value in code that assumes an absolute value is always non-negative—such as scoring, magnitude measurement, sorting, or threshold checks.
 
-### Math.absExact(int/long): báo lỗi khi trị tuyệt đối không biểu diễn được
+### Math.absExact(int/long): Reports an Error When the Absolute Value Is Unrepresentable
 
-**Math.absExact(x)** trả về trị tuyệt đối **nếu kết quả có thể biểu diễn đúng trong kiểu đầu vào**. Nếu kết quả dương vượt phạm vi đó, phương thức **ném ArithmeticException** ngay tại lời gọi:
+**Math.absExact(x)** returns the absolute value **if the result can be represented accurately in the input type**. If the positive result exceeds that range, the method **throws ArithmeticException** at the call site:
 
 ~~~java
 int a = Math.absExact(-25);    // 25
 long b = Math.absExact(-25L);  // 25
 
-// Hai lời gọi sau ném ArithmeticException:
+// The following two calls throw ArithmeticException:
 Math.absExact(Integer.MIN_VALUE);
 Math.absExact(Long.MIN_VALUE);
 ~~~
 
-**Không có giá trị trả về** khi ngoại lệ được ném. Nếu không bắt ngoại lệ ở đây hoặc ở tầng gọi phía trên, luồng thực thi bình thường bị ngắt. Không nên mô tả phương thức như “trả về số âm rồi mới ném lỗi”.
+**There is no return value** when an exception is thrown. Unless the exception is caught here or at a higher call layer, normal execution is interrupted. Do not describe the method as "returning a negative number and then throwing an error".
 
-Hai overload của Math.absExact chỉ nhận **int** hoặc **long**. Không có overload absExact dành riêng cho **float/double**; cũng không cần dùng phương thức này để giải quyết bài toán số thực theo cùng cơ chế.
+The two overloads of Math.absExact accept only **int** or **long**. There is no dedicated absExact overload for **float/double**, nor should this method be used to address floating-point issues by the same mechanism.
 
-## 3. Cơ chế gây ArithmeticException
+## 3. Mechanism Causing ArithmeticException
 
-Xét lời gọi:
+Consider the call:
 
 ~~~java
 Math.absExact(Integer.MIN_VALUE);
 ~~~
 
-Diễn biến logic:
+Logical sequence:
 
-1. Đầu vào là **-2.147.483.648**, nằm trong miền int hợp lệ.
-2. Trị tuyệt đối toán học là **+2.147.483.648**.
-3. Giá trị dương đó **lớn hơn Integer.MAX_VALUE**.
-4. Không tồn tại kết quả kiểu int vừa **không âm** vừa **chính xác** cho phép tính này.
-5. Math.absExact **ném ArithmeticException**, thay vì trả về một kết quả bị tràn.
+1. The input is **-2,147,483,648**, which is within the valid int range.
+2. The mathematical absolute value is **+2,147,483,648**.
+3. That positive value is **greater than Integer.MAX_VALUE**.
+4. No int result exists that is both **non-negative** and **exact** for this operation.
+5. Math.absExact **throws ArithmeticException** instead of returning an overflowed result.
 
-Tương tự, **Math.absExact(Long.MIN_VALUE)** ném ngoại lệ vì **+9.223.372.036.854.775.808** lớn hơn Long.MAX_VALUE.
+Likewise, **Math.absExact(Long.MIN_VALUE)** throws an exception because **+9,223,372,036,854,775,808** is greater than Long.MAX_VALUE.
 
-**ArithmeticException** là lớp ngoại lệ tổng quát cho các điều kiện số học bất thường, không chỉ phép chia nguyên cho 0. Trong bài này, nguyên nhân cụ thể là **trị tuyệt đối vượt phạm vi kiểu int/long**.
+**ArithmeticException** is a general exception class for exceptional arithmetic conditions, not limited to integer division by 0. In this lesson, the specific cause is **an absolute value exceeding the int/long type range**.
 
-**Không phụ thuộc vào số liệu nhập từ đâu:** dù giá trị được khai báo trực tiếp, đọc từ tệp, lấy từ API, tính từ biểu thức hay nhận làm tham số, quy tắc vẫn giống nhau. Vấn đề nằm ở **giá trị số nguyên**, không nằm ở cách viết literal.
+**Independent of where the number originates:** whether the value is declared directly, read from a file, fetched from an API, computed from an expression, or passed as a parameter, the rule is the same. The issue lies in the **integer value**, not how the literal is written.
 
-## 4. Các trường hợp biên phải ghi nhớ
+## 4. Boundary Cases to Remember
 
-| Biểu thức | Kết quả / hành vi |
+| Expression | Result / behavior |
 | --- | --- |
 | Math.absExact(-1) | 1 |
 | Math.absExact(0) | 0 |
 | Math.absExact(1) | 1 |
 | Math.absExact(Integer.MAX_VALUE) | 2147483647 |
-| Math.abs(Integer.MIN_VALUE) | -2147483648; không ném ngoại lệ |
+| Math.abs(Integer.MIN_VALUE) | -2147483648; does not throw |
 | Math.absExact(Integer.MIN_VALUE) | ArithmeticException |
-| Math.abs(Long.MIN_VALUE) | -9223372036854775808; không ném ngoại lệ |
+| Math.abs(Long.MIN_VALUE) | -9223372036854775808; does not throw |
 | Math.absExact(Long.MIN_VALUE) | ArithmeticException |
-| Math.absExact((long) Integer.MIN_VALUE) | 2147483648, vì kiểu long chứa được kết quả |
+| Math.absExact((long) Integer.MIN_VALUE) | 2147483648, because long can hold the result |
 
-Điểm quan trọng: **ép kiểu sang long trước khi tính trị tuyệt đối** có thể giải quyết trường hợp Integer.MIN_VALUE, vì int có miền nhỏ hơn long.
+Key point: **casting to long before computing the absolute value** resolves the Integer.MIN_VALUE case, because int has a narrower range than long.
 
 ~~~java
 long correct = Math.absExact((long) Integer.MIN_VALUE); // 2147483648
 long wrong = Math.abs(Integer.MIN_VALUE);               // -2147483648
 ~~~
 
-Ở dòng thứ hai, Java thực hiện **Math.abs(int)** trước rồi mới gán kết quả int sang long. Giá trị đã sai trước phép chuyển kiểu, nên long chỉ nhận **-2147483648**. Không thể sửa tràn số bằng cách ép kiểu **sau** phép toán đã tràn.
+On the second line, Java executes **Math.abs(int)** first and then assigns the int result to long. The value is already wrong before the type conversion, so long only receives **-2147483648**. You cannot fix integer overflow by casting **after** an operation that has already overflowed.
 
-Đối với **Long.MIN_VALUE**, không có kiểu số nguyên nguyên thủy có dấu rộng hơn long. Khi cần trị tuyệt đối chính xác cho giá trị đó, hãy dùng **BigInteger** hoặc biểu diễn dữ liệu khác phù hợp yêu cầu.
+For **Long.MIN_VALUE**, there is no wider signed primitive integer type than long. When an exact absolute value is required for it, use **BigInteger** or another data representation suited to the requirement.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Program
 
-Lưu tệp **AbsExactDemo.java**. Ví dụ cho thấy giá trị bình thường, hành vi khi tràn, bắt ngoại lệ, vấn đề ép kiểu trước/sau và cách lấy trị tuyệt đối chính xác bằng BigInteger.
+Save the file **AbsExactDemo.java**. The example shows normal values, overflow behavior, catching the exception, casting before vs. after, and computing the exact absolute value with BigInteger.
 
 ~~~java
 import java.math.BigInteger;
 
 public class AbsExactDemo {
     public static void main(String[] args) {
-        System.out.println("int thường: " + Math.absExact(-35));
-        System.out.println("long thường: " + Math.absExact(-35L));
+        System.out.println("regular int: " + Math.absExact(-35));
+        System.out.println("regular long: " + Math.absExact(-35L));
         System.out.println("zero: " + Math.absExact(0));
 
         System.out.println("Math.abs(int MIN): " + Math.abs(Integer.MIN_VALUE));
@@ -138,8 +138,8 @@ public class AbsExactDemo {
 
         long widenBefore = Math.absExact((long) Integer.MIN_VALUE);
         long widenAfter = Math.abs(Integer.MIN_VALUE);
-        System.out.println("Ép sang long trước: " + widenBefore);
-        System.out.println("Ép sang long sau: " + widenAfter);
+        System.out.println("Cast to long before: " + widenBefore);
+        System.out.println("Cast to long after: " + widenAfter);
 
         BigInteger large = BigInteger.valueOf(Long.MIN_VALUE).abs();
         System.out.println("BigInteger long MIN: " + large);
@@ -147,37 +147,37 @@ public class AbsExactDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AbsExactDemo.java
 java AbsExactDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
-int thường: 35
-long thường: 35
+regular int: 35
+regular long: 35
 zero: 0
 Math.abs(int MIN): -2147483648
 absExact(int MIN): ArithmeticException
 Math.abs(long MIN): -9223372036854775808
 absExact(long MIN): ArithmeticException
-Ép sang long trước: 2147483648
-Ép sang long sau: -2147483648
+Cast to long before: 2147483648
+Cast to long after: -2147483648
 BigInteger long MIN: 9223372036854775808
 ~~~
 
-Các câu lệnh bắt ngoại lệ **in thông báo tự định nghĩa**, tránh phụ thuộc vào chi tiết câu báo lỗi do phiên bản JDK tạo ra. Lệnh try không có giá trị trả về khi Math.absExact ném ArithmeticException, nên chương trình chuyển sang catch rồi tiếp tục thực hiện những dòng sau.
+The catch blocks **print custom messages** to avoid depending on exact error-message text produced by a given JDK version. The try block produces no return value when Math.absExact throws ArithmeticException, so execution jumps to catch and continues with the subsequent statements.
 
-Mã đã được **biên dịch bằng javac --release 17 và chạy thành công trên JDK 24**; stdout đã được đối chiếu từng dòng.
+The code has been **compiled with javac --release 17 and run successfully on JDK 24**; stdout was verified line by line.
 
-## 6. Chọn cách xử lý phù hợp trong ứng dụng
+## 6. Choosing the Right Handling Strategy in Applications
 
-### Phương án A: muốn phát hiện dữ liệu không biểu diễn được
+### Option A: Want to Detect Unrepresentable Data
 
-Nếu nghiệp vụ yêu cầu trị tuyệt đối **vẫn thuộc kiểu int hoặc long**, dùng Math.absExact và chủ động xác định chính sách lỗi. Ví dụ:
+If business logic requires the absolute value **to remain of type int or long**, use Math.absExact and define an explicit error policy. For example:
 
 ~~~java
 int magnitude(int value) {
@@ -185,36 +185,36 @@ int magnitude(int value) {
 }
 ~~~
 
-Đây là **phương thức minh họa** đặt bên trong một lớp Java. Khi đầu vào là Integer.MIN_VALUE, ngoại lệ được truyền lên tầng gọi. Đây thường là lựa chọn đúng khi muốn phát hiện lỗi dữ liệu thay vì âm thầm dùng một con số sai.
+This is an **illustrative method** placed inside a Java class. When the input is Integer.MIN_VALUE, the exception propagates to the caller. This is usually the right choice when you want to detect bad data rather than silently using an incorrect number.
 
-Có thể bắt ngoại lệ ở **ranh giới nghiệp vụ** để trả về thông báo, mã lỗi hoặc từ chối tác vụ. **Không nên tự động trả về 0, Integer.MAX_VALUE hoặc Long.MAX_VALUE** nếu chưa có quy tắc nghiệp vụ rõ ràng: các giá trị thay thế làm mất thông tin về độ lớn thật.
+You can catch the exception at a **business boundary** to return a message, error code, or reject the operation. **Do not automatically return 0, Integer.MAX_VALUE, or Long.MAX_VALUE** without a clear business rule: substitute values lose information about the true magnitude.
 
-Nếu muốn báo lỗi dễ hiểu cho người gọi API, có thể kiểm tra trực tiếp đầu vào trước:
+If you want to provide a clearer error to an API caller, check the input directly beforehand:
 
 ~~~java
 if (value == Integer.MIN_VALUE) {
     throw new IllegalArgumentException(
-            "Không thể biểu diễn trị tuyệt đối trong int");
+            "Cannot represent absolute value in int");
 }
 int positive = Math.absExact(value);
 ~~~
 
-Đây cũng là **đoạn code minh họa trong phương thức có biến int value**. Một API có thể dùng IllegalArgumentException cho đầu vào không phù hợp; Math.absExact tự ném ArithmeticException khi thao tác số học không thể trả về kết quả chính xác. Chọn chính sách lỗi nhất quán theo hợp đồng API của dự án.
+This is also an **illustrative code snippet inside a method with an int value variable**. An API may use IllegalArgumentException for unsuitable inputs; Math.absExact itself throws ArithmeticException when an arithmetic operation cannot return an exact result. Choose a consistent error policy matching your project's API contract.
 
-### Phương án B: cần độ lớn chính xác của một giá trị int
+### Option B: Need the Exact Magnitude of an int Value
 
-Nếu đầu ra có thể là **long**, chuyển kiểu trước rồi lấy trị tuyệt đối:
+If the output can be **long**, cast first and then take the absolute value:
 
 ~~~java
 int value = Integer.MIN_VALUE;
 long magnitude = Math.absExact((long) value); // 2147483648
 ~~~
 
-Mọi giá trị int đều có trị tuyệt đối biểu diễn được trong long, nên trường hợp trên cho kết quả chính xác. Đừng nhầm phép tính này với việc gán **Math.abs(value)** vào biến long sau khi Math.abs đã xử lý bằng overload int.
+Every int value has an absolute value representable in long, so this yields an exact result. Do not confuse this calculation with assigning **Math.abs(value)** to a long variable after Math.abs has already executed using the int overload.
 
-### Phương án C: cần độ lớn chính xác của một giá trị long
+### Option C: Need the Exact Magnitude of a long Value
 
-Dùng **java.math.BigInteger**, vì BigInteger có thể chứa số nguyên lớn hơn giới hạn long:
+Use **java.math.BigInteger**, since BigInteger can hold integers larger than the long limit:
 
 ~~~java
 long value = Long.MIN_VALUE;
@@ -222,32 +222,32 @@ BigInteger magnitude = BigInteger.valueOf(value).abs();
 // magnitude = 9223372036854775808
 ~~~
 
-BigInteger.abs() trả về một đối tượng BigInteger không âm. Đây là phép tính chính xác theo số nguyên, khác với việc ép sang double: với các số nguyên long lớn, double **không biểu diễn chính xác mọi giá trị** vì giới hạn độ chính xác của phần định trị.
+BigInteger.abs() returns a non-negative BigInteger object. This is exact integer arithmetic, unlike casting to double: for large long integers, double **cannot represent every value accurately** due to significand precision limits.
 
-Nếu hệ thống cần trả về BigInteger, hãy để kiểu trả về là BigInteger hoặc chuỗi thập phân; không tự chuyển ngược về long khi giá trị vượt Long.MAX_VALUE.
+If the system needs to return a BigInteger, keep the return type as BigInteger or a decimal string; do not convert back to long when the value exceeds Long.MAX_VALUE.
 
-## 7. Cẩn thận: tràn số có thể xảy ra trước Math.absExact()
+## 7. Caution: Overflow Can Happen Before Math.absExact()
 
-Math.absExact **chỉ kiểm tra phép lấy trị tuyệt đối của đối số đã được tính ra**. Nếu biểu thức sinh đối số đã bị tràn số, Math.absExact không nhất thiết nhận ra lỗi xảy ra trước đó.
+Math.absExact **only validates taking the absolute value of the already-computed argument**. If the expression producing that argument has already overflowed, Math.absExact will not necessarily notice the earlier error.
 
-Ví dụ: mã nằm trong một phương thức Java với hai biến int:
+Example: code inside a Java method with two int variables:
 
 ~~~java
 int a = Integer.MAX_VALUE;
 int b = Integer.MIN_VALUE;
 
-// SAI: a - b tràn int trước; kết quả bị biến thành -1.
-int incorrect = Math.absExact(a - b); // 1, không ném lỗi
+// WRONG: a - b overflows int first; the result becomes -1.
+int incorrect = Math.absExact(a - b); // 1, does not throw
 
-// ĐÚNG nếu muốn kết quả kiểu long:
+// RIGHT if a long result is desired:
 long correct = Math.absExact((long) a - b); // 4294967295
 ~~~
 
-Giá trị toán học của a - b là **4.294.967.295**, vượt miền int nhưng vẫn nằm trong miền long. Ở biểu thức đầu, phép trừ int đã tràn thành -1; Math.absExact(-1) hợp lệ nên trả về 1, dù phép tính tổng thể sai. Ở biểu thức thứ hai, một toán hạng được đổi sang long **trước phép trừ**, nên phép trừ diễn ra trong long và cho kết quả đúng.
+The mathematical value of a - b is **4,294,967,295**, which exceeds the int range yet fits inside long. In the first expression, int subtraction overflows to -1; Math.absExact(-1) is valid and returns 1, even though the overall calculation is wrong. In the second expression, one operand is widened to long **before subtracting**, so subtraction runs in long and produces the right result.
 
-Nếu muốn báo lỗi thay vì tự mở rộng kiểu, dùng **Math.subtractExact(a, b)** để kiểm tra phép trừ. Có thể kết hợp Math.absExact(Math.subtractExact(a, b)), nhưng cả **phép trừ và phép lấy trị tuyệt đối** đều có khả năng ném ArithmeticException; cần xử lý hai bước theo nhu cầu ứng dụng.
+If you want to fail instead of widening types, use **Math.subtractExact(a, b)** to guard the subtraction. You can combine Math.absExact(Math.subtractExact(a, b)), though both **subtraction and absolute value** can throw ArithmeticException; handle both steps according to application needs.
 
-Với **hai biến long**, phép trừ cũng có thể vượt miền long. Muốn đo khoảng cách toán học chính xác cho mọi cặp long, có thể dùng:
+For **two long variables**, subtraction can also exceed the long range. To measure the exact mathematical distance for any pair of longs, you can use:
 
 ~~~java
 BigInteger distance = BigInteger.valueOf(a)
@@ -255,47 +255,47 @@ BigInteger distance = BigInteger.valueOf(a)
         .abs();
 ~~~
 
-Trong đoạn này, **a và b là hai biến long đang nằm trong một phương thức** và đã có import java.math.BigInteger. Không dùng phép trừ long trước rồi mới chuyển kết quả sang BigInteger vì lúc đó có thể đã tràn.
+In this snippet, **a and b are two long variables inside a method** with java.math.BigInteger imported. Do not perform long subtraction first and then convert the result to BigInteger, because overflow may have already occurred.
 
-## 8. Bẫy thường gặp
+## 8. Common Pitfalls
 
-1. **Tin rằng Math.abs(int/long) luôn không âm.** Với MIN_VALUE, hai overload này trả về chính giá trị âm nhỏ nhất. Dùng Math.absExact khi cần chắc chắn có kết quả đúng hoặc phát hiện tràn.
-2. **Cho rằng ArithmeticException chỉ liên quan chia cho 0.** Math.absExact ném ngoại lệ này vì kết quả tuyệt đối không thể biểu diễn đúng, không có phép chia nào.
-3. **Nhầm int MIN với int MAX.** Math.absExact(Integer.MAX_VALUE) hợp lệ; chỉ **Integer.MIN_VALUE** là biên gây ngoại lệ của overload int.
-4. **Nhầm long MIN với int MIN.** Math.absExact((long) Integer.MIN_VALUE) hợp lệ; Math.absExact(Long.MIN_VALUE) ném ngoại lệ.
-5. **Ép kiểu sau phép toán.** Gán Math.abs(Integer.MIN_VALUE) vào long vẫn giữ kết quả âm; phải mở rộng sang long trước khi gọi Math.abs/Math.absExact.
-6. **Bắt ArithmeticException rồi bỏ qua không có quy tắc.** Việc thay thế bằng 0 hoặc một số bất kỳ có thể làm sai số liệu; cần xác định chính sách báo lỗi hoặc dùng kiểu rộng hơn.
-7. **Chuyển sang double để chứa độ lớn long chính xác.** double không đủ độ chính xác cho mọi số nguyên long; dùng BigInteger nếu cần giá trị nguyên chính xác.
-8. **Để phép cộng/trừ/nhân tràn trước khi gọi absExact.** Math.absExact không kiểm tra lịch sử tạo ra đối số. Cần mở rộng kiểu **trước phép tính**, dùng các hàm exact cho từng bước, hoặc BigInteger cho bài toán lớn.
-9. **Viết mã chỉ chạy khi giá trị bình thường.** Test phải bao gồm ít nhất: giá trị âm bình thường, 0, MAX_VALUE và MIN_VALUE; với long cũng kiểm thử riêng các biên của long.
-10. **Gán mọi số âm cho lỗi absExact.** Một số âm hợp lệ như -1, -35 hay Integer.MIN_VALUE + 1 đều lấy trị tuyệt đối chính xác được. Không nên từ chối toàn bộ số âm.
+1. **Believing Math.abs(int/long) is always non-negative.** At MIN_VALUE, both overloads return the minimum negative value itself. Use Math.absExact when you need to guarantee an accurate result or detect overflow.
+2. **Assuming ArithmeticException only relates to division by 0.** Math.absExact throws this exception because the absolute result cannot be represented accurately, with no division involved.
+3. **Confusing int MIN with int MAX.** Math.absExact(Integer.MAX_VALUE) is valid; only **Integer.MIN_VALUE** is the throwing boundary of the int overload.
+4. **Confusing long MIN with int MIN.** Math.absExact((long) Integer.MIN_VALUE) is valid; Math.absExact(Long.MIN_VALUE) throws.
+5. **Casting after the operation.** Assigning Math.abs(Integer.MIN_VALUE) to long preserves the negative result; widen to long before calling Math.abs/Math.absExact.
+6. **Catching ArithmeticException and ignoring it without a policy.** Substituting 0 or an arbitrary number can corrupt metrics; define an error-reporting policy or use a wider type.
+7. **Converting to double to hold exact long magnitudes.** double lacks sufficient precision for all long integers; use BigInteger when exact integer values are required.
+8. **Letting addition/subtraction/multiplication overflow before calling absExact.** Math.absExact does not inspect how its argument was computed. Widen types **before the operation**, use exact methods for each step, or use BigInteger for large values.
+9. **Testing only normal values.** Tests must include at least: a normal negative value, 0, MAX_VALUE, and MIN_VALUE; for long, test the long boundaries separately as well.
+10. **Blaming all negative numbers for absExact errors.** Valid negative integers like -1, -35, or Integer.MIN_VALUE + 1 have exact absolute values. Do not reject all negative numbers.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Vì sao Math.abs(Integer.MIN_VALUE) có thể cho kết quả âm?  
-**Đáp án:** Trị tuyệt đối toán học là +2^31, lớn hơn Integer.MAX_VALUE = 2^31 - 1; phép lấy trị tuyệt đối trong int bị tràn.
+**Question 1.** Why can Math.abs(Integer.MIN_VALUE) produce a negative result?  
+**Answer:** The mathematical absolute value is +2^31, which is greater than Integer.MAX_VALUE = 2^31 - 1; taking the absolute value in int overflows.
 
-**Câu 2.** Math.absExact(-100L) ném ngoại lệ không?  
-**Đáp án:** Không. Nó trả về giá trị long 100.
+**Question 2.** Does Math.absExact(-100L) throw an exception?  
+**Answer:** No. It returns the long value 100.
 
-**Câu 3.** Math.absExact(Long.MIN_VALUE) trả về gì?  
-**Đáp án:** **Không trả về long**; nó ném ArithmeticException.
+**Question 3.** What does Math.absExact(Long.MIN_VALUE) return?  
+**Answer:** **It does not return a long**; it throws ArithmeticException.
 
-**Câu 4.** Muốn lấy trị tuyệt đối chính xác của Integer.MIN_VALUE, cho phép kết quả kiểu long, viết thế nào?  
-**Đáp án:** Math.absExact((long) Integer.MIN_VALUE) trả về 2147483648.
+**Question 4.** To get the exact absolute value of Integer.MIN_VALUE when a long result is allowed, what do you write?  
+**Answer:** Math.absExact((long) Integer.MIN_VALUE) returns 2147483648.
 
-**Câu 5.** Muốn kết quả chính xác cho Long.MIN_VALUE phải dùng gì?  
-**Đáp án:** BigInteger.valueOf(Long.MIN_VALUE).abs() hoặc biểu diễn số nguyên lớn tương đương.
+**Question 5.** What must be used to get the exact result for Long.MIN_VALUE?  
+**Answer:** BigInteger.valueOf(Long.MIN_VALUE).abs() or an equivalent arbitrary-precision integer representation.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Math.absExact(int/long)** trả về trị tuyệt đối chính xác khi còn nằm trong kiểu dữ liệu; nếu giá trị là **MIN_VALUE** tương ứng, nó **ném ArithmeticException**.
-- **Math.abs(int/long)** có thể trả về **số âm** cho đúng trường hợp MIN_VALUE; nó không tự báo lỗi như Math.absExact.
-- Muốn tính trị tuyệt đối của **int MIN** dưới dạng **long**, mở rộng kiểu **trước khi gọi** phép tính.
-- Muốn biểu diễn độ lớn **long MIN** chính xác, dùng **BigInteger**.
-- Math.absExact không ngăn tràn ở những phép toán đã thực hiện **trước** lời gọi. Luôn kiểm tra toàn bộ biểu thức, không chỉ phép abs.
+- **Math.absExact(int/long)** returns the exact absolute value when representable in the type; if the value is the corresponding **MIN_VALUE**, it **throws ArithmeticException**.
+- **Math.abs(int/long)** can return a **negative number** specifically for MIN_VALUE; it does not report an error like Math.absExact.
+- To compute the absolute value of **int MIN** as a **long**, widen the type **before calling** the operation.
+- To represent the exact magnitude of **long MIN**, use **BigInteger**.
+- Math.absExact does not prevent overflow in operations executed **before** the call. Always verify the full expression, not just the abs call.
 
-## Tài liệu tham khảo
+## References
 
 - Oracle, **Math.absExact(int) / Math.absExact(long)**, Java SE 21: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html#absExact(int)
 - Oracle, **Math.abs(int)**, Java SE 21: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html#abs(int)

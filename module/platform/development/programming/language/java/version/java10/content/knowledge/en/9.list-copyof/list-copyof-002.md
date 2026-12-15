@@ -1,115 +1,115 @@
-# Java 10 — List.copyOf: Thứ tự phần tử theo thứ tự duyệt nguồn
+# Java 10 — List.copyOf: Element Order Follows Source Iteration Order
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`List.copyOf(Collection<? extends E> source)` được giới thiệu ở **Java 10** để tạo một `List` **không cho sửa đổi** từ một collection đã có. Một đặc điểm quan trọng, thường bị hiểu sai, là **thứ tự của kết quả chính là thứ tự duyệt các phần tử của collection nguồn tại lúc copy**.
+`List.copyOf(Collection<? extends E> source)` was introduced in **Java 10** to create an **unmodifiable** `List` from an existing collection. An important characteristic that is often misunderstood is that **the order of the result is precisely the iteration order of the source collection's elements at the time of copying**.
 
-Sau bài học, bạn sẽ:
-1. Giải thích chính xác khái niệm **thứ tự duyệt nguồn** (*iteration order*) và sự khác biệt với thứ tự thêm, thứ tự sắp xếp hoặc thứ tự mà bạn ngầm mong muốn.
-2. Dự đoán kết quả `List.copyOf` từ `List`, `LinkedHashSet`, `TreeSet` và hiểu vì sao không được dự đoán thứ tự cố định từ `HashSet`.
-3. Phân biệt danh sách kết quả **cố định về cấu trúc** với **view** nhìn vào collection gốc và với **bất biến sâu** của các đối tượng phần tử.
-4. Chọn cách làm rõ thứ tự trước khi gọi `copyOf` khi tính đúng đắn của ứng dụng phụ thuộc vào thứ tự.
-5. Viết ví dụ và kiểm thử bảo đảm hợp đồng của collection, tránh những giả định tình cờ đúng trên một JDK hoặc một lần chạy.
+After this lesson, you will be able to:
+1. Accurately explain the concept of **source iteration order** and how it differs from insertion order, sorted order, or an order you implicitly expect.
+2. Predict the result of `List.copyOf` from `List`, `LinkedHashSet`, and `TreeSet`, and understand why you must not predict a fixed order from `HashSet`.
+3. Distinguish a **structurally fixed** resulting list from a **view** into the original collection and from **deep immutability** of the element objects.
+4. Choose how to make the order explicit before calling `copyOf` when application correctness depends on ordering.
+5. Write examples and tests that enforce the collection's contract, avoiding assumptions that happen to pass on one JDK or a single run.
 
-Bài tập trung vào API và quy tắc **vẫn áp dụng trên Java 17, Java 21 và các JDK hiện đại**. Ví dụ chính dùng Java 17+; một phần mở rộng Java 21 được ghi rõ mức phiên bản riêng. Không cần API đã lỗi thời hoặc cơ chế legacy.
+The lesson focuses on APIs and rules **still applicable on Java 17, Java 21, and modern JDKs**. Main examples use Java 17+; one Java 21 extension has its version level explicitly noted. No deprecated APIs or legacy mechanisms are needed.
 
-## 1. Hợp đồng chính thức của `List.copyOf`
+## 1. The Official Contract of `List.copyOf`
 
-Chữ ký:
+Signature:
 
 ```java
 static <E> List<E> copyOf(Collection<? extends E> coll)
 ```
 
-Đây là **chữ ký API để tham khảo**, không phải một khai báo phương thức tự viết trong class của bạn.
+This is an **API signature for reference**, not a method declaration you write yourself in your class.
 
-Ý nghĩa thiết yếu:
+Essential semantics:
 
-- Đầu vào là một `Collection`, không nhất thiết phải là `List`.
-- Đầu ra là một `List` không cho thêm, xóa hoặc thay thế phần tử thông qua các thao tác sửa cấu trúc/nội dung danh sách.
-- Đầu ra chứa các phần tử được lấy từ collection nguồn **theo đúng thứ tự mà collection đó được duyệt**.
-- Nếu sau khi copy, collection nguồn thay đổi về cấu trúc (thêm/xóa/sắp lại phần tử), danh sách kết quả không phản ánh những thay đổi đó.
-- Collection nguồn và các phần tử của nó không được là `null`; nếu có, `copyOf` ném `NullPointerException`.
-- Nếu đầu vào đã là một danh sách không cho sửa đổi thích hợp, implementation có thể tái sử dụng instance. **Không được dựa vào `==` để kiểm chứng việc copy.**
+- The input is a `Collection`, not necessarily a `List`.
+- The output is a `List` that does not allow adding, removing, or replacing elements via structural/content-modifying list operations.
+- The output contains the elements taken from the source collection **in the exact order in which that collection is iterated**.
+- If, after copying, the source collection changes structurally (elements added/removed/reordered), the resulting list does not reflect those changes.
+- The source collection and its elements must not be `null`; otherwise, `copyOf` throws `NullPointerException`.
+- If the input is already a suitable unmodifiable list, the implementation may reuse the instance. **Do not rely on `==` to verify that a copy occurred.**
 
-Điểm về thứ tự được quy định trực tiếp trong tài liệu `List.copyOf` của Oracle: kết quả giữ thứ tự duyệt của collection được truyền vào. Đây là **hợp đồng API**, không chỉ là hành vi tình cờ của `ArrayList`.
+The ordering point is directly specified in Oracle's `List.copyOf` documentation: the result preserves the iteration order of the passed-in collection. This is an **API contract**, not merely incidental behavior of `ArrayList`.
 
-### 1.1. Hình dung theo chuỗi phần tử
+### 1.1. Visualizing as an Element Sequence
 
-Giả sử iterator của collection nguồn lần lượt trả:
+Suppose the source collection's iterator yields in turn:
 
 ```text
 "C"  ->  "A"  ->  "B"  ->  "A"
 ```
 
-Thì:
+Then:
 
 ```text
 List.copyOf(source) = ["C", "A", "B", "A"]
                        0    1    2    3
 ```
 
-Công thức khái niệm: nếu quá trình duyệt nguồn hợp lệ trả `e0, e1, …, en-1` thì danh sách kết quả có phần tử ở vị trí `i` tương ứng `ei`. Không có bước sắp xếp hoặc loại trùng ngầm nào do `List.copyOf` thực hiện.
+Conceptual formula: if valid iteration over the source yields `e0, e1, …, en-1`, then the resulting list has element `ei` at index `i`. No implicit sorting or deduplication step is performed by `List.copyOf`.
 
-**Phải tránh diễn giải sai:** “Giữ thứ tự” **không có nghĩa** “luôn theo thứ tự đã thêm vào collection”, “luôn tăng dần” hoặc “luôn giống nhau ở mọi lần chạy”. Chỉ khi chính **collection nguồn có hợp đồng duyệt theo thứ tự đó**, danh sách được copy mới có bảo đảm tương ứng.
+**Misinterpretation to avoid:** "Preserves order" **does not mean** "always in the order added to the collection," "always ascending," or "always identical across all runs." Only when the **source collection itself has an iteration order contract matching that order** does the copied list carry that corresponding guarantee.
 
-### 1.2. “Iteration order” và “encounter order”
+### 1.2. "Iteration Order" and "Encounter Order"
 
-`Iteration order` là thứ tự collection đưa các phần tử ra khi duyệt. Trong xử lý stream, thuật ngữ `encounter order` cũng thường được dùng để diễn đạt thứ tự phần tử được nguồn stream cung cấp khi có thứ tự được xác định. Với `List.copyOf`, hãy bám vào **hợp đồng iterator/duyệt của `Collection`**, không giả định rằng mọi nguồn đều có thứ tự có ý nghĩa.
+`Iteration order` is the order in which a collection yields its elements when iterated. In stream processing, the term `encounter order` is also commonly used to express the order in which elements are supplied by the stream source when a defined order exists. For `List.copyOf`, stick to **the iterator/iteration contract of `Collection`**, without assuming every source has a meaningful order.
 
-Một `List` có các vị trí từ 0 đến `size() - 1`, nên việc duyệt theo thứ tự của list là rõ ràng. Một `Set` lại có thể:
-- Giữ thứ tự thêm (`LinkedHashSet`);
-- Giữ thứ tự theo comparator (`TreeSet`);
-- Không cam kết thứ tự (`HashSet`, `Set.of`).
+A `List` has positions from 0 to `size() - 1`, so iterating in list order is clear. A `Set`, on the other hand, may:
+- Preserve insertion order (`LinkedHashSet`);
+- Preserve order according to a comparator (`TreeSet`);
+- Make no ordering commitment (`HashSet`, `Set.of`).
 
-`List.copyOf` có thể tạo một `List` từ **bất kỳ** nguồn nào ở trên, nhưng tính xác định của thứ tự kết quả phụ thuộc vào nguồn.
+`List.copyOf` can create a `List` from **any** of the sources above, but the determinism of the resulting order depends on the source.
 
-## 2. Bảng so sánh những nguồn thường gặp
+## 2. Comparison Table of Common Sources
 
-| Nguồn truyền cho `List.copyOf` | Hợp đồng thứ tự duyệt nguồn | Thứ tự danh sách kết quả |
+| Source passed to `List.copyOf` | Source iteration order contract | Resulting list order |
 |---|---|---|
-| `ArrayList`, `LinkedList` hoặc `List.of` | Theo chỉ số trong list | **Đúng thứ tự phần tử của list** |
-| `LinkedHashSet` dùng theo thứ tự thêm thông thường | Theo thứ tự thêm phần tử lần đầu; thêm lại phần tử sẵn có không đổi thứ tự trong trường hợp thông thường | **Đúng thứ tự duyệt của `LinkedHashSet`** |
-| `TreeSet` | Theo thứ tự tự nhiên hoặc `Comparator` được cấu hình | **Đúng thứ tự sorted set đang duyệt** |
-| `HashSet` | **Không bảo đảm thứ tự**, kể cả tính ổn định qua thời gian | Giữ thứ tự iterator cung cấp trong lần copy, **nhưng không có thứ tự cố định được bảo đảm từ đầu** |
-| `Set.of(...)` | Thứ tự duyệt không được cam kết | Không nên assert một thứ tự chỉ dựa vào cách viết đối số `Set.of` |
-| `LinkedHashMap.values()` hoặc `entrySet()` | Theo thứ tự duyệt của map (thông thường là thứ tự chèn key với `LinkedHashMap` mặc định) | Đúng thứ tự collection view mà map cung cấp |
-| `HashMap.values()` | Không bảo đảm thứ tự có ý nghĩa | Không nên suy ra thứ tự chèn key hoặc thứ tự alphabet |
-| `TreeMap.values()` | Theo thứ tự key được quản lý bởi map | Danh sách các value theo thứ tự key; **không** tự sắp theo value |
+| `ArrayList`, `LinkedList`, or `List.of` | By index in the list | **Exact element order of the list** |
+| `LinkedHashSet` used in standard insertion order | By first insertion order of elements; re-inserting an existing element does not change order in the standard case | **Exact iteration order of `LinkedHashSet`** |
+| `TreeSet` | By natural order or configured `Comparator` | **Exact order iterated by the sorted set** |
+| `HashSet` | **No order guaranteed**, including stability over time | Preserves the order provided by the iterator during that copy, **but no fixed order is guaranteed upfront** |
+| `Set.of(...)` | Iteration order is unspecified | Do not assert an order based solely on how `Set.of` arguments were written |
+| `LinkedHashMap.values()` or `entrySet()` | By map iteration order (typically key insertion order for default `LinkedHashMap`) | Exact order of the collection view provided by the map |
+| `HashMap.values()` | No meaningful order guaranteed | Do not infer key insertion order or alphabetical order |
+| `TreeMap.values()` | By key order maintained by the map | List of values in key order; **not** automatically sorted by value |
 
-**Lưu ý với `LinkedHashMap`:** có thể cấu hình chế độ access-order; lúc đó thứ tự duyệt không nhất thiết là thứ tự thêm key. Luôn dựa vào hợp đồng và cấu hình **nguồn thực tế**.
+**Note on `LinkedHashMap`:** it can be configured in access-order mode; in that case, iteration order is not necessarily key insertion order. Always rely on the contract and configuration of **the actual source**.
 
-**Lưu ý với `TreeSet`:** comparator có thể cho thứ tự giảm dần hoặc quy tắc riêng; `List.copyOf` không “đổi lại thành tự nhiên”. Nó giữ thứ tự mà chính collection đang trả ra.
+**Note on `TreeSet`:** a comparator may produce descending order or custom rules; `List.copyOf` does not "switch back to natural order." It preserves the order that the collection itself yields.
 
-## 3. Trường hợp đơn giản nhất: nguồn là `List`
+## 3. Simplest Case: Source Is a `List`
 
-Giả sử nguồn là một `ArrayList`:
+Suppose the source is an `ArrayList`:
 
 ```java
 var source = new ArrayList<>(List.of("C", "A", "B", "A"));
 var copy = List.copyOf(source);
 ```
 
-Đây là **mảnh code**, cần import `java.util.ArrayList`, `java.util.List` và đặt trong phương thức.
+This is a **code snippet**; it requires importing `java.util.ArrayList` and `java.util.List` and placing inside a method.
 
-Kết quả `copy`:
+Result of `copy`:
 
 ```text
 [C, A, B, A]
 ```
 
-Các sự thật quan trọng:
+Key facts:
 
-- Phần tử đầu tiên vẫn là `"C"`, mặc dù `"A"` có thể đứng trước khi xếp theo alphabet.
-- Hai lần xuất hiện của `"A"` **đều còn** vì `List` cho phép phần tử trùng.
-- Dùng `copy.get(0)` nhận `"C"`, `copy.get(1)` nhận `"A"`; `List.copyOf` không tạo một tập hợp.
-- Sau khi copy, nếu thêm/xóa hoặc sắp lại phần tử của `source` thì vị trí và số lượng phần tử trong `copy` **không thay đổi** theo.
+- The first element is still `"C"`, even though `"A"` would come first alphabetically.
+- Both occurrences of `"A"` **remain** because `List` allows duplicate elements.
+- Calling `copy.get(0)` returns `"C"`, and `copy.get(1)` returns `"A"`; `List.copyOf` does not create a set.
+- After copying, if elements of `source` are added, removed, or reordered, the positions and count of elements in `copy` **do not change** accordingly.
 
-Vì vậy, một yêu cầu như “giữ nguyên thứ tự đã cho để hiển thị” phù hợp với `List.copyOf` nếu nguồn đã là `List` có thứ tự chính xác. Nhưng nếu yêu cầu là “hiển thị theo tên tăng dần”, cần thực hiện sắp xếp **trước khi tạo kết quả**, chứ `copyOf` không tự làm việc đó.
+Therefore, a requirement like "keep the given order for display" fits `List.copyOf` if the source is already a `List` in the right order. However, if the requirement is "display sorted ascending by name," sorting must be performed **before creating the result**, as `copyOf` does not do that itself.
 
-## 4. Ví dụ đầy đủ Java 17+: bốn kiểu nguồn và kiểm chứng quy tắc
+## 4. Complete Java 17+ Example: Four Source Types and Verifying the Rules
 
-Lưu thành **`SourceOrderDemo.java`**:
+Save as **`SourceOrderDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -120,39 +120,39 @@ import java.util.TreeSet;
 
 public class SourceOrderDemo {
     public static void main(String[] args) {
-        // List: giữ cả thứ tự lẫn phần tử trùng.
+        // List: preserves both order and duplicate elements.
         var source = new ArrayList<>(List.of("C", "A", "B", "A"));
         var snapshot = List.copyOf(source);
 
-        // Nguồn thay đổi sau đó: snapshot không đổi cấu trúc.
+        // Source changes later: snapshot does not change structurally.
         source.clear();
         source.add("D");
         System.out.println("listCopy=" + snapshot);
         System.out.println("sourceAfter=" + source);
 
-        // LinkedHashSet: giữ thứ tự chèn lần đầu, không có phần tử trùng.
+        // LinkedHashSet: preserves first-insertion order, no duplicates.
         var insertionOrder = new LinkedHashSet<>(List.of("C", "A", "B"));
         System.out.println("linkedSetCopy=" + List.copyOf(insertionOrder));
 
-        // TreeSet: duyệt theo thứ tự tự nhiên của String.
+        // TreeSet: iterates in natural order of String.
         var sorted = new TreeSet<>(List.of("C", "A", "B"));
         System.out.println("treeSetCopy=" + List.copyOf(sorted));
 
-        // HashSet: không kiểm thử thứ tự cụ thể vì API không hứa hẹn.
+        // HashSet: do not test a specific order because the API makes no promise.
         var unordered = new HashSet<>(List.of("C", "A", "B"));
         var arbitraryOrder = List.copyOf(unordered);
         System.out.println("hashSetSize=" + arbitraryOrder.size());
         System.out.println("hashSetMembers="
                 + arbitraryOrder.containsAll(List.of("A", "B", "C")));
 
-        // Danh sách kết quả không cho sửa đổi.
+        // Resulting list is unmodifiable.
         try {
             snapshot.add("E");
         } catch (UnsupportedOperationException ex) {
             System.out.println("unmodifiable=true");
         }
 
-        // Phần tử null trong nguồn bị từ chối.
+        // Null elements in the source are rejected.
         var withNull = new ArrayList<String>();
         withNull.add(null);
         try {
@@ -164,14 +164,14 @@ public class SourceOrderDemo {
 }
 ```
 
-Biên dịch, chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 17 SourceOrderDemo.java
 java SourceOrderDemo
 ```
 
-**Stdout chính xác** của chương trình, không dựa vào thứ tự ngẫu nhiên của `HashSet`:
+**Exact stdout** of the program, without relying on random `HashSet` order:
 
 ```text
 listCopy=[C, A, B, A]
@@ -184,66 +184,66 @@ unmodifiable=true
 nullRejected=true
 ```
 
-Đọc kết quả:
+Reading the output:
 
-1. `source` bắt đầu là `[C, A, B, A]`. `snapshot` giữ đúng cả thứ tự và phần tử trùng; dù nguồn đổi thành `[D]`, danh sách snapshot vẫn là `[C, A, B, A]`.
-2. `LinkedHashSet` duyệt theo thứ tự chèn, nên danh sách kết quả là `[C, A, B]`.
-3. `TreeSet` với `String` và comparator tự nhiên duyệt `A`, `B`, `C`, nên kết quả là `[A, B, C]`.
-4. `HashSet` không có cam kết thứ tự; ví dụ chỉ kiểm tra **kích thước và tập phần tử**, không so sánh với một thứ tự cố định.
-5. `snapshot.add(...)` bị từ chối với `UnsupportedOperationException`.
-6. `List.copyOf` từ chối nguồn có phần tử `null` với `NullPointerException`.
+1. `source` starts as `[C, A, B, A]`. `snapshot` preserves both order and duplicates; even though the source changes to `[D]`, the snapshot list stays `[C, A, B, A]`.
+2. `LinkedHashSet` iterates in insertion order, so the resulting list is `[C, A, B]`.
+3. `TreeSet` with `String` and its natural comparator iterates `A`, `B`, `C`, so the result is `[A, B, C]`.
+4. `HashSet` makes no ordering guarantee; the example only checks **size and element membership**, without comparing against a fixed order.
+5. `snapshot.add(...)` is rejected with `UnsupportedOperationException`.
+6. `List.copyOf` rejects a source with a `null` element with `NullPointerException`.
 
-Nếu chỉ chạy `System.out.println(List.copyOf(new HashSet<>(...)))` trên máy của bạn, có thể sẽ thấy một thứ tự trông ổn định; đừng viết kiểm thử hoặc thuật toán dựa trên kết quả quan sát ngẫu nhiên đó.
+If you merely run `System.out.println(List.copyOf(new HashSet<>(...)))` on your machine, you might observe an order that looks stable; do not write tests or algorithms based on that coincidental observed result.
 
-## 5. Vì sao `List.copyOf(HashSet)` không có thứ tự đáng tin cậy?
+## 5. Why Doesn't `List.copyOf(HashSet)` Have a Reliable Order?
 
-Nhận định “`List.copyOf` giữ nguyên thứ tự duyệt nguồn” **vẫn đúng** ngay cả với `HashSet`. Nhưng hợp đồng của `HashSet` không xác định thứ tự duyệt, nên không tồn tại một dãy phần tử chuẩn để người gọi dự đoán.
+The statement "`List.copyOf` preserves the source's iteration order" **is still true** even for `HashSet`. However, the contract of `HashSet` does not define an iteration order, so no canonical sequence of elements exists for callers to predict.
 
-Xét:
+Consider:
 
 ```java
 var set = new HashSet<>(List.of("C", "A", "B"));
 var result = List.copyOf(set);
 ```
 
-Đây là mảnh mã cần import `HashSet` và `List`.
+This is a snippet that requires importing `HashSet` and `List`.
 
-Bạn có thể tin rằng `result` là một list chứa đúng ba phần tử `A`, `B`, `C` (và không cho sửa), nhưng **không nên khẳng định** kết quả nhất định là `[C, A, B]` hoặc `[A, B, C]`.
+You can trust that `result` is a list containing the exact three elements `A`, `B`, `C` (and is unmodifiable), but **you should not assert** that the result must be `[C, A, B]` or `[A, B, C]`.
 
-Nguyên nhân:
-- `HashSet` dựa trên hash table; thứ tự iterator không nằm trong hợp đồng công khai.
-- Thứ tự có thể bị ảnh hưởng bởi trạng thái nội bộ, mã hash, thay đổi kích thước bảng, cách xây dựng tập hợp hoặc implementation/JDK.
-- Một list được copy sẽ có các vị trí ổn định sau khi tạo; điều đó **không biến thứ tự của HashSet thành một thứ tự được Java bảo đảm trong mọi lần chạy**.
+Reasons:
+- `HashSet` is backed by a hash table; iterator order is not part of its public contract.
+- Order can be affected by internal state, hash codes, table resizing, how the set was constructed, or the implementation/JDK.
+- A copied list has stable positions once created; that **does not turn `HashSet`'s order into an order guaranteed by Java across runs**.
 
-**Quy tắc review:** nếu tính đúng đắn dựa vào thứ tự, nguồn `HashSet` là một dấu hiệu phải làm rõ thứ tự trước khi copy. Không được giải quyết bằng cách thêm `List.copyOf` và hy vọng “chuyển sang List thì tự có thứ tự chèn”.
+**Review rule:** if correctness depends on ordering, a `HashSet` source is a sign that the order must be made explicit before copying. Do not solve it by adding `List.copyOf` and hoping "converting to a List automatically gives insertion order."
 
-### 5.1. Cẩn thận với `Set.copyOf` và `Set.of`
+### 5.1. Watch Out for `Set.copyOf` and `Set.of`
 
-`List.copyOf`, `Set.copyOf` và `List.of` là những API khác nhau:
+`List.copyOf`, `Set.copyOf`, and `List.of` are different APIs:
 
-- `List.of(a, b, c)` có từ **Java 9** và tạo danh sách có thứ tự đúng theo các phần tử cung cấp.
-- `List.copyOf(collection)` có từ **Java 10** và giữ đúng thứ tự duyệt của collection nguồn; cho phép các phần tử bằng nhau xuất hiện nhiều lần.
-- `Set.copyOf(collection)` có từ **Java 10** tạo set không cho sửa; **không hứa giữ thứ tự** của list nguồn và không giữ các phần tử trùng theo nghĩa list.
-- `Set.of(a, b, c)` có từ **Java 9**; không nên coi thứ tự liệt kê đối số là thứ tự iterator có cam kết.
+- `List.of(a, b, c)` has existed since **Java 9** and creates a list ordered exactly according to the supplied elements.
+- `List.copyOf(collection)` has existed since **Java 10** and preserves the exact iteration order of the source collection; it allows equal elements to appear multiple times.
+- `Set.copyOf(collection)` has existed since **Java 10** and creates an unmodifiable set; it **does not promise to preserve the order** of the source list and does not keep duplicates in the list sense.
+- `Set.of(a, b, c)` has existed since **Java 9**; do not treat argument listing order as a guaranteed iterator order.
 
-Đặc biệt:
+In particular:
 
 ```java
 var first = List.of("C", "A", "B");
 var copiedList = List.copyOf(first);             // [C, A, B]
 var copiedSet = Set.copyOf(first);
-var backToList = List.copyOf(copiedSet);         // Thứ tự không bảo đảm
+var backToList = List.copyOf(copiedSet);         // Order not guaranteed
 ```
 
-Đây là mảnh minh họa cần `import java.util.List;` và `import java.util.Set;`.
+This is an illustrative snippet requiring `import java.util.List;` and `import java.util.Set;`.
 
-Việc chuyển dữ liệu qua một `Set` không cam kết thứ tự có thể **làm mất thông tin thứ tự ban đầu**. `List.copyOf` ở bước sau không thể tái tạo một thứ tự mà nguồn đã không còn cam kết.
+Passing data through a `Set` that makes no ordering guarantee can **lose the original order information**. Calling `List.copyOf` in a later step cannot reconstruct an order that the source no longer guarantees.
 
-## 6. Muốn có thứ tự xác định, hãy quy định thứ tự ở nguồn
+## 6. To Get a Deterministic Order, Specify Order at the Source
 
-`List.copyOf` không phải một phương thức sắp xếp. Khi đầu ra phải theo một quy tắc cụ thể, hãy **sắp xếp hoặc xây dựng collection có thứ tự trước khi copy**.
+`List.copyOf` is not a sorting method. When output must follow a specific rule, **sort or construct an ordered collection before copying**.
 
-### 6.1. Muốn giữ thứ tự chèn và loại bỏ phần tử trùng
+### 6.1. Preserving Insertion Order While Removing Duplicates
 
 ```java
 var source = List.of("C", "A", "B", "A");
@@ -252,9 +252,9 @@ var result = List.copyOf(uniqueByFirstAppearance);
 // result: [C, A, B]
 ```
 
-Đây là mảnh code cần import `List` và `LinkedHashSet`. `LinkedHashSet` xử lý **loại trùng + giữ lần xuất hiện đầu tiên**. `List.copyOf` giữ đúng thứ tự duyệt kết quả mà `LinkedHashSet` cung cấp. Hai bước có vai trò riêng.
+This is a snippet requiring imports of `List` and `LinkedHashSet`. `LinkedHashSet` handles **deduplication + keeping the first occurrence**. `List.copyOf` preserves the exact resulting iteration order provided by `LinkedHashSet`. The two steps have distinct roles.
 
-### 6.2. Muốn thứ tự alphabet nhưng vẫn giữ phần tử trùng
+### 6.2. Alphabetical Order While Keeping Duplicates
 
 ```java
 var source = List.of("C", "A", "B", "A");
@@ -264,11 +264,11 @@ var result = List.copyOf(sorted);
 // result: [A, A, B, C]
 ```
 
-Đây là mảnh code cần import `List`, `ArrayList`. `sort` làm rõ yêu cầu thứ tự; `List.copyOf` đóng băng cấu trúc danh sách sau khi sắp xếp. Hai phần tử `A` vẫn còn, khác với việc chuyển qua `TreeSet`.
+This is a snippet requiring imports of `List` and `ArrayList`. `sort` makes the ordering requirement explicit; `List.copyOf` freezes the list structure after sorting. Both `A` elements remain, unlike converting through a `TreeSet`.
 
-Nếu cần quy tắc khác (giảm dần, không phân biệt chữ hoa/thường, theo nhiều field nghiệp vụ), truyền `Comparator` phù hợp thay vì mặc định dựa vào cách so sánh `String`.
+If other rules are needed (descending, case-insensitive, by multiple business fields), pass an appropriate `Comparator` rather than defaulting to `String` comparison.
 
-### 6.3. Muốn thứ tự tăng dần và loại trùng
+### 6.3. Ascending Order Without Duplicates
 
 ```java
 var source = List.of("C", "A", "B", "A");
@@ -277,26 +277,26 @@ var result = List.copyOf(sortedUnique);
 // result: [A, B, C]
 ```
 
-Đây là mảnh code cần import `List`, `TreeSet`. `TreeSet` quyết định thứ tự và tính duy nhất theo so sánh; `List.copyOf` chỉ chuyển thứ tự duyệt đã có thành một danh sách không cho sửa.
+This is a snippet requiring imports of `List` and `TreeSet`. `TreeSet` determines order and uniqueness by comparison; `List.copyOf` simply turns the existing iteration order into an unmodifiable list.
 
-**Lưu ý:** comparator của `TreeSet` quyết định khi nào hai phần tử bị coi là cùng vị trí trong tập. Không dùng `TreeSet` để “chỉ sắp xếp” nếu bạn cần giữ mọi bản ghi trùng.
+**Note:** `TreeSet`'s comparator determines when two elements are considered equal in position in the set. Do not use `TreeSet` "just to sort" if you need to keep all duplicate records.
 
-### 6.4. Nếu thứ tự không quan trọng, đừng tạo kỳ vọng không cần thiết
+### 6.4. If Order Does Not Matter, Do Not Create Unnecessary Expectations
 
-Khi mục tiêu chỉ là trả về một tập các nhãn độc nhất, một `Set` có thể là kiểu API biểu đạt đúng ý định hơn `List`. Chuyển `HashSet` sang `List` chỉ để chọn kiểu trả về thuận tiện có thể khiến code downstream vô tình dựa vào vị trí `get(0)` mà thực tế không có ý nghĩa.
+When the goal is merely returning a set of unique labels, a `Set` may be an API type that expresses intent better than `List`. Converting a `HashSet` to a `List` just for a convenient return type can lead downstream code to accidentally rely on `get(0)` when that position has no real meaning.
 
-Quyết định dựa vào **hợp đồng dữ liệu**: thứ tự có ý nghĩa hay không, có cho phép trùng không, có cần truy cập theo index không.
+Decide based on the **data contract**: whether order is meaningful, whether duplicates are allowed, and whether index access is needed.
 
-## 7. Snapshot về cấu trúc khác với view không cho sửa
+## 7. Structural Snapshot Differs from an Unmodifiable View
 
-Đây là khác biệt quan trọng khi nói `List.copyOf` “giữ thứ tự”.
+This is an important distinction when saying `List.copyOf` "preserves order."
 
-- `List.copyOf(source)` cho danh sách không cho sửa và **không thay đổi theo sửa đổi sau đó của collection nguồn**.
-- `Collections.unmodifiableList(source)` tạo một **view không cho sửa thông qua view**, nhưng khi `source` tự thay đổi, view có thể **phản ánh** thay đổi ấy.
+- `List.copyOf(source)` produces an unmodifiable list that **does not change upon subsequent modifications to the source collection**.
+- `Collections.unmodifiableList(source)` creates a **view that cannot be modified through the view**, but when `source` itself changes, the view can **reflect** those changes.
 
-Cả hai API vẫn có ích trong Java hiện đại, nhưng hợp đồng khác nhau. `Collections.unmodifiableList` không tự cung cấp snapshot độc lập khỏi nguồn.
+Both APIs remain useful in modern Java, but their contracts differ. `Collections.unmodifiableList` does not by itself provide a snapshot independent of the source.
 
-Ví dụ chạy độc lập, lưu file **`SnapshotVsViewDemo.java`**:
+Standalone runnable example, save as **`SnapshotVsViewDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -327,15 +327,15 @@ view=[B, A, C]
 copy=[B, A]
 ```
 
-Với view, thao tác thêm `C` vào nguồn làm `view` cũng thấy `C`. Với `copyOf`, danh sách kết quả giữ đúng cấu trúc `[B, A]` đã thu được. Nếu sau khi copy, nguồn bị sắp xếp hoặc xóa phần tử, các vị trí trên `copy` vẫn không biến đổi tương ứng.
+With the view, adding `C` to the source causes `view` to see `C` as well. With `copyOf`, the resulting list retains the exact `[B, A]` structure obtained. If, after copying, the source is sorted or has elements removed, the positions in `copy` do not mutate correspondingly.
 
-**Đừng viết kiểm thử `copy != source` để kiểm chứng snapshot.** Nếu nguồn đã là list không cho sửa phù hợp, `copyOf` có thể tái sử dụng instance; hợp đồng quan trọng là nội dung, thứ tự và khả năng không cho sửa theo quy tắc API, không phải danh tính object.
+**Do not write a test `copy != source` to verify a snapshot.** If the source is already a suitable unmodifiable list, `copyOf` may reuse the instance; the important contract is content, order, and unmodifiability per the API rules, not object identity.
 
-## 8. “Không cho sửa” không đồng nghĩa bất biến sâu
+## 8. "Unmodifiable" Does Not Mean Deeply Immutable
 
-`List.copyOf` không sao chép sâu các object phần tử. Nó giữ **tham chiếu đến phần tử**. Nếu một phần tử có thể thay đổi nội tại, sự thay đổi ấy vẫn quan sát được qua list kết quả.
+`List.copyOf` does not deep-copy element objects. It holds **references to the elements**. If an element can mutate internally, that mutation is still observable through the resulting list.
 
-Ví dụ chạy được, lưu file **`MutableElementDemo.java`**:
+Runnable example, save as **`MutableElementDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -382,15 +382,15 @@ source=[new, another]
 sameElement=true
 ```
 
-Cấu trúc của `copy` vẫn có **một phần tử ở index 0**; object tại index đó là cùng instance `item` và thuộc tính của nó đã đổi từ `"old"` sang `"new"`. Trong khi đó `source` đã nhận thêm phần tử thứ hai. Điều này không vi phạm hợp đồng của `List.copyOf`.
+The structure of `copy` still has **one element at index 0**; the object at that index is the same `item` instance, and its property changed from `"old"` to `"new"`. Meanwhile `source` received a second element. This does not violate the contract of `List.copyOf`.
 
-Khi dữ liệu cần một snapshot **bất biến hoàn toàn**, hãy dùng value object không thể thay đổi hoặc tạo bản sao phù hợp cho từng phần tử trước khi đưa vào `copyOf`. Việc sao chép phần tử phụ thuộc mô hình dữ liệu; `List.copyOf` không thực hiện thay bạn.
+When data requires a **completely immutable** snapshot, use immutable value objects or create appropriate copies of each element before passing them to `copyOf`. Copying elements depends on the data model; `List.copyOf` does not do it for you.
 
-## 9. Lưu ý khi dùng `List.copyOf` với Stream hoặc Map
+## 9. Notes When Using `List.copyOf` with `Stream` or `Map`
 
-### 9.1. Kết quả từ Stream
+### 9.1. Results from a `Stream`
 
-Giả sử một stream duyệt những phần tử đã có thứ tự. Trên Java 17+, có thể viết:
+Suppose a stream iterates over ordered elements. On Java 17+, you can write:
 
 ```java
 var source = List.of("C", "A", "B");
@@ -401,13 +401,13 @@ var snapshot = List.copyOf(ordered);
 // [A, B, C]
 ```
 
-`Stream.toList()` có từ **Java 16**, còn `List.copyOf` có từ Java 10. Ở đây `sorted()` mới tạo thứ tự tăng dần; `copyOf` chỉ giữ thứ tự đó. `toList()` đã trả list không cho sửa, nên `copyOf` có thể không cần thiết nếu không có yêu cầu riêng khi chuẩn hóa dữ liệu.
+`Stream.toList()` has existed since **Java 16**, whereas `List.copyOf` is from Java 10. Here `sorted()` is what creates the ascending order; `copyOf` merely preserves that order. `toList()` already returns an unmodifiable list, so `copyOf` may be unnecessary unless there is a specific requirement during data normalization.
 
-Nếu bắt đầu từ một nguồn stream **không có encounter order**, không nên suy luận rằng chỉ vì gọi `toList()` mà kết quả sẽ tự đúng theo thứ tự chèn. Hãy dùng bước sắp xếp có nghĩa nếu thuật toán cần thứ tự xác định.
+If starting from a stream source **with no encounter order**, do not infer that merely calling `toList()` will automatically match insertion order. Use a meaningful sorting step if the algorithm requires deterministic order.
 
-### 9.2. Kết quả từ `Map.values()`
+### 9.2. Results from `Map.values()`
 
-`Map.values()` là collection view; thứ tự duyệt của view phụ thuộc map:
+`Map.values()` is a collection view; the view's iteration order depends on the map:
 
 ```java
 var map = new LinkedHashMap<String, Integer>();
@@ -415,22 +415,22 @@ map.put("C", 30);
 map.put("A", 10);
 map.put("B", 20);
 var values = List.copyOf(map.values());
-// values: [30, 10, 20] vì LinkedHashMap mặc định duyệt theo thứ tự key được chèn.
+// values: [30, 10, 20] because default LinkedHashMap iterates in key insertion order.
 ```
 
-Đây là mảnh code cần `import java.util.LinkedHashMap;` và `java.util.List;`.
+This is a snippet requiring `import java.util.LinkedHashMap;` and `import java.util.List;`.
 
-Nếu đổi `LinkedHashMap` thành `HashMap`, **không** được khẳng định `values` vẫn là `[30, 10, 20]`. Nếu dùng `TreeMap`, các value được duyệt theo thứ tự key đã sắp xếp, không phải tự sắp theo giá trị 10, 20, 30 nếu key không phản ánh điều đó.
+If you change `LinkedHashMap` to `HashMap`, **do not** assert that `values` will still be `[30, 10, 20]`. If you use `TreeMap`, the values are iterated in sorted key order, not automatically sorted by the values 10, 20, 30 unless the keys reflect that.
 
-Ngoài ra, `map.values()` có thể có giá trị trùng và `List.copyOf` vẫn giữ trùng; nhưng map có thể cho giá trị `null`, trong trường hợp đó `List.copyOf` sẽ ném `NullPointerException`. Xác minh dữ liệu nguồn trước khi copy.
+Additionally, `map.values()` can contain duplicate values and `List.copyOf` preserves duplicates; however, a map may allow `null` values, in which case `List.copyOf` will throw `NullPointerException`. Verify source data before copying.
 
-## 10. Java 21+: duyệt theo hướng ngược với `SequencedCollection`
+## 10. Java 21+: Reverse Iteration with `SequencedCollection`
 
-Java 21 bổ sung các interface hỗ trợ collection có thứ tự tuần tự (`SequencedCollection`, `SequencedSet`) và một số phép thao tác thứ tự, trong đó có `reversed()`. Điều này giúp tạo một **view duyệt ngược** ở những kiểu collection hỗ trợ.
+Java 21 added interfaces supporting collections with a sequential encounter order (`SequencedCollection`, `SequencedSet`) and order-related operations, including `reversed()`. This lets you create a **reverse-iteration view** on supported collection types.
 
-Ví dụ sau **yêu cầu Java 21+**; nó không phải tính năng gốc Java 10 ngoài lời gọi `List.copyOf`:
+The following example **requires Java 21+**; it is not an original Java 10 feature aside from the `List.copyOf` call:
 
-Tệp: **`ReverseOrder21.java`**
+File: **`ReverseOrder21.java`**
 
 ```java
 import java.util.LinkedHashSet;
@@ -455,43 +455,43 @@ java ReverseOrder21
 reversed=[C, B, A]
 ```
 
-Tại thời điểm copy, `ordered.reversed()` cung cấp một view có thứ tự duyệt `C, B, A`. `List.copyOf` giữ đúng thứ tự duyệt này. Nếu sau đó thay đổi `ordered`, cấu trúc `reversedCopy` vẫn giữ nguyên. Lưu ý: một dự án đang target Java 17 có thể dùng cách xây dựng/sắp xếp riêng thích hợp thay vì phụ thuộc vào `reversed()` của Java 21.
+At copy time, `ordered.reversed()` provides a view whose iteration order is `C, B, A`. `List.copyOf` preserves that exact iteration order. If `ordered` is later modified, the structure of `reversedCopy` remains unchanged. Note: a project targeting Java 17 can use its own appropriate construction or sorting approach rather than relying on Java 21's `reversed()`.
 
-## 11. Những giới hạn ảnh hưởng đến thứ tự và tính đúng đắn
+## 11. Limitations Affecting Order and Correctness
 
-### 11.1. Không copy khi nguồn đang bị thay đổi đồng thời một cách thiếu phối hợp
+### 11.1. Do Not Copy While the Source Is Being Modified Concurrently Without Coordination
 
-`List.copyOf` không phải một thao tác transactional bảo đảm quan sát **một thời điểm nguyên tử** với mọi loại collection. Nếu thread khác đồng thời thêm/xóa/sắp xếp nguồn mà không có cơ chế phối hợp thích hợp:
-- Iterator của một số collection có thể phát hiện thay đổi và ném `ConcurrentModificationException` theo cơ chế fail-fast;
-- Các iterator khác có thể có quy tắc weak consistency;
-- Không nên tin rằng danh sách kết quả nhất thiết biểu diễn một trạng thái nhất quán theo thời điểm bạn mong muốn.
+`List.copyOf` is not a transactional operation guaranteeing an **atomic point-in-time** observation across all collection types. If another thread concurrently adds, removes, or sorts the source without proper coordination:
+- Iterators of some collections may detect the change and throw `ConcurrentModificationException` under fail-fast semantics;
+- Other iterators may have weakly consistent semantics;
+- You should not assume the resulting list necessarily represents a consistent point-in-time state that you expect.
 
-**Quy ước:** nếu cần snapshot nhất quán khi có nhiều thread, bảo đảm nguồn ổn định trong khoảng copy bằng cơ chế đồng bộ hoặc dùng thiết kế dữ liệu/concurrent collection đáp ứng đúng yêu cầu. Không dựa vào việc “không thấy exception” để kết luận đã an toàn.
+**Convention:** if a consistent snapshot is required across multiple threads, ensure the source is stable during copying via synchronization or use a data design / concurrent collection that meets the requirement. Do not rely on "not seeing an exception" to conclude it is safe.
 
-### 11.2. `null` và phần tử trùng
+### 11.2. `null` and Duplicate Elements
 
-- `List.copyOf(null)` và `List.copyOf` từ collection có phần tử `null` đều không được chấp nhận theo hợp đồng (ném `NullPointerException`).
-- Nguồn `List` có thể có phần tử trùng; `List.copyOf` **không khử trùng**.
-- Nguồn `Set` theo hợp đồng là tập các phần tử khác nhau; nếu từ `List` chuyển sang `Set` trước khi copy, những phần tử trùng có thể bị loại **ở bước tạo Set**, không phải do `List.copyOf`.
-- `List.copyOf` không tự loại bỏ phần tử theo comparator hoặc sắp xếp theo hash code.
+- Both `List.copyOf(null)` and `List.copyOf` from a collection containing a `null` element are disallowed by contract (throwing `NullPointerException`).
+- A `List` source can have duplicate elements; `List.copyOf` **does not deduplicate**.
+- A `Set` source by contract is a set of distinct elements; if converting from `List` to `Set` before copying, duplicate elements may be removed **at the Set creation step**, not by `List.copyOf`.
+- `List.copyOf` does not automatically remove elements by comparator or sort by hash code.
 
-### 11.3. Không phụ thuộc vào concrete implementation hoặc identity
+### 11.3. Do Not Depend on Concrete Implementation or Identity
 
-Kiểu kết quả mà API cam kết là `List<E>` không cho sửa. Một JDK cụ thể có thể sử dụng các lớp nội bộ tối ưu về bộ nhớ hoặc trả lại cùng instance của một list không cho sửa. Không nên:
-- Kiểm thử tên lớp cụ thể của kết quả;
-- So sánh danh tính bằng `==` để xác định việc copy;
-- Giả định list kết quả luôn được cấp phát mới;
-- Thực hiện ép kiểu sang `ArrayList` hoặc phụ thuộc vào mutable implementation.
+The result type promised by the API is an unmodifiable `List<E>`. A given JDK may use memory-optimized internal classes or return the same instance of an unmodifiable list. Do not:
+- Test the concrete class name of the result;
+- Compare identity with `==` to verify copying;
+- Assume the resulting list is always newly allocated;
+- Cast to `ArrayList` or rely on a mutable implementation.
 
-### 11.4. Cẩn thận khi phần tử có trạng thái ảnh hưởng đến `equals`/`hashCode`
+### 11.4. Be Careful When Elements Have State Affecting `equals`/`hashCode`
 
-Bản thân vị trí của tham chiếu trong `List.copyOf` không đổi, nhưng nếu object phần tử có trường ảnh hưởng đến `equals` hoặc biểu diễn `toString`, dữ liệu hiển thị hoặc kết quả so sánh có thể khác sau khi phần tử bị sửa. Vì vậy, “thứ tự được giữ” là thứ tự các tham chiếu/phần tử đã duyệt, **không** là cam kết rằng nội dung bên trong phần tử không thể thay đổi.
+The position of a reference inside `List.copyOf` itself does not change, but if an element object has fields affecting `equals` or its `toString` representation, displayed data or comparison results may differ after the element is modified. Therefore, "order is preserved" refers to the order of iterated references/elements, **not** a promise that internal element contents cannot change.
 
-## 12. Hướng dẫn kiểm thử thứ tự đúng theo hợp đồng
+## 12. Guide to Testing Order According to Contract
 
-Khi viết unit test, tách **thứ tự được bảo đảm** khỏi **thứ tự không được bảo đảm**.
+When writing unit tests, separate **guaranteed order** from **unguaranteed order**.
 
-### Test 1 — Nguồn list có thứ tự rõ ràng
+### Test 1 — List Source with Clear Order
 
 ```java
 var source = List.of("C", "A", "B", "A");
@@ -502,9 +502,9 @@ if (!result.equals(List.of("C", "A", "B", "A"))) {
 }
 ```
 
-Đây là **mảnh code** cần import `java.util.List` và đặt trong phương thức. Dùng `List.equals` để kiểm tra **cả số lượng, thứ tự và giá trị**.
+This is a **code snippet** requiring `import java.util.List` and placement in a method. Use `List.equals` to check **count, order, and values**.
 
-### Test 2 — Nguồn `LinkedHashSet` có thứ tự chèn
+### Test 2 — `LinkedHashSet` Source with Insertion Order
 
 ```java
 var source = new LinkedHashSet<>(List.of("C", "A", "B"));
@@ -515,9 +515,9 @@ if (!result.equals(List.of("C", "A", "B"))) {
 }
 ```
 
-Cần import `List` và `LinkedHashSet`; thứ tự được bảo đảm bởi collection nguồn nên assert này hợp lệ.
+Requires importing `List` and `LinkedHashSet`; order is guaranteed by the source collection, so this assertion is valid.
 
-### Test 3 — Nguồn `TreeSet` có comparator xác định
+### Test 3 — `TreeSet` Source with Defined Comparator
 
 ```java
 var source = new TreeSet<>(List.of("C", "A", "B"));
@@ -528,19 +528,19 @@ if (!result.equals(List.of("A", "B", "C"))) {
 }
 ```
 
-Cần import `List` và `TreeSet`; thứ tự duyệt của `TreeSet` đã được bảo đảm.
+Requires importing `List` and `TreeSet`; the iteration order of `TreeSet` is guaranteed.
 
-### Test 4 — Nguồn `HashSet` không hứa thứ tự
+### Test 4 — `HashSet` Source That Promises No Order
 
-**Không nên viết:**
+**Do not write:**
 
 ```java
 var source = new HashSet<>(List.of("C", "A", "B"));
 var result = List.copyOf(source);
-// Không assert result.equals(List.of("A", "B", "C")).
+// Do not assert result.equals(List.of("A", "B", "C")).
 ```
 
-Thay vào đó, nếu thứ tự thực sự không quan trọng, kiểm tra phần tử và số lượng:
+Instead, if order genuinely does not matter, check members and count:
 
 ```java
 if (result.size() != 3 || !result.containsAll(List.of("A", "B", "C"))) {
@@ -548,11 +548,11 @@ if (result.size() != 3 || !result.containsAll(List.of("A", "B", "C"))) {
 }
 ```
 
-Các đoạn này là mảnh code trong phương thức, cần import `HashSet` và `List`.
+These snippets belong inside a method and require importing `HashSet` and `List`.
 
-Nếu yêu cầu nghiệp vụ cần một thứ tự cố định, hãy **thay thiết kế** để chọn thứ tự từ đầu (`LinkedHashSet`, `TreeSet` hoặc sắp xếp list) rồi kiểm thử đúng thứ tự ấy.
+If business requirements demand a fixed order, **change the design** to establish order from the start (`LinkedHashSet`, `TreeSet`, or sorting a list) and then test that exact order.
 
-### Test 5 — Snapshot không đổi khi nguồn đổi
+### Test 5 — Snapshot Unchanged When Source Changes
 
 ```java
 var source = new ArrayList<>(List.of("B", "A"));
@@ -564,74 +564,74 @@ if (!result.equals(List.of("B", "A"))) {
 }
 ```
 
-Cần import `ArrayList` và `List`. Kiểm thử **nội dung** phù hợp hơn kiểm thử object identity.
+Requires importing `ArrayList` and `List`. Testing **content** is more appropriate than testing object identity.
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Nhận định dễ sai | Cách hiểu đúng |
+| Error-prone claim | Correct understanding |
 |---|---|
-| “`List.copyOf` luôn sắp xếp đầu ra theo alphabet.” | Không, nó giữ thứ tự duyệt nguồn. |
-| “`List.copyOf` luôn giữ thứ tự thêm vào collection.” | Chỉ khi iterator của nguồn có hợp đồng theo thứ tự thêm. |
-| “Dùng `HashSet` xong copy sang List sẽ lấy lại thứ tự chèn.” | Không, `HashSet` không bảo đảm thứ tự duyệt. |
-| “Nguồn `TreeSet` rồi copy sẽ giữ lại thứ tự ban đầu khi thêm.” | Không; `TreeSet` duyệt theo comparator/tự nhiên. |
-| “`List.copyOf` loại phần tử trùng.” | Không; list có thể chứa phần tử trùng. Nếu chuyển qua set trước đó, set mới là bước loại trùng. |
-| “Danh sách copy sẽ thay đổi khi thêm vào nguồn.” | Không: cấu trúc kết quả không theo thay đổi nguồn sau copy. |
-| “Danh sách không cho sửa nghĩa là phần tử cũng bất biến.” | Không: object phần tử có thể còn mutable. |
-| “`Collections.unmodifiableList(source)` và `List.copyOf(source)` là cùng một dạng snapshot.” | Không: cái thứ nhất là view, còn `copyOf` không phản ánh sửa đổi cấu trúc nguồn sau đó. |
-| “Nếu chạy `List.copyOf(hashSet)` nhiều lần ra cùng kết quả, Java bảo đảm thứ tự ấy.” | Không: đó chỉ là quan sát trong các điều kiện cụ thể. |
-| “Kết quả `copyOf` luôn là object mới.” | Không: có thể tái sử dụng một list không cho sửa phù hợp. |
-| “`List.copyOf` có thể tự sửa vấn đề thread safety khi nguồn thay đổi đồng thời.” | Không: cần phối hợp truy cập nguồn phù hợp với yêu cầu nhất quán. |
+| "`List.copyOf` always sorts output alphabetically." | No, it preserves source iteration order. |
+| "`List.copyOf` always preserves collection insertion order." | Only when the source's iterator has an insertion-order contract. |
+| "Using `HashSet` and copying to a List recovers insertion order." | No, `HashSet` does not guarantee iteration order. |
+| "Using a `TreeSet` source and copying keeps original insertion order." | No; `TreeSet` iterates by comparator/natural order. |
+| "`List.copyOf` removes duplicate elements." | No; lists can contain duplicates. If converted through a set beforehand, the set is what removed duplicates. |
+| "The copied list changes when items are added to the source." | No: the resulting structure does not follow post-copy source changes. |
+| "An unmodifiable list means elements are also immutable." | No: element objects can still be mutable. |
+| "`Collections.unmodifiableList(source)` and `List.copyOf(source)` are the same kind of snapshot." | No: the first is a view, while `copyOf` does not reflect subsequent structural source modifications. |
+| "If running `List.copyOf(hashSet)` multiple times yields the same result, Java guarantees that order." | No: that is only an observation under specific conditions. |
+| "The result of `copyOf` is always a new object." | No: a suitable unmodifiable list may be reused. |
+| "`List.copyOf` automatically solves thread safety when the source changes concurrently." | No: access to the source must be coordinated according to consistency requirements. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Kết quả của `List.copyOf(List.of("C", "A", "B"))` theo thứ tự nào?
+**Question 1.** What order does `List.copyOf(List.of("C", "A", "B"))` produce?
 
-**Đáp án:** `[C, A, B]`. `List` duyệt theo thứ tự vị trí từ đầu đến cuối.
+**Answer:** `[C, A, B]`. A `List` iterates in index order from start to end.
 
-**Câu 2.** `var set = new LinkedHashSet<>(List.of("C", "A", "B"));` rồi `List.copyOf(set)` cho thứ tự nào?
+**Question 2.** `var set = new LinkedHashSet<>(List.of("C", "A", "B"));` followed by `List.copyOf(set)` gives what order?
 
-**Đáp án:** `[C, A, B]`; `LinkedHashSet` thông thường duyệt theo thứ tự thêm phần tử lần đầu.
+**Answer:** `[C, A, B]`; a standard `LinkedHashSet` iterates in first-insertion order.
 
-**Câu 3.** Vì sao `List.copyOf(new TreeSet<>(List.of("C", "A", "B")))` cho `[A, B, C]`?
+**Question 3.** Why does `List.copyOf(new TreeSet<>(List.of("C", "A", "B")))` produce `[A, B, C]`?
 
-**Đáp án:** `TreeSet` sắp và duyệt theo thứ tự tự nhiên của chuỗi; `copyOf` giữ thứ tự đó.
+**Answer:** `TreeSet` sorts and iterates in the natural order of strings; `copyOf` preserves that order.
 
-**Câu 4.** Nếu nguồn là `HashSet` chứa `A`, `B`, `C`, có thể khẳng định phần tử đầu tiên là `A` không?
+**Question 4.** If the source is a `HashSet` containing `A`, `B`, `C`, can you assert the first element is `A`?
 
-**Đáp án:** Không. `HashSet` không cam kết iteration order; không nên phụ thuộc vào index 0.
+**Answer:** No. `HashSet` does not guarantee iteration order; do not rely on index 0.
 
-**Câu 5.** Nguồn list `[A, B, A]` sau `List.copyOf` có còn hai phần tử `A` không?
+**Question 5.** Does a source list `[A, B, A]` still have two `A` elements after `List.copyOf`?
 
-**Đáp án:** Có. `List.copyOf` không khử trùng.
+**Answer:** Yes. `List.copyOf` does not deduplicate.
 
-**Câu 6.** Nguồn mutable list có thứ tự `[B, A]` được copy, rồi nguồn thêm `C`. Kết quả copy có trở thành `[B, A, C]` không?
+**Question 6.** A mutable source list with order `[B, A]` is copied, then `C` is added to the source. Does the copied result become `[B, A, C]`?
 
-**Đáp án:** Không, kết quả vẫn là `[B, A]` về cấu trúc và vị trí.
+**Answer:** No, the result remains `[B, A]` in structure and positions.
 
-**Câu 7.** Một object phần tử thay đổi thuộc tính sau khi copy. List kết quả có thể hiện giá trị thuộc tính mới không?
+**Question 7.** An element object changes a property after copying. Can the resulting list show the new property value?
 
-**Đáp án:** Có. List copy chứa tham chiếu tới object, không deep-copy nội dung phần tử.
+**Answer:** Yes. The copied list holds references to objects; it does not deep-copy element contents.
 
-**Câu 8.** Muốn một danh sách tăng dần nhưng vẫn giữ phần tử trùng, nên dùng `TreeSet` rồi `List.copyOf` không?
+**Question 8.** To get an ascending list that still keeps duplicate elements, should you use `TreeSet` followed by `List.copyOf`?
 
-**Đáp án:** Không nếu phải giữ trùng. Sắp xếp một list trước, rồi `List.copyOf`; `TreeSet` là một set và có thể loại phần tử trùng.
+**Answer:** Not if duplicates must be kept. Sort a list first, then call `List.copyOf`; `TreeSet` is a set and can drop duplicate elements.
 
-**Câu 9.** Tại sao không nên assert `List.copyOf(aSet) == aSet` hoặc `!=` để kiểm tra copy?
+**Question 9.** Why shouldn't you assert `List.copyOf(aSet) == aSet` or `!=` to verify copying?
 
-**Đáp án:** Cách dùng identity không diễn đạt hợp đồng API, và `copyOf` có thể tái sử dụng instance list không cho sửa thích hợp. Kiểm tra nội dung, thứ tự và tính không cho sửa theo trường hợp.
+**Answer:** Using identity does not express the API contract, and `copyOf` may reuse a suitable unmodifiable list instance. Test content, order, and unmodifiability as appropriate.
 
-**Câu 10.** Với dữ liệu vừa được thêm/xóa từ thread khác trong lúc copy, kết quả có phải snapshot nguyên tử tuyệt đối không?
+**Question 10.** With data being added/removed from another thread during copying, is the result guaranteed to be a strictly atomic snapshot?
 
-**Đáp án:** Không có bảo đảm chung như thế cho mọi `Collection`. Cần thiết kế đồng bộ hoặc chọn nguồn có hợp đồng nhất quán thích hợp.
+**Answer:** There is no such general guarantee for every `Collection`. Synchronization design or choosing a source with an appropriate consistency contract is required.
 
-## 15. Tài liệu chính thức để đối chiếu
+## 15. Official Reference Documentation
 
-- [Oracle Java SE 21 — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): đặc tả **thứ tự duyệt nguồn**, `null`, không phản ánh thay đổi nguồn và khả năng tái sử dụng instance. `Since: 10`.
-- [Oracle Java SE 21 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html): cách dùng `copyOf` và sự khác nhau giữa collection nguồn với kết quả không cho sửa.
-- [Oracle Java SE 21 — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashSet.html): iteration order theo insertion order trong cấu hình thông thường.
-- [Oracle Java SE 21 — `HashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashSet.html): **không bảo đảm thứ tự duyệt**.
-- [Oracle Java SE 21 — `TreeSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html): sắp và duyệt theo natural order hoặc comparator.
-- [Oracle Java SE 21 — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): API `reversed()`, phần mở rộng từ Java 21.
-- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): bối cảnh các collection factory được bổ sung ở Java 9; phân biệt `List.of` với `List.copyOf` của Java 10.
+- [Oracle Java SE 21 — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): specifies **source iteration order**, `null`, not reflecting source changes, and possible instance reuse. `Since: 10`.
+- [Oracle Java SE 21 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html): how to use `copyOf` and the difference between source collections and unmodifiable results.
+- [Oracle Java SE 21 — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashSet.html): iteration order follows insertion order in standard configuration.
+- [Oracle Java SE 21 — `HashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashSet.html): **no iteration order guarantee**.
+- [Oracle Java SE 21 — `TreeSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html): sorts and iterates by natural order or comparator.
+- [Oracle Java SE 21 — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `reversed()` API, an extension from Java 21.
+- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): background on collection factories added in Java 9; distinguishing `List.of` from Java 10's `List.copyOf`.
 
-**Ghi nhớ:** `List.copyOf` **giữ thứ tự phần tử đúng theo cách collection nguồn được duyệt tại lần copy**, tạo list không cho sửa và không phản ánh các sửa đổi cấu trúc nguồn sau đó. Muốn kết quả theo thứ tự chèn hoặc tăng dần, hãy chọn **nguồn có hợp đồng duyệt tương ứng** hoặc **sắp xếp trước khi copy**. Không dựa vào thứ tự của `HashSet`, không nhầm snapshot cấu trúc với bất biến sâu.
+**Remember:** `List.copyOf` **preserves element order exactly as the source collection is iterated at copy time**, produces an unmodifiable list, and does not reflect subsequent structural changes to the source. To obtain results in insertion or ascending order, choose **a source with the matching iteration contract** or **sort before copying**. Do not rely on `HashSet` order, and do not confuse a structural snapshot with deep immutability.

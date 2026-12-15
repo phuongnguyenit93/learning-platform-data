@@ -1,25 +1,25 @@
-# Predicate.and, or, negate và isEqual trong Java
+# Predicate.and, or, negate, and isEqual in Java
 
-## 1. Mục tiêu: ghép các điều kiện thành quy tắc có thể tái sử dụng
+## 1. Goal: composing conditions into reusable rules
 
-`java.util.function.Predicate<T>` là functional interface biểu diễn một điều kiện nhận giá trị kiểu `T` và trả về `boolean`. Phương thức trừu tượng duy nhất của nó là:
+`java.util.function.Predicate<T>` is a functional interface representing a condition that takes a value of type `T` and returns `boolean`. Its single abstract method is:
 
 ~~~java
 boolean test(T value);
 ~~~
 
-Thay vì tạo một lambda dài chứa nhiều toán tử `&&`, `||`, `!`, chúng ta có thể đặt tên từng quy tắc và kết hợp chúng bằng bốn phương thức quan trọng:
+Instead of writing one long lambda filled with `&&`, `||`, and `!` operators, we can name each rule and combine them using four important methods:
 
-| API | Loại | Ý nghĩa | Phiên bản Java |
+| API | Kind | Meaning | Java version |
 | --- | --- | --- | --- |
-| `a.and(b)` | `default` | Cả `a` và `b` phải đúng | Java 8+ |
-| `a.or(b)` | `default` | Ít nhất `a` hoặc `b` đúng | Java 8+ |
-| `a.negate()` | `default` | Đảo kết quả của `a` | Java 8+ |
-| `Predicate.isEqual(target)` | `static` | Tạo điều kiện bằng `target` theo `Objects.equals` | Java 8+ |
+| `a.and(b)` | `default` | Both `a` and `b` must be true | Java 8+ |
+| `a.or(b)` | `default` | At least `a` or `b` is true | Java 8+ |
+| `a.negate()` | `default` | Inverts the result of `a` | Java 8+ |
+| `Predicate.isEqual(target)` | `static` | Creates an equality condition against `target` per `Objects.equals` | Java 8+ |
 
-Tất cả vẫn được sử dụng trong Java hiện đại. Chúng hữu ích cho bộ lọc danh sách, điều kiện nghiệp vụ, validation đơn giản, tìm kiếm, xử lý Stream và callback.
+All of these remain used in modern Java. They are useful for list filtering, business rules, simple validation, search, Stream processing, and callbacks.
 
-Điểm mấu chốt: bốn API này **tạo hoặc trả về predicate**, chứ không tự duyệt dữ liệu. Chúng mô tả **cách kiểm tra**; điều kiện mới được thực thi khi ai đó gọi `test` hoặc một API như `Stream.filter` gọi nó.
+Key point: these four APIs **create or return predicates**, rather than iterating over data themselves. They describe **how to test**; the condition is only executed when someone calls `test` or an API like `Stream.filter` invokes it.
 
 ~~~java
 java.util.function.Predicate<Integer> positive = x -> x > 0;
@@ -33,23 +33,23 @@ System.out.println(positiveEven.test(7));  // false
 System.out.println(positiveEven.test(-4)); // false
 ~~~
 
-Đây là mảnh mã minh họa bên trong một phương thức. `positiveEven` không phải một boolean cố định; nó là một **đối tượng hành vi** có thể kiểm tra nhiều giá trị khác nhau.
+This is an illustrative code snippet inside a method. `positiveEven` is not a fixed boolean; it is a **behavior object** that can test many different values.
 
-## 2. `and`: hai điều kiện cùng đúng
+## 2. `and`: both conditions must be true
 
-Về mặt logic:
+Logically:
 
 ~~~text
 a.and(b).test(x)  ~  a.test(x) && b.test(x)
 ~~~
 
-Dấu `~` ở đây chỉ mang nghĩa **tương đương về cách đánh giá điều kiện**, không phải một toán tử Java. Với `and`:
+The `~` symbol here only means **equivalence in condition evaluation**, not a Java operator. For `and`:
 
-1. Gọi `a.test(x)` trước.
-2. Nếu `a` trả `false`, trả `false` ngay, **không gọi `b.test(x)`**.
-3. Nếu `a` trả `true`, gọi `b.test(x)` và dùng kết quả của `b`.
+1. Call `a.test(x)` first.
+2. If `a` returns `false`, return `false` immediately, **without calling `b.test(x)`**.
+3. If `a` returns `true`, call `b.test(x)` and use `b`'s result.
 
-Bảng chân trị:
+Truth table:
 
 | `a` | `b` | `a.and(b)` |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ Bảng chân trị:
 | `true` | `false` | `false` |
 | `true` | `true` | `true` |
 
-Ví dụ nghiệp vụ: “đơn hàng **đã thanh toán và** tổng tiền từ 500 trở lên”.
+Business example: "the order is **paid and** has a total of 500 or more".
 
 ~~~java
 Predicate<Order> paid = Order::isPaid;
@@ -67,23 +67,23 @@ Predicate<Order> sufficientlyLarge = order -> order.getTotal() >= 500;
 Predicate<Order> eligibleForGift = paid.and(sufficientlyLarge);
 ~~~
 
-Đây là **mảnh mã minh họa**: giả định đã có lớp `Order` và import `java.util.function.Predicate`. Nên đặt tên rõ vai trò của từng predicate để người đọc hiểu quy tắc.
+This is an **illustrative snippet**: it assumes an `Order` class and `import java.util.function.Predicate`. Name each predicate clearly after its role so readers understand the rule.
 
-Đặc tính quan trọng là **short-circuit**: thứ tự không chỉ liên quan hiệu năng mà còn tránh lỗi. Nếu một predicate có thể ném exception hoặc tạo side effect, đảo thứ tự có thể thay đổi hành vi. Vì vậy dù AND có tính giao hoán trong đại số Boolean thuần, `a.and(b)` và `b.and(a)` **không nhất thiết có cùng hành vi quan sát được trong chương trình**.
+An important property is **short-circuiting**: order affects not only performance but also error avoidance. If a predicate can throw an exception or produce a side effect, reversing the order can change behavior. Thus, even though AND is commutative in pure Boolean algebra, `a.and(b)` and `b.and(a)` **do not necessarily have the same observable behavior in a program**.
 
-## 3. `or`: ít nhất một điều kiện đúng
+## 3. `or`: at least one condition is true
 
-Về logic:
+Logically:
 
 ~~~text
 a.or(b).test(x)  ~  a.test(x) || b.test(x)
 ~~~
 
-Quy tắc thực thi:
+Execution rules:
 
-1. Gọi `a.test(x)` trước.
-2. Nếu kết quả là `true`, trả `true` ngay, **không gọi `b.test(x)`**.
-3. Chỉ khi `a` trả `false`, Java mới gọi `b.test(x)`.
+1. Call `a.test(x)` first.
+2. If the result is `true`, return `true` immediately, **without calling `b.test(x)`**.
+3. Only when `a` returns `false` does Java call `b.test(x)`.
 
 | `a` | `b` | `a.or(b)` |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ Quy tắc thực thi:
 | `true` | `false` | `true` |
 | `true` | `true` | `true` |
 
-Ví dụ: “người dùng là quản trị viên **hoặc** là người sở hữu tài nguyên”.
+Example: "the user is an administrator **or** owns the resource".
 
 ~~~java
 Predicate<User> admin = User::isAdmin;
@@ -101,13 +101,13 @@ Predicate<User> owner = user -> user.getId().equals(resourceOwnerId);
 Predicate<User> mayEdit = admin.or(owner);
 ~~~
 
-Đây là mảnh mã minh họa, chưa gồm khai báo `User` và `resourceOwnerId`. Các phép kiểm tra quyền thật sự phải dùng dữ liệu xác thực đáng tin cậy tại điểm thực thi chính sách; `Predicate` là cách biểu diễn điều kiện, không phải một cơ chế phân quyền hoàn chỉnh.
+This is an illustrative snippet, omitting declarations for `User` and `resourceOwnerId`. Real authorization checks must use trusted authentication data at the policy enforcement point; `Predicate` is a way to express a condition, not a complete authorization mechanism.
 
-`or` có short-circuit: nếu `admin` đúng, predicate `owner` không được gọi. Đừng dựa vào `owner` để thực hiện ghi log hoặc cập nhật một giá trị bắt buộc trong mọi trường hợp.
+`or` short-circuits: if `admin` is true, the `owner` predicate is not called. Do not rely on `owner` to perform mandatory logging or value updates in every case.
 
-## 4. `negate`: đảo điều kiện hiện có
+## 4. `negate`: inverting an existing condition
 
-`a.negate()` trả về predicate có kết quả ngược với `a`:
+`a.negate()` returns a predicate with the opposite result of `a`:
 
 ~~~text
 a.test(x)           negate().test(x)
@@ -115,7 +115,7 @@ true                false
 false               true
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Predicate<String> empty = String::isEmpty;
@@ -125,44 +125,44 @@ System.out.println(nonEmpty.test("Java")); // true
 System.out.println(nonEmpty.test(""));     // false
 ~~~
 
-Khi gọi `a.negate()`, Java không thay đổi ý nghĩa của `a`; nó tạo một hành vi phủ định có thể tái sử dụng. Vì vậy `empty.test("")` vẫn là `true` sau khi tạo `nonEmpty`.
+When calling `a.negate()`, Java does not mutate the meaning of `a`; it creates a new reusable negated behavior. Therefore `empty.test("")` is still `true` after creating `nonEmpty`.
 
-### Phân biệt `negate()` và `Predicate.not(...)`
+### Distinguishing `negate()` and `Predicate.not(...)`
 
-`negate()` là **phương thức instance** có từ Java 8:
+`negate()` is an **instance method** available since Java 8:
 
 ~~~java
 Predicate<String> notEmpty = ((Predicate<String>) String::isEmpty).negate();
 ~~~
 
-`Predicate.not(predicate)` là **phương thức static**, được bổ sung trong Java 11, phù hợp khi cần phủ định một method reference mà không muốn ép kiểu:
+`Predicate.not(predicate)` is a **static method** added in Java 11, convenient when you need to negate a method reference without casting:
 
 ~~~java
 Predicate<String> nonBlank = Predicate.not(String::isBlank);
 ~~~
 
-Ví dụ thứ hai cần JDK 11+ bởi cả `Predicate.not` và `String.isBlank` được giới thiệu ở Java 11. Chúng vẫn là các API hiện đại. Với JDK 8, có thể gán method reference cho biến kiểu `Predicate<String>` rồi gọi `negate()`, đồng thời dùng quy tắc riêng nếu cần kiểm tra ký tự trắng.
+The second example requires JDK 11+ because both `Predicate.not` and `String.isBlank` were introduced in Java 11. They remain modern APIs. On JDK 8, you can assign the method reference to a `Predicate<String>` variable and call `negate()`, while using a custom rule if whitespace checks are needed.
 
-### Phủ định không tự thêm xử lý null
+### Negation does not automatically add null handling
 
 ~~~java
 Predicate<String> shortText = s -> s.length() < 4;
 Predicate<String> notShort = shortText.negate();
 ~~~
 
-Nếu gọi `notShort.test(null)`, lambda gốc `shortText` vẫn gọi `null.length()` và ném `NullPointerException`. `negate()` chỉ đảo **kết quả boolean nếu predicate gốc thực thi thành công**, không biến một predicate không chịu được null thành predicate null-safe.
+If you call `notShort.test(null)`, the original lambda `shortText` still calls `null.length()` and throws `NullPointerException`. `negate()` only inverts the **boolean result if the original predicate finishes normally**; it does not turn a non-null-safe predicate into a null-safe one.
 
-## 5. `Predicate.isEqual(target)`: biểu diễn phép so sánh bằng
+## 5. `Predicate.isEqual(target)`: representing equality comparison
 
-`Predicate.isEqual(targetRef)` tạo một predicate trả lời xem giá trị được kiểm tra có **bằng target** hay không theo tiêu chuẩn `java.util.Objects.equals`. Cách hình dung gần đúng:
+`Predicate.isEqual(targetRef)` creates a predicate answering whether the tested value **equals target** according to `java.util.Objects.equals`. Roughly equivalent to:
 
 ~~~java
-// Minh họa hành vi; đây KHÔNG phải mã nguồn triển khai nội bộ bắt buộc:
+// Behavior illustration; NOT required to be the internal implementation:
 Predicate<String> sameAsJava =
         candidate -> java.util.Objects.equals("Java", candidate);
 ~~~
 
-Thay vì viết lambda này nhiều lần:
+Instead of writing that lambda repeatedly:
 
 ~~~java
 Predicate<String> sameAsJava = Predicate.isEqual("Java");
@@ -172,11 +172,11 @@ System.out.println(sameAsJava.test("java")); // false
 System.out.println(sameAsJava.test(null));   // false
 ~~~
 
-### 5.1. So sánh `null` an toàn
+### 5.1. Safe `null` comparison
 
-`Objects.equals(a, b)` trả về `true` khi cả hai là `null`, `false` khi một bên là `null`, và nếu cả hai khác `null` thì sử dụng `a.equals(b)`.
+`Objects.equals(a, b)` returns `true` when both are `null`, `false` when only one is `null`, and if both are non-`null` it uses `a.equals(b)`.
 
-Do đó:
+Therefore:
 
 ~~~java
 Predicate<String> isNull = Predicate.isEqual(null);
@@ -187,26 +187,26 @@ System.out.println(isNull.test("x"));   // false
 System.out.println(isJava.test(null));  // false
 ~~~
 
-Trong mã chỉ cần nhận diện null, method reference `Objects::isNull` và `Objects::nonNull` thường còn dễ hiểu hơn. Nhưng `isEqual(null)` cho thấy quy tắc null của API `isEqual` rõ ràng.
+When code only needs to detect null, the method references `Objects::isNull` and `Objects::nonNull` are often even clearer. Still, `isEqual(null)` clearly demonstrates the null rule of the `isEqual` API.
 
-### 5.2. So sánh nội dung, không phải `==`
+### 5.2. Content comparison, not `==`
 
-Với `String`, `==` so sánh **reference**; `equals` so sánh nội dung. Vì vậy:
+With `String`, `==` compares **references**; `equals` compares content. Therefore:
 
 ~~~java
 Predicate<String> expected = Predicate.isEqual("Java");
 System.out.println(expected.test(new String("Java"))); // true
 ~~~
 
-`Predicate.isEqual` không tự định nghĩa thế nào là “bằng” cho mọi loại dữ liệu: nó dựa vào `equals` của kiểu tương ứng. Nếu lớp tự viết không override `equals`, hành vi kế thừa từ `Object` thường kiểm tra cùng object identity.
+`Predicate.isEqual` does not define what "equal" means for every data type: it relies on the `equals` method of the corresponding type. If a custom class does not override `equals`, the behavior inherited from `Object` typically checks object identity.
 
-### 5.3. `isEqual` không phải so sánh bỏ qua hoa/thường, deep equality, hoặc “bằng về số học”
+### 5.3. `isEqual` is not case-insensitive comparison, deep equality, or "numeric equality"
 
-- `Predicate.isEqual("Java")` **không** coi `"java"` là bằng.
-- Với array, `array.equals(otherArray)` không so sánh sâu từng phần tử; nếu cần so sánh cấu trúc, chọn `Arrays.equals` hoặc `Arrays.deepEquals` phù hợp.
-- Với `BigDecimal`, `equals` xét cả giá trị và scale; `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` là `false`. Khi yêu cầu là bằng về số học, `compareTo(...) == 0` thường thích hợp hơn.
+- `Predicate.isEqual("Java")` **does not** consider `"java"` equal.
+- For arrays, `array.equals(otherArray)` does not deeply compare elements; if structural comparison is needed, choose `Arrays.equals` or `Arrays.deepEquals` as appropriate.
+- For `BigDecimal`, `equals` checks both value and scale; `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` is `false`. When numeric equality is required, `compareTo(...) == 0` is usually more appropriate.
 
-Ví dụ dùng predicate tùy biến:
+Examples using custom predicates:
 
 ~~~java
 Predicate<String> javaIgnoreCase =
@@ -217,22 +217,22 @@ Predicate<java.math.BigDecimal> numericallyOne =
              x.compareTo(new java.math.BigDecimal("1.00")) == 0;
 ~~~
 
-Hai mảnh mã trên minh họa rằng phải chọn **định nghĩa equality theo nghiệp vụ**, chứ không dùng `isEqual` cho mọi yêu cầu một cách máy móc.
+These two snippets illustrate that you must choose the **equality definition matching business rules**, rather than mechanically using `isEqual` for every requirement.
 
-### 5.4. Dùng `isEqual` với kiểu generic
+### 5.4. Using `isEqual` with generic types
 
-Định nghĩa API là một static generic factory về mặt sử dụng:
+The API is defined as a static generic factory in usage:
 
 ~~~java
 Predicate<String> sameName = Predicate.isEqual("An");
 Predicate<Integer> isTen = Predicate.isEqual(10);
 ~~~
 
-Kiểu đích giúp trình biên dịch suy luận kiểu. `isEqual` không hạn chế chỉ truyền `String` hoặc số; một object có hợp đồng `equals` phù hợp cũng có thể trở thành target. Tên `targetRef` nhấn mạnh rằng factory nhận một reference tới giá trị đích; cần cẩn thận khi target là object mutable: thay đổi trạng thái có thể ảnh hưởng hành vi `equals` trong những lần gọi sau.
+The target type lets the compiler infer the type. `isEqual` is not limited to `String` or numbers; any object with a suitable `equals` contract can serve as the target. The parameter name `targetRef` emphasizes that the factory stores a reference to the target value; be careful if the target is a mutable object, as mutating its state can change `equals` behavior in later calls.
 
-## 6. Ví dụ chạy hoàn chỉnh: lọc sản phẩm bằng `and`, `or`, `negate`, `isEqual`
+## 6. Complete runnable example: filtering products with `and`, `or`, `negate`, `isEqual`
 
-Tạo tệp **PredicateCompositionDemo.java**:
+Create the file **PredicateCompositionDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -283,11 +283,11 @@ public class PredicateCompositionDemo {
         Predicate<Product> isOffice =
                 product -> officeCategory.test(product.category);
 
-        // Có hàng VÀ (giá <= 100 HOẶC thuộc nhóm OFFICE).
+        // In stock AND (price <= 100 OR in OFFICE category).
         Predicate<Product> highlighted =
                 inStock.and(affordable.or(isOffice));
 
-        // Có hàng VÀ KHÔNG thuộc nhóm OFFICE.
+        // In stock AND NOT in OFFICE category.
         Predicate<Product> inStockNonOffice =
                 inStock.and(isOffice.negate());
 
@@ -299,14 +299,14 @@ public class PredicateCompositionDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17+; tất cả API được dùng trong chương trình này đã có ở Java 8:
+Compile/run with JDK 17+; all APIs used in this program have been available since Java 8:
 
 ~~~bash
 javac PredicateCompositionDemo.java
 java PredicateCompositionDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 [Notebook, Marker, Gift]
@@ -315,31 +315,31 @@ false
 true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `Book`: còn hàng nhưng giá 120 và không thuộc `OFFICE`, nên không thỏa `highlighted`. Khi kiểm tra `inStockNonOffice`, Book thỏa.
-- `Pen`: giá thấp và thuộc `OFFICE`, nhưng hết hàng, nên hai phép lọc có `inStock` đều loại.
-- `Notebook`: giá 115 (không `affordable`), nhưng thuộc `OFFICE` và còn hàng; nhờ `affordable.or(isOffice)`, nó vẫn được giữ.
-- `Bag`: hết hàng, nên bị loại sớm trước khi xét điều kiện còn lại.
-- `Marker`: còn hàng, giá 40, thuộc `OFFICE`; được chọn bởi `highlighted`.
-- `Gift`: còn hàng, giá 100, không `OFFICE`; được chọn bởi cả `highlighted` và `inStockNonOffice`.
-- `officeCategory.test(null)` là `false`, còn `Predicate.isEqual(null).test(null)` là `true`.
+- `Book`: in stock, yet price is 120 and not in `OFFICE`, so it does not satisfy `highlighted`. When checking `inStockNonOffice`, Book passes.
+- `Pen`: low price and in `OFFICE`, yet out of stock, so both filters involving `inStock` exclude it.
+- `Notebook`: price 115 (not `affordable`), yet in `OFFICE` and in stock; thanks to `affordable.or(isOffice)`, it is kept.
+- `Bag`: out of stock, so it is excluded early before checking the remaining conditions.
+- `Marker`: in stock, price 40, in `OFFICE`; selected by `highlighted`.
+- `Gift`: in stock, price 100, not `OFFICE`; selected by both `highlighted` and `inStockNonOffice`.
+- `officeCategory.test(null)` is `false`, while `Predicate.isEqual(null).test(null)` is `true`.
 
-Ví dụ sử dụng vòng lặp trong `namesMatching` để thấy rõ nơi `test` được gọi. Trong ứng dụng có thể thay bằng Stream:
+The example uses a loop in `namesMatching` to clearly show where `test` is called. In applications, it can be replaced with Stream:
 
 ~~~java
-// Mảnh mã minh họa trong main của lớp trên:
+// Illustrative snippet inside main of the class above:
 List<String> highlightedNames = products.stream()
         .filter(highlighted)
         .map(product -> product.name)
         .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Ở đây `filter(highlighted)` giữ phần tử có `test` trả `true`. Dùng `Stream.filter` không thay đổi semantics của `and/or/negate/isEqual`; nó chỉ cung cấp cách tổ chức pipeline. Với Stream song song, không nên phụ thuộc vào side effect của predicate.
+Here `filter(highlighted)` keeps elements for which `test` returns `true`. Using `Stream.filter` does not alter the semantics of `and/or/negate/isEqual`; it simply organizes the pipeline. With parallel Streams, do not rely on predicate side effects.
 
-## 7. Short-circuit quan sát được bằng chương trình chạy thật
+## 7. Observable short-circuiting with a real runnable program
 
-Để tránh nhầm `and`/`or` luôn gọi cả hai vế, tạo tệp **PredicateShortCircuitDemo.java**:
+To avoid assuming `and`/`or` always invoke both sides, create **PredicateShortCircuitDemo.java**:
 
 ~~~java
 import java.util.function.Predicate;
@@ -386,14 +386,14 @@ public class PredicateShortCircuitDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac PredicateShortCircuitDemo.java
 java PredicateShortCircuitDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 nonNull: null
@@ -413,46 +413,46 @@ or3=true
 notJava=true
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. Với `null`, `nonNull` trả `false`; `lengthAtLeastFour` và `startsWithJ` không chạy. Vì vậy không có lỗi `NullPointerException`.
-2. Với `"Go"`, `nonNull` đúng, nhưng độ dài không đạt 4; `startsWithJ` không chạy.
-3. Với `"Java"`, cả ba predicate lần lượt được kiểm tra.
-4. `isZero.or(positive)` trên `0` dừng ngay khi `isZero` đúng, nên không in `check positive`. Trên `3`, `isZero` sai mới gọi `positive`.
-5. `isJava.negate()` trả `true` cho `"Kotlin"`. Hàm `isEqual` không cần gọi `test` bằng một bước riêng để tạo phủ định.
+1. With `null`, `nonNull` returns `false`; `lengthAtLeastFour` and `startsWithJ` do not run. Hence there is no `NullPointerException`.
+2. With `"Go"`, `nonNull` is true, but length does not reach 4; `startsWithJ` does not run.
+3. With `"Java"`, all three predicates are checked in order.
+4. `isZero.or(positive)` on `0` stops immediately when `isZero` is true, so `check positive` is not printed. On `3`, `isZero` is false so `positive` is called.
+5. `isJava.negate()` returns `true` for `"Kotlin"`. `isEqual` does not need a separate `test` step to create its negation.
 
-Các lệnh `println` trong predicate **chỉ phục vụ mục đích học về thứ tự gọi**. Khi viết quy tắc sản xuất, nên tránh tác dụng phụ và không dựa vào số lần gọi `test`.
+The `println` calls inside predicates **serve purely to learn invocation order**. When writing production rules, avoid side effects and do not depend on `test` invocation counts.
 
-## 8. Kết hợp nhiều điều kiện: ngoặc, thứ tự và định luật De Morgan
+## 8. Combining multiple conditions: grouping, order, and De Morgan's laws
 
-### 8.1. Mỗi lần gọi là một lớp kết hợp mới
+### 8.1. Each call creates a new composition layer
 
-Các toán tử Java `&&`, `||` có quy tắc ưu tiên, nhưng chuỗi `Predicate` là **lời gọi phương thức**. Ví dụ:
+Java's `&&` and `||` operators have precedence rules, whereas `Predicate` chains are **method calls**. For example:
 
 ~~~java
 Predicate<T> rule1 = a.and(b.or(c)); // a && (b || c)
 Predicate<T> rule2 = a.and(b).or(c); // (a && b) || c
 ~~~
 
-Hai dòng là **mã minh họa dùng các biến `a`, `b`, `c` có kiểu Predicate<T> đã khai báo**, không biên dịch độc lập nếu thiếu ngữ cảnh. Chúng biểu diễn hai logic khác nhau. Khi yêu cầu phức tạp, ưu tiên biến trung gian có tên:
+These two lines are **illustrative snippets using previously declared `Predicate<T>` variables `a`, `b`, `c`**, and do not compile standalone without context. They express two different logics. When requirements are complex, prefer named intermediate variables:
 
 ~~~java
 Predicate<T> oneOfAlternatives = b.or(c);
 Predicate<T> combined = a.and(oneOfAlternatives);
 ~~~
 
-Giữ cách nhóm bằng biến giúp review yêu cầu nghiệp vụ dễ hơn khi predicate có nhiều nhánh.
+Keeping grouping via variables makes reviewing business requirements easier when a predicate has multiple branches.
 
-### 8.2. Luật De Morgan
+### 8.2. De Morgan's laws
 
-Theo logic Boolean thuần:
+In pure Boolean logic:
 
 ~~~text
 !(A && B) = (!A || !B)
 !(A || B) = (!A && !B)
 ~~~
 
-Áp dụng cho predicate:
+Applied to predicates:
 
 ~~~java
 Predicate<T> notBoth = a.and(b).negate();
@@ -462,11 +462,11 @@ Predicate<T> neither = a.or(b).negate();
 Predicate<T> bothFail = a.negate().and(b.negate());
 ~~~
 
-Đây là các **mảnh mã minh họa** cần có `T` và `a`, `b` hợp lệ. Với predicate **thuần, kết thúc bình thường và không side effect**, các cặp trên cho cùng kết quả Boolean.
+These are **illustrative snippets** requiring `T` and valid `a`, `b`. For predicates that are **pure, terminate normally, and have no side effects**, these pairs produce the same Boolean result.
 
-Tuy nhiên, nếu predicate có side effect, phụ thuộc thời gian, hoặc có thể ném exception, cần xem xét điều kiện thực thi cụ thể trước khi thay thế công thức. Việc coi các biểu thức là tương đương về toán học không cho phép bỏ qua hợp đồng runtime của các phương thức.
+However, if a predicate has side effects, depends on time, or may throw exceptions, examine the exact runtime execution conditions before substituting formulas. Treating expressions as mathematically equivalent does not allow ignoring the runtime contracts of the methods.
 
-### 8.3. Đừng nhầm phủ định toàn bộ với phủ định từng nhánh
+### 8.3. Do not confuse negating the whole expression with negating one branch
 
 ~~~java
 Predicate<Integer> positive = n -> n > 0;
@@ -479,25 +479,25 @@ Predicate<Integer> notPositiveButEven =
         positive.negate().and(even);
 ~~~
 
-Hai điều kiện khác nhau:
+These two conditions differ:
 
-- `positive.and(even).negate()`: **không phải** số dương chẵn; `-3`, `3` và `0` đều thỏa.
-- `positive.negate().and(even)`: số **không dương và chẵn**; `0`, `-2` thỏa, còn `3` không thỏa.
+- `positive.and(even).negate()`: **not** a positive even number; `-3`, `3`, and `0` all satisfy it.
+- `positive.negate().and(even)`: a **non-positive and even** number; `0` and `-2` satisfy it, while `3` does not.
 
-Tên rõ ràng và test theo biên giúp tránh đảo nhầm toàn bộ biểu thức logic.
+Clear naming and boundary tests prevent accidentally inverting the wrong scope of a logical expression.
 
-## 9. Null safety khi tổ hợp Predicate
+## 9. Null safety when composing Predicates
 
-### 9.1. Kiểm tra giá trị đầu vào trước khi gọi method
+### 9.1. Check input values before calling methods
 
-Đây là lỗi hay gặp:
+This is a common bug:
 
 ~~~java
 Predicate<String> atLeastFour = s -> s.length() >= 4;
-atLeastFour.test(null); // Ném NullPointerException
+atLeastFour.test(null); // Throws NullPointerException
 ~~~
 
-Một cách dùng `and` an toàn khi muốn loại null:
+A safe way to use `and` when you want to reject null:
 
 ~~~java
 Predicate<String> valid =
@@ -505,7 +505,7 @@ Predicate<String> valid =
                 .and(s -> s.length() >= 4);
 ~~~
 
-`valid.test(null)` sẽ trả `false` mà không gọi `length()`. Một cách diễn đạt khác, dễ đọc hơn:
+`valid.test(null)` will return `false` without calling `length()`. Another, more readable way to express it:
 
 ~~~java
 Predicate<String> nonNull = java.util.Objects::nonNull;
@@ -513,9 +513,9 @@ Predicate<String> atLeastFour = s -> s.length() >= 4;
 Predicate<String> valid = nonNull.and(atLeastFour);
 ~~~
 
-Không đổi thành `atLeastFour.and(nonNull)`: predicate đầu tiên sẽ gọi `length()` trước khi kiểm tra null.
+Do not reverse this to `atLeastFour.and(nonNull)`: the first predicate would call `length()` before checking null.
 
-Với `or`, có thể tạo điều kiện “null hoặc chuỗi rỗng”:
+With `or`, you can express "null or empty string":
 
 ~~~java
 Predicate<String> isNull = java.util.Objects::isNull;
@@ -523,31 +523,31 @@ Predicate<String> isEmpty = String::isEmpty;
 Predicate<String> absent = isNull.or(isEmpty);
 ~~~
 
-`absent.test(null)` trả `true` do `isNull` đúng, nên `isEmpty` không chạy. Lưu ý điều kiện `isEmpty` chỉ kiểm tra chuỗi có độ dài 0, không kiểm tra chuỗi chứa toàn dấu cách; với Unicode whitespace cần định nghĩa riêng tiêu chí mong muốn, chẳng hạn `String.isBlank` từ Java 11.
+`absent.test(null)` returns `true` because `isNull` is true, so `isEmpty` does not run. Note that `isEmpty` only checks for length 0, not whitespace-only strings; for Unicode whitespace, explicitly define the desired criterion, such as `String.isBlank` from Java 11.
 
-### 9.2. Predicate đối số null khác với dữ liệu đầu vào null
+### 9.2. Null predicate argument vs. null input data
 
-Một predicate tự viết *có thể* chấp nhận `test(null)` nếu thân hàm định nghĩa rõ. Nhưng với đối số `other` của các phương thức `and` và `or`, Java yêu cầu một predicate **không null**:
+A custom predicate *may* tolerate `test(null)` if its body explicitly handles it. However, for the `other` argument of `and` and `or`, Java requires a **non-null** predicate:
 
 ~~~java
 Predicate<String> a = s -> s != null;
-a.and(null); // Ném NullPointerException ngay khi kết hợp
-a.or(null);  // Tương tự
+a.and(null); // Throws NullPointerException immediately upon composition
+a.or(null);  // Same
 ~~~
 
-Đây là mảnh mã cố ý minh họa lỗi runtime. `negate()` không nhận đối số, nên không có vấn đề truyền một `other` null. Còn `Predicate.isEqual(null)` lại **hoàn toàn hợp lệ**: `null` lúc này là *giá trị đích để so sánh*, không phải một predicate để gọi.
+This snippet intentionally illustrates a runtime error. `negate()` takes no arguments, so passing a null `other` does not arise. Meanwhile `Predicate.isEqual(null)` is **completely valid**: here `null` is the *target value to compare against*, not a predicate to invoke.
 
-**Ghi nhớ ba trường hợp khác nhau:**
+**Remember three distinct cases:**
 
-- `predicate.test(null)`: có thể đúng/sai hoặc ném exception tùy thân predicate.
-- `predicate.and(null)` và `predicate.or(null)`: không hợp lệ, ném `NullPointerException` khi ghép.
-- `Predicate.isEqual(null)`: hợp lệ và tạo predicate kiểm tra đầu vào có null hay không.
+- `predicate.test(null)`: may return true/false or throw an exception depending on the predicate body.
+- `predicate.and(null)` and `predicate.or(null)`: invalid, throwing `NullPointerException` when composing.
+- `Predicate.isEqual(null)`: valid, creating a predicate that tests whether input is null.
 
-## 10. Thiết kế quy tắc ổn định trong ứng dụng
+## 10. Designing stable rules in applications
 
-### 10.1. Đặt tên theo ý nghĩa nghiệp vụ
+### 10.1. Name according to business meaning
 
-Đặt tên như `hasPermission`, `withinBudget`, `validEmailFormat` (khi đã định nghĩa rõ tiêu chí), `isActive` sẽ dễ hiểu hơn viết liền 5 phép `and`, `or`, `negate`. Với quy tắc dùng ở nhiều nơi, trích thành phương thức rõ trách nhiệm:
+Names like `hasPermission`, `withinBudget`, `validEmailFormat` (once criteria are well-defined), and `isActive` are easier to understand than chaining 5 calls to `and`, `or`, `negate` inline. For rules reused in multiple places, extract a method with a clear responsibility:
 
 ~~~java
 static boolean containsKeyword(String text) {
@@ -555,45 +555,45 @@ static boolean containsKeyword(String text) {
 }
 ~~~
 
-Đây là mảnh mã cần đặt trong một lớp. Khi phù hợp, dùng method reference `YourClass::containsKeyword`; nó có thể được chuyển thành `Predicate<String>` theo target typing.
+This snippet belongs inside a class. When appropriate, use the method reference `YourClass::containsKeyword`; target typing converts it to `Predicate<String>`.
 
-### 10.2. Ưu tiên predicate thuần
+### 10.2. Prefer pure predicates
 
-Các quy tắc `a.and(b)` và `a.or(b)` có short-circuit. `Stream.filter`, `anyMatch`, `allMatch`, `noneMatch` có thể gọi predicate trên tập phần tử khác nhau và dừng sớm. Trong parallel Stream, thứ tự callback thực tế cũng có thể thay đổi. Vì vậy:
+`a.and(b)` and `a.or(b)` short-circuit. `Stream.filter`, `anyMatch`, `allMatch`, and `noneMatch` may evaluate the predicate over different subsets of elements and stop early. In parallel Streams, actual callback order can also vary. Therefore:
 
-- Tránh vừa kiểm tra vừa sửa `List`, `Map`, số đếm ngoài luồng hoặc gọi API tạo tác dụng phụ trong `test`.
-- Đừng dùng `test` để thực hiện một hành động bắt buộc, bởi nhánh logic có thể không được gọi.
-- Nếu cần audit/tracing, thiết kế phần ghi nhận độc lập và nêu rõ điểm thực thi, thay vì ẩn side effect vào predicate lọc.
-- Các predicate có thể được gọi nhiều lần với cùng giá trị; nếu nguồn dữ liệu là mutable, kết quả có thể thay đổi giữa những lần gọi.
+- Avoid mutating `List`, `Map`, external counters, or calling side-effecting APIs inside `test`.
+- Never use `test` to perform a mandatory action, because that logic branch might not be called.
+- If auditing/tracing is needed, design recording independently and specify its execution point rather than hiding side effects inside a filter predicate.
+- Predicates may be called multiple times with the same value; if the data source is mutable, results can change between invocations.
 
-### 10.3. Tránh giả định `isEqual` chụp đối tượng bất biến
+### 10.3. Avoid assuming `isEqual` snapshots an immutable object
 
-`Predicate.isEqual(target)` giữ target tham chiếu đến object đã truyền. Khi object mutable thay đổi, kết quả `equals` có thể thay đổi. Nếu cần điều kiện **ổn định theo thời điểm tạo**, hãy dùng dữ liệu bất biến (ví dụ `String`, một record bất biến với các thành phần bất biến, hoặc bản sao bất biến thật sự theo yêu cầu). **Không** chỉ thêm `final` vào reference rồi cho rằng trạng thái bên trong object đã bị khóa.
+`Predicate.isEqual(target)` keeps a reference to the passed target object. If a mutable object changes, `equals` results can change. If you need a condition **stable at creation time**, use immutable data (such as `String`, an immutable record with immutable components, or a genuinely immutable copy as required). **Do not** merely mark a reference `final` and assume the object's internal state is locked.
 
-### 10.4. Những giới hạn của Predicate
+### 10.4. Limitations of Predicate
 
-`Predicate<T>` có SAM `boolean test(T)`, không khai báo checked exception. Nếu logic điều kiện có thể phát sinh `IOException` hay checked exception khác, cần xử lý đúng lỗi trong lambda hoặc định nghĩa một functional interface riêng có `throws` phù hợp; không nên tự biến lỗi hệ thống thành `false` nếu như vậy che giấu sự cố.
+`Predicate<T>` has SAM `boolean test(T)`, declaring no checked exceptions. If condition logic can raise `IOException` or other checked exceptions, handle errors properly inside the lambda or define a custom functional interface with an appropriate `throws` clause; do not blindly turn system errors into `false` if doing so masks failures.
 
-Predicate chỉ trả lời “đúng/sai”. Khi validation cần thông điệp giải thích, nhiều lỗi đồng thời hoặc phân biệt sai đầu vào với lỗi hạ tầng, nên dùng kiểu kết quả có thông tin chi tiết thay vì cố nhồi tất cả vào `boolean`.
+Predicate only answers "true/false". When validation needs explanatory messages, multiple simultaneous errors, or distinguishing bad input from infrastructure failure, use a rich result type instead of cramming everything into a `boolean`.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Hiểu `and/or` luôn gọi cả hai vế | Cả hai short-circuit | Không gắn logic bắt buộc vào vế sau |
-| Gọi `length()` trước khi kiểm tra null | Gây NPE khi dữ liệu null | Ghép `Objects::nonNull` ở bên trái của `and` |
-| Nhầm `negate()` thành sửa predicate gốc | Nó tạo một predicate phủ định | Lưu giá trị mới vào biến nếu cần |
-| `isEqual` được hiểu là `==` | `isEqual` dùng `Objects.equals` | Dùng đúng định nghĩa equality |
-| Dùng `isEqual` cho so sánh bỏ qua chữ hoa | `String.equals` phân biệt hoa/thường | Tạo predicate với `equalsIgnoreCase` có xử lý null |
-| Dùng `isEqual` để so sánh số `BigDecimal` khác scale | `BigDecimal.equals` xét cả scale | Cân nhắc `compareTo(...) == 0` nếu phù hợp |
-| Ghép `a.and(b).or(c)` khi muốn `a.and(b.or(c))` | Nhóm logic khác nhau | Dùng biến trung gian rõ ý |
-| Truyền `null` vào `and` hoặc `or` | Tham số `other` phải không null | Kiểm tra nguồn predicate trước khi kết hợp |
-| Dùng mutable state để đếm trong predicate | Side effect phụ thuộc số lần và thứ tự gọi | Dùng terminal operation hoặc công cụ thống kê riêng |
-| Cho rằng `isEqual(null)` là lỗi | `null` là target hợp lệ | Dùng `Objects::isNull` nếu dễ đọc hơn |
+| Assuming `and/or` always calls both sides | Both short-circuit | Do not put mandatory logic in the right-hand side |
+| Calling `length()` before checking null | Causes NPE on null data | Put `Objects::nonNull` on the left of `and` |
+| Mistaking `negate()` for mutating the original predicate | It creates a new negated predicate | Store the new predicate in a variable if needed |
+| Treating `isEqual` as `==` | `isEqual` uses `Objects.equals` | Use the proper equality definition |
+| Using `isEqual` for case-insensitive comparison | `String.equals` is case-sensitive | Create a predicate using `equalsIgnoreCase` with null check |
+| Using `isEqual` to compare `BigDecimal` numbers with different scales | `BigDecimal.equals` checks scale too | Consider `compareTo(...) == 0` if appropriate |
+| Writing `a.and(b).or(c)` when intending `a.and(b.or(c))` | Different logical grouping | Use clearly named intermediate variables |
+| Passing `null` to `and` or `or` | `other` parameter must be non-null | Validate predicate sources before combining |
+| Using mutable state to count inside a predicate | Side effects depend on invocation count and order | Use a terminal operation or separate statistics mechanism |
+| Thinking `isEqual(null)` is an error | `null` is a valid target | Use `Objects::isNull` if more readable |
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Suy ra kết quả.** Cho:
+**Exercise 1 — Deduce the outputs.** Given:
 
 ~~~java
 Predicate<Integer> a = x -> x > 10;
@@ -604,30 +604,30 @@ Predicate<Integer> second = a.or(b);
 Predicate<Integer> third = a.and(b).negate();
 ~~~
 
-Hãy tính ba kết quả khi truyền lần lượt `8`, `11`, `12`. Đáp án để tự đối chiếu:
+Compute the three results when passing `8`, `11`, and `12`. Reference table:
 
-| Giá trị | `first` | `second` | `third` |
+| Value | `first` | `second` | `third` |
 | --- | --- | --- | --- |
 | `8` | `false` | `true` | `true` |
 | `11` | `false` | `true` | `true` |
 | `12` | `true` | `true` | `false` |
 
-Các đoạn trên là mã trong phương thức đã import `Predicate`.
+The lines above belong in a method that has imported `Predicate`.
 
-**Bài 2 — Null-safe.** Tạo predicate cho phép một chuỗi chỉ khi không null, không rỗng và có độ dài tối đa 8 ký tự. Hãy ghép các điều kiện bằng `and`, kiểm tra với `null`, `""`, `"Java"`, `"JavaLanguage"`; giải thích vị trí của điều kiện `nonNull`.
+**Exercise 2 — Null-safe.** Create a predicate allowing a string only if it is non-null, non-empty, and at most 8 characters long. Combine conditions using `and`, test with `null`, `""`, `"Java"`, `"JavaLanguage"`, and explain the placement of the `nonNull` check.
 
-**Bài 3 — `isEqual` hay so sánh đặc biệt?** Viết hai predicate: một kiểm tra `"OPEN"` chính xác, một chấp nhận `"open"` không phân biệt hoa/thường. Sau đó thử đầu vào `null`. Giải thích vì sao hai quy tắc không thể dùng `Predicate.isEqual("OPEN")` y hệt nhau.
+**Exercise 3 — `isEqual` or custom comparison?** Write two predicates: one checking `"OPEN"` exactly, one accepting `"open"` case-insensitively. Then test `null` input. Explain why the two rules cannot use `Predicate.isEqual("OPEN")` identically.
 
-**Bài 4 — Grouping.** Cho ba điều kiện `vip`, `paid`, `eligibleRegion`. Biểu diễn quy tắc “khách VIP hoặc đã thanh toán, và thuộc khu vực được hỗ trợ” bằng biến trung gian rõ nghĩa. So sánh với `vip.or(paid.and(eligibleRegion))` bằng một ví dụ giá trị khiến hai biểu thức khác nhau.
+**Exercise 4 — Grouping.** Given three conditions `vip`, `paid`, `eligibleRegion`, express the rule "VIP customer or paid, and in a supported region" using a clearly named intermediate variable. Compare with `vip.or(paid.and(eligibleRegion))` using an example set of values where the two expressions differ.
 
-**Bài 5 — Kiểm tra short-circuit.** Tạo `a`, `b` có in thông báo mỗi lần được gọi. Chạy `a.and(b)` với `a=false` và `a.or(b)` với `a=true`. Dự đoán stdout trước khi chạy; sau đó bỏ các side effect và giữ nguyên điều kiện.
+**Exercise 5 — Observe short-circuiting.** Create `a` and `b` that print messages each time they are invoked. Run `a.and(b)` with `a=false` and `a.or(b)` with `a=true`. Predict stdout before running; afterward remove the side effects while keeping the conditions.
 
-**Bài 6 — Quy tắc lọc danh sách.** Dùng `Predicate.isEqual("OFFICE")`, `and`, `or` và `negate` để tạo ba tiêu chí trên danh sách ở phần 6: (a) còn hàng và thuộc OFFICE, (b) giá rẻ hoặc thuộc OFFICE, (c) không thuộc OFFICE. Kiểm tra thứ tự phần tử trong kết quả, và giải thích vì sao `Pen` có thể xuất hiện ở tiêu chí (b) nhưng không xuất hiện ở tiêu chí (a).
+**Exercise 6 — List filtering rules.** Using `Predicate.isEqual("OFFICE")`, `and`, `or`, and `negate`, build three criteria for the list in section 6: (a) in stock and in OFFICE, (b) affordable or in OFFICE, (c) not in OFFICE. Verify the element order in the output, and explain why `Pen` can appear in criterion (b) yet not in criterion (a).
 
-## 13. Tóm tắt
+## 13. Summary
 
-- **`and`** là AND với short-circuit: vế trái sai thì vế phải không chạy.
-- **`or`** là OR với short-circuit: vế trái đúng thì vế phải không chạy.
-- **`negate`** tạo predicate có kết quả đảo ngược; nó không sửa predicate gốc và không tự thêm null safety.
-- **`Predicate.isEqual(target)`** kiểm tra bình đẳng theo `Objects.equals`; `target=null` là hợp lệ. Đây là equality theo hợp đồng `equals`, không phải so sánh reference `==`, so sánh không phân biệt hoa/thường hay deep equality.
-- Khi ghép quy tắc, cần quan tâm **thứ tự**, **nhóm biểu thức**, **null**, **side effect** và khả năng ném exception. Các phương thức này vẫn là thành phần cốt lõi của cách viết điều kiện bằng Java hiện đại.
+- **`and`** is short-circuiting AND: if the left side is false, the right side does not run.
+- **`or`** is short-circuiting OR: if the left side is true, the right side does not run.
+- **`negate`** creates a predicate with the inverted result; it does not mutate the original predicate and does not automatically add null safety.
+- **`Predicate.isEqual(target)`** checks equality per `Objects.equals`; `target=null` is valid. This is equality under the `equals` contract, not `==` reference comparison, case-insensitive comparison, or deep equality.
+- When composing rules, pay attention to **order**, **expression grouping**, **null**, **side effects**, and potential exceptions. These methods remain core building blocks for writing conditions in modern Java.

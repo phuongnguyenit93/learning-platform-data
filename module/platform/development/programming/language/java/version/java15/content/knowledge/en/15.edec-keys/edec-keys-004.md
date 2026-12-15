@@ -1,56 +1,56 @@
-# EdECPublicKey, EdECPrivateKey và biểu diễn khóa (Java 15+)
+# EdECPublicKey, EdECPrivateKey, and Key Representations (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Hiểu cách Java biểu diễn **khóa công khai và khóa riêng của EdDSA** bằng hai interface **java.security.interfaces.EdECPublicKey** và **EdECPrivateKey**, vì sao hai interface này khác với ECPublicKey/ECPrivateKey và XECKey, và khi nào nên sử dụng **EdECPoint**, **EdECPublicKeySpec**, **EdECPrivateKeySpec**, **X509EncodedKeySpec** hay **PKCS8EncodedKeySpec**.
+Understand how Java represents **EdDSA public and private keys** using the two interfaces **java.security.interfaces.EdECPublicKey** and **EdECPrivateKey**, why these two interfaces differ from ECPublicKey/ECPrivateKey and XECKey, and when to use **EdECPoint**, **EdECPublicKeySpec**, **EdECPrivateKeySpec**, **X509EncodedKeySpec**, or **PKCS8EncodedKeySpec**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo cặp khóa Ed25519/Ed448 bằng **KeyPairGenerator**.
-- Truy cập **NamedParameterSpec**, **EdECPoint** và **Optional<byte[]>** của khóa riêng mà không vô tình in ra bí mật.
-- Phân biệt **biểu diễn thành phần của khóa (key material)** với **định dạng đóng gói/trao đổi khóa (key encoding)**.
-- Tái tạo khóa từ **KeyFactory** rồi xác minh bằng chữ ký EdDSA.
-- Nhận biết rủi ro khi xử lý byte[] khóa riêng, khóa không cho xuất dữ liệu và sai lệch EdDSA với ECDSA/X25519.
+- Generate Ed25519/Ed448 key pairs with **KeyPairGenerator**.
+- Access **NamedParameterSpec**, **EdECPoint**, and the private key's **Optional<byte[]>** without accidentally printing secrets.
+- Distinguish **key component representations (key material)** from **key packaging/exchange formats (key encoding)**.
+- Reconstruct keys from **KeyFactory** and verify them with EdDSA signatures.
+- Recognize the risks when handling private key byte[] arrays, non-exportable keys, and mismatches between EdDSA and ECDSA/X25519.
 
-Các API EdEC này có từ **Java 15** và vẫn được hỗ trợ ở **Java 17 trở lên**. Bài tập biên dịch với **--release 17**, không dùng API đã lỗi thời.
+These EdEC APIs have been available since **Java 15** and remain supported in **Java 17 and later**. Exercises compile with **--release 17** and do not use deprecated APIs.
 
-## 1. EdEC là khóa gì?
+## 1. What Are EdEC Keys?
 
-**EdDSA** (Edwards-curve Digital Signature Algorithm) là họ thuật toán **chữ ký số**, được tiêu chuẩn hóa trong **RFC 8032**. Hai lựa chọn phổ biến của EdDSA là:
+**EdDSA** (Edwards-curve Digital Signature Algorithm) is a family of **digital signature** algorithms standardized in **RFC 8032**. Two common EdDSA options are:
 
-| Thuật toán | Đường cong / tham số | Mục đích điển hình | Interface khóa Java |
+| Algorithm | Curve / Parameter | Typical Purpose | Java Key Interfaces |
 | --- | --- | --- | --- |
-| **Ed25519** | **NamedParameterSpec.ED25519** | Ký và kiểm tra chữ ký | EdECPublicKey / EdECPrivateKey |
-| **Ed448** | **NamedParameterSpec.ED448** | Ký và kiểm tra chữ ký | EdECPublicKey / EdECPrivateKey |
+| **Ed25519** | **NamedParameterSpec.ED25519** | Signing and verifying signatures | EdECPublicKey / EdECPrivateKey |
+| **Ed448** | **NamedParameterSpec.ED448** | Signing and verifying signatures | EdECPublicKey / EdECPrivateKey |
 
-Trong Java, tạo khóa bằng **KeyPairGenerator.getInstance("Ed25519")** hoặc **getInstance("Ed448")**; dùng **Signature.getInstance(...)** để ký và xác minh.
+In Java, generate keys with **KeyPairGenerator.getInstance("Ed25519")** or **getInstance("Ed448")**; use **Signature.getInstance(...)** to sign and verify.
 
-**Phân biệt ba họ giao diện khóa**:
+**Distinguishing the three key interface families**:
 
-- **EdECPublicKey / EdECPrivateKey**: khóa **EdDSA** theo RFC 8032, dùng với chữ ký Ed25519 và Ed448.
-- **ECPublicKey / ECPrivateKey**: khóa đường cong elliptic của các thuật toán kiểu **ECDSA** và nhiều ứng dụng EC khác, dùng **ECPoint**, **ECParameterSpec**; không có cùng biểu diễn với EdEC.
-- **XECPublicKey / XECPrivateKey**: khóa cho thuật toán theo RFC 7748 như **X25519/X448**, dùng chủ yếu cho **thỏa thuận khóa**; không phải EdDSA. Các tên có số 25519/448 giống nhau **không** làm khóa có thể tráo đổi giữa hai họ.
+- **EdECPublicKey / EdECPrivateKey**: **EdDSA** keys per RFC 8032, used with Ed25519 and Ed448 signatures.
+- **ECPublicKey / ECPrivateKey**: elliptic curve keys for **ECDSA**-style algorithms and various other EC applications, using **ECPoint** and **ECParameterSpec**; they do not share the same representation as EdEC.
+- **XECPublicKey / XECPrivateKey**: keys for RFC 7748 algorithms like **X25519/X448**, used primarily for **key agreement**; not EdDSA. The similar numbers 25519/448 in their names do **not** make keys interchangeable between the two families.
 
-Một khóa Ed25519 **không được sử dụng như khóa X25519** chỉ bằng cách đổi tên thuật toán, ép kiểu giao diện hoặc đổi chuỗi "Ed25519" thành "X25519". Chúng có quy tắc tạo khóa, biểu diễn và mục đích khác nhau.
+An Ed25519 key **must not be used as an X25519 key** simply by changing the algorithm name, casting interfaces, or swapping the string "Ed25519" for "X25519". They have different key generation rules, representations, and purposes.
 
-## 2. Các interface EdEC trong Java
+## 2. EdEC Interfaces in Java
 
-### 2.1. EdECKey: thông tin tham số
+### 2.1. EdECKey: Parameter Information
 
-**java.security.interfaces.EdECKey** là interface chung cho EdECPublicKey và EdECPrivateKey. Điểm quan trọng là:
+**java.security.interfaces.EdECKey** is the common interface for EdECPublicKey and EdECPrivateKey. The key point is:
 
 ~~~java
 NamedParameterSpec params = publicKey.getParams();
 String curve = params.getName();
 ~~~
 
-Đây là đoạn code **minh họa** trong phương thức có biến publicKey kiểu EdECPublicKey. **NamedParameterSpec** chứa tên nhóm tham số được dùng, chẳng hạn "Ed25519" hoặc "Ed448". Trong chương trình thực tế, đừng đoán đường cong chỉ bằng độ dài byte mã hóa, bởi định dạng có thể chứa header hoặc thông tin thuật toán.
+This is an **illustrative** snippet inside a method that has a variable `publicKey` of type `EdECPublicKey`. **NamedParameterSpec** holds the name of the parameter set used, such as "Ed25519" or "Ed448". In real programs, do not guess the curve solely from encoded byte length, because formats may contain headers or algorithm metadata.
 
-**NamedParameterSpec.ED25519** và **NamedParameterSpec.ED448** là các đối tượng tham số tiện dụng. Khi cần xem tên để lựa chọn luồng xử lý, dùng **getParams().getName()** với điều kiện provider trả về tham số phù hợp; không chỉ dựa vào tên từ một file hoặc thuộc tính không tin cậy.
+**NamedParameterSpec.ED25519** and **NamedParameterSpec.ED448** are convenient parameter objects. When you need to inspect the name to select a processing path, use **getParams().getName()** provided the provider returns appropriate parameters; do not rely solely on a name from an untrusted file or property.
 
-### 2.2. EdECPublicKey: public key là một EdECPoint
+### 2.2. EdECPublicKey: The Public Key Is an EdECPoint
 
-API trọng tâm:
+Core API:
 
 ~~~java
 EdECPoint point = publicKey.getPoint();
@@ -58,89 +58,89 @@ BigInteger y = point.getY();
 boolean xOdd = point.isXOdd();
 ~~~
 
-Đoạn trên là minh họa trong một phương thức đã có publicKey và import java.math.BigInteger, java.security.spec.EdECPoint. Khóa công khai EdDSA được biểu diễn dưới dạng **một điểm trên Edwards curve**.
+The snippet above is illustrative inside a method that already has `publicKey` and imports `java.math.BigInteger`, `java.security.spec.EdECPoint`. An EdDSA public key is represented as **a point on an Edwards curve**.
 
-**EdECPoint** không dùng cặp tọa độ affine x/y như **java.security.spec.ECPoint** của ECDSA. Để mô tả EdEC point theo RFC 8032, Java lưu:
+**EdECPoint** does not use affine x/y coordinate pairs like ECDSA's **java.security.spec.ECPoint**. To describe an EdEC point per RFC 8032, Java stores:
 
-- **y**: tọa độ y là **BigInteger** đại diện một phần tử trường hữu hạn, cần phù hợp tham số đường cong.
-- **xOdd**: boolean biểu thị tính **lẻ/chẵn của tọa độ x**; đây là phần thông tin giúp phân biệt lựa chọn điểm tương ứng.
+- **y**: the y-coordinate as a **BigInteger** representing a finite-field element, which must match the curve parameters.
+- **xOdd**: a boolean indicating the **odd/even parity of the x-coordinate**; this information disambiguates the corresponding point choice.
 
-Trong biểu diễn điểm nén của RFC 8032, thông tin về y và bit dấu/tính lẻ của x được mã hóa theo quy tắc của đường cong. Đây **không phải** phép ghép tùy tiện hai chuỗi hay hai byte[].
+In RFC 8032 compressed point representation, information about y and the sign/parity bit of x is encoded according to the curve's rules. This is **not** an arbitrary concatenation of two strings or two byte[] arrays.
 
-**Cảnh báo về tính hợp lệ:** khởi tạo **new EdECPoint(xOdd, y)** chỉ tạo đối tượng mang dữ liệu điểm; không có nghĩa mọi BigInteger y đều là điểm công khai hợp lệ. Thành phần cung cấp khóa hoặc xác minh chữ ký có thể từ chối giá trị ngoài trường hoặc không phù hợp thuật toán. Luôn sử dụng **KeyFactory** và provider được tin cậy để kiểm tra.
+**Validity warning:** calling **new EdECPoint(xOdd, y)** only creates an object carrying point data; it does not mean every BigInteger y is a valid public point. The key provider or signature verifier may reject values outside the field or incompatible with the algorithm. Always use **KeyFactory** and a trusted provider for validation.
 
-### 2.3. EdECPrivateKey: private key là bit string
+### 2.3. EdECPrivateKey: The Private Key Is a Bit String
 
-API trọng tâm:
+Core API:
 
 ~~~java
 Optional<byte[]> maybeSecret = privateKey.getBytes();
 ~~~
 
-Đây là đoạn minh họa trong phương thức có biến privateKey kiểu EdECPrivateKey và import java.util.Optional.
+This is an illustrative snippet inside a method that has a `privateKey` variable of type `EdECPrivateKey` and imports `java.util.Optional`.
 
-Theo giao diện Java, private key EdEC được biểu diễn bằng một **bit string** có số bit là bội của 8, có thể tiếp cận như byte[]. **getBytes()** trả **Optional<byte[]>**, không phải byte[] bắt buộc có dữ liệu:
+According to the Java interface, an EdEC private key is represented as a **bit string** whose bit length is a multiple of 8, accessible as a `byte[]`. **getBytes()** returns **Optional<byte[]>**, not a `byte[]` guaranteed to have data:
 
-- **Optional có giá trị:** provider cho phép truy xuất bản sao các byte biểu diễn private key.
-- **Optional.empty():** provider **không muốn hoặc không thể xuất** giá trị khóa riêng. Điều này có thể xảy ra với khóa nằm ở phần cứng, token bảo mật hoặc một triển khai hạn chế xuất dữ liệu.
+- **Optional has a value:** the provider allows retrieving a copy of the bytes representing the private key.
+- **Optional.empty():** the provider **is unwilling or unable to export** the private key value. This can happen with keys residing in hardware, security tokens, or export-restricted implementations.
 
-Bắt buộc xử lý Optional hợp lệ; đừng gọi **get()** hoặc **orElseThrow()** trong mọi luồng mà không xét chính sách khóa. Khóa không xuất được vẫn có thể hỗ trợ **Signature.initSign(privateKey)** thông qua provider thích hợp.
+You must handle `Optional` properly; do not blindly call **get()** or **orElseThrow()** in every flow without considering key policy. A non-exportable key can still support **Signature.initSign(privateKey)** through the appropriate provider.
 
-**Không ghi log privateKey.getBytes(), không chuyển bí mật thành String và không lưu dưới dạng văn bản thuần** chỉ để tiện debug. Những byte ấy là vật liệu mật mã nhạy cảm.
+**Do not log privateKey.getBytes(), convert secrets to Strings, or store them in plain text** just for debugging convenience. Those bytes are sensitive cryptographic material.
 
-## 3. Hai lớp biểu diễn: thành phần khóa và encoding chuẩn
+## 3. Two Representation Layers: Key Components and Standard Encoding
 
-Đây là nguồn nhầm lẫn phổ biến nhất.
+This is the most common source of confusion.
 
-### Lớp A — biểu diễn theo thành phần của thuật toán
+### Layer A — Representation by Algorithm Components
 
-| Đối tượng/API | Chứa gì? | Công dụng |
+| Object/API | What does it contain? | Purpose |
 | --- | --- | --- |
-| **EdECPublicKey.getPoint()** | **EdECPoint(xOdd, y)** | Xem thành phần điểm công khai |
-| **EdECPrivateKey.getBytes()** | **Optional<byte[]>** của private-key bit string | Truy cập vật liệu khóa riêng **nếu provider cho phép** |
-| **EdECPublicKeySpec(params, point)** | Tham số EdDSA + điểm công khai | Tạo khóa công khai qua KeyFactory |
-| **EdECPrivateKeySpec(params, bytes)** | Tham số EdDSA + private-key bit string | Tạo khóa riêng qua KeyFactory |
+| **EdECPublicKey.getPoint()** | **EdECPoint(xOdd, y)** | Inspect public point components |
+| **EdECPrivateKey.getBytes()** | **Optional<byte[]>** of the private-key bit string | Access private key material **if the provider permits** |
+| **EdECPublicKeySpec(params, point)** | EdDSA parameters + public point | Construct a public key via KeyFactory |
+| **EdECPrivateKeySpec(params, bytes)** | EdDSA parameters + private-key bit string | Construct a private key via KeyFactory |
 
-Với các biểu diễn raw EdDSA theo **RFC 8032**, public key thường có độ dài **32 byte (Ed25519)** hoặc **57 byte (Ed448)**, và private-key seed thường dài **32 byte (Ed25519)** hoặc **57 byte (Ed448)**. **Đừng suy ra** rằng mọi byte[] trả về từ bất kỳ phương thức Java nào đều chính là raw public-key bytes hay seed ở định dạng giao thức đó. Cần xét **loại API và đặc tả định dạng**, không chỉ nhìn độ dài.
+With raw EdDSA representations per **RFC 8032**, public keys typically have length **32 bytes (Ed25519)** or **57 bytes (Ed448)**, and private-key seeds are **32 bytes (Ed25519)** or **57 bytes (Ed448)**. **Do not infer** that every `byte[]` returned by any Java method is the raw public-key bytes or seed in that protocol format. You must examine the **API type and format specification**, not just look at lengths.
 
-### Lớp B — encoding có cấu trúc để trao đổi/lưu trữ
+### Layer B — Structured Encoding for Exchange/Storage
 
-**java.security.Key** có các phương thức:
+**java.security.Key** has these methods:
 
 ~~~java
 String format = key.getFormat();
 byte[] encoded = key.getEncoded();
 ~~~
 
-Đây là đoạn code minh họa trong phương thức đã có biến key kiểu Key.
+This is an illustrative snippet inside a method that already has a `key` variable of type `Key`.
 
-Đối với khóa EdEC thuộc provider phần mềm thông thường trong JDK:
+For EdEC keys belonging to typical software providers in the JDK:
 
-- **Khóa công khai:** **getFormat() = "X.509"** và **getEncoded()** trả về **DER SubjectPublicKeyInfo (SPKI)**; dùng **X509EncodedKeySpec** để đọc lại.
-- **Khóa riêng:** **getFormat() = "PKCS#8"** và **getEncoded()** trả về **DER PrivateKeyInfo/PKCS#8**; dùng **PKCS8EncodedKeySpec** để đọc lại.
+- **Public key:** **getFormat() = "X.509"** and **getEncoded()** returns **DER SubjectPublicKeyInfo (SPKI)**; use **X509EncodedKeySpec** to read it back.
+- **Private key:** **getFormat() = "PKCS#8"** and **getEncoded()** returns **DER PrivateKeyInfo/PKCS#8**; use **PKCS8EncodedKeySpec** to read it back.
 
-**X.509** ở đây là tên định dạng khóa công khai mà JCA sử dụng, **không có nghĩa** getEncoded() trả về một chứng chỉ X.509 đầy đủ. Nó là cấu trúc **SubjectPublicKeyInfo**, trong đó có thông tin thuật toán và vật liệu khóa công khai.
+**X.509** here is the public key format name used by JCA; it **does not mean** `getEncoded()` returns a full X.509 certificate. It is a **SubjectPublicKeyInfo** structure containing algorithm metadata and public key material.
 
-**PKCS#8** cũng là một cấu trúc chứa thông tin thuật toán và vật liệu khóa riêng; **getEncoded() không tự mã hóa/bảo mật khóa riêng bằng mật khẩu**. Không lưu byte[] PKCS#8 chưa bảo vệ ở vị trí công khai.
+**PKCS#8** is likewise a structure containing algorithm metadata and private key material; **getEncoded() does not automatically password-encrypt/protect the private key**. Do not store unprotected PKCS#8 `byte[]` in public locations.
 
-Không phải provider nào cũng cho phép xuất khóa: **getFormat() có thể là null**, **getEncoded() có thể là null** đối với khóa opaque hoặc hardware-backed. Một Key không xuất được không phải là khóa “hỏng”.
+Not every provider allows key export: **getFormat() may be null**, and **getEncoded() may be null** for opaque or hardware-backed keys. A non-exportable `Key` is not a "broken" key.
 
-### So sánh ngắn gọn
+### Brief Comparison
 
-| Nguồn dữ liệu | Có header/metadata thuật toán? | Có nên dùng ngay như input của KeyFactory? |
+| Data Source | Has algorithm header/metadata? | Should it be used directly as KeyFactory input? |
 | --- | --- | --- |
-| **getPoint()** | Không phải file SPKI | Dùng cùng NamedParameterSpec trong **EdECPublicKeySpec** |
-| **getBytes() của EdECPrivateKey** | Private-key bit string, không phải PKCS#8 | Dùng cùng NamedParameterSpec trong **EdECPrivateKeySpec**, nếu được phép xuất |
-| **getEncoded() của public key** | Có cấu trúc SPKI/X.509 | **X509EncodedKeySpec(encoded)** |
-| **getEncoded() của private key** | Có cấu trúc PKCS#8 | **PKCS8EncodedKeySpec(encoded)** |
+| **getPoint()** | Not an SPKI file | Use with NamedParameterSpec in **EdECPublicKeySpec** |
+| **EdECPrivateKey.getBytes()** | Private-key bit string, not PKCS#8 | Use with NamedParameterSpec in **EdECPrivateKeySpec**, if exportable |
+| **Public key getEncoded()** | Has SPKI/X.509 structure | **X509EncodedKeySpec(encoded)** |
+| **Private key getEncoded()** | Has PKCS#8 structure | **PKCS8EncodedKeySpec(encoded)** |
 
-Lỗi điển hình: truyền raw **getBytes()** của EdECPrivateKey vào **PKCS8EncodedKeySpec**. Điều đó **không đúng định dạng** vì PKCS#8 yêu cầu cấu trúc DER có metadata, không chỉ private-key bit string.
+Typical bug: passing raw **EdECPrivateKey.getBytes()** into **PKCS8EncodedKeySpec**. That is the **wrong format** because PKCS#8 requires a DER structure with metadata, not just a private-key bit string.
 
-Ngược lại, không đưa **getEncoded() public SPKI** thẳng vào một chương trình tự phân tích theo format public-key nén 32/57 byte; SPKI chứa lớp wrapper ASN.1/DER bên ngoài.
+Conversely, do not feed **public SPKI getEncoded()** directly into a custom parser expecting a 32/57-byte compressed public key; SPKI includes an outer ASN.1/DER wrapper.
 
-## 4. Tạo khóa EdEC bằng KeyPairGenerator
+## 4. Generating EdEC Keys with KeyPairGenerator
 
-Ví dụ phần lõi:
+Core example:
 
 ~~~java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
@@ -150,17 +150,17 @@ EdECPublicKey publicKey = (EdECPublicKey) pair.getPublic();
 EdECPrivateKey privateKey = (EdECPrivateKey) pair.getPrivate();
 ~~~
 
-Đoạn code trên là minh họa trong phương thức có xử lý **NoSuchAlgorithmException**, với import tương ứng từ java.security và java.security.interfaces.
+The snippet above is illustrative inside a method handling **NoSuchAlgorithmException**, with corresponding imports from `java.security` and `java.security.interfaces`.
 
-Thuật toán **Ed25519** hoặc **Ed448** được chỉ định ở KeyPairGenerator, nên không cần gọi **initialize(256)** như cách đôi khi viết cho RSA/ECDSA. Tham số curve là một **tập thông số được xác định bằng tên**, không đơn giản là số bit của khóa.
+The **Ed25519** or **Ed448** algorithm is specified on `KeyPairGenerator`, so there is no need to call **initialize(256)** as sometimes written for RSA/ECDSA. Curve parameters are a **named parameter set**, not simply a key bit count.
 
-Có thể dùng **KeyPairGenerator.getInstance("EdDSA")** và cấu hình tham số cụ thể bằng **NamedParameterSpec.ED25519 / ED448** ở các provider có hỗ trợ, nhưng khi muốn ví dụ đơn giản, minh bạch và ít phụ thuộc cách chọn mặc định, hãy yêu cầu rõ **"Ed25519"** hoặc **"Ed448"**.
+You can use **KeyPairGenerator.getInstance("EdDSA")** and configure specific parameters with **NamedParameterSpec.ED25519 / ED448** on supporting providers, but when you want a simple, transparent example with minimal reliance on default choices, explicitly request **"Ed25519"** or **"Ed448"**.
 
-Không ép kiểu interface nếu đối tượng trả về từ provider không triển khai giao diện đó. Trong trường hợp provider tùy biến, có thể dùng **KeyFactory** để chuyển sang khóa thích hợp hoặc chỉ sử dụng giao diện chung **PublicKey/PrivateKey** theo thuật toán được hỗ trợ.
+Do not cast to an interface if the object returned by the provider does not implement it. In the case of a custom provider, you can use **KeyFactory** to convert to an appropriate key or simply use the generic **PublicKey/PrivateKey** interfaces according to the supported algorithm.
 
-## 5. Tạo lại khóa từ EdECPublicKeySpec và EdECPrivateKeySpec
+## 5. Reconstructing Keys from EdECPublicKeySpec and EdECPrivateKeySpec
 
-### Khóa công khai theo điểm
+### Public Key by Point
 
 ~~~java
 EdECPublicKeySpec publicSpec =
@@ -169,11 +169,11 @@ EdECPublicKey publicCopy = (EdECPublicKey)
         factory.generatePublic(publicSpec);
 ~~~
 
-Đây là đoạn minh họa trong phương thức có publicKey kiểu EdECPublicKey, factory kiểu KeyFactory và xử lý các lỗi KeySpec.
+This is an illustrative snippet inside a method having `publicKey` of type `EdECPublicKey`, `factory` of type `KeyFactory`, and handling `KeySpec` exceptions.
 
-**EdECPublicKeySpec** kết hợp **NamedParameterSpec** và **EdECPoint**. **KeyFactory.generatePublic()** làm việc với nhà cung cấp thuật toán để xây dựng PublicKey. Không được bỏ thông tin đường cong: cùng hai giá trị xOdd và y chưa tự chỉ rõ Ed25519 hay Ed448.
+**EdECPublicKeySpec** combines **NamedParameterSpec** and **EdECPoint**. **KeyFactory.generatePublic()** works with the algorithm provider to build a `PublicKey`. Do not omit curve information: the two values `xOdd` and `y` alone do not distinguish Ed25519 from Ed448.
 
-### Khóa riêng theo bit string
+### Private Key by Bit String
 
 ~~~java
 EdECPrivateKeySpec privateSpec =
@@ -182,15 +182,15 @@ EdECPrivateKey privateCopy = (EdECPrivateKey)
         factory.generatePrivate(privateSpec);
 ~~~
 
-Đây là đoạn minh họa trong phương thức có privateKey và factory phù hợp, với điều kiện **provider cho phép trích xuất key spec**. Một số khóa bảo vệ trong hardware/keystore không xuất được, khiến phép chuyển này không khả dụng.
+This is an illustrative snippet inside a method having a matching `privateKey` and `factory`, provided **the provider permits extracting the key spec**. Some keys protected in hardware/keystores are non-exportable, making this conversion unavailable.
 
-**EdECPrivateKeySpec.getBytes()** trả về **bản sao mới** của byte[] theo hợp đồng Java. Constructor của EdECPrivateKeySpec cũng sao chép mảng đầu vào; nhưng các đối tượng chứa khóa trong bộ nhớ vẫn cần quản lý vòng đời và an toàn phù hợp. Việc xóa một bản sao byte[] **không xóa** tất cả bản sao trong KeySpec/Key hoặc bộ nhớ provider.
+**EdECPrivateKeySpec.getBytes()** returns a **new copy** of the `byte[]` per the Java contract. The `EdECPrivateKeySpec` constructor also copies the input array; however, objects holding keys in memory still require proper lifecycle and security management. Clearing one `byte[]` copy **does not erase** all copies inside `KeySpec`/`Key` or provider memory.
 
-**Không tự suy ra public key từ private seed bằng các phép biến đổi tự chế**, và không cố dùng ECPublicKeySpec/ECPrivateKeySpec của thuật toán Weierstrass. Khi cần lấy khóa tương ứng hoặc tái tạo cặp khóa, hãy dùng API provider, dữ liệu khóa được lưu trữ hợp lệ và các định dạng được đặc tả.
+**Do not try to derive a public key from a private seed using homemade transformations**, and do not attempt to use `ECPublicKeySpec`/`ECPrivateKeySpec` from Weierstrass algorithms. When you need the corresponding key or to reconstruct a key pair, use provider APIs, validly stored key data, and specified formats.
 
-## 6. Tạo lại khóa từ SPKI/X.509 và PKCS#8
+## 6. Reconstructing Keys from SPKI/X.509 and PKCS#8
 
-Đối với khóa xuất được, cách trao đổi phổ biến là:
+For exportable keys, the common exchange approach is:
 
 ~~~java
 byte[] publicDer = publicKey.getEncoded();
@@ -203,31 +203,31 @@ PrivateKey restoredPrivate =
         factory.generatePrivate(new PKCS8EncodedKeySpec(privateDer));
 ~~~
 
-Đây là đoạn code minh họa, **không phải chương trình độc lập**, và yêu cầu kiểm tra null với provider không cho xuất. Nó chỉ phù hợp khi public/private đều thuộc Ed25519; dùng đúng thuật toán tương ứng với key material, không lẫn Ed448.
+This is an illustrative snippet, **not a standalone program**, and requires null checks for non-exporting providers. It is only appropriate when both public and private keys are Ed25519; use the algorithm matching the key material, without mixing Ed448.
 
-**Tại sao cần hai lớp KeySpec khác nhau?**
+**Why are two different KeySpec classes needed?**
 
-- **X509EncodedKeySpec** chứa khóa **công khai** theo **SubjectPublicKeyInfo**.
-- **PKCS8EncodedKeySpec** chứa khóa **riêng** theo **PKCS#8**.
-- **KeyFactory** khôi phục đối tượng khóa theo **thuật toán và provider**.
-- Hai khóa có thể được tái tạo thành **đối tượng Java khác** nhưng vẫn biểu diễn cùng vật liệu mật mã và dùng để kiểm tra chữ ký hợp lệ.
+- **X509EncodedKeySpec** holds a **public** key in **SubjectPublicKeyInfo**.
+- **PKCS8EncodedKeySpec** holds a **private** key in **PKCS#8**.
+- **KeyFactory** restores key objects according to the **algorithm and provider**.
+- Two keys can be reconstructed as **different Java objects** while still representing the same cryptographic material and working for valid signature verification.
 
-Để trao đổi ngoài Java, hãy thỏa thuận **định dạng thực tế**. Một PEM kiểu **BEGIN PUBLIC KEY** thường bọc DER SubjectPublicKeyInfo bằng Base64; **BEGIN PRIVATE KEY** thường bọc PKCS#8 không mã hóa. Phần nhãn và nội dung PEM không đồng nghĩa với byte[] raw Ed25519; cần giải mã đúng lớp wrapper. Việc dùng PEM cũng **không tự bảo vệ** khóa riêng.
+For exchanging keys outside Java, agree on the **actual format**. A PEM block like **BEGIN PUBLIC KEY** typically wraps DER SubjectPublicKeyInfo in Base64; **BEGIN PRIVATE KEY** typically wraps unencrypted PKCS#8. PEM headers and contents are not synonymous with raw Ed25519 `byte[]`; you must decode the proper wrapper layer. Using PEM also **does not by itself protect** a private key.
 
-### Kích thước và byte order
+### Sizes and Byte Order
 
-**EdECPoint.getY()** trả **BigInteger**, không phải byte[] raw public key. **BigInteger.toByteArray()** tạo biểu diễn **big-endian, bù hai có dấu** với độ dài có thể thay đổi, **không phải** trực tiếp 32 byte Ed25519 hoặc 57 byte Ed448 theo RFC 8032.
+**EdECPoint.getY()** returns a **BigInteger**, not raw public key `byte[]`. **BigInteger.toByteArray()** produces a **big-endian, signed two's-complement** representation of variable length, **not** directly the 32 bytes of Ed25519 or 57 bytes of Ed448 per RFC 8032.
 
-Trong RFC 8032, điểm công khai được mã hóa dạng nén, dùng y ở **little-endian** cùng một bit thông tin của x theo quy tắc đường cong. Đừng tự viết mã encode/decode điểm bằng một phép đảo mảng hoặc lấy BigInteger.toByteArray() nếu chưa xử lý đúng dấu, padding, giới hạn trường và kiểm tra điểm. Khi ứng dụng chỉ cần lưu và trao đổi khóa, ưu tiên **getEncoded()/X509EncodedKeySpec** hoặc một thư viện triển khai định dạng raw được kiểm thử đầy đủ.
+In RFC 8032, the public point is encoded in compressed form, using `y` in **little-endian** together with one sign/parity bit of `x` according to the curve rules. Do not write point encode/decode logic by reversing an array or taking `BigInteger.toByteArray()` unless you properly handle signs, padding, field bounds, and point validation. When an application only needs to store and exchange keys, prefer **getEncoded()/X509EncodedKeySpec** or a thoroughly tested library implementing the raw format.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: hai biểu diễn và chữ ký
+## 7. Complete Java 17+ Program: Both Representations and Signatures
 
-Ví dụ dưới đây sử dụng cả **Ed25519** và **Ed448**, kiểm tra hai tuyến tạo lại khóa:
+The example below uses both **Ed25519** and **Ed448**, testing two key reconstruction routes:
 
-1. **Biểu diễn thành phần:** public key thành **EdECPoint + NamedParameterSpec**, private key thành **EdECPrivateKeySpec**, sau đó KeyFactory dựng đối tượng khóa và **ký/xác minh**.
-2. **Định dạng tiêu chuẩn:** public **X.509/SPKI**, private **PKCS#8**, sau đó KeyFactory dựng lại khóa và **ký/xác minh**.
+1. **Component representation:** public key to **EdECPoint + NamedParameterSpec**, private key to **EdECPrivateKeySpec**, then `KeyFactory` builds the key objects and **signs/verifies**.
+2. **Standard format:** public **X.509/SPKI**, private **PKCS#8**, then `KeyFactory` rebuilds the keys and **signs/verifies**.
 
-Chương trình **không in vật liệu khóa riêng, chữ ký hay private-key seed**. Các giá trị in ra chỉ là metadata và kết quả boolean. Lưu mã thành **EdECRepresentationDemo.java**:
+The program **does not print private key material, signatures, or private-key seeds**. Printed values are only metadata and boolean results. Save the code as **EdECRepresentationDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -247,17 +247,17 @@ public class EdECRepresentationDemo {
         EdECPrivateKey privateKey = (EdECPrivateKey) pair.getPrivate();
         EdECPoint point = publicKey.getPoint();
 
-        System.out.println("Thuật toán: " + curve);
-        System.out.println("Tham số public: " + publicKey.getParams().getName());
-        System.out.println("Tham số private: " + privateKey.getParams().getName());
-        System.out.println("Y không âm: " + (point.getY().signum() >= 0));
-        System.out.println("Định dạng public: " + publicKey.getFormat());
-        System.out.println("Định dạng private: " + privateKey.getFormat());
+        System.out.println("Algorithm: " + curve);
+        System.out.println("Public params: " + publicKey.getParams().getName());
+        System.out.println("Private params: " + privateKey.getParams().getName());
+        System.out.println("Y non-negative: " + (point.getY().signum() >= 0));
+        System.out.println("Public format: " + publicKey.getFormat());
+        System.out.println("Private format: " + privateKey.getFormat());
 
         byte[] x509 = publicKey.getEncoded();
         byte[] pkcs8 = privateKey.getEncoded();
         Optional<byte[]> optionalBytes = privateKey.getBytes();
-        System.out.println("Có byte private: " + optionalBytes.isPresent());
+        System.out.println("Has private bytes: " + optionalBytes.isPresent());
 
         KeyFactory factory = KeyFactory.getInstance(curve);
         EdECPublicKey byPoint = (EdECPublicKey) factory.generatePublic(
@@ -272,7 +272,7 @@ public class EdECRepresentationDemo {
         PrivateKey byPkcs8 = factory.generatePrivate(
                 new PKCS8EncodedKeySpec(pkcs8));
 
-        byte[] message = "Xin chào EdDSA".getBytes(StandardCharsets.UTF_8);
+        byte[] message = "Hello EdDSA".getBytes(StandardCharsets.UTF_8);
         Signature signer = Signature.getInstance(curve);
         signer.initSign(byBytes);
         signer.update(message);
@@ -281,14 +281,14 @@ public class EdECRepresentationDemo {
         Signature verifier = Signature.getInstance(curve);
         verifier.initVerify(byPoint);
         verifier.update(message);
-        System.out.println("Spec ký và xác minh: " + verifier.verify(signature));
+        System.out.println("Spec sign and verify: " + verifier.verify(signature));
 
         signer.initSign(byPkcs8);
         signer.update(message);
         byte[] signedWithPkcs8 = signer.sign();
         verifier.initVerify(byX509);
         verifier.update(message);
-        System.out.println("X509/PKCS8 ký và xác minh: "
+        System.out.println("X509/PKCS8 sign and verify: "
                 + verifier.verify(signedWithPkcs8));
 
         Arrays.fill(x509, (byte) 0);
@@ -305,116 +305,116 @@ public class EdECRepresentationDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdECRepresentationDemo.java
 java EdECRepresentationDemo
 ~~~
 
-**Stdout đã kiểm chứng khi chạy trên JDK 24 (SunEC provider):**
+**Verified stdout when running on JDK 24 (SunEC provider):**
 
 ~~~text
-Thuật toán: Ed25519
-Tham số public: Ed25519
-Tham số private: Ed25519
-Y không âm: true
-Định dạng public: X.509
-Định dạng private: PKCS#8
-Có byte private: true
-Spec ký và xác minh: true
-X509/PKCS8 ký và xác minh: true
-Thuật toán: Ed448
-Tham số public: Ed448
-Tham số private: Ed448
-Y không âm: true
-Định dạng public: X.509
-Định dạng private: PKCS#8
-Có byte private: true
-Spec ký và xác minh: true
-X509/PKCS8 ký và xác minh: true
+Algorithm: Ed25519
+Public params: Ed25519
+Private params: Ed25519
+Y non-negative: true
+Public format: X.509
+Private format: PKCS#8
+Has private bytes: true
+Spec sign and verify: true
+X509/PKCS8 sign and verify: true
+Algorithm: Ed448
+Public params: Ed448
+Private params: Ed448
+Y non-negative: true
+Public format: X.509
+Private format: PKCS#8
+Has private bytes: true
+Spec sign and verify: true
+X509/PKCS8 sign and verify: true
 ~~~
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-- **Ed25519 và Ed448** có thể dùng chung hai interface EdEC; đường cong thực tế nằm trong **NamedParameterSpec**.
-- **point.getY().signum() >= 0** là phép kiểm tra y không âm, không in y. Giá trị **isXOdd()** cũng là thành phần quan trọng của điểm, nhưng có thể true hoặc false tùy cặp khóa ngẫu nhiên nên không dùng làm kết quả stdout cố định.
-- **getFormat()** trả **X.509** và **PKCS#8** đối với provider được dùng trong phép thử. Một provider khác có thể không cho xuất khóa hoặc không có cùng khả năng chuyển KeySpec.
-- **getBytes()** trả Optional có giá trị trên provider phần mềm này. **Không có cam kết mọi provider phải trả true**; mã ứng dụng phải có phương án cho Optional.empty().
-- **Spec ký và xác minh: true** chứng tỏ cặp khóa tạo từ EdECPublicKeySpec/EdECPrivateKeySpec có thể làm việc với Signature của đúng đường cong.
-- **X509/PKCS8 ký và xác minh: true** chứng tỏ các khóa tạo lại từ định dạng DER tiêu chuẩn có thể ký/xác minh tương ứng.
-- **Arrays.fill(...)** cố gắng xóa các **mảng tạm nằm trong tay chương trình**, nhưng **không** xóa được key material đang giữ trong Key objects, KeySpec nội bộ, byte[] do provider tạo hoặc bản sao mà JVM/runtime đã lưu. Đây **không phải** bảo đảm xóa bí mật tuyệt đối khỏi bộ nhớ.
+- **Ed25519 and Ed448** can share the two EdEC interfaces; the actual curve resides in **NamedParameterSpec**.
+- **point.getY().signum() >= 0** checks that y is non-negative without printing y. **isXOdd()** is also an important part of the point, though it can be true or false depending on the random key pair and is therefore not used as a fixed stdout expectation.
+- **getFormat()** returns **X.509** and **PKCS#8** for the provider used in the test. Another provider may disallow key export or lack the same `KeySpec` conversion capabilities.
+- **getBytes()** returns a populated `Optional` on this software provider. **There is no guarantee every provider returns true**; application code must handle `Optional.empty()`.
+- **Spec sign and verify: true** confirms that key pairs constructed from `EdECPublicKeySpec`/`EdECPrivateKeySpec` work with `Signature` for the matching curve.
+- **X509/PKCS8 sign and verify: true** confirms that keys reconstructed from standard DER formats can sign/verify accordingly.
+- **Arrays.fill(...)** attempts to wipe **temporary arrays held by the program**, but **does not** wipe key material held inside Key objects, internal KeySpecs, provider-created `byte[]` arrays, or copies kept by the JVM/runtime. This is **not** a guarantee of absolute secret erasure from memory.
 
-Ví dụ tập trung vào **biểu diễn khóa**. Trong chương trình thật, ưu tiên **giữ private key trong keystore/provider và thực hiện Signature ngay tại đó**, thay vì trích xuất bytes chỉ để tạo lại một bản sao trong heap.
+The example focuses on **key representations**. In real applications, prefer **keeping the private key inside the keystore/provider and executing Signature directly there**, rather than extracting bytes solely to recreate another copy on the heap.
 
-## 8. Bảo mật khi lưu, gửi và xử lý khóa
+## 8. Security When Storing, Sending, and Handling Keys
 
-**Khóa công khai** có thể được phân phối qua SPKI/X.509 DER hoặc định dạng giao thức được đặc tả. Nhưng một public key không tự gắn với danh tính bên gửi: nếu được dùng để xác minh chữ ký từ một bên tin cậy, hệ thống cần **xác thực và phân phối đúng public key**, ví dụ bằng cơ chế trust store, certificate hoặc pinning theo thiết kế.
+**Public keys** can be distributed via SPKI/X.509 DER or a specified protocol format. However, a public key does not automatically bind to a sender's identity: if used to verify signatures from a trusted party, the system must **authenticate and distribute the proper public key**, for example via a trust store, certificates, or pinning by design.
 
-**Khóa riêng** phải được bảo vệ theo mức độ nhạy cảm. Một số nguyên tắc hiện hành:
+**Private keys** must be protected according to their sensitivity. Several current principles:
 
-1. **Không ghi log** seed, EdECPrivateKey.getBytes(), PKCS#8 DER hay nội dung PEM private.
-2. **Không lưu PKCS#8 không mã hóa** trong repository, file cấu hình công khai hoặc cơ sở dữ liệu không được bảo vệ.
-3. Dùng **KeyStore** hoặc dịch vụ quản lý khóa/hardware-backed provider khi phù hợp. Chú ý khả năng xuất khóa, thao tác ký và chính sách truy cập khác nhau giữa các provider.
-4. Khi cần bảo quản khóa xuất được, dùng cơ chế bảo vệ khóa riêng có xác thực/mã hóa thích hợp, quản lý quyền truy cập và khóa mở giải mã; không tự tạo “mã hóa” bằng Base64 hay XOR.
-5. **Xử lý Optional.empty() hoặc getEncoded()==null** một cách hợp lệ. Không ép khóa hardware phải xuất bí mật chỉ để phù hợp với một định dạng JSON tự chế.
-6. **Kiểm tra loại thuật toán và tham số** khi nhận khóa từ bên ngoài. Không tự quyết định Ed25519/Ed448 chỉ từ số byte hoặc phần mở rộng file.
-7. Không nhầm **seed**, **expanded secret**, **private-key encoding**, **public-key compressed bytes** và **SPKI/PKCS#8** — đó là các biểu diễn có hợp đồng khác nhau.
-8. Khi khôi phục khóa từ dữ liệu không tin cậy, để **KeyFactory/Signature/provider** kiểm tra cấu trúc và giá trị; không tắt kiểm tra để “cho qua” khóa không hợp lệ.
+1. **Do not log** seeds, `EdECPrivateKey.getBytes()`, PKCS#8 DER, or private PEM contents.
+2. **Do not store unencrypted PKCS#8** in repositories, public config files, or unprotected databases.
+3. Use a **KeyStore** or key management service/hardware-backed provider when appropriate. Note that exportability, signing operations, and access policies vary across providers.
+4. When storing exportable keys is necessary, use an authenticated/encrypted private key protection mechanism, manage access rights and decryption keys; do not invent "encryption" via Base64 or XOR.
+5. **Handle Optional.empty() or getEncoded()==null** cleanly. Do not force hardware keys to export secrets just to fit a custom JSON format.
+6. **Verify algorithm type and parameters** when receiving keys from external sources. Do not decide Ed25519/Ed448 solely from byte count or file extension.
+7. Do not confuse **seed**, **expanded secret**, **private-key encoding**, **public-key compressed bytes**, and **SPKI/PKCS#8** — those are representations with distinct contracts.
+8. When restoring keys from untrusted data, let **KeyFactory/Signature/provider** validate structure and values; do not disable checks to "pass through" invalid keys.
 
-Một định dạng dữ liệu còn phải xác định **metadata thuật toán**, **version**, **độ dài** và **cơ chế xác thực nguồn** khi cần; chỉ ghi raw private bytes không mang đủ ngữ cảnh để trao đổi an toàn, ổn định giữa các hệ thống.
+A data format must also specify **algorithm metadata**, **version**, **length**, and **origin authentication mechanisms** when needed; simply writing raw private bytes does not carry enough context for safe, reliable exchange across systems.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Dùng ECPublicKey hoặc ECPoint cho Ed25519.** EdEC có interface và EdECPoint riêng; hai họ biểu diễn không thể thay thế đơn giản.
-2. **Nhầm Ed25519 với X25519.** Một bên là EdDSA chữ ký, bên kia thuộc họ XDH thỏa thuận khóa; dùng đúng KeyFactory/Signature/KeyAgreement tương ứng.
-3. **Bỏ xOdd khi lưu public point.** Chỉ giữ y chưa mô tả đầy đủ EdECPoint; cần xOdd cùng tham số curve.
-4. **Dùng BigInteger.toByteArray() làm raw public-key bytes.** Sai thứ tự byte, độ dài và cách chèn bit dấu theo RFC 8032.
-5. **Cho rằng getBytes() luôn trả byte[].** Nó là **Optional<byte[]>** và có thể rỗng khi provider không xuất khóa riêng.
-6. **Cho rằng private getEncoded() là raw seed.** Thông thường nó là **PKCS#8 DER**, có cấu trúc; không thể thay trực tiếp vào EdECPrivateKeySpec.
-7. **Cho rằng public getEncoded() chỉ có y và xOdd.** Nó thường là **X.509 SubjectPublicKeyInfo**, chứa wrapper thuật toán.
-8. **Ghi PKCS#8 DER dưới dạng Base64 và nghĩ đã bảo mật.** Base64 không mã hóa bí mật.
-9. **Tạo key với đường cong A nhưng Signature với thuật toán B.** Cần dùng thuật toán khớp tham số và provider; nếu không có thể bị từ chối.
-10. **Tự sinh EdECPoint không hợp lệ rồi giả định KeyFactory phải chấp nhận.** Provider có quyền kiểm tra điểm, phạm vi trường và định dạng.
-11. **Xóa một bản sao byte[] rồi tuyên bố private key đã bị hủy khỏi RAM.** Có thể còn bản sao trong KeySpec/Key/provider; phải tuân thủ chính sách vòng đời và bảo vệ khóa.
-12. **So sánh định dạng bằng kích thước cố định của getEncoded().** SPKI/PKCS#8 có wrapper; các provider có thể biểu diễn khác nhau.
-13. **Nghĩ Serializable của Key là phương án lưu trữ khóa mật mã chuẩn.** Cần một định dạng và cơ chế bảo vệ riêng đã được đặc tả; không dùng Java serialization làm mặc định cho trao đổi khóa.
-14. **Dùng dữ liệu khóa riêng làm String để dễ truyền tham số.** Chuỗi bất biến khó chủ động xóa, dễ lọt vào log hoặc dump; hạn chế xuất vật liệu khóa khi không cần.
-15. **Không xác thực nguồn public key.** Verify(signature) chỉ xác nhận chữ ký so với public key được cung cấp, không tự chứng minh public key ấy thuộc về đúng người hoặc hệ thống mong đợi.
+1. **Using ECPublicKey or ECPoint for Ed25519.** EdEC has its own interfaces and `EdECPoint`; the two representation families cannot simply replace each other.
+2. **Confusing Ed25519 with X25519.** One is for EdDSA signatures, the other belongs to the XDH key agreement family; use the corresponding KeyFactory/Signature/KeyAgreement.
+3. **Dropping xOdd when saving a public point.** Keeping only `y` does not fully describe an `EdECPoint`; `xOdd` and curve parameters are required.
+4. **Using BigInteger.toByteArray() as raw public-key bytes.** Byte order, length, and sign-bit placement differ from RFC 8032.
+5. **Assuming getBytes() always returns byte[].** It is **Optional<byte[]>** and can be empty when the provider does not export private keys.
+6. **Assuming private getEncoded() is a raw seed.** Typically it is structured **PKCS#8 DER**; it cannot be passed directly into `EdECPrivateKeySpec`.
+7. **Assuming public getEncoded() contains only y and xOdd.** It is typically **X.509 SubjectPublicKeyInfo**, containing an algorithm wrapper.
+8. **Writing PKCS#8 DER as Base64 and thinking it is secured.** Base64 does not encrypt secrets.
+9. **Creating a key with curve A but Signature with algorithm B.** You must use an algorithm matching the parameters and provider; otherwise it may be rejected.
+10. **Generating an invalid EdECPoint manually and assuming KeyFactory must accept it.** The provider has the right to validate the point, field range, and format.
+11. **Clearing one byte[] copy and claiming the private key is wiped from RAM.** Copies may remain in KeySpec/Key/provider; proper lifecycle and key protection policies must be followed.
+12. **Comparing formats by a fixed size of getEncoded().** SPKI/PKCS#8 include wrappers; providers may represent them differently.
+13. **Thinking Java Serializable on Key is a standard cryptographic storage method.** You need a dedicated, specified format and protection mechanism; do not use Java serialization by default for key exchange.
+14. **Turning private key data into a String to pass parameters easily.** Immutable strings are hard to actively clear and easily leak into logs or dumps; avoid exporting key material when unnecessary.
+15. **Failing to authenticate the public key's origin.** `Verify(signature)` only checks the signature against the provided public key, without proving that public key belongs to the expected person or system.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1:** EdECPublicKey.getPoint() trả kiểu gì?  
-**Đáp án:** **EdECPoint**, biểu diễn bởi **BigInteger y** và boolean **xOdd**.
+**Question 1:** What type does `EdECPublicKey.getPoint()` return?  
+**Answer:** **EdECPoint**, represented by **BigInteger y** and boolean **xOdd**.
 
-**Câu 2:** EdECPrivateKey.getBytes() trả gì khi provider không muốn xuất private key?  
-**Đáp án:** **Optional.empty()**; nên dùng khóa trực tiếp qua provider nếu thao tác mật mã được hỗ trợ.
+**Question 2:** What does `EdECPrivateKey.getBytes()` return when the provider does not wish to export the private key?  
+**Answer:** **Optional.empty()**; you should use the key directly via the provider if cryptographic operations are supported.
 
-**Câu 3:** Sự khác nhau giữa EdECPrivateKey.getBytes() và PrivateKey.getEncoded() là gì?  
-**Đáp án:** getBytes() đại diện **bit string khóa riêng** nếu được phép xuất; getEncoded() theo provider phần mềm thông thường là cấu trúc **PKCS#8**, có wrapper định dạng và metadata.
+**Question 3:** What is the difference between `EdECPrivateKey.getBytes()` and `PrivateKey.getEncoded()`?  
+**Answer:** `getBytes()` represents the **private key bit string** if exportable; `getEncoded()` on typical software providers is a **PKCS#8** structure with format wrappers and metadata.
 
-**Câu 4:** Dùng lớp nào để khôi phục public DER theo SPKI?  
-**Đáp án:** **X509EncodedKeySpec** cùng **KeyFactory** của thuật toán Ed25519 hoặc Ed448 tương ứng.
+**Question 4:** Which class is used to restore SPKI public DER?  
+**Answer:** **X509EncodedKeySpec** with **KeyFactory** for the corresponding Ed25519 or Ed448 algorithm.
 
-**Câu 5:** Dùng lớp nào để khôi phục private DER theo PKCS#8?  
-**Đáp án:** **PKCS8EncodedKeySpec** cùng **KeyFactory** tương ứng.
+**Question 5:** Which class is used to restore PKCS#8 private DER?  
+**Answer:** **PKCS8EncodedKeySpec** with the corresponding **KeyFactory**.
 
-**Câu 6:** Khi có y và xOdd nhưng không có curve name, có đủ để mô tả EdDSA public key có ngữ cảnh không?  
-**Đáp án:** Chưa. Cần **NamedParameterSpec** đúng đường cong; dùng **EdECPublicKeySpec(params, point)**.
+**Question 6:** When you have `y` and `xOdd` without a curve name, is that enough to describe an EdDSA public key with context?  
+**Answer:** Not yet. You need the **NamedParameterSpec** for the right curve; use **EdECPublicKeySpec(params, point)**.
 
-**Câu 7:** Vì sao nhận được chữ ký hợp lệ với một public key chưa chứng minh được danh tính người gửi?  
-**Đáp án:** Vì kết quả xác minh chỉ gắn chữ ký với public key đã dùng; hệ thống vẫn phải xác thực nguồn gốc public key theo mô hình tin cậy.
+**Question 7:** Why does receiving a valid signature for a public key not prove the sender's identity?  
+**Answer:** Because verification only binds the signature to the used public key; the system must still authenticate the public key's origin per its trust model.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **EdECPublicKey = khóa công khai EdDSA**, cung cấp **EdECPoint(xOdd, y)** và tham số curve.
-- **EdECPrivateKey = khóa riêng EdDSA**, cung cấp **Optional<byte[]>** cho bit string khi provider cho phép.
-- **EdECPublicKeySpec / EdECPrivateKeySpec** dùng để mô tả **thành phần khóa** cho KeyFactory.
-- **X509EncodedKeySpec / PKCS8EncodedKeySpec** dùng cho **DER có cấu trúc** khi khóa được xuất ở định dạng tương ứng.
-- **Ed25519/Ed448 khác X25519/X448**; không tráo đổi khóa giữa chữ ký và thỏa thuận khóa chỉ bằng đổi nhãn.
-- **Không in, lưu trần hoặc tự xử lý raw private key** nếu có thể sử dụng private key trực tiếp trong provider.
+- **EdECPublicKey = EdDSA public key**, providing **EdECPoint(xOdd, y)** and curve parameters.
+- **EdECPrivateKey = EdDSA private key**, providing **Optional<byte[]>** for the bit string when the provider allows.
+- **EdECPublicKeySpec / EdECPrivateKeySpec** describe **key components** for KeyFactory.
+- **X509EncodedKeySpec / PKCS8EncodedKeySpec** are used for **structured DER** when keys are exported in the corresponding format.
+- **Ed25519/Ed448 differ from X25519/X448**; do not swap keys between signing and key agreement simply by changing labels.
+- **Do not print, store in plaintext, or manually manipulate raw private keys** if you can use the private key directly inside the provider.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - Oracle, **EdECPublicKey**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/interfaces/EdECPublicKey.html
 - Oracle, **EdECPrivateKey**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html

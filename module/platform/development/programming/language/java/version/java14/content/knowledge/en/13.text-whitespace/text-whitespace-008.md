@@ -1,10 +1,10 @@
-# Kiểm thử nội dung khi chuyển giữa các hệ điều hành — Java text blocks và khoảng trắng văn bản
+# Testing Content Across Operating Systems — Java Text Blocks and Text Whitespace
 
-> **Module:** Java 14 → **Khoảng trắng văn bản**. Đề bài: **Kiểm thử nội dung khi chuyển giữa các hệ điều hành**. Text blocks xuất hiện lần đầu dưới dạng preview ở Java 13, tiếp tục preview tại Java 14, và **chính thức từ Java 15 (JEP 378)**. Bài này chỉ dùng kiến thức còn áp dụng với Java hiện đại: cách xử lý dấu xuống dòng, khoảng trắng, tab, ký tự UTF-8 và cách kiểm thử chuỗi/file trên Windows, Linux, macOS. Ví dụ dùng JDK hiện hành được cập nhật (như 21 hoặc 25), biên dịch theo ngôn ngữ Java 17. Không cần cài JDK 14 cũ hay bật `--enable-preview`.
+> **Module:** Java 14 → **Text Whitespace**. Topic: **Testing Content Across Operating Systems**. Text blocks first appeared as a preview in Java 13, continued as a preview in Java 14, and became **standard in Java 15 (JEP 378)**. This lesson uses only knowledge still applicable to modern Java: handling line endings, spaces, tabs, UTF-8 characters, and testing strings/files on Windows, Linux, and macOS. Examples use a current JDK (such as 21 or 25), compiled for Java 17 language level. No old JDK 14 installation or `--enable-preview` flag is needed.
 
-## 1. Vấn đề thực tế: cùng mã nguồn, khác hệ điều hành thì điều gì có thể khác?
+## 1. The Practical Problem: Same Source Code, Different Operating Systems — What Can Differ?
 
-Một ứng dụng có thể được phát triển trên Windows, kiểm thử trong Linux container và chạy trên macOS. Code chứa text block:
+An application may be developed on Windows, tested inside a Linux container, and run on macOS. The code contains a text block:
 
 ~~~java
 String message = """
@@ -13,51 +13,51 @@ String message = """
         """;
 ~~~
 
-Trên cả ba môi trường, **giá trị `String` của text block trên vẫn là `"Alpha\nBeta\n"`**, miễn là mã nguồn Java giữ cùng nội dung và quy tắc thụt lề. Java chuẩn hóa line terminator bên trong text block thành **LF**. Nhưng mọi thao tác liên quan tới file, console hay hệ thống bên ngoài **không tự động được chuẩn hóa như vậy**.
+Across all three environments, **the `String` value of the text block above remains `"Alpha\nBeta\n"`**, provided the Java source preserves the same content and indentation rules. Java normalizes line terminators inside text blocks to **LF**. However, operations involving files, consoles, or external systems **are not automatically normalized the same way**.
 
-Ba tầng khác nhau thường gây nhầm lẫn:
+Three distinct layers commonly cause confusion:
 
-1. **Mã nguồn `.java`**: editor/Git có thể lưu dòng bằng LF (`\n`), CRLF (`\r\n`), hoặc hiếm hơn là CR (`\r`).
-2. **Giá trị `String` trong chương trình**: text block đã được Java xử lý, có quy tắc chuẩn hóa line terminator, loại khoảng trắng thụt lề phụ, rồi giải mã escape.
-3. **Bytes/file/output khi chạy**: được quyết định bởi API ghi file, charset, dữ liệu thật và đôi khi `System.lineSeparator()`; không nhất thiết giống cách file `.java` xuống dòng.
+1. **`.java` source code**: editors/Git may store lines with LF (`\n`), CRLF (`\r\n`), or more rarely CR (`\r`).
+2. **`String` value in the program**: the text block has been processed by Java, applying line-terminator normalization, incidental white space stripping, and escape sequence translation.
+3. **Runtime bytes/files/output**: governed by file-writing APIs, charsets, actual data, and sometimes `System.lineSeparator()`; not necessarily matching how `.java` source lines end.
 
-**Mục tiêu kiểm thử:** mỗi bài test phải xác định mình đang xác minh **nội dung ký tự `String`**, **nội dung file sau đọc/ghi**, hay **bytes chính xác**. Không dùng một loại so sánh thay cho tất cả.
+**Testing goal:** every test must state whether it verifies **`String` character content**, **file content after reading/writing**, or **exact bytes**. Do not use one kind of comparison as a stand-in for all of them.
 
-## 2. Kết quả cần đạt
+## 2. Learning Outcomes
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích LF, CRLF, CR và vì sao text block trong Java có nội dung nhất quán khi file nguồn được chuyển đổi giữa các hệ điều hành.
-- Phân biệt **newline trong source**, **newline trong `String`**, **newline do API xuất file**, và **ký tự xuống dòng do console hiển thị**.
-- Viết assertion kiểm tra chính xác `\n`, `\r`, dấu xuống dòng cuối, khoảng trắng đầu/cuối và tab.
-- Kiểm thử giá trị text block có thụt lề, dòng trống, dấu cách cuối dòng được giữ bằng `\s`.
-- Đọc/ghi file bằng `Files.readString`/`Files.writeString` với charset xác định; biết khi nào cần so sánh `Files.readAllBytes`.
-- Dùng chuẩn hóa line endings **chỉ khi hợp đồng cho phép**, không che giấu lỗi của định dạng phải chính xác từng byte.
-- Thiết kế golden-file tests và CI chạy trên Windows, Linux, macOS để phát hiện sai lệch thực tế.
-- Biết xử lý ảnh hưởng của cấu hình IDE/Git, console encoding và file fixture mà không nhầm chúng với cú pháp Java.
+- Explain LF, CRLF, and CR, and why Java text blocks yield consistent content when source files move across operating systems.
+- Distinguish **source newlines**, **newlines inside a `String`**, **newlines produced by file-writing APIs**, and **newlines displayed by a console**.
+- Write assertions checking exact `\n`, `\r`, final newlines, leading/trailing spaces, and tabs.
+- Test text block values containing indentation, blank lines, and trailing spaces preserved with `\s`.
+- Read/write files using `Files.readString`/`Files.writeString` with an explicit charset; know when to compare `Files.readAllBytes`.
+- Use line-ending normalization **only when permitted by the contract**, without masking bugs in byte-exact formats.
+- Design golden-file tests and CI running across Windows, Linux, and macOS to catch real discrepancies.
+- Handle the effects of IDE/Git settings, console encodings, and fixture files without confusing them with Java syntax.
 
-## 3. Cơ chế chính thức: text block có ba bước xử lý
+## 3. Official Mechanism: Text Blocks Have Three Processing Steps
 
-Theo Java Language Specification `3.10.6, nội dung text block được xử lý theo thứ tự:
+According to Java Language Specification §3.10.6, text block content is processed in this order:
 
-1. **Chuẩn hóa line terminators** trong nội dung: `\r\n` → `\n`, và `\r` → `\n`.
-2. **Loại incidental white space**: tính và loại phần thụt lề không thiết yếu, xử lý các khoảng trắng cuối dòng theo thuật toán tương đương `String.stripIndent()`.
-3. **Diễn giải escape sequences**: ví dụ `\n`, `\t`, `\s`, `\\` và backslash nối dòng.
+1. **Normalize line terminators** in the content: `\r\n` → `\n`, and `\r` → `\n`.
+2. **Strip incidental white space**: compute and remove unnecessary indentation and process trailing white space using an algorithm equivalent to `String.stripIndent()`.
+3. **Interpret escape sequences**: such as `\n`, `\t`, `\s`, `\\`, and backslash line continuation.
 
-Thứ tự này rất quan trọng. Đặc biệt, escape `\s` được diễn giải **sau** khi xử lý khoảng trắng thừa, nên có thể tạo một dấu cách cuối dòng mà formatter không thể xóa ở giai đoạn trước.
+This order is crucial. In particular, the `\s` escape is interpreted **after** incidental white-space processing, so it can introduce a trailing space that cannot be stripped in the earlier phase.
 
-| Ký hiệu | Unicode | Diễn giải |
+| Symbol | Unicode | Explanation |
 | --- | --- | --- |
-| LF, `\n` | U+000A | Một ký tự *line feed*. |
-| CR, `\r` | U+000D | Một ký tự *carriage return*. |
-| CRLF, `\r\n` | U+000D + U+000A | **Hai ký tự** liên tiếp, thường là một lần xuống dòng ở file Windows. |
-| Space, ` ` | U+0020 | Một dấu cách thường. |
-| Tab, `\t` | U+0009 | Ký tự tab; độ rộng hiển thị phụ thuộc công cụ. |
-| Nonbreaking space | U+00A0 | Dấu cách không ngắt; không đồng nhất với space ASCII trong mọi phép xử lý. |
+| LF, `\n` | U+000A | One *line feed* character. |
+| CR, `\r` | U+000D | One *carriage return* character. |
+| CRLF, `\r\n` | U+000D + U+000A | **Two consecutive characters**, typically one line break in Windows files. |
+| Space, ` ` | U+0020 | One ordinary space. |
+| Tab, `\t` | U+0009 | Tab character; rendered width depends on the tool. |
+| Nonbreaking space | U+00A0 | Non-breaking space; not equivalent to ASCII space in all operations. |
 
-Một chương trình có thể chạy trên Windows với `System.lineSeparator()` bằng `"\r\n"`, nhưng text block thông thường vẫn có `\n` trong giá trị. **Không dùng `System.lineSeparator()` làm kỳ vọng mặc định cho giá trị text block.**
+A program may run on Windows where `System.lineSeparator()` is `"\r\n"`, yet an ordinary text block still has `\n` in its value. **Do not use `System.lineSeparator()` as the default expectation for a text block's value.**
 
-### Ví dụ minh họa nhanh
+### Quick illustrative example
 
 ~~~java
 String block = """
@@ -67,11 +67,11 @@ String block = """
 String expected = "A\nB\n";
 ~~~
 
-Hai biến chứa **cùng nội dung**. Dấu xuống dòng ngay sau dấu mở `"""` là phần bắt buộc của cú pháp, **không tự tạo `\n` đầu chuỗi**. Dấu đóng trên dòng riêng khiến giá trị có `\n` cuối.
+Both variables hold **the same content**. The line break right after the opening `"""` is a required part of the syntax and **does not automatically create a leading `\n`**. The closing delimiter on its own line gives the value a trailing `\n`.
 
-## 4. Ví dụ chạy độc lập: kiểm tra text block ổn định trên mọi hệ điều hành
+## 4. Standalone Runnable Example: Verifying Text Block Stability Across Operating Systems
 
-Tạo tệp **`CrossPlatformTextBlockDemo.java`**:
+Create **`CrossPlatformTextBlockDemo.java`**:
 
 ~~~java
 public class CrossPlatformTextBlockDemo {
@@ -94,14 +94,14 @@ public class CrossPlatformTextBlockDemo {
 }
 ~~~
 
-Biên dịch bằng JDK hiện hành (chọn UTF-8 để việc đọc mã nguồn có ký tự tiếng Việt và ký hiệu đặc biệt được nhất quán):
+Compile with a current JDK (specifying UTF-8 ensures consistent source reading for Vietnamese characters and special symbols):
 
 ~~~bash
 javac -encoding UTF-8 --release 17 CrossPlatformTextBlockDemo.java
 java CrossPlatformTextBlockDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -111,20 +111,20 @@ true
 Alpha|··Beta|Gamma|
 ~~~
 
-Phân tích:
+Analysis:
 
-- `expected` dùng escape `\n` để mô tả **chính xác** những ký tự cần có.
-- `actual.equals(expected)` là `true`, không phụ thuộc giá trị `System.lineSeparator()`.
-- `startsWith("\n")` trả `false` dù dấu mở của text block bắt buộc phải xuống dòng.
-- `endsWith("\n")` trả `true` vì dấu đóng nằm trên dòng riêng.
-- `indexOf('\r') == -1` xác nhận không có CR trong nội dung.
-- Sau khi thay space thành `·` và LF thành `|`, có thể thấy dòng `Beta` còn đúng **hai dấu cách** thụt lề có ý nghĩa, còn phần thụt lề mã nguồn đã bị loại bỏ.
+- `expected` uses `\n` escapes to specify **the exact characters required**.
+- `actual.equals(expected)` is `true`, independent of `System.lineSeparator()`.
+- `startsWith("\n")` returns `false` even though the text block opening delimiter requires a line break.
+- `endsWith("\n")` returns `true` because the closing delimiter is on its own line.
+- `indexOf('\r') == -1` confirms there is no CR in the content.
+- After replacing spaces with `·` and LF with `|`, you can see the `Beta` line retains **two essential spaces** of indentation while source indentation was stripped.
 
-Đây là ví dụ kiểm thử **giá trị runtime**. Nó không khẳng định file `.java` trên mọi máy có bytes giống nhau; source có thể dùng LF hoặc CRLF nhưng khi biên dịch đúng, giá trị text block được chuẩn hóa.
+This example tests the **runtime value**. It does not assert that `.java` files on every machine have identical bytes; source can use LF or CRLF, and when compiled properly, the text block value is normalized.
 
-## 5. Vì sao phải kiểm tra dấu xuống dòng cuối?
+## 5. Why Must You Check the Trailing Newline?
 
-Hai text block đều hợp lệ nhưng khác giá trị:
+Two text blocks are both valid yet produce different values:
 
 ~~~java
 String withFinalLf = """
@@ -133,7 +133,7 @@ String withFinalLf = """
         """;
 ~~~
 
-Giá trị: `"one\ntwo\n"`.
+Value: `"one\ntwo\n"`.
 
 ~~~java
 String withoutFinalLf = """
@@ -141,13 +141,13 @@ String withoutFinalLf = """
         two""";
 ~~~
 
-Giá trị: `"one\ntwo"`.
+Value: `"one\ntwo"`.
 
-**Điểm khác nhau không phải hệ điều hành** mà là **vị trí dấu đóng `"""`**. Golden files, snapshots, SQL text và format đầu ra có thể yêu cầu chính xác có hoặc không có newline cuối; nếu assertion chỉ so từng dòng thì rất dễ bỏ sót.
+**The difference is not the operating system**, but **the position of the closing `"""`**. Golden files, snapshots, SQL text, and output formats may require strictly having or omitting a trailing newline; if assertions only compare line by line, that difference is easy to miss.
 
-### Ví dụ chạy độc lập
+### Standalone runnable example
 
-Tạo tệp **`FinalNewlineTestDemo.java`**:
+Create **`FinalNewlineTestDemo.java`**:
 
 ~~~java
 public class FinalNewlineTestDemo {
@@ -171,14 +171,14 @@ public class FinalNewlineTestDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 FinalNewlineTestDemo.java
 java FinalNewlineTestDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -189,22 +189,22 @@ false
 2
 ~~~
 
-`String.lines()` trả 2 dòng với cả hai chuỗi; nó **không tạo thêm dòng rỗng sau line terminator cuối**. Vì vậy đếm dòng **không đủ** để kiểm tra dấu xuống dòng cuối. Dùng `equals` hoặc `endsWith("\n")` khi yêu cầu cần chính xác.
+`String.lines()` returns 2 lines for both strings; it **does not create an extra empty line after a trailing line terminator**. Therefore counting lines is **not enough** to check for a trailing newline. Use `equals` or `endsWith("\n")` when exactness is required.
 
-## 6. Kiểm thử khoảng trắng: dấu cách, tab và cuối dòng
+## 6. Testing White Space: Spaces, Tabs, and Line Ends
 
-Hành vi dễ gây sai khi chuyển hệ điều hành không chỉ là `\r\n`/`\n`. IDE có thể tự đổi tab thành space, Git có thể báo lỗi trailing whitespace, hoặc một formatter làm thay đổi căn lề. Cần phân biệt:
+Cross-OS pitfalls are not limited to `\r\n` vs. `\n`. IDEs can convert tabs to spaces, Git can flag trailing white space, or a formatter can change alignment. Distinguish:
 
-- **Incidental indentation**: khoảng trắng để căn mã Java, thường bị Java loại khỏi text block.
-- **Khoảng trắng có ý nghĩa trong nội dung**: khoảng trắng giữa từ, độ thụt vào thêm của JSON/HTML, ký tự tab thực sự hoặc dấu cách cần giữ cuối dòng.
-- **Trailing spaces vô hình**: khoảng trắng thừa sau ký tự cuối dòng, thường bị text block loại bỏ trừ khi dùng escape phù hợp.
-- **Dòng trống**: có thể là một phần của giá trị và phải được tính riêng với line terminator sau dấu mở.
+- **Incidental indentation**: white space used to align Java code, normally removed by Java from the text block.
+- **Meaningful white space in content**: spaces between words, extra JSON/HTML indentation, literal tab characters, or trailing spaces that must be preserved.
+- **Invisible trailing spaces**: extra white space after the last character on a line, normally stripped by text blocks unless an appropriate escape is used.
+- **Blank lines**: can be part of the value and must be counted separately from the line terminator after the opening delimiter.
 
-Theo hướng dẫn chính thức, thuật toán xử lý indentation coi **mỗi ký tự tab là một ký tự khoảng trắng** khi xác định độ thụt; nó không mô phỏng độ rộng tab 4 hoặc 8 ô của editor. Vì vậy, mã nguồn dùng lẫn tab và space có thể **trông thẳng hàng ở một editor** nhưng tạo kết quả bất ngờ.
+According to official guidance, the indentation algorithm treats **each tab character as one white space character** when determining indentation; it does not simulate an editor's 4- or 8-column tab width. Consequently, source code mixing tabs and spaces can **look aligned in one editor** while producing unexpected results.
 
-**Quy ước nên áp dụng:** chọn một kiểu thụt lề nhất quán cho text block; khi khoảng trắng thuộc giao thức hoặc định dạng cần chính xác, viết test kiểm tra ký tự thực thay vì chỉ nhìn source.
+**Convention to follow:** pick one consistent indentation style for text blocks; when white space is part of a protocol or format requiring exactness, write tests verifying actual characters rather than just inspecting source code.
 
-### Giữ dấu cách ở cuối dòng bằng `\s`
+### Preserving a trailing space with `\s`
 
 ~~~java
 String text = """
@@ -213,11 +213,11 @@ String text = """
         """;
 ~~~
 
-Giá trị mong đợi: `"A \nB\n"` — có **một dấu cách giữa A và newline**. Vì escape `\s` chỉ được diễn giải sau bước loại incidental whitespace, dấu cách này được giữ.
+Expected value: `"A \nB\n"` — containing **one space between A and the newline**. Because the `\s` escape is interpreted after incidental white-space stripping, that space is preserved.
 
-### Ví dụ chạy độc lập: dấu cách và tab
+### Standalone runnable example: spaces and tabs
 
-Tạo tệp **`WhitespaceEscapeTestDemo.java`**:
+Create **`WhitespaceEscapeTestDemo.java`**:
 
 ~~~java
 public class WhitespaceEscapeTestDemo {
@@ -239,14 +239,14 @@ public class WhitespaceEscapeTestDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 WhitespaceEscapeTestDemo.java
 java WhitespaceEscapeTestDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -255,13 +255,13 @@ true
 true
 ~~~
 
-`\t` trong nội dung tạo tab thực, không phải một số dấu cách tương đương. `String.replace(" ", "·")` sẽ không hiển thị tab; nếu cần quan sát, hãy hiển thị `\t` bằng ký hiệu riêng hoặc in code point của ký tự.
+`\t` in content produces a real tab, not an equivalent number of spaces. `String.replace(" ", "·")` will not reveal tabs; when inspection is needed, display `\t` with a distinct marker or print character code points.
 
-**Đừng “sửa” mọi lỗi trắng bằng `trim()` hoặc `strip()`:** chúng có thể loại ký tự hợp lệ mà test cần bảo toàn, đặc biệt với dữ liệu cố định cột, file checksum, đoạn mã nhiều dòng hoặc định dạng nhạy cảm với whitespace.
+**Do not "fix" every white-space mismatch with `trim()` or `strip()`:** they can remove valid characters that tests must preserve, especially in fixed-column data, checksummed files, multiline code snippets, or white-space-sensitive formats.
 
-## 7. Kiểm thử dòng trống đầu và cuối
+## 7. Testing Leading and Trailing Blank Lines
 
-Line terminator sau dấu mở `"""` chỉ kết thúc opening delimiter. Để tạo một `\n` **ở đầu giá trị**, phải có **một dòng trống thực sự** ngay sau dòng dấu mở:
+The line terminator after the opening `"""` only ends the opening delimiter. To produce an `\n` **at the start of the value**, there must be **an actual blank line** right after the opening delimiter line:
 
 ~~~java
 String withLeadingEmptyLine = """
@@ -270,9 +270,9 @@ String withLeadingEmptyLine = """
         """;
 ~~~
 
-Giá trị là `"\nHeader\n"`. Nếu lỡ thêm/xóa dòng trống lúc chỉnh sửa trên hệ điều hành khác, source vẫn có thể biên dịch nhưng nội dung runtime thay đổi.
+The value is `"\nHeader\n"`. If a blank line is accidentally added or removed while editing on another OS, the source still compiles, yet the runtime content changes.
 
-Kiểm thử thích hợp:
+Appropriate check:
 
 ~~~java
 if (!withLeadingEmptyLine.equals("\nHeader\n")) {
@@ -280,20 +280,20 @@ if (!withLeadingEmptyLine.equals("\nHeader\n")) {
 }
 ~~~
 
-Đây là **mảnh lệnh** trong phương thức có biến `withLeadingEmptyLine`. Assertion cho giá trị đầy đủ rõ ràng hơn kiểm tra `lines().count()` hoặc nhìn output console, vì một số terminal không làm dòng trống cuối nổi bật.
+This is a **statement snippet** inside a method where `withLeadingEmptyLine` is in scope. Asserting the full value is clearer than checking `lines().count()` or inspecting console output, because some terminals do not make trailing blank lines obvious.
 
-**Nên phân biệt hai chính sách:**
+**Distinguish two policies:**
 
-- Nội dung văn bản có thể co giãn: một số dòng trống/căn lề thay đổi được cho phép theo hợp đồng.
-- Cấu trúc giao thức, snapshot, nội dung gửi API hoặc dữ liệu ký số: từng ký tự, bao gồm whitespace, có thể phải **khớp tuyệt đối**.
+- Flexible text content: some blank-line or margin variations are allowed by the contract.
+- Protocol structures, snapshots, API payloads, or signed data: every character, including white space, may have to **match exactly**.
 
-Không biến một kiểm thử yêu cầu chính xác thành so sánh sau `strip()` nếu hợp đồng không cho phép.
+Do not turn an exact-match test into a comparison after `strip()` if the contract does not allow it.
 
-## 8. Text block chuẩn hóa source; file đọc từ đĩa thì không nhất thiết
+## 8. Text Blocks Normalize Source; Files Read from Disk Do Not Necessarily Do So
 
-Một `String` đã được compiler tạo từ text block thường dùng LF. Ngược lại, `Files.readString(path, UTF_8)` đọc **ký tự từ bytes trong file thật**. Nếu file có CRLF, chuỗi đọc được sẽ chứa CRLF. API này **không tự chuẩn hóa line endings như trình biên dịch text block**.
+A `String` compiled from a text block normally uses LF. By contrast, `Files.readString(path, UTF_8)` reads **characters from the actual bytes in a file**. If the file has CRLF, the resulting string contains CRLF. This API **does not automatically normalize line endings like the text block compiler**.
 
-Ví dụ:
+Example:
 
 ~~~java
 String fromTextBlock = """
@@ -303,16 +303,16 @@ String fromTextBlock = """
 String fromCrLfFile = "A\r\nB\r\n";
 ~~~
 
-`fromTextBlock.equals(fromCrLfFile)` là **`false`** dù khi xem bằng trình soạn thảo thông thường, hai đoạn có thể trông giống hệt nhau.
+`fromTextBlock.equals(fromCrLfFile)` is **`false`**, even though in a typical editor both snippets may look identical.
 
-Có hai chiến lược kiểm thử khác nhau:
+There are two different testing strategies:
 
-1. **So sánh chính xác:** dùng `expected.equals(actual)` hoặc so byte khi CRLF/LF là một phần của hợp đồng.
-2. **So sánh logic sau chuẩn hóa:** chỉ khi tài liệu định dạng **cho phép** dùng LF, CRLF hoặc CR như những cách xuống dòng tương đương, chuẩn hóa chúng về LF rồi so sánh.
+1. **Exact comparison:** use `expected.equals(actual)` or byte comparison when CRLF/LF is part of the contract.
+2. **Logical comparison after normalization:** only when the format specification **allows** LF, CRLF, or CR as equivalent line breaks, normalize them to LF before comparing.
 
-Không chọn chiến lược 2 chỉ để làm test “xanh” nếu dữ liệu thực tế cần chính xác.
+Do not choose strategy 2 merely to make tests "green" if real data requires exactness.
 
-### Hàm chuẩn hóa line endings theo hợp đồng
+### Method for normalizing line endings per contract
 
 ~~~java
 static String normalizeToLf(String text) {
@@ -320,11 +320,11 @@ static String normalizeToLf(String text) {
 }
 ~~~
 
-Đây là **mảnh phương thức**. Thứ tự thay `\r\n` trước `\r` là quan trọng: nó tránh biến một CRLF thành hai LF. Hàm chỉ xử lý **CRLF và CR**, không tự đổi dấu cách, tab, form feed hoặc mọi Unicode line separator.
+This is a **method snippet**. Replacing `\r\n` before `\r` is important: it prevents turning one CRLF into two LFs. The method handles only **CRLF and CR**, and does not convert spaces, tabs, form feeds, or arbitrary Unicode line separators.
 
-### Ví dụ chạy độc lập: mô phỏng ba kiểu file
+### Standalone runnable example: simulating three file styles
 
-Tạo tệp **`LineEndingNormalizationDemo.java`**:
+Create **`LineEndingNormalizationDemo.java`**:
 
 ~~~java
 public class LineEndingNormalizationDemo {
@@ -346,14 +346,14 @@ public class LineEndingNormalizationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 LineEndingNormalizationDemo.java
 java LineEndingNormalizationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -363,29 +363,29 @@ false
 2
 ~~~
 
-Dòng thứ tư `false` là bằng chứng **khác nhau thật về ký tự** trước khi chuẩn hóa. Hàm chuẩn hóa trả cùng nội dung khi đầu vào mang một trong ba kiểu newline được cho phép.
+The fourth line `false` proves there is a **real character difference** before normalization. The normalization helper returns identical content when the input carries any of the three permitted newline styles.
 
-Lưu ý: **`String.lines()` nhận diện `\n`, `\r` và `\r\n` để tách dòng nhưng bỏ ký tự ngăn dòng**. Vì vậy, so sánh danh sách dòng có thể làm mất thông tin loại separator và newline cuối. Nếu cần phát hiện sự khác nhau này, **không chỉ so `lines()`**.
+Note: **`String.lines()` recognizes `\n`, `\r`, and `\r\n` as line breaks while stripping the line separators**. Therefore, comparing lists of lines can discard separator types and final newlines. If you need to detect those differences, **do not compare only `lines()`**.
 
-## 9. Khi ghi file, phải phân biệt `Files.writeString` và `Files.write(lines)`
+## 9. When Writing Files, Distinguish `Files.writeString` and `Files.write(lines)`
 
-Hai API Java NIO rất dễ bị nhầm:
+Two Java NIO APIs are very easy to confuse:
 
-| API | Quy tắc xuống dòng quan trọng |
+| API | Key line-ending rule |
 | --- | --- |
-| `Files.writeString(path, text, UTF_8)` | Ghi các ký tự **đúng như có trong `text`**, gồm LF hoặc CRLF; không tự thêm separator. |
-| `Files.readString(path, UTF_8)` | Đọc lại các ký tự theo bytes thực của file, giữ ký tự xuống dòng trong file. |
-| `Files.write(path, Iterable<CharSequence>, UTF_8)` | Ghi **từng dòng** và thêm **platform line separator** sau mỗi dòng. |
-| `Files.readAllLines(path, UTF_8)` | Đọc danh sách dòng, **loại bỏ separators**; không thích hợp khi phải kiểm tra nguyên văn line ending. |
-| `Files.readAllBytes(path)` | Trả **bytes thực**, dùng khi phải kiểm tra encoding, BOM, LF/CRLF hoặc file golden từng byte. |
+| `Files.writeString(path, text, UTF_8)` | Writes characters **exactly as present in `text`**, including LF or CRLF; does not append a separator. |
+| `Files.readString(path, UTF_8)` | Reads characters back from the file's real bytes, preserving line endings in the file. |
+| `Files.write(path, Iterable<CharSequence>, UTF_8)` | Writes **each line** and appends the **platform line separator** after each line. |
+| `Files.readAllLines(path, UTF_8)` | Reads a list of lines, **stripping separators**; unsuitable when line endings must be verified verbatim. |
+| `Files.readAllBytes(path)` | Returns **actual bytes**; use when checking encoding, BOM, LF/CRLF, or byte-exact golden files. |
 
-Vì `Files.writeString` không đổi LF thành CRLF theo hệ điều hành, bạn có thể tạo một file UTF-8 với LF hoàn toàn giống nhau trên Windows/Linux/macOS. Nhưng với `Files.write` nhận danh sách dòng, khi hệ điều hành có `System.lineSeparator()` khác nhau thì **bytes có thể khác**, dù dữ liệu từng dòng giống nhau. 
+Because `Files.writeString` does not convert LF to CRLF according to the OS, you can generate an identical LF UTF-8 file across Windows, Linux, and macOS. However, with `Files.write` taking a list of lines, when operating systems have different `System.lineSeparator()` values, the **bytes can differ** even when every line's data is identical.
 
-Dùng các API phù hợp mục đích, không dựa vào nhận xét chung “Java tự đổi line endings theo OS”.
+Use the API suited to your goal rather than relying on a blanket belief that "Java converts line endings by OS automatically."
 
-### Ví dụ chạy độc lập: `writeString` giữ nguyên `String`
+### Standalone runnable example: `writeString` preserves the `String` verbatim
 
-Tạo tệp **`WriteStringRoundTripDemo.java`**:
+Create **`WriteStringRoundTripDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -420,14 +420,14 @@ public class WriteStringRoundTripDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 WriteStringRoundTripDemo.java
 java WriteStringRoundTripDemo
 ~~~
 
-**Stdout chính xác trong trường hợp ghi/đọc file thành công:**
+**Exact stdout when file write/read succeeds:**
 
 ~~~text
 true
@@ -435,18 +435,18 @@ true
 true
 ~~~
 
-Điều đã kiểm tra:
+What was verified:
 
-- `Files.writeString` lưu nội dung chính xác theo charset UTF-8 và không thêm CRLF theo OS.
-- `Files.readString` đọc lại đúng các ký tự, bao gồm dấu `\n` cuối.
-- `Arrays.equals` xác nhận **bytes thật trong file** khớp với việc encode chính `content` bằng UTF-8.
-- `finally` dọn file tạm sau kiểm thử để không để lại artifact trên máy.
+- `Files.writeString` writes the exact content in UTF-8 without adding OS-specific CRLF.
+- `Files.readString` reads back the exact characters, including the trailing `\n`.
+- `Arrays.equals` confirms the **actual bytes in the file** match encoding `content` directly with UTF-8.
+- `finally` cleans up the temporary file after the test so no artifact is left on disk.
 
-Chương trình sử dụng thư mục tạm do Java tạo; nếu môi trường không cho tạo file, test sẽ thất bại vì điều kiện I/O — **không phải vì semantics của text block**. Trong CI, cung cấp quyền file tạm đúng theo môi trường chạy.
+The program uses Java's temporary directory; if the environment disallows creating files, the test fails due to I/O conditions—**not because of text block semantics**. In CI, ensure appropriate temporary file permissions for the runner environment.
 
-### Ví dụ chạy độc lập: danh sách dòng dùng separator của nền tảng
+### Standalone runnable example: line list uses the platform separator
 
-Tạo tệp **`WriteLinesPlatformDemo.java`**:
+Create **`WriteLinesPlatformDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -477,36 +477,36 @@ public class WriteLinesPlatformDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 WriteLinesPlatformDemo.java
 java WriteLinesPlatformDemo
 ~~~
 
-**Stdout chính xác trong trường hợp I/O thành công:**
+**Exact stdout when I/O succeeds:**
 
 ~~~text
 true
 true
 ~~~
 
-`System.lineSeparator()` phản ánh dấu kết thúc dòng của môi trường Java lúc khởi động: thường `"\r\n"` trên Windows và `"\n"` trên Linux/macOS. Chương trình **không in giá trị separator**, nên kết quả boolean giống nhau; bytes file giữa các OS vẫn có thể khác.
+`System.lineSeparator()` reflects the Java environment's line separator at startup: typically `"\r\n"` on Windows and `"\n"` on Linux/macOS. The program **does not print the separator value**, so the boolean outputs look the same; file bytes across OSes can still differ.
 
-Nếu **hợp đồng file quy định LF cố định**, dùng `Files.writeString` với chuỗi đã chứa `\n`, không dùng `Files.write` với danh sách dòng rồi kỳ vọng luôn thu được cùng bytes ở mọi OS.
+If the **file contract specifies fixed LF**, use `Files.writeString` with a string already containing `\n`, rather than calling `Files.write` with a list of lines and expecting identical bytes across every OS.
 
-## 10. Charset và Unicode cũng là một phần của kiểm thử đa nền tảng
+## 10. Charset and Unicode Are Also Part of Cross-Platform Testing
 
-Nhiều lỗi nhìn giống “sai khoảng trắng” thực ra là **sai charset**, nhất là với tiếng Việt hoặc ký tự đặc biệt. Các quy tắc nên áp dụng:
+Many bugs that look like "wrong white space" are actually **wrong charset** issues, especially with Vietnamese or special characters. Rules to apply:
 
-- Lưu file nguồn `.java` dưới dạng **UTF-8** và cấu hình build rõ ràng; lệnh `javac -encoding UTF-8 --release 17` giúp chủ động xử lý ký tự non-ASCII.
-- Khi ghi/đọc file phục vụ test, chỉ định `StandardCharsets.UTF_8`. Các overload `Files.readString(path)`/`Files.writeString(path, text)` của Java 11+ vốn dùng UTF-8, nhưng ghi rõ charset giúp người học thấy contract.
-- Không suy đoán từ console hiển thị. Console encoding, font và terminal có thể khiến ký tự tiếng Việt nhìn khác, trong khi `String.equals` hoặc bytes UTF-8 vẫn chính xác.
-- Xác định có hay không **BOM** (byte-order mark) trong fixture. Ký tự U+FEFF ở đầu dữ liệu có thể khiến so sánh thất bại. Đừng tự xóa BOM nếu định dạng yêu cầu bảo toàn bytes.
-- **Unicode normalization (NFC/NFD) khác newline normalization**. Hai cách biểu diễn dấu tiếng Việt có thể nhìn giống nhau nhưng có dãy code point khác; Java không tự chuẩn hóa NFC chỉ vì dùng text block. Chỉ áp dụng `java.text.Normalizer` khi hợp đồng dữ liệu quy định.
-- `String.length()` đếm **UTF-16 code units**, không phải số bytes UTF-8 hay số ký tự người dùng nhìn thấy. Khi test nội dung Unicode, nên so bằng `equals` và ghi rõ chuẩn encoding.
+- Save `.java` source files as **UTF-8** and configure the build explicitly; `javac -encoding UTF-8 --release 17` ensures non-ASCII characters are handled consistently.
+- When writing/reading test files, specify `StandardCharsets.UTF_8`. The Java 11+ `Files.readString(path)`/`Files.writeString(path, text)` overloads default to UTF-8, yet writing the charset explicitly makes the contract clear to readers.
+- Do not infer from console output. Console encoding, fonts, and terminals can display Vietnamese characters differently while `String.equals` or UTF-8 bytes remain accurate.
+- Determine whether fixtures have a **BOM** (byte-order mark). A U+FEFF character at the start of data can break comparisons. Do not strip BOM automatically if the format requires byte preservation.
+- **Unicode normalization (NFC/NFD) differs from newline normalization.** Two ways of representing Vietnamese diacritics can look identical yet have different code point sequences; Java does not normalize to NFC just because you used a text block. Apply `java.text.Normalizer` only when specified by the data contract.
+- `String.length()` counts **UTF-16 code units**, not UTF-8 byte count or user-perceived characters. When testing Unicode content, compare with `equals` and specify the encoding standard.
 
-### Kiểm tra bytes khi cần tính ổn định cao
+### Checking bytes when high stability is required
 
 ~~~java
 byte[] expectedBytes =
@@ -516,30 +516,30 @@ boolean same = java.util.Arrays.equals(
         expectedBytes, actualBytes);
 ~~~
 
-Đây là **mảnh mã trong phương thức**, có `expected` là `String` và `path` là `Path`. So bytes hữu ích với file snapshot, payload signed hoặc giao thức yêu cầu đúng encoding + line endings. Nếu quy tắc chỉ cần nội dung logic, kiểm tra `String` có thể dễ đọc hơn.
+This is a **snippet inside a method** with `expected` as a `String` and `path` as a `Path`. Byte comparison is useful for snapshot files, signed payloads, or protocols requiring exact encoding + line endings. If the rule only concerns logical content, `String` checks can be easier to read.
 
-**Cẩn trọng:** dữ liệu được ký, hash, checksum hoặc yêu cầu reproducible artifacts thường cần **so bytes chính xác**, không tự chuẩn hóa line endings sau khi đọc vì thao tác đó có thể che sai lệch quan trọng.
+**Caution:** signed, hashed, checksummed data or reproducible artifacts generally require **exact byte comparison** without normalizing line endings after reading, as doing so can mask critical discrepancies.
 
-## 11. So sánh chính xác và so sánh chuẩn hóa: chọn đúng hợp đồng
+## 11. Exact Comparison vs. Normalized Comparison: Choosing the Right Contract
 
-| Tình huống | Loại kiểm thử phù hợp | Vì sao |
+| Situation | Appropriate test type | Why |
 | --- | --- | --- |
-| Text block dùng làm câu SQL/HTML/JSON tĩnh trong mã | So `String.equals(expected)` khi whitespace có ý nghĩa | Kiểm soát dấu xuống dòng và indent thực. |
-| Nội dung hiển thị cho con người, LF/CRLF đều được chấp nhận | Chuẩn hóa CRLF/CR về LF rồi so | Loại khác biệt được **hợp đồng cho phép**. |
-| File export được đặc tả **LF** | So String/bytes **chính xác với LF** | Phát hiện output vi phạm LF. |
-| File output phải dùng separator riêng của OS | Kỳ vọng `System.lineSeparator()` khi đó là yêu cầu thật | Tránh hardcode CRLF/LF không phù hợp hợp đồng. |
-| Tệp fixture được kiểm tra checksum hoặc chữ ký | So bytes thực, không chuẩn hóa | Một byte khác phải thất bại. |
-| Nội dung cần bảo toàn dấu cách cuối dòng | So byte/`equals`, test `\s` và dấu cách | `strip()` có thể xóa thông tin có ý nghĩa. |
-| So nội dung đã đọc bằng `readAllLines` | Chỉ khi dấu xuống dòng không cần bảo toàn | API trả các dòng không kèm separators. |
-| Kiểm tra đầu/cuối chuỗi | Dùng `startsWith`, `endsWith` hoặc `equals` | `lines().count()` không xác nhận được newline cuối. |
+| Text block used for static SQL/HTML/JSON in code | `String.equals(expected)` when white space matters | Verifies real line breaks and indentation. |
+| Human-readable content where LF/CRLF are both acceptable | Normalize CRLF/CR to LF, then compare | Eliminates differences **permitted by the contract**. |
+| Export file specified as **LF** | Exact String/byte comparison with LF | Detects output violating LF. |
+| File output must use the OS's native separator | Expect `System.lineSeparator()` when genuinely required | Avoids hardcoding CRLF/LF contrary to the contract. |
+| Fixture file verified by checksum or signature | Compare raw bytes without normalization | A single differing byte must fail. |
+| Content requiring trailing spaces preserved | Compare bytes/`equals`; test `\s` and spaces | `strip()` can remove meaningful information. |
+| Comparing content read via `readAllLines` | Only when line endings do not need preservation | The API returns lines without separators. |
+| Checking start/end of string | Use `startsWith`, `endsWith`, or `equals` | `lines().count()` does not verify a trailing newline. |
 
-**Không nên dùng `actual.trim().equals(expected.trim())` như lời giải mặc định.** Nó bỏ đi các ký tự đầu/cuối có thể quan trọng và khiến bài test bỏ sót lỗi. `String.strip()` cũng không phải giải pháp chung. Chuẩn hóa chỉ nên tác động đến **những khác biệt được định nghĩa là tương đương**.
+**Do not use `actual.trim().equals(expected.trim())` as a default solution.** It discards leading/trailing characters that may be important and lets tests miss bugs. `String.strip()` is not a universal fix either. Normalization should only affect **differences defined as equivalent**.
 
-Nếu một test chuẩn hóa line endings, hãy viết comment/README nói rõ tại sao hợp đồng cho phép. Nếu không, người sau có thể hiểu nhầm normalization là yêu cầu kỹ thuật bắt buộc của Java thay vì lựa chọn nghiệp vụ.
+If a test normalizes line endings, add a comment/README explaining why the contract allows it. Otherwise, future maintainers may mistake normalization for a mandatory Java technical requirement rather than a business choice.
 
-## 12. Kỹ thuật nhìn thấy khoảng trắng vô hình
+## 12. Techniques for Making Invisible White Space Visible
 
-Khi một assertion thất bại, thông báo `expected != actual` đôi khi không giúp tìm ra ký tự khác biệt. Có thể hiển thị bằng các ký hiệu rõ ràng:
+When an assertion fails, an `expected != actual` message sometimes fails to pinpoint the differing character. You can render them with explicit symbols:
 
 ~~~java
 static String visible(String text) {
@@ -551,19 +551,19 @@ static String visible(String text) {
 }
 ~~~
 
-Đây là **mảnh phương thức** để chẩn đoán. Với `"A \r\nB\t"`, nó hiển thị space là `·`, CR là `␍`, LF là `␊` và tab là `⇥`. Ký hiệu không thay đổi `String` gốc; chỉ tạo một chuỗi trình bày để nhận ra sai lệch.
+This is a **method snippet** for diagnostics. For `"A \r\nB\t"`, it displays space as `·`, CR as `␍`, LF as `␊`, and tab as `⇥`. The symbols do not mutate the original `String`; they merely create a presentation string to spot discrepancies.
 
-Một số mẹo khác:
+Additional tips:
 
-- Kiểm tra vị trí đầu tiên khác nhau thay vì in cả nội dung dài (đặc biệt với fixture bí mật).
-- Dùng `codePointAt` hoặc vòng lặp duyệt ký tự để in mã Unicode, chẳng hạn U+000D, U+000A, U+0009, U+0020.
-- Hiển thị `expected.length()`/`actual.length()` nhưng nhớ đó là số UTF-16 code units, **không phải byte count**.
-- Ghi rõ index của điểm khác biệt và một đoạn ngắn quanh vị trí đó, tránh in payload nhạy cảm vào CI log.
-- Với file, dùng hex view hoặc so `Files.readAllBytes` để thấy bytes 0D 0A khác 0A.
+- Check the first differing index rather than dumping huge contents (especially with confidential fixtures).
+- Use `codePointAt` or iterate over characters to print Unicode values such as U+000D, U+000A, U+0009, U+0020.
+- Display `expected.length()`/`actual.length()`, remembering those are UTF-16 code unit counts, **not byte counts**.
+- Log the index of the mismatch and a short window around it, avoiding printing sensitive payloads to CI logs.
+- For files, use a hex viewer or compare `Files.readAllBytes` to see bytes `0D 0A` vs. `0A`.
 
-### Ví dụ chạy độc lập: chẩn đoán rõ khác biệt CRLF và LF
+### Standalone runnable example: clearly diagnosing CRLF vs. LF differences
 
-Tạo tệp **`WhitespaceVisualizerDemo.java`**:
+Create **`WhitespaceVisualizerDemo.java`**:
 
 ~~~java
 public class WhitespaceVisualizerDemo {
@@ -585,14 +585,14 @@ public class WhitespaceVisualizerDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 WhitespaceVisualizerDemo.java
 java WhitespaceVisualizerDemo
 ~~~
 
-**Stdout chính xác nếu terminal hiển thị Unicode đúng:**
+**Exact stdout if the terminal renders Unicode properly:**
 
 ~~~text
 A·␊B
@@ -600,23 +600,23 @@ A·␍␊B
 false
 ~~~
 
-Trên terminal không hỗ trợ các ký hiệu `·`/`␍`/`␊`, hình hiển thị có thể khác nhưng `lf.equals(crlf)` vẫn là `false`. Vì vậy kiểm thử nên assert **giá trị**, không nên dựa vào screenshot terminal.
+On terminals that do not support `·`/`␍`/`␊` glyphs, the visual appearance may vary, yet `lf.equals(crlf)` is still `false`. Therefore tests should assert **values**, not rely on terminal screenshots.
 
-## 13. Golden file/snapshot: nơi đa hệ điều hành hay gây test flakiness
+## 13. Golden Files / Snapshots: Where Multiple Operating Systems Often Cause Test Flakiness
 
-Một *golden file* là file chuẩn được dùng làm kỳ vọng. Khi Git hoặc editor đổi LF ↔ CRLF, một phép so bytes có thể fail dù nội dung đọc theo dòng trông không khác; ngược lại, test chỉ so dòng có thể bỏ sót lỗi cần bắt.
+A *golden file* is a reference file used as the expectation. When Git or an editor flips LF ↔ CRLF, a byte comparison can fail even though line-by-line text looks unchanged; conversely, line-only tests can miss bugs they should catch.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. **Định nghĩa chuẩn kỳ vọng**: fixture có LF cố định, hay mỗi OS được phép dùng separator riêng?
-2. **Định nghĩa charset**: với nội dung text, ưu tiên UTF-8 và quy định BOM nếu có.
-3. **Chọn API so đúng mức**: `Files.readString` để giữ các ký tự separator; `readAllBytes` nếu phải so bytes; chỉ dùng `readAllLines` khi separators không quan trọng.
-4. **Kiểm tra newline cuối**: nhiều formatter/editor thêm newline cuối theo policy; nếu phải giữ, viết assertion `endsWith("\n")` hoặc so nguyên file.
-5. **Kiểm tra tab/space và trailing whitespace**: text block có thuật toán xử lý indent, nhưng fixture file không tự áp dụng thuật toán đó.
-6. **Đóng khung chính sách chuyển đổi của Git**: nếu fixture quy định LF, có thể cấu hình `.gitattributes` cho loại file tương ứng; nếu fixture cần bytes bất biến, không tự bật text conversion.
-7. **Chạy test trên nhiều OS** và ghi kết quả; nếu fail, so sánh code points/bytes trước khi sửa kỳ vọng.
+1. **Define the expected standard**: does the fixture require fixed LF, or may each OS use its own separator?
+2. **Define the charset**: for text content, prefer UTF-8 and specify whether a BOM is allowed.
+3. **Choose the right comparison API**: `Files.readString` to preserve separator characters; `readAllBytes` if bytes must match; `readAllLines` only when separators do not matter.
+4. **Check the trailing newline**: many formatters/editors append a trailing newline by policy; if it must be preserved, assert `endsWith("\n")` or compare the entire file.
+5. **Check tabs/spaces and trailing white space**: text blocks run an indentation-stripping algorithm, whereas fixture files do not automatically apply that algorithm.
+6. **Lock down Git conversion policies**: if fixtures mandate LF, configure `.gitattributes` for those file types; if fixtures require immutable bytes, do not enable text conversion.
+7. **Run tests across multiple OSes** and record results; on failure, compare code points/bytes before updating expectations.
 
-Ví dụ chính sách **minh họa** trong `.gitattributes` của repository dùng Git:
+**Illustrative** policy example in a Git repository's `.gitattributes`:
 
 ~~~gitattributes
 *.java text eol=lf
@@ -624,17 +624,17 @@ Ví dụ chính sách **minh họa** trong `.gitattributes` của repository dù
 *.bin -text
 ~~~
 
-- Các file `.java` và `.golden` được chỉ định line ending LF trong working tree ở những môi trường Git hỗ trợ cấu hình này.
-- File `.bin` được xem như dữ liệu không chuyển đổi line endings kiểu text.
-- Đây là **quy ước quản lý nguồn**, không phải cú pháp Java và **không thay thế test**. Cần kiểm tra các file fixture hiện có trước khi đổi policy, nhất là file Windows-specific cần CRLF.
+- `.java` and `.golden` files are assigned LF line endings in the working tree in Git environments supporting this setting.
+- `.bin` files are treated as binary data without text line-ending conversion.
+- This is a **source-control convention**, not Java syntax, and **does not replace tests**. Audit existing fixture files before changing policies, especially Windows-specific files that require CRLF.
 
-**Tránh quy ước “mọi test đều normalize LF”**: với một file có yêu cầu bytes chính xác, việc đó che đi sai lệch. Ngược lại, nếu hợp đồng coi CRLF và LF tương đương, test fail chỉ vì line ending của fixture là test quá chặt.
+**Avoid a blanket "every test normalizes LF" rule**: for a file with exact byte requirements, that hides discrepancies. Conversely, if the contract treats CRLF and LF as equivalent, a test failing solely due to fixture line endings is overly strict.
 
-## 14. Ví dụ kiểm thử tự chứa: không phụ thuộc JUnit hay OS
+## 14. Self-Contained Test Example: Independent of JUnit or OS
 
-Khi mới học, có thể dùng một `main` kèm `AssertionError` để minh họa điều kiện. Trong dự án thật, chuyển sang JUnit hoặc framework kiểm thử đang được hỗ trợ và giữ cùng logic kỳ vọng. Lợi ích của ví dụ độc lập là chạy được ở mọi máy có JDK phù hợp mà không cần tải dependency.
+When learning, you can use `main` with `AssertionError` to demonstrate conditions. In real projects, move to JUnit or your supported test framework while keeping the same expectation logic. The benefit of standalone examples is that they run on any machine with a suitable JDK without downloading dependencies.
 
-Tạo tệp **`CrossPlatformAssertionsDemo.java`**:
+Create **`CrossPlatformAssertionsDemo.java`**:
 
 ~~~java
 public class CrossPlatformAssertionsDemo {
@@ -678,44 +678,44 @@ public class CrossPlatformAssertionsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 CrossPlatformAssertionsDemo.java
 java CrossPlatformAssertionsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 all checks passed
 ~~~
 
-Giải thích từng kiểm tra:
+Explanation of each check:
 
-- `requireEqual` so **nguyên chuỗi** để giữ được khoảng trắng, line ending và newline cuối.
-- `report` là text block Java với LF do compiler chuẩn hóa.
-- `windowsFile` mô phỏng nội dung file có CRLF; chỉ được xem là tương đương sau khi áp dụng **chính sách normalizeToLf** đã chọn.
-- `withSpace` xác nhận escape `\s` bảo toàn một dấu cách cuối dòng.
-- Assertion cuối đảm bảo text block kết thúc bằng LF và không chứa CR.
+- `requireEqual` compares the **entire string** to preserve white space, line endings, and the trailing newline.
+- `report` is a Java text block with LF normalized by the compiler.
+- `windowsFile` simulates CRLF file content; it is treated as equivalent only after applying the chosen **`normalizeToLf` policy**.
+- `withSpace` verifies the `\s` escape preserves one trailing space on the line.
+- The final assertion ensures the text block ends with LF and contains no CR.
 
-Mẫu này thích hợp làm bước đầu trước khi chuyển sang test framework chuyên nghiệp. **Không in nguyên nội dung thất bại** trong hệ thống có dữ liệu bí mật; dùng label, index khác biệt hoặc marker thử nghiệm an toàn.
+This pattern works well as a first step before migrating to a full testing framework. **Do not print raw failing payloads** in systems handling confidential data; use labels, mismatch indices, or safe diagnostic markers.
 
-## 15. Ma trận chạy test trên Windows, Linux và macOS
+## 15. Test Matrix Across Windows, Linux, and macOS
 
-Viết test đúng chưa đủ; khi định dạng file, bộ đệm hoặc công cụ khác tham gia, nên chạy cùng test suite trên ít nhất hai OS khác biệt, nếu dự án thực sự phân phối đa nền tảng.
+Writing accurate tests is not enough; when file formats, buffers, or external tools are involved, run the same test suite on at least two distinct OSes if the project actually targets multiple platforms.
 
-| Hạng mục | Linux | Windows | macOS | Điều cần quan sát |
+| Item | Linux | Windows | macOS | What to observe |
 | --- | --- | --- | --- | --- |
-| `String` từ cùng text block | Chạy | Chạy | Chạy | Giá trị **LF như nhau** khi nguồn tương đương. |
-| `String` đọc từ fixture CRLF | Chạy | Chạy | Chạy | `Files.readString` vẫn giữ CRLF thật trong file. |
-| `Files.writeString(..., UTF_8)` từ chuỗi LF | Chạy | Chạy | Chạy | Bytes file giống nhau nếu input giống nhau. |
-| `Files.write(..., lines, UTF_8)` | Chạy | Chạy | Chạy | Dùng line separator của **OS đang chạy**; test theo contract. |
-| Fixture và golden files | Chạy | Chạy | Chạy | Chính sách Git/editor có thay đổi LF/CRLF, BOM hay trailing spaces không? |
-| Console encoding | Quan sát | Quan sát | Quan sát | Hiển thị Unicode có thể khác, **không thay assertion bằng việc nhìn console**. |
-| Path/temporary files | Chạy | Chạy | Chạy | Dùng `Path.of`/`Files.createTempFile`; tránh hardcode slash/backslash theo OS. |
+| `String` from the same text block | Run | Run | Run | **Identical LF values** when source is equivalent. |
+| `String` read from a CRLF fixture | Run | Run | Run | `Files.readString` preserves actual CRLF in the file. |
+| `Files.writeString(..., UTF_8)` from LF string | Run | Run | Run | File bytes are identical for identical input. |
+| `Files.write(..., lines, UTF_8)` | Run | Run | Run | Uses the **running OS's** line separator; test per contract. |
+| Fixtures and golden files | Run | Run | Run | Did Git/editor policies change LF/CRLF, BOM, or trailing spaces? |
+| Console encoding | Observe | Observe | Observe | Unicode rendering may differ; **do not replace assertions with visual console checks**. |
+| Paths/temporary files | Run | Run | Run | Use `Path.of`/`Files.createTempFile`; avoid hardcoding OS-specific slashes/backslashes. |
 
-Lệnh chạy các ví dụ:
+Commands to run the examples:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 CrossPlatformTextBlockDemo.java
@@ -743,62 +743,62 @@ javac -encoding UTF-8 --release 17 CrossPlatformAssertionsDemo.java
 java CrossPlatformAssertionsDemo
 ~~~
 
-Mỗi ví dụ đặt trong **tệp riêng**, tên tệp trùng `public class` được nêu. Không cần chạy file `.java` bằng một đường dẫn tuyệt đối kiểu Windows hoặc Linux; chỉ cần đứng tại thư mục chứa tệp khi thực hiện lệnh.
+Each example belongs in a **separate file**, whose filename matches its `public class`. You do not need to run `.java` files using an absolute Windows or Linux path; simply run the commands from the directory containing the files.
 
-Nếu dùng CI matrix, có thể chạy cùng các lệnh trong job Linux/Windows/macOS. Khi kiểm tra riêng hành vi hệ điều hành, **đừng ép biến `line.separator` trong một JVM rồi suy luận rằng đã tái hiện toàn bộ Windows**: OS còn khác ở file system, quyền, locale, shell và cấu hình I/O. Matrix thật vẫn cần thiết khi sản phẩm hỗ trợ đa nền tảng.
+If using a CI matrix, you can execute these same commands in Linux/Windows/macOS jobs. When testing OS-specific behavior, **do not override `line.separator` inside one JVM and assume you have reproduced all of Windows**: OSes also differ in filesystems, permissions, locales, shells, and I/O configuration. A real matrix remains necessary when a product supports multiple platforms.
 
-## 16. Những bẫy không nên nhầm với lỗi text block
+## 16. Pitfalls Not to Confuse with Text Block Bugs
 
-### 16.1. Mẫu JSON không đồng nghĩa JSON hợp lệ
+### 16.1. A JSON template does not mean valid JSON
 
-Một text block chứa JSON trông đẹp nhưng Java **không tự parse JSON**. Nếu thêm dữ liệu người dùng bằng phép nối chuỗi, bạn vẫn phải escape JSON bằng serializer phù hợp. Text block chỉ là cách khai báo `String`, không phải JSON builder an toàn.
+A text block containing JSON looks tidy, yet Java **does not automatically parse JSON**. If you add user data via string concatenation, you still must escape JSON with an appropriate serializer. A text block is just a way to declare a `String`, not a safe JSON builder.
 
-### 16.2. SQL không tự an toàn khi đặt trong text block
+### 16.2. SQL is not automatically safe inside a text block
 
-Text block làm câu SQL dễ đọc hơn, nhưng dữ liệu động vẫn nên truyền bằng **prepared statements/parameters**. Không nối raw input vào SQL rồi cho rằng chữ `"""` làm giảm SQL injection.
+Text blocks make SQL queries easier to read, yet dynamic data should still be passed using **prepared statements/parameters**. Do not concatenate raw input into SQL and think `"""` reduces SQL injection risk.
 
-### 16.3. Console không phải bằng chứng bytes
+### 16.3. Console output is not proof of bytes
 
-`System.out.println(text)` có thể thêm **line separator của hệ điều hành** sau nội dung. Nếu text đã có LF cuối, console có thể hiển thị thêm một dòng trống hoặc có hai kiểu newline liên tiếp. Kiểm thử bằng `String.equals` hoặc file bytes, không suy ra từ mắt nhìn console. Đặc biệt, `System.out.println` thêm separator do `PrintStream` theo cấu hình; hành vi này **tách biệt** với text block.
+`System.out.println(text)` can append the **operating system's line separator** after the content. If `text` already has a trailing LF, the console may display an extra blank line or two consecutive newline styles. Test using `String.equals` or file bytes rather than inferring by eye from the console. Specifically, `System.out.println` appends a separator based on `PrintStream` configuration; this behavior is **separate** from text blocks.
 
-### 16.4. Path separator khác line separator
+### 16.4. Path separator differs from line separator
 
-`Path.of("data", "expected.txt")` để Java xử lý đường dẫn đúng hệ điều hành. `System.lineSeparator()` để lấy dấu xuống dòng của môi trường; `File.separator` hay dấu `/`, `\` trong path **không liên quan** tới LF/CRLF trong nội dung file. Đừng dùng `replace("\\", "/")` lên dữ liệu text chỉ để “chạy trên Linux”.
+`Path.of("data", "expected.txt")` lets Java handle paths properly for the OS. `System.lineSeparator()` gets the environment's line break; `File.separator` or `/` and `\` in paths have **nothing to do** with LF/CRLF inside file content. Do not call `replace("\\", "/")` on text data just to "run on Linux."
 
-### 16.5. Compiler và thời điểm chuẩn hóa
+### 16.5. The compiler and when normalization happens
 
-Text blocks xử lý line endings **lúc biên dịch nguồn thành chuỗi**, không phải khi mọi đối tượng `String` được tạo. Chuỗi nhận qua network, đọc file, environment variable hay tham số dòng lệnh không tự được text-block-normalize.
+Text blocks process line endings **when compiling source into a string**, not whenever any `String` object is created. Strings received over a network, read from files, environment variables, or command-line arguments are not automatically text-block-normalized.
 
-### 16.6. Dòng trống và `String.lines()`
+### 16.6. Blank lines and `String.lines()`
 
-`String.lines()` bỏ line terminators và không tạo dòng rỗng mới chỉ vì chuỗi kết thúc bằng newline. Nếu cần biết `"A\n"` khác `"A"`, dùng `equals`/`endsWith` hoặc bytes, không chỉ đếm dòng.
+`String.lines()` strips line terminators and does not create a new empty line merely because a string ends with a newline. If you need to distinguish `"A\n"` from `"A"`, use `equals`/`endsWith` or bytes rather than just counting lines.
 
-### 16.7. Ký tự Unicode vô hình
+### 16.7. Invisible Unicode characters
 
-BOM, zero-width characters, nonbreaking space và các dạng tổ hợp dấu Unicode có thể gây khác biệt dù người xem thấy giống nhau. Khi kiểm thử giá trị nhạy cảm với ký tự, **ghi rõ dãy code points hoặc byte encoding**; không tự gọi `Normalizer.normalize` hoặc `strip` nếu hợp đồng không cho phép.
+BOMs, zero-width characters, nonbreaking spaces, and Unicode combining-mark forms can cause differences even when text looks identical to the viewer. When testing character-sensitive values, **specify exact code point sequences or byte encodings**; do not call `Normalizer.normalize` or `strip` automatically unless the contract permits it.
 
-## 17. Checklist chẩn đoán khi bài test chỉ lỗi trên một OS
+## 17. Diagnostic Checklist When a Test Fails on Only One OS
 
-| Câu hỏi | Cách kiểm chứng |
+| Question | How to verify |
 | --- | --- |
-| String được tạo từ text block hay đọc từ file? | Lần theo nơi tạo giá trị. Text block được compiler chuẩn hóa; file không tự được như vậy. |
-| Nguồn `.java` dùng LF hay CRLF? | Kiểm tra file nguồn/CI/Git nếu cần; text block sẽ chuẩn hóa nội dung. |
-| Fixture file có CRLF thật không? | Dùng `Files.readAllBytes` hoặc kiểm tra `indexOf('\r')` sau đọc. |
-| Test có vô tình so `System.lineSeparator()` với LF của text block không? | Xem lại `expected` theo hợp đồng text block. |
-| `Files.writeString` hay `Files.write(lines)` được gọi? | API trước ghi nguyên chuỗi; API sau thêm platform separator mỗi dòng. |
-| Có newline cuối hay dòng trống đầu không? | Dùng `startsWith("\n")`, `endsWith("\n")` và so nguyên chuỗi. |
-| Có tab, trailing space, CR hoặc ký tự Unicode lạ không? | Dùng hàm hiển thị whitespace hoặc byte/code-point dump an toàn. |
-| Charset có thống nhất không? | Chỉ định `UTF_8` khi đọc/ghi file và `-encoding UTF-8` cho compiler. |
-| Git/editor có đổi newline của fixture không? | Kiểm tra `.gitattributes`, policy formatter và bytes của file thực. |
-| Bài test đang kiểm tra bytes hay nội dung logic? | Chỉ normalize khi contract cho phép; không bỏ qua lỗi của file bắt buộc chính xác. |
-| Chỉ console hiển thị khác? | So `equals`/bytes trước khi kết luận chương trình tạo dữ liệu khác. |
-| Cần kiểm thử nhiều OS thật không? | Chạy matrix nếu API, đường dẫn, bộ nhớ, locale hoặc công cụ ngoài phụ thuộc OS. |
+| Was the String created from a text block or read from a file? | Trace the value's origin. Text blocks are normalized by the compiler; files are not automatically normalized. |
+| Does the `.java` source use LF or CRLF? | Inspect the source file/CI/Git if needed; text blocks normalize content. |
+| Does the fixture file contain real CRLF? | Use `Files.readAllBytes` or check `indexOf('\r')` after reading. |
+| Did the test accidentally compare `System.lineSeparator()` against a text block's LF? | Review `expected` against the text block contract. |
+| Was `Files.writeString` or `Files.write(lines)` called? | The former writes the exact string; the latter adds the platform separator per line. |
+| Is there a trailing newline or leading blank line? | Use `startsWith("\n")`, `endsWith("\n")`, and full-string comparison. |
+| Are there tabs, trailing spaces, CR, or unusual Unicode characters? | Use a white-space visualizer or safe byte/code-point dump. |
+| Is the charset consistent? | Specify `UTF_8` when reading/writing files and `-encoding UTF-8` for the compiler. |
+| Did Git/an editor change fixture line endings? | Check `.gitattributes`, formatter policies, and actual file bytes. |
+| Is the test checking exact bytes or logical content? | Normalize only when the contract permits; do not silence failures on byte-exact files. |
+| Does only console display differ? | Compare with `equals`/bytes before concluding the program produces different data. |
+| Do you need to test across multiple real OSes? | Run a matrix if APIs, paths, memory, locales, or external tools depend on the OS. |
 
-Nếu test fail, nên ghi lại **input giả không nhạy cảm**, loại phép so sánh, expected/actual lengths, ký tự đầu tiên khác nhau và OS/JDK/charset. Sau khi tìm nguyên nhân, sửa **đúng tầng**: mã nguồn, cấu hình Git, API ghi file, giá trị kỳ vọng hoặc chính sách normalize.
+If a test fails, record **non-sensitive synthetic input**, comparison type, expected/actual lengths, first differing character, and OS/JDK/charset. Once the root cause is found, fix it at the **right layer**: source code, Git config, file-writing API, expected value, or normalization policy.
 
-## 18. Bài tập có đáp án định hướng
+## 18. Exercises with Guided Answers
 
-### Bài 1 — Đoán chính xác nội dung text block
+### Exercise 1 — Predict the exact text block content
 
 ~~~java
 String s = """
@@ -807,48 +807,48 @@ String s = """
     """;
 ~~~
 
-Đáp án: `"red\n  blue\n"`. Có hai dấu cách trước `blue` và LF cuối, không có LF đầu. Giải thích theo thứ tự normalization → incidental indentation → escape.
+Answer: `"red\n  blue\n"`. There are two spaces before `blue` and a trailing LF, with no leading LF. Explain in order: normalization → incidental indentation → escapes.
 
-### Bài 2 — Vì sao hai test đếm dòng vẫn PASS?
+### Exercise 2 — Why do two line-count tests both PASS?
 
-Một giá trị `"A\nB\n"` và một giá trị `"A\nB"` cùng có `lines().count() == 2`. Viết assertion dùng `endsWith("\n")` hoặc `equals` để nhận diện khác biệt. Đáp án: phương thức `lines` không tạo thêm dòng rỗng phía sau separator cuối.
+A value `"A\nB\n"` and a value `"A\nB"` both have `lines().count() == 2`. Write assertions using `endsWith("\n")` or `equals` to distinguish them. Answer: the `lines` method does not create an extra empty line after a trailing separator.
 
-### Bài 3 — Test Windows fixture trên Linux
+### Exercise 3 — Testing a Windows fixture on Linux
 
-Fixture đọc được là `"A\r\nB\r\n"` còn text block kỳ vọng là `"A\nB\n"`. Nếu hợp đồng cho phép LF/CRLF tương đương, dùng `normalizeToLf` rồi so; nếu hợp đồng quy định LF cố định, **không normalize**, trả lỗi đúng để sửa fixture.
+The fixture read from disk is `"A\r\nB\r\n"` while the expected text block is `"A\nB\n"`. If the contract treats LF and CRLF as equivalent, use `normalizeToLf` before comparing; if the contract mandates fixed LF, **do not normalize**—let it fail properly so the fixture is fixed.
 
-### Bài 4 — File UTF-8 vẫn có CRLF?
+### Exercise 4 — Can a UTF-8 file still have CRLF?
 
-Dù đọc/ghi bằng `StandardCharsets.UTF_8`, một file vẫn có thể chứa bytes `0D 0A` vì **charset** quy định encoding ký tự, **không đồng nghĩa quy định line separator**. Hãy chỉ ra API viết file và nội dung đầu vào để giải thích nguồn CRLF.
+Even when read/written with `StandardCharsets.UTF_8`, a file can still contain `0D 0A` bytes because **charset** defines character encoding, **not line-separator rules**. Point to the file-writing API and input content to explain where CRLF originates.
 
-### Bài 5 — Dấu cách cuối dòng
+### Exercise 5 — Trailing space on a line
 
-Tạo text block có giá trị `"X \n"`, gồm một dấu cách sau `X`. Dùng `\s` rồi viết assertion `equals("X \n")`. Không dùng `trim` để so vì nó xóa đúng ký tự cần kiểm tra.
+Create a text block with value `"X \n"`, containing one space after `X`. Use `\s` and write the assertion `equals("X \n")`. Do not use `trim` when comparing, as it deletes the exact character under test.
 
-### Bài 6 — File round-trip
+### Exercise 6 — File round-trip
 
-Dùng `Files.writeString` với UTF-8 ghi text block chứa tiếng Việt và LF. Đọc lại bằng `Files.readString`, so chuỗi và bytes; xóa file tạm sau test. Giải thích vì sao phải dùng đúng API và charset thay vì chỉ quan sát console.
+Use `Files.writeString` with UTF-8 to write a text block containing Vietnamese text and LF. Read it back with `Files.readString`, compare strings and bytes, and delete the temporary file afterward. Explain why the proper API and charset must be used instead of merely checking console output.
 
-### Bài 7 — Thiết kế test cho hai mục đích
+### Exercise 7 — Designing tests for two purposes
 
-Nêu hai phép kiểm tra cho cùng file:
-- **Logic content:** nếu hợp đồng cho phép, chuẩn hóa newline rồi so `String`.
-- **Exact artifact:** so `Files.readAllBytes` với expected UTF-8 bytes.
+Specify two checks for the same file:
+- **Logical content:** if permitted by contract, normalize newlines then compare `String`.
+- **Exact artifact:** compare `Files.readAllBytes` with expected UTF-8 bytes.
 
-Giải thích tại sao không được dùng kết quả kiểm tra logic để tuyên bố bytes đã chính xác.
+Explain why you must not use logical-check results to claim the bytes are exact.
 
-### Bài 8 — Chạy CI nhiều OS
+### Exercise 8 — Running multi-OS CI
 
-Thiết kế matrix Windows/Linux/macOS dùng cùng JDK LTS còn hỗ trợ và cùng lệnh build/test. Nếu chỉ một OS fail, thu thập cách ghi file, separator, charset, bytes fixture, không vội bỏ assertion. Nêu rõ test kỳ vọng **giống nhau** hay **khác nhau được phép** giữa các OS.
+Design a Windows/Linux/macOS matrix using the same supported LTS JDK and identical build/test commands. If only one OS fails, gather the file-writing method, separator, charset, and fixture bytes instead of rushing to drop assertions. State clearly whether tests expect **identical** or **permissibly different** output across OSes.
 
-## 19. Nguồn tham khảo chính thức, còn áp dụng
+## 19. Still-Applicable Official References
 
-1. [JLS 25 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): quy tắc chuẩn hóa line terminators, xử lý incidental whitespace và escape theo đúng thứ tự.
-2. [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): giải thích LF/CRLF đa nền tảng, tab/space, trailing whitespace, `\s` và ví dụ thực tế.
-3. [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): tính năng text blocks chính thức từ Java 15 và yêu cầu thiết kế về tính dễ đọc, ổn định.
-4. [Java SE 25 API — `String.lines()`, `stripIndent()`, `indent()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): ý nghĩa dòng, các phép xử lý whitespace và ảnh hưởng tới line endings.
-5. [Java SE 25 API — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `write` với danh sách dòng, `readAllLines` và `readAllBytes`.
-6. [Java SE 25 API — `System.lineSeparator()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#lineSeparator()): separator phụ thuộc hệ thống, cần dùng theo hợp đồng output, không nhầm với LF của text block.
-7. [Java SE 25 API — `StandardCharsets.UTF_8`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html#UTF_8): định danh charset UTF-8 chuẩn, giúp ghi/đọc file một cách tường minh.
+1. [JLS 25 — §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): rules for normalizing line terminators, processing incidental white space, and escapes in exact order.
+2. [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): explains cross-platform LF/CRLF, tabs/spaces, trailing white space, `\s`, and practical examples.
+3. [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks standardized since Java 15 and design goals for readability and stability.
+4. [Java SE 25 API — `String.lines()`, `stripIndent()`, `indent()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): line semantics, white-space operations, and effects on line endings.
+5. [Java SE 25 API — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `write` with lines, `readAllLines`, and `readAllBytes`.
+6. [Java SE 25 API — `System.lineSeparator()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#lineSeparator()): system-dependent separator, to be used per output contract rather than confused with text block LF.
+7. [Java SE 25 API — `StandardCharsets.UTF_8`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html#UTF_8): standard UTF-8 charset identifier for explicit file reading/writing.
 
-**Ghi nhớ:** source text block có thể mang LF/CRLF/CR tùy máy nhưng **giá trị `String` được compiler chuẩn hóa về LF**. File đọc và file xuất không tự động mang cùng quy tắc: `readString` giữ separators thật trong file, `writeString` ghi nguyên chuỗi, còn `write(lines)` dùng separator nền tảng. Kiểm thử tốt phải chọn **so chính xác hay so sau chuẩn hóa** theo hợp đồng, xác định UTF-8 và kiểm tra đầy đủ dấu cách, tab, dòng trống cùng newline cuối.
+**Key takeaway:** text block source may use LF, CRLF, or CR depending on the machine, yet **the `String` value is normalized by the compiler to LF**. Files read and written do not automatically follow that rule: `readString` preserves actual separators in the file, `writeString` writes the string verbatim, while `write(lines)` uses the platform separator. Good tests must choose **exact comparison or normalized comparison** according to the contract, specify UTF-8, and thoroughly check spaces, tabs, blank lines, and trailing newlines.

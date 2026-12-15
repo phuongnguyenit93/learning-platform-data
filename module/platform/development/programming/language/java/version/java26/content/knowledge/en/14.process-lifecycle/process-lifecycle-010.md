@@ -1,42 +1,42 @@
-# Kiểm thử đường thành công, lỗi và thu hồi tài nguyên
+# Testing Success Paths, Failures, and Resource Cleanup
 
-Kiểm thử code khởi chạy tiến trình hệ điều hành cần xác nhận cả kết quả nghiệp vụ lẫn vòng đời tài nguyên. Một test chỉ kiểm tra output đúng chưa đủ nếu tiến trình con vẫn chạy sau khi test kết thúc, stream còn mở hoặc pipe bị đầy làm test treo. Ngược lại, một test chỉ xác nhận `Process.close()` đã được gọi cũng chưa chứng minh chương trình con trả đúng exit code hay thông báo lỗi.
+Testing code that launches operating system processes requires verifying both business results and the resource lifecycle. A test that only checks correct output is insufficient if the child process keeps running after the test ends, streams remain open, or full pipes cause the test to hang. Conversely, a test that only verifies `Process.close()` was called does not prove the child program returned the right exit code or error message.
 
-Java 26 cho phép dùng `Process` trực tiếp trong `try-with-resources` vì `Process` triển khai `Closeable` và `AutoCloseable`. Bài này xây dựng bộ test cho các nhánh khởi chạy thành công, tiến trình trả exit code khác 0, không thể khởi chạy, timeout và test kết thúc đột ngột. Một chương trình Java nhỏ đóng vai tiến trình con giúp các test có kết quả xác định trên Windows, macOS và Linux mà không phụ thuộc shell hoặc tiện ích cài sẵn của hệ điều hành.
+Java 26 allows using `Process` directly in `try-with-resources` because `Process` implements `Closeable` and `AutoCloseable`. This lesson builds a test suite covering successful launch, process returning a non-zero exit code, launch failure, timeout, and abrupt test termination. A small Java program acting as the child process gives tests deterministic results across Windows, macOS, and Linux without depending on a shell or preinstalled OS utilities.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi không khởi chạy được process, lỗi I/O và process kết thúc với exit code khác 0.
-- Tạo process fixture bằng chính JDK đang chạy test để kiểm thử độc lập với shell.
-- Kiểm tra stdout, stderr, exit code và thời gian hoàn tất trên đường thành công.
-- Kiểm tra `try-with-resources` đóng process kể cả khi thân test ném exception.
-- Dùng `waitFor(Duration)`, `destroy()` và `destroyForcibly()` để kiểm thử timeout.
-- Dùng `Process.onExit()` để xác nhận process con đã kết thúc và `@TempDir` để cô lập file test.
-- Tránh deadlock, test phụ thuộc thời gian và rò rỉ process/stream sau khi test kết thúc.
+- Distinguish process launch failures, I/O errors, and processes exiting with a non-zero exit code.
+- Create a process fixture using the same JDK running the tests for shell-independent testing.
+- Verify stdout, stderr, exit code, and completion time on the success path.
+- Verify that `try-with-resources` closes the process even when the test body throws an exception.
+- Use `waitFor(Duration)`, `destroy()`, and `destroyForcibly()` to test timeouts.
+- Use `Process.onExit()` to verify child process termination and `@TempDir` to isolate test files.
+- Avoid deadlocks, timing-dependent flaky tests, and process/stream leaks after tests finish.
 
-## 1. Xác định các nhánh cần kiểm thử
+## 1. Identifying the Branches to Test
 
-Một lời gọi `ProcessBuilder.start()` và một lần chạy process có nhiều kết quả khác nhau. Hãy tách chúng thành các trường hợp kiểm thử riêng:
+A `ProcessBuilder.start()` call and process execution have multiple distinct outcomes. Separate them into dedicated test cases:
 
-| Trường hợp | Điều kiện | Kết quả cần xác nhận |
+| Case | Condition | What to verify |
 |---|---|---|
-| Khởi chạy và hoàn tất thành công | Executable tồn tại, process chạy và kết thúc bình thường | Output đúng, exit code `0`, process không còn sống |
-| Process trả lỗi | Process khởi chạy được nhưng kết thúc với exit code khác `0` | Output/error được thu thập, exit code được đọc chính xác; Java không tự ném exception chỉ vì exit code khác 0 |
-| Không khởi chạy được | Executable không tồn tại, không có quyền chạy hoặc hệ điều hành từ chối | `start()` ném `IOException`; chưa có `Process` để gọi `close()` |
-| Lỗi khi đọc/ghi stream | Stream bị đóng, I/O bị lỗi hoặc dữ liệu không đúng giao thức | Exception I/O được quan sát và các resource đã mở vẫn được đóng |
-| Hết thời gian | Process chạy lâu hơn deadline | `waitFor(Duration)` trả `false`; test yêu cầu chấm dứt và chờ process kết thúc |
-| Test thất bại giữa chừng | Assertion hoặc code trong thân `try` ném exception | `Process.close()` vẫn chạy; process con kết thúc và exception ban đầu được giữ lại |
-| Thread bị interrupt | Owner bị interrupt khi chờ process | `InterruptedException` được xử lý đúng; process được cleanup theo chính sách đã chọn |
+| Launch and normal completion | Executable exists, process runs and terminates normally | Correct output, exit code `0`, process is no longer alive |
+| Process returns error | Process launches but terminates with a non-zero exit code | Output/error collected, exit code read accurately; Java does not throw automatically solely for non-zero exit code |
+| Cannot launch | Executable does not exist, lacks execute permission, or OS rejects | `start()` throws `IOException`; there is no `Process` on which to call `close()` |
+| Stream read/write error | Stream closed, I/O failure, or protocol mismatch | I/O exception observed and opened resources are still closed |
+| Timeout | Process runs longer than deadline | `waitFor(Duration)` returns `false`; test requests termination and waits for process to exit |
+| Test fails mid-execution | Assertion or code inside `try` body throws an exception | `Process.close()` still runs; child process terminates and original exception is preserved |
+| Thread interrupted | Owner is interrupted while waiting for process | `InterruptedException` is handled properly; process is cleaned up per chosen policy |
 
-Đừng gộp tất cả trường hợp vào một test lớn. Khi một test thất bại, tên test cần cho biết đó là lỗi khởi chạy, exit status, timeout hay cleanup để việc chẩn đoán nhanh hơn.
+Do not lump all cases into one large test. When a test fails, its name should indicate whether it was a launch failure, exit status, timeout, or cleanup issue to speed up diagnosis.
 
-## 2. Dùng một chương trình Java làm process fixture
+## 2. Using a Java Program as a Process Fixture
 
-Không nên viết test gọi `sh -c`, `cmd /c`, `grep`, `sleep` hoặc một tiện ích có thể không được cài trên máy CI. Cú pháp shell, quoting, đường dẫn và hành vi của các tiện ích này khác nhau giữa hệ điều hành. Thay vào đó, tạo một class Java nhỏ trong source set test và chạy nó bằng executable Java của chính runtime hiện tại.
+Avoid writing tests that call `sh -c`, `cmd /c`, `grep`, `sleep`, or a utility that may not be installed on CI machines. Shell syntax, quoting, paths, and utility behaviors differ across operating systems. Instead, create a small Java class in the test source set and run it using the Java executable of the current runtime itself.
 
-Đặt file sau trong `src/test/java/example/process/ProcessFixture.java`:
+Place the following file in `src/test/java/example/process/ProcessFixture.java`:
 
 ```java
 package example.process;
@@ -87,19 +87,19 @@ public final class ProcessFixture {
 }
 ```
 
-Các chế độ được thiết kế cho từng mục tiêu:
+The modes are designed for specific purposes:
 
-- `success`: ghi một dòng ra stdout và một dòng ra stderr rồi kết thúc với mã `0`.
-- `nonzero`: ghi output và kết thúc với mã `7`, mô phỏng lỗi nghiệp vụ của chương trình con.
-- `wait-for-eof`: đọc stdin đến EOF rồi kết thúc. Chế độ này kiểm tra việc đóng input stream khi `Process.close()` chạy.
-- `sleep`: thông báo đã khởi động rồi chờ lâu, dùng để kiểm thử timeout và hủy.
-- `large-output`: ghi nhiều dữ liệu ra cả stdout lẫn stderr để kiểm tra cách drain pipe.
+- `success`: writes one line to stdout and one line to stderr, then exits with code `0`.
+- `nonzero`: writes output and exits with code `7`, simulating a business failure in the child program.
+- `wait-for-eof`: reads stdin until EOF and then exits. This mode tests closing the input stream when `Process.close()` runs.
+- `sleep`: announces it has started and then waits for a long time, used to test timeouts and cancellation.
+- `large-output`: writes large amounts of data to both stdout and stderr to test pipe draining.
 
-Fixture không gọi mạng, không đọc file cấu hình của máy và không phụ thuộc chương trình ngoài JDK. Các test chỉ truyền tên chế độ qua đối số, vì vậy kết quả dễ lặp lại.
+The fixture makes no network calls, reads no machine config files, and depends on no programs outside the JDK. Tests simply pass the mode name via argument, making results repeatable.
 
-## 3. Khởi chạy fixture bằng JDK đang chạy test
+## 3. Launching the Fixture with the JDK Running the Tests
 
-Đặt test trong `src/test/java/example/process/ProcessLifecycleTest.java`. Helper sau tìm Java launcher cạnh runtime hiện tại và truyền classpath test vào process con:
+Place tests in `src/test/java/example/process/ProcessLifecycleTest.java`. The following helper locates the Java launcher alongside the current runtime and passes the test classpath to the child process:
 
 ```java
 package example.process;
@@ -129,13 +129,13 @@ final class ProcessCommands {
 }
 ```
 
-Mỗi đối số là một phần tử riêng của `List<String>`. Không nối thành một chuỗi lệnh shell; như vậy đường dẫn có khoảng trắng vẫn được truyền đúng và test không phải xử lý quy tắc quoting riêng của Windows hoặc POSIX.
+Each argument is a separate element of `List<String>`. Do not concatenate into a shell command string; that way paths containing spaces are passed accurately and tests do not have to handle Windows- or POSIX-specific quoting rules.
 
-Helper này phù hợp với test runner đưa test class vào classpath. Nếu build tool chạy test bằng module path hoặc classpath riêng của worker, cấu hình test runtime để process con nhìn thấy `ProcessFixture`; không mặc định rằng mọi test runner đều đặt cùng một giá trị `java.class.path`.
+This helper suits test runners that place test classes on the classpath. If a build tool runs tests via module path or a worker-specific classpath, configure the test runtime so the child process can see `ProcessFixture`; do not assume every test runner sets the exact same `java.class.path` value.
 
-## 4. Kiểm thử đường thành công: output và exit code
+## 4. Testing the Success Path: Output and Exit Code
 
-Với process kết thúc nhanh và output nhỏ, có thể đọc riêng stdout và stderr. Dùng `Charset` rõ ràng để kết quả không phụ thuộc encoding mặc định của máy:
+For a fast-exiting process with small output, stdout and stderr can be read separately. Specify `Charset` explicitly so results do not depend on the machine's default encoding:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -166,13 +166,13 @@ class ProcessSuccessTest {
 }
 ```
 
-Thứ tự resource được khai báo là `Process`, stdout reader, stderr reader; khi thoát block, Java đóng theo thứ tự ngược: stderr, stdout, rồi process. Vì đã đọc dữ liệu cần dùng và process đã kết thúc, `Process.close()` hoàn tất nhanh.
+Resources are declared in order: `Process`, stdout reader, stderr reader; when exiting the block, Java closes them in reverse order: stderr, stdout, then process. Since the needed data has been read and the process has terminated, `Process.close()` completes quickly.
 
-`@Timeout` giới hạn thời gian toàn test. Nó bảo vệ suite trước fixture lỗi hoặc process bị treo; timeout của JUnit không thay thế timeout của process trong code production. Trong ứng dụng thật, vẫn phải đặt `waitFor(Duration)` và chính sách destroy riêng.
+`@Timeout` bounds the duration of the entire test. It protects the suite against a faulty fixture or a hung process; JUnit's timeout does not replace process timeouts in production code. In real applications, you must still configure `waitFor(Duration)` and a dedicated destroy policy.
 
-## 5. Kiểm thử process kết thúc với exit code khác 0
+## 5. Testing a Process Exiting with a Non-Zero Exit Code
 
-Một process khởi chạy thành công nhưng trả mã `7` không làm `Process.waitFor()` tự ném exception. Phương thức trả về mã kết thúc; ứng dụng phải diễn giải mã đó theo hợp đồng của chương trình con.
+A process that launches successfully but returns code `7` does not cause `Process.waitFor()` to throw an exception automatically. The method returns the exit code; the application must interpret that code per the child program's contract.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -205,9 +205,9 @@ class ProcessExitFailureTest {
 }
 ```
 
-Test gộp stderr vào stdout nên chỉ cần một reader. Không khẳng định thứ tự tương đối giữa các dòng stdout/stderr đã merge; thứ tự quan sát có thể phụ thuộc thời điểm ghi và cách hệ điều hành chuyển dữ liệu. Test chỉ xác nhận cả hai thông điệp đều có mặt và exit code là `7`.
+The test merges stderr into stdout so only one reader is needed. Do not assert the relative order between merged stdout/stderr lines; observed order can depend on write timing and how the operating system schedules data transfer. The test only verifies both messages are present and the exit code is `7`.
 
-Trong code nghiệp vụ, nên chuyển mã khác `0` thành exception hoặc kết quả lỗi có cấu trúc:
+In business code, you should convert non-zero codes into an exception or structured failure result:
 
 ```java
 int exitCode = process.waitFor();
@@ -216,11 +216,11 @@ if (exitCode != 0) {
 }
 ```
 
-Không coi việc stderr có dữ liệu là bằng chứng chắc chắn process thất bại. Một công cụ có thể ghi warning ra stderr rồi kết thúc với mã `0`; ngược lại, process có thể trả mã khác `0` mà không ghi thông báo nào.
+Do not treat non-empty stderr as conclusive proof that a process failed. A tool may write warnings to stderr and exit with code `0`; conversely, a process may return a non-zero code without writing any message.
 
-## 6. Kiểm thử lỗi không khởi chạy được
+## 6. Testing Launch Failures
 
-Lỗi khi gọi `start()` khác với process đã chạy rồi trả mã khác `0`. Nếu executable không tồn tại hoặc hệ điều hành từ chối tạo process, `ProcessBuilder.start()` ném `IOException` và không trả về một đối tượng `Process` để đóng.
+An error when calling `start()` differs from a process that ran and returned a non-zero code. If the executable does not exist or the operating system refuses to create the process, `ProcessBuilder.start()` throws `IOException` and does not return a `Process` object to close.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -246,13 +246,13 @@ class ProcessStartFailureTest {
 }
 ```
 
-Đường dẫn tuyệt đối tới một file không tồn tại trong thư mục test riêng giúp test không phụ thuộc `PATH` của máy. Không dùng tên command chung như `fake-command` vì máy developer hoặc CI có thể vô tình cài một chương trình cùng tên.
+An absolute path to a non-existent file inside an isolated test directory prevents the test from depending on the machine's `PATH`. Do not use generic command names like `fake-command` because a developer or CI machine might happen to have a program with that name installed.
 
-Khi `start()` thất bại, không có process handle để gọi `close()`. Những resource được tạo trước đó trong phương thức gọi vẫn phải được đóng bằng `try-with-resources` như bình thường.
+When `start()` fails, there is no process handle on which to call `close()`. Resources created earlier in the calling method must still be closed with `try-with-resources` as usual.
 
-## 7. Kiểm thử cleanup khi thân test ném exception
+## 7. Testing Cleanup When the Test Body Throws an Exception
 
-Đây là một test quan trọng của Java 26. Fixture `wait-for-eof` chờ tới khi stdin đóng. Khi `Process.close()` chạy, nó đóng các reader/writer của process; child nhận EOF, kết thúc và `close()` chờ cho đến khi process thật sự dừng.
+This is an important Java 26 test. The `wait-for-eof` fixture waits until stdin closes. When `Process.close()` runs, it closes the process's readers/writers; the child receives EOF, exits, and `close()` waits until the process actually stops.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -290,13 +290,13 @@ class ProcessCleanupTest {
 }
 ```
 
-Test cố ý ném exception trong thân `try`. Dù vậy, `Process.close()` vẫn được gọi. Vì child đọc stdin tới EOF, việc đóng stream khiến child thoát; `close()` chờ child kết thúc trước khi trả quyền điều khiển cho test. Sau đó `onExit()` đã hoàn tất và `isAlive()` trả `false`.
+The test intentionally throws an exception in the `try` body. Even so, `Process.close()` is still invoked. Because the child reads stdin until EOF, closing the stream causes the child to exit; `close()` waits for the child to terminate before returning control to the test. Afterward, `onExit()` has completed and `isAlive()` returns `false`.
 
-Đây là bằng chứng tốt hơn việc chỉ kiểm tra biến `Process` không còn được tham chiếu. JVM không tự giết process khi không còn reference tới đối tượng Java; process có thể tiếp tục chạy bất đồng bộ. Test cần xác nhận trạng thái của process hệ điều hành.
+This is stronger evidence than merely checking that the `Process` variable is no longer referenced. The JVM does not automatically kill a process when references to the Java object are dropped; the process can keep running asynchronously. The test must verify the state of the operating system process.
 
-## 8. Kiểm thử timeout và hủy process
+## 8. Testing Timeouts and Process Termination
 
-Timeout phải được kiểm tra bằng `waitFor(Duration)`, không dùng `Process.close()` như một bộ đếm thời gian. Fixture `sleep` in một dòng xác nhận đã khởi động rồi chờ lâu hơn thời hạn test:
+Timeouts must be tested with `waitFor(Duration)`, not by using `Process.close()` as a timer. The `sleep` fixture prints a line confirming it started and then sleeps longer than the test deadline:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -333,13 +333,13 @@ class ProcessTimeoutTest {
 }
 ```
 
-Test đọc dòng `started` để biết child đã đi vào chế độ chờ trước khi bắt đầu đo timeout. Nếu chỉ gọi `waitFor(Duration.ofMillis(100))` ngay sau `start()`, thời gian khởi động JVM con có thể chiếm phần lớn khoảng đo và làm kết quả không phản ánh hành vi đang muốn kiểm thử.
+The test reads the `started` line to know the child has entered sleep mode before measuring the timeout. If you only call `waitFor(Duration.ofMillis(100))` immediately after `start()`, child JVM startup time can consume most of the interval and cause the result not to reflect the behavior under test.
 
-`destroy()` có hành vi phụ thuộc nền tảng. Nếu process chưa kết thúc sau grace period, `destroyForcibly()` yêu cầu kết thúc cưỡng bức; vẫn phải `waitFor()` để xác nhận nó đã dừng. `destroyForcibly()` không có nghĩa process biến mất tức thời.
+`destroy()` has platform-dependent behavior. If the process has not terminated after the grace period, `destroyForcibly()` requests forcible termination; you must still call `waitFor()` to confirm it has stopped. `destroyForcibly()` does not mean the process vanishes instantaneously.
 
-## 9. Kiểm thử output redirect và file cleanup bằng @TempDir
+## 9. Testing Output Redirection and File Cleanup with @TempDir
 
-Khi process ghi nhiều dữ liệu, redirect stdout/stderr ra file thường dễ kiểm soát hơn việc giữ toàn bộ output trong bộ nhớ. JUnit Jupiter `@TempDir` tạo thư mục riêng cho test và mặc định xóa đệ quy khi scope test kết thúc.
+When a process writes large amounts of data, redirecting stdout/stderr to files is usually easier to control than holding all output in memory. JUnit Jupiter `@TempDir` creates an isolated directory for the test and deletes it recursively by default when the test scope ends.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -381,17 +381,17 @@ class ProcessRedirectTest {
 }
 ```
 
-Process được chờ kết thúc trước khi test đọc file. `@TempDir` cô lập output giữa các test và tự dọn thư mục sau khi test/class kết thúc. Nếu process vẫn giữ file handle hoặc còn chạy, việc dọn file có thể thất bại trên một số hệ điều hành; đó là dấu hiệu cần điều tra cleanup chứ không nên bỏ qua bằng cách chuyển sang thư mục chung.
+The process is awaited until termination before the test reads the files. `@TempDir` isolates output across tests and cleans up the directory after the test/class completes. If a process still holds file handles or is still running, file cleanup may fail on some operating systems; that is a sign to investigate cleanup rather than ignoring it by switching to a shared directory.
 
-Không dùng đường dẫn output cố định trong thư mục dự án. Dữ liệu test có thể ghi đè file của developer, khiến các test chạy song song tranh chấp hoặc để lại rác sau khi thất bại.
+Do not use fixed output paths inside the project directory. Test data may overwrite developer files, cause parallel tests to contend, or leave debris behind after failures.
 
-## 10. Kiểm tra pipe và tránh deadlock trong test
+## 10. Testing Pipes and Avoiding Deadlocks in Tests
 
-Pipe của stdout và stderr có dung lượng hữu hạn. Nếu fixture ghi nhiều dữ liệu vào cả hai pipe nhưng test chỉ đọc stdout, child có thể bị block khi stderr đầy. Test sau đó chờ stdout EOF hoặc `waitFor()` trong khi child đang chờ parent đọc stderr; hai bên deadlock.
+stdout and stderr pipes have finite capacity. If the fixture writes a lot of data to both pipes while the test only reads stdout, the child can block when stderr fills up. The test then waits for stdout EOF or `waitFor()` while the child waits for the parent to read stderr; the two deadlock.
 
-Với fixture `large-output`, chọn một trong hai chiến lược:
+With the `large-output` fixture, choose one of two strategies:
 
-**Chiến lược A: gộp stderr vào stdout**
+**Strategy A: merge stderr into stdout**
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(
@@ -406,7 +406,7 @@ try (Process process = builder.start();
 }
 ```
 
-**Chiến lược B: redirect mỗi stream ra file riêng**
+**Strategy B: redirect each stream to a separate file**
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(
@@ -415,93 +415,93 @@ builder.redirectOutput(stdoutFile.toFile());
 builder.redirectError(stderrFile.toFile());
 ```
 
-Chiến lược B tránh pipe phía parent và không cần giữ toàn bộ output trong heap. Nếu cần phân biệt stdout và stderr nhưng vẫn phải đọc trực tiếp từ pipe, tổ chức hai reader chạy đồng thời và đợi cả hai hoàn tất trước khi đóng process.
+Strategy B avoids pipes on the parent side and avoids holding all output on the heap. If you need to distinguish stdout and stderr while still reading directly from pipes, run two concurrent readers and wait for both to complete before closing the process.
 
-Không đọc `process.getInputStream()` và `process.inputReader()` đồng thời trên cùng process. Reader có buffer riêng và sẽ tiêu thụ byte từ cùng một stream; hai cách đọc sẽ cạnh tranh dữ liệu. Quy tắc tương tự áp dụng cho stderr stream và `errorReader()`.
+Do not read `process.getInputStream()` and `process.inputReader()` simultaneously on the same process. The reader maintains its own buffer and will consume bytes from the same stream; the two read paths will compete for data. The same rule applies to the stderr stream and `errorReader()`.
 
-## 11. Kiểm thử interruption và phân biệt với lỗi process
+## 11. Testing Interruption and Distinguishing It from Process Errors
 
-`Process.waitFor()` có thể ném `InterruptedException` khi thread owner bị interrupt trong lúc chờ. Việc thread bị interrupt không tự động có nghĩa process con đã thất bại; đó là tín hiệu hủy từ phía thread cha. Ứng dụng cần quyết định có destroy process hay chuyển interruption lên tầng gọi.
+`Process.waitFor()` can throw `InterruptedException` if the owner thread is interrupted while waiting. The thread being interrupted does not automatically mean the child process failed; it is a cancellation signal from the parent thread side. The application must decide whether to destroy the process or propagate the interruption to the calling layer.
 
-Khi `Process.close()` đang chờ process kết thúc mà thread bị interrupt, API Java 26 quy định process bị `destroyForcibly()`, `close()` tiếp tục chờ cho đến khi process kết thúc và khôi phục interrupted status trước khi trả về hoặc ném `IOException`.
+When `Process.close()` is interrupted while waiting for the process to terminate, the Java 26 API specifies that the process is destroyed via `destroyForcibly()`, `close()` continues waiting until the process terminates, and restores the interrupted status before returning or throwing `IOException`.
 
-Khi viết test cho interruption:
+When writing tests for interruption:
 
-- Dùng latch hoặc tín hiệu xác nhận để biết worker đã bắt đầu chờ; tránh `Thread.sleep()` ngẫu nhiên để tạo race.
-- Interrupt đúng thread đang chờ, rồi xác nhận nó nhận `InterruptedException` nếu đang gọi `waitFor()`.
-- Xác định rõ ai chịu trách nhiệm chấm dứt process sau khi owner bị interrupt.
-- Trong `finally` hoặc `try-with-resources`, đảm bảo process không còn sống trước khi test trả về.
-- Nếu bắt `InterruptedException` mà không ném tiếp, khôi phục trạng thái bằng `Thread.currentThread().interrupt()` khi phù hợp với hợp đồng của phương thức.
+- Use a latch or confirmation signal to know when the worker has started waiting; avoid arbitrary `Thread.sleep()` calls that introduce races.
+- Interrupt the exact waiting thread, then confirm it receives `InterruptedException` if calling `waitFor()`.
+- Clearly specify who is responsible for terminating the process after the owner is interrupted.
+- In `finally` or `try-with-resources`, ensure the process is no longer alive before the test returns.
+- If catching `InterruptedException` without rethrowing, restore status via `Thread.currentThread().interrupt()` when appropriate for the method contract.
 
-Không bắt `InterruptedException` rồi bỏ qua để tiếp tục chờ process vô thời hạn. Cũng không khẳng định process đã bị kill chỉ vì thread chờ bị interrupt; `waitFor()` và `close()` có hành vi khác nhau.
+Do not catch `InterruptedException` and ignore it to continue waiting indefinitely on the process. Nor should you assert the process was killed solely because the waiting thread was interrupted; `waitFor()` and `close()` have different behaviors.
 
-## 12. Kiểm tra suppressed exception và cleanup nhiều resource
+## 12. Checking Suppressed Exceptions and Multi-Resource Cleanup
 
-`try-with-resources` đóng tài nguyên theo thứ tự ngược với thứ tự khai báo. Nếu thân `try` ném exception và `close()` cũng ném exception, exception của thân `try` tiếp tục là exception chính; lỗi khi đóng được gắn vào `getSuppressed()`.
+`try-with-resources` closes resources in the reverse order of declaration. If the `try` body throws an exception and `close()` also throws an exception, the `try` body's exception remains primary; closing errors are attached to `getSuppressed()`.
 
-Ví dụ cấu trúc resource:
+Example resource structure:
 
 ```java
 try (Process process = builder.start();
      var stdout = process.inputReader(StandardCharsets.UTF_8);
      var stderr = process.errorReader(StandardCharsets.UTF_8)) {
 
-    // Đọc output cần thiết, waitFor và kiểm tra exit code.
+    // Read needed output, waitFor, and check the exit code.
 }
 ```
 
-Thứ tự đóng là stderr reader, stdout reader, rồi process. `Process.close()` tiếp tục đóng các reader/writer gắn với process và chờ process kết thúc. Việc khai báo reader riêng giúp test kiểm soát encoding và vòng đời của từng stream; process resource ở ngoài cùng đảm bảo cleanup khi code trong thân test ném exception.
+The closing order is stderr reader, stdout reader, then process. `Process.close()` continues closing readers/writers attached to the process and waits for the process to terminate. Declaring separate readers helps tests control encoding and each stream's lifecycle; the outermost process resource guarantees cleanup when code in the test body throws an exception.
 
-Khi một test thất bại, hãy in cả exception chính và suppressed exceptions trong báo cáo test. Không chỉ log `getMessage()` vì thông tin lỗi đóng stream có thể chỉ nằm trong suppressed exceptions. Không cố tạo lỗi đóng giả tạo bằng cách đóng stream nhiều lần; hành vi đóng lại phụ thuộc stream và thường không tạo lỗi có thể dự đoán.
+When a test fails, print both the primary exception and suppressed exceptions in the test report. Do not log only `getMessage()` because stream-closing error details may appear only in suppressed exceptions. Do not attempt to manufacture synthetic close errors by closing streams multiple times; re-closing behavior is stream-dependent and rarely produces predictable errors.
 
-## 13. Checklist về tính ổn định của test
+## 13. Test Stability Checklist
 
-- [ ] Fixture là chương trình Java nhỏ nằm trong test source set, không phụ thuộc shell hoặc tool cài ngoài.
-- [ ] Java executable lấy từ `java.home` của runtime đang chạy test.
-- [ ] Command và argument được truyền thành các phần tử riêng.
-- [ ] Encoding của stdout/stderr được chỉ định rõ.
-- [ ] Đường thành công kiểm tra output, exit code `0` và process đã kết thúc.
-- [ ] Đường non-zero kiểm tra exit code và output; không nhầm stderr với trạng thái thất bại.
-- [ ] Lỗi `start()` được kiểm tra riêng; không tìm cách gọi close trên process chưa được tạo.
-- [ ] Mọi process đã start đều nằm trong `try-with-resources` hoặc có cleanup `finally` tương đương.
-- [ ] Test cleanup có thể chứng minh child kết thúc sau khi resource được đóng.
-- [ ] Timeout có grace period, force destroy và `waitFor()` xác nhận process dừng.
-- [ ] stdout/stderr được drain đồng thời, gộp hoặc redirect; không để pipe đầy.
-- [ ] File output nằm trong `@TempDir`; process kết thúc trước khi JUnit xóa thư mục.
-- [ ] Test có deadline để lỗi fixture không treo toàn bộ test suite.
-- [ ] Interruption được phân biệt với lỗi từ chương trình con.
-- [ ] CI chạy trên đúng JDK mục tiêu, đặc biệt khi test `Process.close()` cần Java 26 trở lên.
+- [ ] Fixture is a small Java program in the test source set, independent of shell or externally installed tools.
+- [ ] Java executable is resolved from `java.home` of the runtime executing the tests.
+- [ ] Command and arguments are passed as separate elements.
+- [ ] Encoding of stdout/stderr is explicitly specified.
+- [ ] Success path verifies output, exit code `0`, and that the process has terminated.
+- [ ] Non-zero path verifies exit code and output; does not confuse stderr with failure status.
+- [ ] `start()` failure is tested separately; never attempts to call close on an uncreated process.
+- [ ] Every started process is inside `try-with-resources` or equivalent `finally` cleanup.
+- [ ] Cleanup tests prove the child terminates after resources are closed.
+- [ ] Timeouts have a grace period, force destroy, and `waitFor()` confirming process stop.
+- [ ] stdout/stderr are drained concurrently, merged, or redirected; never allow pipes to fill.
+- [ ] Output files reside in `@TempDir`; process terminates before JUnit deletes the directory.
+- [ ] Tests have deadlines so a faulty fixture cannot hang the entire test suite.
+- [ ] Interruption is distinguished from child program errors.
+- [ ] CI runs on the target JDK, especially since testing `Process.close()` requires Java 26 or later.
 
-## 14. Bài tập thực hành
+## 14. Practical Exercise
 
-Tạo một tiện ích `ExternalToolRunner` chạy chương trình ngoài bằng `ProcessBuilder`. Tiện ích nhận command, timeout và thư mục log; trả về exit code cùng nội dung stdout/stderr hoặc ném exception nghiệp vụ khi process không thể khởi chạy, quá thời gian hay kết thúc với mã lỗi.
+Create an `ExternalToolRunner` utility that runs an external program using `ProcessBuilder`. The utility takes a command, timeout, and log directory; it returns the exit code along with stdout/stderr contents or throws a business exception if the process cannot launch, times out, or exits with an error code.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `ProcessFixture` với các chế độ `success`, `nonzero`, `wait-for-eof`, `sleep` và `large-output`.
-2. Viết test đường thành công, xác nhận output và exit code bằng `waitFor()`.
-3. Viết test process kết thúc với mã khác `0`, xác nhận Java không tự ném exception do exit code.
-4. Viết test executable không tồn tại, xác nhận `ProcessBuilder.start()` ném `IOException`.
-5. Viết test thân `try` ném exception nhưng process con vẫn kết thúc do `Process.close()` đóng stdin.
-6. Viết test timeout bằng `waitFor(Duration)`, `destroy()` và `destroyForcibly()`.
-7. Redirect output lớn ra file trong `@TempDir` và xác nhận không deadlock.
-8. Viết test interruption có latch, phân biệt interruption của owner với exit failure của process.
-9. Chạy test bằng JDK 26 và xác nhận không cần `--enable-preview` cho `Process.close()`.
+1. Create `ProcessFixture` with modes `success`, `nonzero`, `wait-for-eof`, `sleep`, and `large-output`.
+2. Write a success-path test verifying output and exit code using `waitFor()`.
+3. Write a test for a process exiting with a non-zero code, confirming Java does not automatically throw an exception due to the exit code.
+4. Write a test for a non-existent executable, confirming `ProcessBuilder.start()` throws `IOException`.
+5. Write a test where the `try` body throws an exception yet the child process still terminates because `Process.close()` closes stdin.
+6. Write a timeout test using `waitFor(Duration)`, `destroy()`, and `destroyForcibly()`.
+7. Redirect large output to files in `@TempDir` and verify there is no deadlock.
+8. Write an interruption test with a latch, distinguishing owner interruption from process exit failure.
+9. Run the tests with JDK 26 and verify `--enable-preview` is not needed for `Process.close()`.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Test phân biệt được launch failure, non-zero exit, I/O failure, timeout và interruption.
-- Mọi process đã khởi chạy đều kết thúc trước khi test hoàn tất.
-- `Process.close()` được gọi cả khi test body ném exception.
-- Exit code chỉ được đọc sau khi process kết thúc; dữ liệu output được đọc trước khi close.
-- Test output lớn không phụ thuộc pipe buffer và không giữ dữ liệu vô hạn trong bộ nhớ.
-- Thư mục tạm được dọn sau test, không để file log hoặc process tồn dư trong workspace.
+- Tests distinguish launch failure, non-zero exit, I/O failure, timeout, and interruption.
+- Every launched process terminates before the test completes.
+- `Process.close()` is invoked even when the test body throws an exception.
+- Exit code is read only after the process terminates; output data is read before close.
+- Large output tests do not depend on pipe buffers and do not hold unbounded data in memory.
+- Temporary directories are cleaned up after tests, leaving no log files or lingering processes in the workspace.
 
-## Tài liệu tham khảo
+## References
 
-- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): `close()`, `waitFor(Duration)`, exit value, I/O streams và hành vi khi interrupted.
-- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): `start()`, lỗi khởi chạy, command arguments và chuyển hướng I/O.
-- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): `onExit()` và quan sát vòng đời process.
-- [JUnit Jupiter User Guide](https://docs.junit.org/current/user-guide/): test lifecycle, assertion và giới hạn thời gian test.
-- [TempDir — JUnit Jupiter API](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/io/TempDir.html): tạo và dọn thư mục tạm theo scope của test.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html): thay đổi `Process` triển khai `Closeable` và `AutoCloseable` từ Java 26.
+- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): `close()`, `waitFor(Duration)`, exit value, I/O streams, and behavior when interrupted.
+- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): `start()`, launch failures, command arguments, and I/O redirection.
+- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): `onExit()` and observing process lifecycle.
+- [JUnit Jupiter User Guide](https://docs.junit.org/current/user-guide/): test lifecycle, assertions, and test time limits.
+- [TempDir — JUnit Jupiter API](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/io/TempDir.html): creating and cleaning up temporary directories per test scope.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html): change making `Process` implement `Closeable` and `AutoCloseable` starting in Java 26.

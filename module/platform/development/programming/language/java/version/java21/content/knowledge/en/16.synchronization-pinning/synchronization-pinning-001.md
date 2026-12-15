@@ -1,24 +1,24 @@
-# Thread safety và Java Memory Model vẫn áp dụng với virtual thread
+# Thread Safety and the Java Memory Model Still Apply to Virtual Threads
 
-Virtual thread thay đổi cách JVM quản lý và lập lịch thread, nhưng không thay đổi các quy tắc an toàn luồng của Java. Một virtual thread vẫn đọc và ghi bộ nhớ dùng chung, vẫn có thể tạo data race và vẫn cần đồng bộ hóa khi nhiều tác vụ truy cập trạng thái mutable.
+Virtual threads change how the JVM manages and schedules threads, but they do not change Java's thread safety rules. A virtual thread still reads and writes shared memory, can still create data races, and still requires synchronization when multiple tasks access mutable state.
 
-Các quy tắc của Java Memory Model (JMM) tiếp tục áp dụng: visibility, atomicity và ordering vẫn phải được bảo đảm bằng những cơ chế như synchronized, volatile, khóa, biến atomic hoặc cấu trúc dữ liệu concurrent. Việc một virtual thread được unmount khỏi carrier thread rồi mount lên carrier khác không tự tạo ra quan hệ happens-before.
+The rules of the Java Memory Model (JMM) continue to apply: visibility, atomicity, and ordering must still be guaranteed using mechanisms such as `synchronized`, `volatile`, locks, atomic variables, or concurrent data structures. Unmounting a virtual thread from one carrier thread and mounting it onto another carrier does not automatically create a happens-before relationship.
 
-## 1. Virtual thread không thay đổi Java Memory Model
+## 1. Virtual Threads Do Not Change the Java Memory Model
 
-Virtual thread là một đối tượng Thread do JVM lập lịch trên platform thread. Trong khi chạy, nó có thể được mount trên một carrier thread; khi thực hiện thao tác blocking có thể unmount, nó tạm nhường carrier để tác vụ khác chạy.
+A virtual thread is a `Thread` object scheduled by the JVM on platform threads. While running, it can be mounted on a carrier thread; when performing a blocking operation that can unmount, it temporarily yields the carrier so other tasks can run.
 
-Việc mount/unmount là chi tiết lập lịch. Chương trình không được dựa vào nó để suy ra rằng dữ liệu đã được ghi sẽ tự động nhìn thấy ở thread khác. Quy tắc bộ nhớ vẫn dựa trên các quan hệ được JMM định nghĩa:
+Mounting and unmounting are scheduling details. A program must not rely on them to infer that written data will automatically become visible in another thread. Memory rules still depend on the relationships defined by the JMM:
 
-- **Visibility:** một thread nhìn thấy các ghi dữ liệu của thread khác khi có quan hệ đồng bộ thích hợp.
-- **Atomicity:** một thao tác cần được xem là không thể chia cắt phải được bảo vệ bằng cơ chế phù hợp.
-- **Ordering:** trình biên dịch, CPU và JVM có thể sắp xếp lại thao tác nếu không làm thay đổi hành vi được JMM bảo đảm; cần dùng quan hệ happens-before khi thứ tự quan sát có ý nghĩa.
+- **Visibility:** one thread sees another thread's writes when an appropriate synchronization relationship exists.
+- **Atomicity:** an operation that must be treated as indivisible must be protected by an appropriate mechanism.
+- **Ordering:** the compiler, CPU, and JVM may reorder operations if doing so does not change the behavior guaranteed by the JMM; happens-before relationships are required when observed order matters.
 
-Một virtual thread riêng cho mỗi request giúp cô lập luồng điều khiển và dữ liệu cục bộ của tác vụ. Nó không tự bảo vệ singleton, cache, collection hoặc object mutable được nhiều tác vụ cùng tham chiếu.
+A dedicated virtual thread per request isolates the control flow and task-local data. It does not automatically protect singletons, caches, collections, or mutable objects referenced by multiple tasks.
 
-## 2. Data race vẫn xảy ra với virtual thread
+## 2. Data Races Still Occur with Virtual Threads
 
-Ví dụ sau có lỗi race condition:
+The following example has a race condition bug:
 
 ~~~java
 final class Counter {
@@ -34,7 +34,7 @@ final class Counter {
 }
 ~~~
 
-Toán tử value++ không phải một thao tác nguyên tử. Về bản chất, nó đọc giá trị, cộng một rồi ghi kết quả. Nếu hai virtual thread cùng thực hiện thao tác này, cả hai có thể đọc cùng một giá trị cũ và ghi đè kết quả của nhau.
+The `value++` operator is not an atomic operation. Fundamentally, it reads the value, adds one, and writes the result. If two virtual threads execute this operation concurrently, both can read the same stale value and overwrite each other's result.
 
 ~~~java
 var counter = new Counter();
@@ -49,14 +49,14 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
     }
 }
 
-System.out.println(counter.value()); // Không được bảo đảm là 10_000
+System.out.println(counter.value()); // Not guaranteed to be 10_000
 ~~~
 
-Chờ tất cả Future hoàn tất bảo đảm các tác vụ đã kết thúc trước khi đọc kết quả, nhưng không làm cho những lần tăng counter trở thành nguyên tử. Đồng bộ hóa phải được đặt tại thao tác cập nhật dùng chung.
+Waiting for all `Future`s to complete ensures the tasks have finished before reading the result, but it does not make the counter increments atomic. Synchronization must be placed at the shared update operation.
 
-## 3. Bảo vệ trạng thái mutable bằng synchronized
+## 3. Protecting Mutable State with synchronized
 
-synchronized vẫn cung cấp mutual exclusion và memory visibility như trước. Các virtual thread tranh cùng một monitor vẫn phải tuân theo cùng một quy tắc khóa:
+`synchronized` still provides mutual exclusion and memory visibility as before. Virtual threads contending for the same monitor must still follow the same locking rules:
 
 ~~~java
 final class SafeCounter {
@@ -72,9 +72,9 @@ final class SafeCounter {
 }
 ~~~
 
-Khi một thread thoát khỏi synchronized block hoặc method trên một monitor, thao tác unlock đó happens-before một lần lock tiếp theo trên cùng monitor. Vì vậy, các lần cập nhật được tuần tự hóa và thread lấy khóa sau có thể nhìn thấy những ghi trước đó.
+When a thread exits a `synchronized` block or method on a monitor, that unlock operation happens-before a subsequent lock on the same monitor. Therefore, updates are serialized and a thread that acquires the lock later can observe previous writes.
 
-Có thể dùng cùng một object làm khóa trong một block:
+The same object can be used as a lock inside a block:
 
 ~~~java
 final class Inventory {
@@ -93,11 +93,11 @@ final class Inventory {
 }
 ~~~
 
-Điều quan trọng là tất cả đường đọc và ghi cần phối hợp phải dùng cùng một quy tắc đồng bộ hóa. Nếu một method đọc available bên ngoài khóa trong khi method khác cập nhật bên trong khóa, việc khóa một phía không đủ để bảo đảm visibility và tính nhất quán.
+It is important that all read and write paths requiring coordination use the same synchronization rule. If one method reads `available` outside the lock while another updates it inside the lock, locking on one side only is not enough to guarantee visibility and consistency.
 
-## 4. Dùng volatile khi cần visibility, không cần thao tác ghép
+## 4. Using volatile When Visibility Is Needed Without Compound Operations
 
-volatile phù hợp khi một thread công bố một giá trị và các thread khác chỉ cần quan sát giá trị mới, với điều kiện thao tác không đòi hỏi một chuỗi đọc-sửa-ghi nguyên tử.
+`volatile` is suitable when one thread publishes a value and other threads only need to observe the new value, provided the operation does not require an atomic read-modify-write sequence.
 
 ~~~java
 final class StopSignal {
@@ -114,28 +114,28 @@ final class StopSignal {
     }
 
     private void doOneUnitOfWork() {
-        // Thực hiện một phần công việc ngắn.
+        // Perform a short unit of work.
     }
 }
 ~~~
 
-Ghi vào một volatile field happens-before những lần đọc tiếp theo của chính field đó. Vì vậy, runTask() có thể quan sát yêu cầu dừng được công bố qua requestStop().
+A write to a `volatile` field happens-before subsequent reads of that same field. Thus, `runTask()` can observe the stop request published via `requestStop()`.
 
-Tuy nhiên, volatile không biến value++ thành nguyên tử:
+However, `volatile` does not make `value++` atomic:
 
 ~~~java
 private volatile int count;
 
 void increment() {
-    count++; // Vẫn là thao tác đọc-sửa-ghi, có thể mất cập nhật.
+    count++; // Still a read-modify-write operation; updates can be lost.
 }
 ~~~
 
-Nếu cần cập nhật nguyên tử một giá trị đơn, dùng AtomicInteger, AtomicLong hoặc cơ chế khóa phù hợp.
+If atomic updates to a single value are needed, use `AtomicInteger`, `AtomicLong`, or an appropriate locking mechanism.
 
-## 5. Atomic và các cấu trúc concurrent
+## 5. Atomics and Concurrent Data Structures
 
-Với bộ đếm đơn giản, AtomicInteger cung cấp các phép cập nhật nguyên tử:
+For simple counters, `AtomicInteger` provides atomic update operations:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -158,7 +158,7 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 System.out.println(counter.get()); // 10000
 ~~~
 
-Nếu có rất nhiều cập nhật cạnh tranh và chỉ cần tổng cuối cùng, LongAdder có thể giảm contention trong một số workload:
+If there are many contended updates and only the final sum is needed, `LongAdder` can reduce contention in some workloads:
 
 ~~~java
 LongAdder requests = new LongAdder();
@@ -172,11 +172,11 @@ long totalRequests() {
 }
 ~~~
 
-LongAdder.sum() không phải snapshot nguyên tử đối với các cập nhật đồng thời đang diễn ra; nó phù hợp với thống kê và tổng hợp, không thay thế AtomicLong khi cần một giá trị tuyến tính hóa cho logic nghiệp vụ.
+`LongAdder.sum()` is not an atomic snapshot with respect to ongoing concurrent updates; it is suitable for statistics and aggregation, and does not replace `AtomicLong` when a linearizable value is needed for business logic.
 
-Khi nhiều tác vụ thao tác trên map hoặc set dùng chung, hãy cân nhắc ConcurrentHashMap hoặc cấu trúc concurrent thích hợp. Các collection này cung cấp bảo đảm đồng thời cho những thao tác được tài liệu hóa, nhưng không tự làm cho một chuỗi nhiều thao tác riêng lẻ trở thành giao dịch nguyên tử.
+When multiple tasks operate on a shared map or set, consider `ConcurrentHashMap` or an appropriate concurrent structure. These collections provide concurrency guarantees for their documented operations, but they do not automatically make a sequence of multiple separate operations an atomic transaction.
 
-Ví dụ, mẫu kiểm tra rồi thêm sau đây không an toàn khi nhiều thread cùng chạy:
+For example, the following check-then-act pattern is unsafe when multiple threads run concurrently:
 
 ~~~java
 if (!map.containsKey(key)) {
@@ -184,32 +184,32 @@ if (!map.containsKey(key)) {
 }
 ~~~
 
-Với ConcurrentHashMap, dùng một thao tác kết hợp như putIfAbsent() nếu đó là ý định:
+With `ConcurrentHashMap`, use a combined operation like `putIfAbsent()` if that is the intent:
 
 ~~~java
 map.putIfAbsent(key, value);
 ~~~
 
-## 6. Happens-before khi khởi chạy và chờ tác vụ
+## 6. Happens-Before When Starting and Waiting for Tasks
 
-JMM định nghĩa các quan hệ đồng bộ hóa không phụ thuộc thread là platform hay virtual:
+The JMM defines synchronization relationships that do not depend on whether a thread is a platform or virtual thread:
 
-| Quan hệ | Bảo đảm |
+| Relationship | Guarantee |
 |---|---|
-| Ghi dữ liệu trước Thread.start() | Happens-before các thao tác trong thread được khởi chạy |
-| Các thao tác trong một thread trước khi thread kết thúc | Happens-before thread khác phát hiện thread kết thúc qua join() thành công |
-| Unlock monitor | Happens-before lần lock tiếp theo trên cùng monitor |
-| Ghi volatile field | Happens-before lần đọc tiếp theo của cùng field |
-| Hành động trước khi submit tác vụ vào Executor | Happens-before hành động của tác vụ |
-| Hành động trong tác vụ | Happens-before thao tác lấy kết quả thành công qua Future.get() |
+| Data writes before `Thread.start()` | Happens-before operations in the started thread |
+| Operations in a thread before it terminates | Happens-before another thread detects thread termination via a successful `join()` |
+| Monitor unlock | Happens-before a subsequent lock on the same monitor |
+| Write to a `volatile` field | Happens-before a subsequent read of the same field |
+| Actions before submitting a task to an `Executor` | Happens-before the task's actions |
+| Actions in a task | Happens-before retrieving the result successfully via `Future.get()` |
 
-Ví dụ, sau khi Future.get() trả về thành công, thread nhận kết quả có thể quan sát các ghi mà tác vụ đã thực hiện trước khi hoàn tất theo bảo đảm memory consistency của Future. Nhưng nếu nhiều tác vụ cùng cập nhật một biến mutable, chúng vẫn cần phối hợp để tránh race giữa chính các tác vụ đó.
+For example, after `Future.get()` returns successfully, the receiving thread can observe the writes made by the task before completion according to `Future`'s memory consistency guarantees. However, if multiple tasks update a shared mutable variable, they still need coordination to avoid races among those tasks themselves.
 
-Không dùng Thread.sleep() hoặc Thread.yield() để cố làm cho một ghi dữ liệu trở nên nhìn thấy ở thread khác. Hai lời gọi này không tạo quan hệ happens-before.
+Do not use `Thread.sleep()` or `Thread.yield()` to try to make a write visible in another thread. Those two calls do not establish a happens-before relationship.
 
-## 7. Chia sẻ dữ liệu và thread confinement
+## 7. Data Sharing and Thread Confinement
 
-Một cách đơn giản để giảm nhu cầu đồng bộ hóa là để mỗi tác vụ sở hữu dữ liệu mutable riêng:
+A simple way to reduce the need for synchronization is to let each task own its own mutable data:
 
 ~~~java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -223,31 +223,31 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-localBuffer chỉ được tác vụ sử dụng, nên không cần khóa để bảo vệ nó. Cách này gọi là thread confinement: trạng thái mutable được giới hạn trong một thread hoặc một tác vụ và không bị chia sẻ đồng thời.
+`localBuffer` is only used by that task, so no lock is needed to protect it. This approach is called thread confinement: mutable state is confined to a single thread or task and is not shared concurrently.
 
-Khi dữ liệu cần được chuyển giữa các tác vụ, ưu tiên truyền object bất biến hoặc bản sao có quyền sở hữu rõ ràng. Nếu chia sẻ object mutable, phải xác định rõ ai được phép đọc, ai được phép ghi và cơ chế đồng bộ hóa nào bảo vệ nó.
+When data needs to be passed between tasks, prefer passing immutable objects or copies with clear ownership. If sharing a mutable object, clearly define who is allowed to read, who is allowed to write, and which synchronization mechanism protects it.
 
-Virtual thread phù hợp với mô hình một tác vụ trên một thread, nhưng không nên dùng ThreadLocal như một cách tạo pool tài nguyên. Số virtual thread có thể lớn, vì vậy một object lớn hoặc tài nguyên đắt tiền trong mỗi ThreadLocal có thể làm tăng đáng kể bộ nhớ và số tài nguyên được giữ. Dùng pool có giới hạn hoặc truyền dependency tường minh khi cần chia sẻ tài nguyên.
+Virtual threads fit the one-task-per-thread model, but `ThreadLocal` should not be used as a way to pool resources. The number of virtual threads can be large, so storing a large object or expensive resource in each `ThreadLocal` can significantly increase memory usage and the number of retained resources. Use bounded pools or pass dependencies explicitly when resources need to be shared.
 
-## 8. Safe publication và object bất biến
+## 8. Safe Publication and Immutable Objects
 
-Một object cần được công bố cho thread khác theo cách an toàn. Các cách phổ biến gồm:
+An object must be published to other threads safely. Common approaches include:
 
-- Gán tham chiếu vào một field volatile.
-- Ghi và đọc tham chiếu dưới cùng một monitor.
-- Đưa object vào một concurrent collection theo bảo đảm của collection đó.
-- Truyền object qua cơ chế đồng bộ như Executor và nhận kết quả qua Future.
-- Khởi tạo object trước khi gọi Thread.start() cho thread nhận object.
+- Assigning the reference to a `volatile` field.
+- Writing and reading the reference under the same monitor.
+- Placing the object into a concurrent collection according to that collection's guarantees.
+- Passing the object through a synchronization mechanism such as `Executor` and receiving the result via `Future`.
+- Initializing the object before calling `Thread.start()` for the thread that receives the object.
 
-Các field final có bảo đảm khởi tạo đặc biệt của JMM: nếu object được xây dựng đúng và không để this thoát ra trước khi constructor hoàn tất, thread khác có thể quan sát giá trị final đã được khởi tạo ngay cả khi tham chiếu được công bố qua một đường không đồng bộ. Tuy nhiên, bảo đảm này không thay thế safe publication cho trạng thái mutable khác của object và không làm cho object mutable trở nên thread-safe.
+`final` fields have special JMM initialization guarantees: if an object is properly constructed and does not allow `this` to escape before the constructor completes, other threads can observe the initialized `final` values even if the reference is published via an unsynchronized path. However, this guarantee does not replace safe publication for other mutable state of the object and does not make a mutable object thread-safe.
 
-Record có component final và phù hợp để biểu diễn dữ liệu theo giá trị, nhưng tính bất biến của record là nông. Nếu component chứa List mutable hoặc object mutable khác, nội dung của component đó vẫn có thể thay đổi sau khi record được tạo.
+A `record` has `final` components and is well-suited for representing data by value, but a record's immutability is shallow. If a component contains a mutable `List` or another mutable object, the contents of that component can still change after the record is created.
 
-## 9. synchronized, ReentrantLock và pinning trên Java 21
+## 9. synchronized, ReentrantLock, and Pinning on Java 21
 
-Trên Java 21, virtual thread có thể bị pin vào carrier thread khi thực hiện blocking trong một synchronized block hoặc synchronized method, hoặc trong khi chạy native method. Pinning là vấn đề khả năng mở rộng và hiệu năng; nó không làm mất hiệu lực của bảo đảm mutual exclusion hay happens-before do monitor cung cấp.
+On Java 21, a virtual thread can be pinned to its carrier thread when executing a blocking operation inside a `synchronized` block or `synchronized` method, or while executing a native method. Pinning is a scalability and performance issue; it does not invalidate the mutual exclusion or happens-before guarantees provided by monitors.
 
-Ví dụ cần kiểm tra trên runtime Java 21:
+An example to check on the Java 21 runtime:
 
 ~~~java
 synchronized (lock) {
@@ -255,9 +255,9 @@ synchronized (lock) {
 }
 ~~~
 
-Nếu lời gọi bên trong block chờ lâu, carrier thread có thể bị giữ trong thời gian virtual thread bị pin. Hãy giữ vùng khóa ngắn và tránh gọi I/O chậm trong khi đang giữ intrinsic monitor nếu có thể bảo toàn tính đúng đắn bằng cách tổ chức lại thao tác.
+If the call inside the block waits for a long time, the carrier thread can be held while the virtual thread is pinned. Keep critical sections short and avoid slow I/O calls while holding an intrinsic monitor if correctness can be preserved by restructuring the operation.
 
-ReentrantLock có thể hữu ích trong thiết kế phù hợp vì thao tác chờ khóa dựa trên cơ chế park, cho phép virtual thread chờ mà không nhất thiết giữ carrier. Tuy nhiên, thay synchronized bằng ReentrantLock không tự sửa race condition và cũng không loại bỏ mọi dạng pinning, chẳng hạn native call. Phải luôn giải phóng khóa trong finally:
+`ReentrantLock` can be useful in an appropriate design because waiting for the lock is based on parking, allowing the virtual thread to wait without necessarily holding a carrier. However, replacing `synchronized` with `ReentrantLock` does not automatically fix race conditions and does not eliminate all forms of pinning, such as native calls. Always release the lock in `finally`:
 
 ~~~java
 lock.lock();
@@ -268,30 +268,30 @@ try {
 }
 ~~~
 
-Theo JEP 491, từ JDK 24 virtual thread không còn bị pin chỉ vì blocking trong synchronized block hoặc method. Nếu ứng dụng chạy bằng JDK 21, vẫn cần đánh giá monitor pinning theo hành vi Java 21; nếu chạy bằng JDK mới hơn, hãy dùng tài liệu và công cụ chẩn đoán đúng phiên bản runtime. Native method và các trường hợp pinning khác vẫn cần được kiểm tra riêng.
+According to JEP 491, starting in JDK 24, virtual threads are no longer pinned solely due to blocking inside a `synchronized` block or method. If an application runs on JDK 21, monitor pinning must still be evaluated according to Java 21 behavior; if running on a newer JDK, use documentation and diagnostic tools for the exact runtime version. Native methods and other pinning cases still need to be checked separately.
 
-## 10. Cách kiểm tra thread safety trước khi triển khai
+## 10. How to Verify Thread Safety Before Deployment
 
-Khi chuyển một đường xử lý sang virtual thread, hãy rà soát:
+When migrating a processing path to virtual threads, review:
 
-1. **Trạng thái dùng chung:** xác định singleton, cache, collection, counter và object mutable nào được nhiều tác vụ truy cập.
-2. **Quy tắc đồng bộ hóa:** kiểm tra mọi đường đọc/ghi của cùng trạng thái có cùng cơ chế bảo vệ hay không.
-3. **Tính nguyên tử:** tìm các chuỗi đọc-sửa-ghi như count++, kiểm tra rồi cập nhật map, hoặc cập nhật nhiều field cần nhất quán.
-4. **Visibility:** xác định dữ liệu được công bố qua volatile, monitor, concurrent collection, Executor/Future hoặc cơ chế happens-before nào.
-5. **Thread confinement:** giữ buffer, builder và dữ liệu tạm trong phạm vi tác vụ khi có thể.
-6. **Tài nguyên theo thread:** kiểm tra ThreadLocal có giữ object lớn, connection hoặc tài nguyên cần đóng hay không.
-7. **Pinning:** trên Java 21, kiểm tra blocking trong synchronized và native method; đo trên đúng runtime triển khai.
-8. **Kiểm thử cạnh tranh:** dùng tải đồng thời đại diện, kiểm tra invariant nghiệp vụ và quan sát lỗi race, deadlock, starvation cùng mức contention.
+1. **Shared state:** identify which singletons, caches, collections, counters, and mutable objects are accessed by multiple tasks.
+2. **Synchronization rules:** check whether all read/write paths of the same state use the same protection mechanism.
+3. **Atomicity:** look for read-modify-write sequences like `count++`, check-then-update on maps, or updates to multiple fields that must remain consistent.
+4. **Visibility:** determine whether data is published via `volatile`, a monitor, a concurrent collection, `Executor`/`Future`, or which happens-before mechanism.
+5. **Thread confinement:** keep buffers, builders, and temporary data within the task scope whenever possible.
+6. **Per-thread resources:** check whether `ThreadLocal` holds large objects, connections, or resources that must be closed.
+7. **Pinning:** on Java 21, check blocking inside `synchronized` and native methods; measure on the actual deployment runtime.
+8. **Contention testing:** use representative concurrent load, verify business invariants, and observe race conditions, deadlocks, starvation, and contention levels.
 
-Không dựa vào việc chạy thử nhiều lần mà không thấy lỗi để kết luận code an toàn luồng. Race condition có thể phụ thuộc lịch thực thi và chỉ xuất hiện dưới tải hoặc timing cụ thể. Hãy dựa vào JMM, cấu trúc đồng bộ hóa và kiểm thử có chủ đích.
+Do not rely on running tests multiple times without seeing errors to conclude that code is thread-safe. Race conditions can depend on execution scheduling and may only appear under specific load or timing. Rely on the JMM, synchronization constructs, and purposeful testing.
 
-## 11. Những kết luận cần nhớ
+## 11. Key Takeaways
 
-- Virtual thread vẫn là thread Java và tuân theo cùng Java Memory Model.
-- Mount, unmount hoặc đổi carrier không tự tạo visibility hay happens-before.
-- synchronized, volatile, atomic và concurrent collections vẫn là công cụ bảo đảm thread safety.
-- Một virtual thread cho mỗi tác vụ không làm cho singleton, cache hay mutable state dùng chung tự an toàn.
-- Future.get(), Thread.start(), join() và các cơ chế đồng bộ khác có những bảo đảm happens-before được JMM định nghĩa.
-- Trên Java 21, monitor pinning có thể ảnh hưởng hiệu năng khi blocking trong synchronized; pinning không thay đổi tính đúng đắn của cơ chế khóa.
+- Virtual threads are still Java threads and follow the same Java Memory Model.
+- Mounting, unmounting, or switching carriers does not automatically create visibility or happens-before.
+- `synchronized`, `volatile`, atomics, and concurrent collections remain the tools for guaranteeing thread safety.
+- One virtual thread per task does not automatically make shared singletons, caches, or mutable state safe.
+- `Future.get()`, `Thread.start()`, `join()`, and other synchronization mechanisms have happens-before guarantees defined by the JMM.
+- On Java 21, monitor pinning can affect performance when blocking inside `synchronized`; pinning does not alter the correctness of the locking mechanism.
 
-Thiết kế thread-safe cho virtual thread về bản chất vẫn là thiết kế thread-safe cho Java: xác định quyền sở hữu dữ liệu, bảo vệ trạng thái chia sẻ và dựa vào những quan hệ happens-before được bảo đảm.
+Thread-safe design for virtual threads is fundamentally thread-safe design for Java: define data ownership, protect shared state, and rely on guaranteed happens-before relationships.

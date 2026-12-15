@@ -1,33 +1,33 @@
-# Định dạng theo dữ liệu locale hiện hành trong Java
+# Formatting According to Current Locale Data in Java
 
-> **Module:** Java 8 — **Ngôn ngữ và locale**. Mục tiêu là dùng dữ liệu locale của JDK để hiển thị **số, phần trăm, tiền tệ, ngày giờ và thông báo** theo ngôn ngữ/vùng của người dùng; hiểu default `Locale.Category.FORMAT`, sử dụng locale tường minh, phân biệt locale với múi giờ và currency thực tế, xử lý parser có thể chấp nhận input một phần, và thiết kế hệ thống bền vững khi **CLDR locale data thay đổi giữa các bản JDK**. Các API chính đã có từ Java 8 và vẫn có giá trị trên Java hiện hành.
+> **Module:** Java 8 — **Languages and locales**. The goal is to use JDK locale data to display **numbers, percentages, currencies, dates/times, and messages** according to the user's language/region; understand the `Locale.Category.FORMAT` default, use explicit locales, separate locale from timezone and actual currency, handle parsers that may accept partial input, and design systems resilient to **CLDR locale data changes across JDK releases**. The core APIs have existed since Java 8 and remain relevant in modern Java.
 
-## 1. Vì sao cùng một dữ liệu có nhiều cách hiển thị hợp lệ?
+## 1. Why does the same data have multiple valid display formats?
 
-Một giá trị số trong mô hình dữ liệu có thể là `1234567.5`, nhưng cách hiển thị phụ thuộc quy ước văn hóa:
+A numeric value in a data model might be `1234567.5`, yet its display depends on cultural conventions:
 
-| Ngữ cảnh hiển thị | Ví dụ minh họa thường gặp | Cần chú ý |
+| Display context | Common illustrative example | Things to note |
 | --- | --- | --- |
-| Tiếng Anh, Hoa Kỳ | `1,234,567.50` | Dấu phẩy nhóm, dấu chấm thập phân |
-| Tiếng Đức, Đức | `1.234.567,50` | Dấu chấm nhóm, dấu phẩy thập phân |
-| Tiếng Pháp, Pháp | Dấu phẩy thập phân và khoảng trắng đặc biệt để nhóm | Ký tự nhóm có thể là narrow no-break space |
-| Tiếng Việt, Việt Nam | Dấu phân cách do dữ liệu `vi-VN` của JDK quy định | Không tự hard-code từ kinh nghiệm cá nhân |
+| English, United States | `1,234,567.50` | Comma grouping, dot decimal |
+| German, Germany | `1.234.567,50` | Dot grouping, comma decimal |
+| French, France | Decimal comma and special whitespace for grouping | Grouping character may be narrow no-break space |
+| Vietnamese, Vietnam | Separators defined by JDK's `vi-VN` data | Do not hard-code from personal memory |
 
-Các ví dụ trên giải thích ý tưởng **không phải chuỗi vàng bất biến trên mọi JDK**. Locale provider, phiên bản CLDR, cấu hình runtime và style của formatter đều có thể thay đổi ký tự, chữ, dấu cách hoặc trật tự hiển thị.
+The examples above illustrate the concept, **not an immutable golden string across all JDKs**. Locale providers, CLDR versions, runtime configuration, and formatter styles can all alter characters, text, whitespace, or display order.
 
-Tương tự, một ngày duy nhất `2024-02-29` có thể hiển thị dưới dạng tháng/ngày/năm ở Mỹ và ngày.tháng.năm ở Đức. Nhưng **ngày trong mô hình** vẫn là cùng một `LocalDate`. Đổi locale chỉ đổi cách biểu diễn, **không đổi ý nghĩa của ngày**.
+Similarly, a single date `2024-02-29` may appear as month/day/year in the US and day.month.year in Germany. Yet **the date in the model** remains the exact same `LocalDate`. Changing the locale only changes presentation, **not the meaning of the date**.
 
-Một hệ thống tốt phải tách:
+A well-designed system separates:
 
-1. **Dữ liệu gốc**: số `BigDecimal`, `LocalDate`, `Instant`, `Currency` code...
-2. **Ý định định dạng**: hiển thị tiền, phần trăm, date SHORT/LONG, thông báo.
-3. **Locale đang áp dụng**: BCP 47 tag như `vi-VN`, `de-DE`, `en-US`.
-4. **Dữ liệu locale hiện có**: JDK/CLDR cung cấp ký hiệu, pattern, tên tháng và quy ước.
-5. **Múi giờ, currency thực tế và quy tắc nghiệp vụ**: không tự suy toàn bộ từ locale.
+1. **Underlying data**: `BigDecimal` numbers, `LocalDate`, `Instant`, `Currency` code…
+2. **Formatting intent**: displaying money, percentage, SHORT/LONG date, messages.
+3. **Applicable locale**: BCP 47 tag such as `vi-VN`, `de-DE`, `en-US`.
+4. **Available locale data**: JDK/CLDR supplies symbols, patterns, month names, and conventions.
+5. **Timezone, actual currency, and business rules**: never infer everything solely from locale.
 
-## 2. Locale là gì? Không phải timezone hay một kho định dạng bất biến
+## 2. What is Locale? Not a timezone or an immutable format repository
 
-`java.util.Locale` là định danh ngôn ngữ/vùng/biến thể, ví dụ:
+`java.util.Locale` is an identifier for language/region/variant, for example:
 
 ~~~java
 Locale vietnam = Locale.forLanguageTag("vi-VN");
@@ -37,44 +37,44 @@ Locale unitedStates = Locale.US;
 System.out.println(vietnam.toLanguageTag()); // vi-VN
 ~~~
 
-Đây là **đoạn minh họa Java 8**, cần `import java.util.Locale;`. Chuỗi `vi-VN` là một BCP 47 language tag; `vi` mô tả ngôn ngữ, `VN` mô tả vùng. Locale có thể còn script và extensions.
+This is a **Java 8 illustrative snippet**, requiring `import java.util.Locale;`. The string `vi-VN` is a BCP 47 language tag; `vi` describes language, `VN` describes region. A Locale can also carry script and extensions.
 
-**Locale là định danh để truy xuất quy tắc**, không phải một đối tượng chứa tất cả format patterns cố định. `NumberFormat`, `DateTimeFormatter` và `Currency` dùng locale để chọn dữ liệu/luật hiển thị tương ứng theo môi trường Java hiện hành.
+**Locale is an identifier for looking up rules**, not an object holding fixed format patterns forever. `NumberFormat`, `DateTimeFormatter`, and `Currency` use the locale to select corresponding display data/rules in the current Java environment.
 
-### 2.1. Những gì Locale có thể tác động
+### 2.1. What Locale can affect
 
-- Dấu phân cách hàng nghìn và thập phân.
-- Ký tự chữ số và kiểu grouping trong một số locale.
-- Symbol và vị trí hiển thị currency.
-- Cách hiển thị phần trăm và khoảng trắng quanh ký hiệu.
-- Thứ tự ngày–tháng–năm; tên tháng và ngày trong tuần.
-- Cách hiển thị giờ 12/24, AM/PM, timezone display names khi formatter có dữ liệu đó.
-- Mẫu thông báo có number/date subformats.
-- Một số dữ liệu lịch như first day of week thông qua API liên quan.
+- Thousands grouping and decimal separators.
+- Digit characters and grouping styles in some locales.
+- Currency symbol and placement.
+- Percentage formatting and spacing around the percent sign.
+- Day–month–year ordering; month and weekday names.
+- 12/24-hour clock display, AM/PM, and timezone display names when the formatter has that data.
+- Message patterns with number/date subformats.
+- Certain calendar data such as first day of week via related APIs.
 
-### 2.2. Những gì Locale không tự quyết định
+### 2.2. What Locale does not decide on its own
 
-- **Múi giờ thực tế** của user. `Locale.US` không có nghĩa toàn nước Mỹ dùng một giờ.
-- **Instant** ứng với một ngày giờ local chưa có zone.
-- **Đơn vị tiền thật của giao dịch**. Người dùng Việt Nam vẫn có thể trả tiền bằng USD.
-- **Tỷ giá ngoại tệ** hoặc quy tắc làm tròn của một hệ thống thanh toán.
-- **Calendar/chronology** theo nghiệp vụ nếu hệ thống dùng lịch không phải ISO.
-- Đúng/sai của input theo schema, quyền truy cập hay bản dịch văn bản.
-- Mọi style/rendering chi tiết trong browser/mobile UI.
+- The user's **actual timezone**. `Locale.US` does not mean the entire United States shares one clock.
+- The **`Instant`** corresponding to a local date-time without a zone.
+- The **actual transaction currency**. A user in Vietnam can still pay in USD.
+- **Foreign exchange rates** or rounding rules of a payment system.
+- **Business calendar/chronology** if the system uses a non-ISO calendar.
+- Schema validity of input, access permissions, or translated text.
+- Every styling/rendering detail in a browser/mobile UI.
 
-**Nguyên tắc:** Locale ảnh hưởng **biểu diễn**, còn timezone, currency, precision và business validation phải được chọn/ghi nhận riêng.
+**Principle:** Locale affects **presentation**, while timezone, currency, precision, and business validation must be chosen/recorded independently.
 
-## 3. “Locale hiện hành” có ba khái niệm phải phân biệt
+## 3. "Current locale" has three concepts to distinguish
 
-### 3.1. Default locale của JVM
+### 3.1. JVM default locale
 
 ~~~java
 Locale current = Locale.getDefault();
 ~~~
 
-Đây là mặc định ở phạm vi JVM, ban đầu thường được runtime xác định từ môi trường hệ thống. Nó **không** đồng nghĩa với ngôn ngữ của từng người dùng web đang truy cập service.
+This is the JVM-wide default, initially determined by the runtime from the host environment. It is **not** synonymous with the language of each web user accessing the service.
 
-### 3.2. FORMAT category: định dạng ngày, số và currency
+### 3.2. FORMAT category: formatting dates, numbers, and currencies
 
 ~~~java
 Locale formattingLocale =
@@ -84,35 +84,35 @@ NumberFormat formatter =
         NumberFormat.getNumberInstance(formattingLocale);
 ~~~
 
-`Locale.Category.FORMAT` dành cho việc chọn default locale của **date/number/currency formatting**. Các factory không có tham số locale như `NumberFormat.getNumberInstance()` sử dụng default FORMAT locale theo hợp đồng Java 8.
+`Locale.Category.FORMAT` selects the default locale for **date/number/currency formatting**. Parameterless factories such as `NumberFormat.getNumberInstance()` use the default `FORMAT` locale per the Java 8 contract.
 
-### 3.3. DISPLAY category: tên ngôn ngữ, vùng và UI
+### 3.3. DISPLAY category: language, region, and UI names
 
 ~~~java
 Locale displayLocale =
         Locale.getDefault(Locale.Category.DISPLAY);
 ~~~
 
-`Locale.Category.DISPLAY` dành cho việc hiển thị tên locale/language/region và thông tin UI liên quan. Hai category **có thể khác nhau**; không suy rằng format locale phải bằng display locale trong mọi runtime.
+`Locale.Category.DISPLAY` is for displaying locale/language/region names and related UI metadata. The two categories **can differ**; do not assume format locale must equal display locale in every runtime.
 
-Ví dụ, ứng dụng có thể hiển thị menu tiếng Anh nhưng định dạng số theo quy ước Đức. Cả hai nhu cầu có thể tồn tại đồng thời.
+For example, an application can show English menus while formatting numbers per German conventions. Both needs can coexist.
 
-### 3.4. Default FORMAT không phải locale của request
+### 3.4. Default FORMAT is not the request locale
 
-Trong backend phục vụ nhiều user:
+In a multi-user backend:
 
 ~~~text
-User A: vi-VN -> format số/ngày theo Việt Nam
-User B: de-DE -> format số/ngày theo Đức
-User C: en-US -> format số/ngày theo Hoa Kỳ
+User A: vi-VN -> format numbers/dates for Vietnam
+User B: de-DE -> format numbers/dates for Germany
+User C: en-US -> format numbers/dates for United States
                            |
                            v
-                     Cùng một JVM
+                      Same single JVM
 ~~~
 
-Nếu code chỉ gọi `NumberFormat.getInstance()` không có locale, **cả ba request có thể dùng cùng default JVM**, không đạt yêu cầu cá nhân hóa.
+If code simply calls `NumberFormat.getInstance()` without a locale, **all three requests may share the JVM default**, failing personalization requirements.
 
-Ưu tiên truyền locale theo ngữ cảnh request:
+Prefer passing the locale from the request context:
 
 ~~~java
 String formatAmount(BigDecimal amount, Locale locale) {
@@ -123,30 +123,30 @@ String formatAmount(BigDecimal amount, Locale locale) {
 }
 ~~~
 
-Đây là **method minh họa**; format cho tiền thực tế cần cả currency, scale và rounding policy chứ không chỉ hai fraction digits.
+This is an **illustrative method**; real monetary formatting also needs currency, scale, and rounding policy, not merely two fraction digits.
 
-### 3.5. Không gọi Locale.setDefault mỗi request
+### 3.5. Do not call Locale.setDefault per request
 
 ~~~java
-// PHẢN VÍ DỤ trong một web server nhiều user:
+// ANTI-PATTERN in a multi-user web server:
 Locale.setDefault(Locale.GERMANY);
 ~~~
 
-`setDefault` thay đổi **shared process-wide state**. Nếu request A đổi default rồi request B đang format cho một người khác, kết quả có thể bị ảnh hưởng, khó test và có race. Giữ default locale cho cấu hình toàn JVM; request locale **truyền tường minh vào từng formatter**.
+`setDefault` mutates **shared process-wide state**. If request A changes the default while request B is formatting for another user, results can be corrupted, hard to test, and racy. Reserve the default locale for JVM-wide configuration; pass request locales **explicitly to each formatter**.
 
-## 4. Lấy Locale từ yêu cầu người dùng, không đoán từ địa chỉ IP
+## 4. Obtain Locale from the user's request, do not guess from IP address
 
-Trong ứng dụng thực, locale có thể đến từ:
+In real applications, locale can come from:
 
-1. Thiết lập được user chọn và lưu trong profile.
-2. Tham số request có quyền truy cập/validation thích hợp.
-3. HTTP `Accept-Language` nếu user chưa chọn.
-4. Cấu hình sản phẩm hoặc default của tenant.
-5. Default ứng dụng (ví dụ `en-US` hoặc `vi-VN`).
+1. Settings chosen by the user and saved in their profile.
+2. Request parameters with appropriate access checks/validation.
+3. HTTP `Accept-Language` if the user has not chosen one.
+4. Product configuration or tenant default.
+5. Application default (e.g., `en-US` or `vi-VN`).
 
-Đây là **thứ tự minh họa**, không phải một luật bắt buộc. Sản phẩm phải quyết định rõ precedence và fallback. Một máy chủ ở Việt Nam không tự chứng minh mọi người dùng muốn format theo vi-VN; một IP không bảo đảm quốc tịch hoặc preferences.
+This is an **illustrative precedence order**, not a mandatory rule. The product must explicitly define precedence and fallback. A server located in Vietnam does not prove every user wants `vi-VN` formatting; an IP address does not guarantee nationality or preferences.
 
-### 4.1. Nhận tag chuẩn
+### 4.1. Accepting standard tags
 
 ~~~java
 Locale requested = Locale.forLanguageTag("vi-VN");
@@ -155,11 +155,11 @@ String language = requested.getLanguage(); // "vi"
 String country = requested.getCountry();   // "VN"
 ~~~
 
-`Locale.forLanguageTag` hỗ trợ BCP 47, phù hợp khi dữ liệu đầu vào là language tag. Nó có thể chuẩn hóa/loại những phần không phù hợp theo quy tắc parser; **không coi một tag bất kỳ là locale được sản phẩm hỗ trợ chỉ vì không ném exception**.
+`Locale.forLanguageTag` supports BCP 47, suitable when input is a language tag. It may normalize/drop non-conforming portions per parser rules; **never treat an arbitrary tag as product-supported merely because it threw no exception**.
 
-### 4.2. Validate theo tập được hỗ trợ
+### 4.2. Validate against the supported set
 
-Ví dụ, ứng dụng chỉ hỗ trợ `vi-VN`, `en-US` và `de-DE`:
+For instance, if the app only supports `vi-VN`, `en-US`, and `de-DE`:
 
 ~~~java
 Set<String> allowed = new HashSet<>(
@@ -167,23 +167,23 @@ Set<String> allowed = new HashSet<>(
 
 String tag = inputLanguageTag;
 if (!allowed.contains(tag)) {
-    // Từ chối hoặc chọn fallback được sản phẩm phê duyệt.
+    // Reject or pick a product-approved fallback.
 }
 ~~~
 
-Đây là **đoạn minh họa** cần khai báo `inputLanguageTag`, import `Set`, `HashSet`, `Arrays`. Một hệ thống thực cần canonicalize tag và xử lý case/region/script đúng trước khi so với allowlist; không dùng raw string unchecked làm key.
+This is an **illustrative snippet** requiring `inputLanguageTag` declaration and imports `Set`, `HashSet`, `Arrays`. A real system needs to canonicalize tags and handle case/region/script properly before checking the allowlist; never use unchecked raw strings as keys.
 
-### 4.3. BCP 47 tag không chứng minh mọi dữ liệu locale đều có
+### 4.3. A BCP 47 tag does not prove all locale data exists
 
-Runtime có thể fallback về dữ liệu từ ngôn ngữ/vùng cha khi thiếu locale cụ thể. Danh sách locale hỗ trợ cũng thay đổi theo implementation và cách đóng gói runtime (`jlink` có thể loại bớt locale data). Test locale mà sản phẩm cam kết hỗ trợ trên chính runtime triển khai.
+The runtime may fall back to parent language/region data when specific locale data is missing. Supported locale lists also vary by implementation and runtime packaging (`jlink` can strip locale data). Test the locales your product commits to supporting on the actual deployment runtime.
 
-### 4.4. Tránh dựa vào Locale.toString() để lưu chuẩn
+### 4.4. Avoid relying on Locale.toString() for standard storage
 
-`Locale.toLanguageTag()` phù hợp để trao đổi BCP 47 tags. `Locale.toString()` có dạng lịch sử đặc thù Java, không nên parse bằng substring rồi coi là wire-format chuẩn.
+`Locale.toLanguageTag()` is appropriate for exchanging BCP 47 tags. `Locale.toString()` uses a Java-specific historical format and should not be parsed with substrings as a standard wire format.
 
-## 5. NumberFormat: định dạng số theo dữ liệu locale
+## 5. NumberFormat: formatting numbers using locale data
 
-### 5.1. Factory nên dùng
+### 5.1. Preferred factory
 
 ~~~java
 NumberFormat us = NumberFormat.getNumberInstance(Locale.US);
@@ -193,9 +193,9 @@ String usText = us.format(1234567.5);
 String deText = de.format(1234567.5);
 ~~~
 
-`NumberFormat.getNumberInstance(locale)` tạo formatter định dạng số tổng quát cho locale. Cách hiển thị cụ thể phụ thuộc dữ liệu locale, default maximum/minimum fraction digits và rounding.
+`NumberFormat.getNumberInstance(locale)` creates a general-purpose number formatter for the locale. Exact output depends on locale data, default maximum/minimum fraction digits, and rounding.
 
-**Nếu bài toán cần số chữ số sau dấu thập phân cụ thể, thiết lập tường minh:**
+**If your problem requires a specific number of decimal digits, configure it explicitly:**
 
 ~~~java
 NumberFormat fmt = NumberFormat.getNumberInstance(Locale.GERMANY);
@@ -204,9 +204,9 @@ fmt.setMaximumFractionDigits(2);
 String text = fmt.format(1234567.5);
 ~~~
 
-Ví dụ kiểu Đức thông thường là `1.234.567,50`. Tuy nhiên, test có tính tương thích dài hạn nên kiểm tra **hành vi/semantic** và data set tương ứng thay vì khóa chặt mọi locale-generated string qua các bản CLDR.
+A typical German example is `1.234.567,50`. However, long-term compatible tests should verify **behavior/semantics** and matching data sets rather than locking down every locale-generated string across CLDR releases.
 
-### 5.2. Grouping và fractional digits là hai chính sách khác nhau
+### 5.2. Grouping and fractional digits are two separate policies
 
 ~~~java
 NumberFormat fmt = NumberFormat.getNumberInstance(Locale.US);
@@ -215,14 +215,14 @@ fmt.setMinimumFractionDigits(2);
 fmt.setMaximumFractionDigits(2);
 ~~~
 
-- `setGroupingUsed(true)` cho phép trình bày grouping theo rules của formatter.
-- `setMinimumFractionDigits(2)` yêu cầu ít nhất hai fraction digits.
-- `setMaximumFractionDigits(2)` giới hạn nhiều nhất hai fraction digits và có thể làm tròn.
-- `setRoundingMode(...)` chọn luật làm tròn nếu cần và implementation hỗ trợ.
+- `setGroupingUsed(true)` enables grouping presentation per formatter rules.
+- `setMinimumFractionDigits(2)` requires at least two fraction digits.
+- `setMaximumFractionDigits(2)` caps at two fraction digits and may round.
+- `setRoundingMode(...)` selects the rounding rule if needed and supported by the implementation.
 
-Với một giá trị decimal nhạy cảm, hãy chọn **precision/rounding tại tầng nghiệp vụ** trước; định dạng cuối không nên là phép tính số học duy nhất kiểm soát kết quả.
+For sensitive decimal values, establish **precision/rounding at the business layer** first; final display formatting should not be the sole arithmetic step controlling the result.
 
-### 5.3. DecimalFormatSymbols lấy theo locale
+### 5.3. Obtaining DecimalFormatSymbols by locale
 
 ~~~java
 DecimalFormatSymbols symbols =
@@ -232,9 +232,9 @@ char decimal = symbols.getDecimalSeparator();
 char grouping = symbols.getGroupingSeparator();
 ~~~
 
-Đây là Java 8; cần import `java.text.DecimalFormatSymbols`. Không hard-code dấu phân cách cho mọi quốc gia, và đừng giả định dấu nhóm luôn là một ký tự ASCII space. Một số locale dùng NBSP/narrow NBSP hoặc ký tự chữ số/định dạng khác.
+This is Java 8; requires `import java.text.DecimalFormatSymbols`. Never hard-code separators for all countries, and do not assume the grouping separator is always an ASCII space. Some locales use NBSP/narrow NBSP or different digit/formatting characters.
 
-### 5.4. DecimalFormat khi cần pattern tùy chỉnh
+### 5.4. DecimalFormat when a custom pattern is required
 
 ~~~java
 DecimalFormatSymbols symbols =
@@ -244,12 +244,12 @@ DecimalFormat df = new DecimalFormat("#,##0.00", symbols);
 df.setRoundingMode(RoundingMode.HALF_UP);
 
 String result = df.format(new BigDecimal("1234.565"));
-// result.equals("1,234.57") == true với profile tường minh này.
+// result.equals("1,234.57") == true with this explicit profile.
 ~~~
 
-Đây là **đoạn Java 8 minh họa**, cần import `java.text.DecimalFormat`, `java.math.RoundingMode`, `java.math.BigDecimal`. Một pattern và symbols tường minh thích hợp nếu ứng dụng yêu cầu **profile định dạng cố định**, không phải “định dạng locale sống tự cập nhật”.
+This is a **Java 8 illustrative snippet**, requiring imports `java.text.DecimalFormat`, `java.math.RoundingMode`, `java.math.BigDecimal`. An explicit pattern and symbols suit applications requiring a **fixed formatting profile**, rather than "live locale conventions that update automatically".
 
-### 5.5. NumberFormat.parse không phải validator định dạng nghiêm ngặt
+### 5.5. NumberFormat.parse is not a strict format validator
 
 ~~~java
 NumberFormat formatter =
@@ -259,26 +259,26 @@ ParsePosition pos = new ParsePosition(0);
 Number n = formatter.parse("1234xyz", pos);
 ~~~
 
-Đây là đoạn minh họa cần import `ParsePosition`. Nhiều formatter có thể parse được phần đầu `1234` rồi dừng trước `xyz`. Vì vậy chỉ nhìn thấy `n != null` **không chứng minh toàn bộ input hợp lệ**.
+This illustrative snippet requires importing `ParsePosition`. Many formatters can parse the leading `1234` and stop before `xyz`. Thus, merely seeing `n != null` **does not prove the entire input is valid**.
 
-Nên kiểm tra ít nhất:
+Check at minimum:
 
 ~~~java
 boolean consumedAll = n != null
         && pos.getIndex() == input.length();
 ~~~
 
-Đây là **đoạn minh họa**, cần `input` chính là String đã đưa vào parse. Nhưng **tiêu thụ hết text vẫn chưa đủ để kiểm chứng cú pháp canonical**: formatter có thể lenient, có alternate symbols, grouping không mong đợi hoặc rounding. Nếu input phải theo contract rất chặt, cần một grammar/schema validator và cách parse phù hợp.
+This is an **illustrative snippet**, requiring `input` to be the String passed to parse. Yet **consuming all text is still insufficient to verify canonical syntax**: formatters can be lenient, accept alternate symbols, unexpected grouping, or perform rounding. If input must follow a strict contract, use a grammar/schema validator and an appropriate parser.
 
-### 5.6. Không đổi locale giữa ghi và đọc mà không có metadata
+### 5.6. Do not switch locales between writing and reading without metadata
 
-Chuỗi `1.234` có thể là 1,234 (thousand separator) hoặc 1.234 (decimal fraction) tùy locale. Nếu lưu text do user nhập mà không lưu locale/format profile, quá trình parse về sau dễ gây sai dữ liệu.
+The string `1.234` can mean 1,234 (thousands separator) or 1.234 (decimal fraction) depending on locale. Storing user-entered text without storing its locale/format profile easily corrupts data upon later parsing.
 
-**Với các số cần lưu trữ:** lưu structured numeric value (`BigDecimal`, integer minor units, v.v.), còn localized text chỉ là presentation hoặc input cần parse đúng context.
+**For numbers that need persistence:** store structured numeric values (`BigDecimal`, integer minor units, etc.), treating localized text purely as presentation or contextual input.
 
-## 6. Percent và currency: cùng giá trị nhưng semantics khác
+## 6. Percent and currency: same values, different semantics
 
-### 6.1. Percent dùng tỷ lệ, không tự nhận một giá trị đã nhân 100
+### 6.1. Percent uses ratios, not pre-multiplied 100 values
 
 ~~~java
 NumberFormat percent =
@@ -291,9 +291,9 @@ String text = percent.format(0.125);
 // "12.5%"
 ~~~
 
-`0.125` là một tỷ lệ 12,5%. `getPercentInstance` thường thực hiện nhân với 100 khi format. Nếu ứng dụng đã lưu số 12.5 mang nghĩa “12,5 phần trăm” rồi đưa thẳng vào percent formatter, bạn có thể tạo ra hiển thị 1.250%. Phải thống nhất representation trước.
+`0.125` is a 12.5% ratio. `getPercentInstance` multiplies by 100 when formatting. If the app already stores `12.5` meaning "12.5 percent" and passes it straight to a percent formatter, it will display `1,250%`. Standardize internal representation first.
 
-### 6.2. Currency formatter chọn vị trí/ký hiệu theo locale
+### 6.2. Currency formatter picks placement/symbol by locale
 
 ~~~java
 NumberFormat display =
@@ -302,11 +302,11 @@ NumberFormat display =
 String text = display.format(1234.5);
 ~~~
 
-Chuỗi hiển thị do dữ liệu locale JDK quy định, và số fraction digits mặc định của currency có thể khác nhau. Không tự suy mọi loại tiền có hai chữ số thập phân.
+The output string comes from JDK locale data, and default fraction digits vary across currencies. Never assume every currency has two decimal places.
 
-### 6.3. Locale of user không phải transaction currency
+### 6.3. User locale is not the transaction currency
 
-Một người dùng có locale `vi-VN` có thể thanh toán bằng `USD`. Nếu business state có:
+A user with locale `vi-VN` can pay in `USD`. If business state holds:
 
 ~~~text
 amount: 1234.56
@@ -314,9 +314,9 @@ currencyCode: "USD"
 displayLocale: "vi-VN"
 ~~~
 
-thì không được chỉ gọi `NumberFormat.getCurrencyInstance(viLocale)` rồi ngầm hiểu amount bằng VND. Cần **lưu currencyCode độc lập** và cấu hình formatter đúng mã currency thực tế.
+you must not simply call `NumberFormat.getCurrencyInstance(viLocale)` and implicitly treat the amount as VND. **Store `currencyCode` independently** and configure the formatter with the actual currency code.
 
-### 6.4. Gắn currency rõ ràng
+### 6.4. Set currency explicitly
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -327,9 +327,9 @@ money.setCurrency(usd);
 String displayed = money.format(new BigDecimal("1234.56"));
 ~~~
 
-Đây là **đoạn minh họa Java 8**. Trong production, còn phải quy định số fraction digits và rounding dựa trên business/currency contract. **`setCurrency` không nên được hiểu là tự tính đổi tỷ giá**, và việc chọn symbol/position vẫn tùy locale. Một số formatters có fraction digit defaults thiết lập từ currency locale ban đầu; sau khi đổi currency, phải kiểm tra/configure lại precision nếu nghiệp vụ yêu cầu.
+This is a **Java 8 illustrative snippet**. In production, also define fraction digits and rounding per business/currency contract. **`setCurrency` must never be mistaken for currency conversion**, and symbol/placement choice still depends on locale. Some formatters derive initial fraction digit defaults from the locale's currency; after changing currency, verify/reconfigure precision if business rules require it.
 
-### 6.5. Currency codes, symbols và defaultFractionDigits
+### 6.5. Currency codes, symbols, and defaultFractionDigits
 
 ~~~java
 Currency usd = Currency.getInstance("USD");
@@ -339,22 +339,22 @@ int digits = usd.getDefaultFractionDigits();
 String symbol = usd.getSymbol(Locale.US);
 ~~~
 
-Symbol tùy locale và data, có thể trùng giữa nhiều loại tiền. `"$"` không đủ xác định là USD, CAD hay loại currency khác nếu thiếu context. Dùng **ISO currency code** cho dữ liệu/transaction; symbol chỉ hỗ trợ display.
+Symbols depend on locale and data and can collide across currencies. `"$"` alone cannot distinguish USD, CAD, or other currencies without context. Use **ISO currency codes** in data/transactions; symbols are for display only.
 
-`Currency.getDefaultFractionDigits()` phản ánh metadata currency có trong runtime, **không thay thế** chính sách precision cho hệ thống thanh toán hoặc nghiệp vụ tiền tệ đặc biệt.
+`Currency.getDefaultFractionDigits()` reflects runtime currency metadata and **does not replace** precision policies for payment systems or special currency rules.
 
-### 6.6. Tiền chính xác: dùng BigDecimal hoặc minor units
+### 6.6. Exact money: use BigDecimal or minor units
 
-Với tiền, dùng `BigDecimal`, số minor units theo currency hoặc domain model khác tránh sai số nhị phân của `double`. Đừng round-trip một amount bằng cách format cho người dùng rồi parse trở lại trong business computation.
+For money, use `BigDecimal`, currency minor units, or another domain model that avoids binary `double` rounding errors. Never round-trip an amount by formatting it for the user and parsing it back in business calculations.
 
-## 7. Ngày giờ: DateTimeFormatter với FormatStyle và Locale
+## 7. Date and time: DateTimeFormatter with FormatStyle and Locale
 
-Java 8 có `java.time.format.DateTimeFormatter`, `FormatStyle`:
+Java 8 has `java.time.format.DateTimeFormatter` and `FormatStyle`:
 
-- `FULL`: phong cách đầy đủ, nhiều thông tin.
-- `LONG`: chi tiết.
-- `MEDIUM`: mức trung gian.
-- `SHORT`: ngắn gọn.
+- `FULL`: full style, richest detail.
+- `LONG`: detailed.
+- `MEDIUM`: intermediate level.
+- `SHORT`: concise.
 
 ### 7.1. LocalDate: localized date
 
@@ -373,9 +373,9 @@ String usText = date.format(us);
 String deText = date.format(de);
 ~~~
 
-Các formatter trên cùng nhận một ngày, nhưng cho output thường khác nhau. Đặc biệt `SHORT` có thể dùng năm hai chữ số, không nên coi localized short string là định dạng lưu trữ không gây mơ hồ.
+Both formatters receive the same date yet typically produce different outputs. In particular, `SHORT` may use a two-digit year; never treat a localized short string as an unambiguous storage format.
 
-### 7.2. DateTimeFormatter immutable và thread-safe
+### 7.2. DateTimeFormatter is immutable and thread-safe
 
 ~~~java
 DateTimeFormatter german = DateTimeFormatter
@@ -384,12 +384,12 @@ DateTimeFormatter german = DateTimeFormatter
 
 DateTimeFormatter american = german.withLocale(Locale.US);
 
-// german vẫn dùng Locale.GERMANY.
+// german still uses Locale.GERMANY.
 ~~~
 
-`withLocale` trả **một formatter mới**; nó không mutate instance gốc. `DateTimeFormatter` bất biến và thread-safe theo contract Java 8, nên có thể tái sử dụng khi đã xác định đúng locale/zone/pattern.
+`withLocale` returns **a new formatter**; it does not mutate the original instance. `DateTimeFormatter` is immutable and thread-safe per the Java 8 contract, so it can be reused once locale/zone/pattern are properly configured.
 
-### 7.3. Các factory ngày/giờ khác
+### 7.3. Other date/time factories
 
 ~~~java
 DateTimeFormatter dateFmt = DateTimeFormatter
@@ -405,9 +405,9 @@ DateTimeFormatter both = DateTimeFormatter
         .withLocale(Locale.US);
 ~~~
 
-Đây là đoạn minh họa với imports `DateTimeFormatter`/`FormatStyle`. Phải truyền loại temporal phù hợp vào `format`: `LocalDate` không có trường giờ, và một số date-time styles cần zone information. Đừng áp formatter FULL cho object thiếu các trường mà pattern yêu cầu.
+This illustrative snippet requires `DateTimeFormatter`/`FormatStyle` imports. You must pass a compatible temporal object to `format`: `LocalDate` has no time fields, and certain date-time styles require zone information. Do not apply a `FULL` formatter to an object lacking the fields the pattern expects.
 
-### 7.4. ofPattern có locale với tên tháng
+### 7.4. ofPattern with locale for month names
 
 ~~~java
 DateTimeFormatter formatter =
@@ -416,24 +416,24 @@ DateTimeFormatter formatter =
 String text = LocalDate.of(2024, 2, 29).format(formatter);
 ~~~
 
-Pattern cố định phần trật tự nhưng tên tháng `MMM` vẫn do dữ liệu locale quyết định. Nếu muốn format mang tính interchange và không phụ thuộc tên tháng, chọn ISO hoặc định dạng số cố định thích hợp.
+The pattern fixes the ordering, yet `MMM` month names still come from locale data. If you want an interchange format independent of month names, pick ISO or an appropriate fixed numeric format.
 
-**Lưu ý pattern:** trong `DateTimeFormatter`, `u` là proleptic year, `y` là year-of-era. Đừng sao chép `yyyy` tùy tiện khi hệ thống có yêu cầu lịch sử/era; `uuuu` thường rõ hơn cho năm ISO proleptic trong pattern kỹ thuật.
+**Pattern note:** in `DateTimeFormatter`, `u` is proleptic year while `y` is year-of-era. Do not blindly copy `yyyy` when systems involve historical/era requirements; `uuuu` is usually clearer for ISO proleptic years in technical patterns.
 
-### 7.5. Không dùng localized date làm wire format lâu dài
+### 7.5. Do not use localized dates as a long-term wire format
 
-Nếu API cần ngày chính xác, dùng ISO date:
+If an API needs exact dates, use ISO date:
 
 ~~~java
 String stored = date.format(DateTimeFormatter.ISO_LOCAL_DATE);
 // "2024-02-29"
 ~~~
 
-Với `Instant`, dùng ISO instant kèm `Z`/offset phù hợp; với sự kiện dùng thời gian local, phải kèm zone/offset để tránh ambiguity. Locale display có thể thay đổi nhưng định dạng lưu trữ theo contract cần ổn định.
+For `Instant`, use ISO instant with `Z`/appropriate offset; for events in local time, include zone/offset to avoid ambiguity. Display locales may change, whereas contract storage formats must stay stable.
 
-## 8. Locale, timezone và chronology: ba trục riêng
+## 8. Locale, timezone, and chronology: three independent axes
 
-### 8.1. Locale không đổi múi giờ
+### 8.1. Locale does not change the timezone
 
 ~~~java
 Instant instant = Instant.parse("2025-01-15T08:30:00Z");
@@ -443,9 +443,9 @@ ZonedDateTime hcm =
         instant.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Cả hai là **cùng một instant** nhưng local time khác. Locale của người xem **không** được dùng thay cho `ZoneId`. Người dùng nói tiếng Việt có thể ở Đức; người dùng nói tiếng Đức có thể ở Việt Nam.
+Both represent **the exact same instant** with different local wall times. The viewer's locale **must not** be used as a substitute for `ZoneId`. A Vietnamese speaker can be in Germany; a German speaker can be in Vietnam.
 
-### 8.2. Render theo locale VÀ zone đã chọn
+### 8.2. Render with BOTH chosen locale and zone
 
 ~~~java
 DateTimeFormatter textFormat = DateTimeFormatter
@@ -456,23 +456,23 @@ String forUser = textFormat.format(
         instant.atZone(ZoneId.of("Asia/Ho_Chi_Minh")));
 ~~~
 
-Đây là **đoạn minh họa Java 8**. Luồng đúng là **Instant → ZoneId → ZonedDateTime → locale formatter**. Dữ liệu locale quyết định cách viết, zone quyết định giờ hiển thị. `DateTimeFormatter.withZone(zone)` cũng là một công cụ hợp lệ khi format một `Instant`, nhưng vẫn cần chọn locale riêng.
+This is a **Java 8 illustrative snippet**. The proper flow is **Instant → ZoneId → ZonedDateTime → locale formatter**. Locale data determines how text is written; zone determines the displayed clock time. `DateTimeFormatter.withZone(zone)` is also valid when formatting an `Instant`, though locale still must be selected separately.
 
-### 8.3. Chronology không phải timezone
+### 8.3. Chronology is not timezone
 
-`Chronology` xác định hệ lịch và quy tắc ngày; `ZoneId` xác định offset/timezone. Một locale đôi khi có Unicode extensions ảnh hưởng cách chọn lịch/numbering, tùy API và version. Đừng mặc định một calendar được chọn chỉ vì user dùng một locale; nếu ứng dụng dùng lịch cụ thể, chỉ định chronology và test.
+`Chronology` defines the calendar system and date rules; `ZoneId` defines offsets/timezone rules. A locale sometimes carries Unicode extensions affecting calendar/numbering choices, depending on API and version. Never assume a particular calendar is selected merely because a user uses a locale; if the app requires a specific calendar, specify the chronology explicitly and test it.
 
-### 8.4. DST tạo giờ local không tồn tại hoặc lặp lại
+### 8.4. DST creates nonexistent or ambiguous local times
 
-Một số timezone có DST, nên một `LocalDateTime` có thể bị ambiguous hoặc nonexistent ở thời điểm chuyển giờ. Locale không giải quyết vấn đề này. Với sự kiện thực, dùng `Instant` và `ZoneId` hoặc `OffsetDateTime` theo contract; khi biến đổi từ user-entered local time cần xử lý DST/zone rules.
+Some timezones observe DST, so a `LocalDateTime` can be ambiguous or nonexistent during clock transitions. Locale does not solve this. For real events, use `Instant` and `ZoneId` or `OffsetDateTime` per contract; when converting user-entered local times, handle DST/zone rules explicitly.
 
-### 8.5. Ngày tháng local không tự là Instant
+### 8.5. A local date is not automatically an Instant
 
-`LocalDate` chỉ là ngày, không có giờ/zone. Không lấy `Locale.getDefault()` để tùy tiện biến nó thành UTC timestamp. Nếu nghiệp vụ cần một thời điểm, phải định nghĩa múi giờ và thời điểm trong ngày.
+`LocalDate` is strictly a calendar date without time or zone. Do not use `Locale.getDefault()` to arbitrarily turn it into a UTC timestamp. If business logic needs a point in time, define the timezone and time-of-day rules explicitly.
 
-## 9. Parse localized date/number: phải giữ cùng context
+## 9. Parsing localized dates/numbers: must preserve the same context
 
-### 9.1. Date parse theo đúng locale formatter
+### 9.1. Parse dates with the matching locale formatter
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -484,37 +484,37 @@ DateTimeFormatter f = DateTimeFormatter
 String text = f.format(date);
 LocalDate restored = LocalDate.parse(text, f);
 
-// restored.equals(date) == true trong trường hợp ví dụ.
+// restored.equals(date) == true in this example case.
 ~~~
 
-Nếu text nhập theo một locale mà server parse bằng locale khác, có thể có lỗi hoặc kết quả ngày khác. Hãy đính kèm locale context vào request hoặc áp quy ước input machine rõ ràng.
+If text is entered in one locale and parsed on the server with another, errors or wrong dates can result. Attach locale context to the request or enforce a clear machine input convention.
 
-### 9.2. SHORT dates và hai chữ số năm có mơ hồ
+### 9.2. SHORT dates and two-digit years are ambiguous
 
-Một localized short date có thể chỉ chứa năm hai chữ số và tùy các quy tắc parser để suy ra thế kỷ. Ví dụ demo có thể round-trip cho năm 2024, **không đủ chứng minh tất cả ngày lịch sử/tương lai đều round-trip**. Nếu cần lưu trữ ngày lâu dài và chính xác, dùng ISO local date với bốn chữ số năm và schema thống nhất.
+A localized short date may only have a two-digit year and rely on parser rules to infer the century. A demo round-tripping 2024 **does not prove all historical/future dates round-trip**. For long-term accurate date storage, use ISO local dates with four-digit years and a consistent schema.
 
-### 9.3. NumberFormat parsing thường lenient
+### 9.3. NumberFormat parsing is often lenient
 
-`NumberFormat.parse(String)` có thể chấp nhận một prefix hợp lệ hoặc có các quy tắc parse linh hoạt. Một kết quả `Number` không có nghĩa toàn bộ input theo chuẩn. Dùng `ParsePosition` để phát hiện trailing text; khi domain yêu cầu canonical grammar, cần validation độc lập.
+`NumberFormat.parse(String)` can accept a valid prefix or apply lenient parsing rules. A non-null `Number` result does not mean the entire input is well-formed. Use `ParsePosition` to detect trailing text; when a domain requires canonical grammar, apply independent validation.
 
-### 9.4. Parse không tự làm rõ business precision
+### 9.4. Parsing does not automatically establish business precision
 
-Một localized number có thể được parse thành `Long` hoặc `Double` tùy nội dung/formatter. Với tiền chính xác, nếu dùng `DecimalFormat`, cân nhắc `setParseBigDecimal(true)` (API Java 8) và validate kết quả/scale. Không chuyển số tiền qua `double` rồi kỳ vọng giữ nguyên mọi chữ số thập phân.
+A localized number may parse into `Long` or `Double` depending on content/formatter. For exact money, if using `DecimalFormat`, consider `setParseBigDecimal(true)` (Java 8 API) and validate the result/scale. Never pass monetary values through `double` expecting all decimal digits to survive.
 
-### 9.5. Tránh format → parse như bước tính toán
+### 9.5. Avoid format → parse as a calculation step
 
-Một code như:
+Code such as:
 
 ~~~java
 String s = NumberFormat.getCurrencyInstance(locale).format(amount);
-// Parse s rồi cộng với các amount khác: không khuyến nghị.
+// Parsing s and adding it to other amounts: not recommended.
 ~~~
 
-có thể làm mất fraction digits vì format đã round, hoặc parse sai currency/localedata. Business logic nên làm việc trên `BigDecimal`/numeric typed values, cuối cùng mới hiển thị cho người dùng.
+can lose fractional digits due to display rounding, or fail to parse currency/locale data. Business logic should operate on `BigDecimal`/typed numeric values, formatting only at the final presentation step.
 
-## 10. String.format và Formatter: locale nên là tham số tường minh
+## 10. String.format and Formatter: locale should be an explicit parameter
 
-`String.format` có overload nhận `Locale`:
+`String.format` has an overload accepting `Locale`:
 
 ~~~java
 String us = String.format(
@@ -524,27 +524,27 @@ String de = String.format(
         Locale.GERMANY, "%,.2f", 12345.5);
 ~~~
 
-`%,.2f` yêu cầu grouping và hai fraction digits, nhưng dấu phân cách theo locale. Nếu gọi `String.format("%,.2f",...)` không truyền locale thì có thể dùng default format locale, tạo output khác trên các máy.
+`%,.2f` requests grouping and two fraction digits, with separators taken from the locale. Calling `String.format("%,.2f",...)` without a locale uses the default format locale, producing different output across machines.
 
-### 10.1. Những trường hợp phù hợp
+### 10.1. Appropriate cases
 
-- Text hiển thị nhanh trong UI hoặc log dành cho con người.
-- Một thông báo ngắn cần formatting theo user locale.
-- Tạo output mẫu trong CLI với locale được chọn.
+- Quick display text in UI or human-readable logs.
+- Short messages needing formatting in the user's locale.
+- Generating sample CLI output with a chosen locale.
 
-### 10.2. Những trường hợp không nên phụ thuộc locale default
+### 10.2. Cases that must not depend on the default locale
 
-- Key/value của giao thức máy–máy.
-- JSON numeric field cần số thực, không phải text có grouping.
-- CSV/TSV được định nghĩa có dấu phân cách chuẩn cố định.
-- Identifier, checksum, canonical signatures.
-- Filename hoặc database key cần ổn định.
+- Machine-to-machine protocol keys/values.
+- JSON numeric fields expecting real numbers, not grouped text.
+- CSV/TSV defined with fixed standard delimiters.
+- Identifiers, checksums, canonical signatures.
+- Filenames or database keys requiring stability.
 
-Nếu đang tạo text “giống số” cho máy đọc, hãy dùng `BigDecimal.toPlainString()`, ISO timestamps và schema rõ ràng, không lấy localized `NumberFormat.format` làm định dạng chuẩn.
+When producing "number-like" text for machines, use `BigDecimal.toPlainString()`, ISO timestamps, and clear schemas—never localized `NumberFormat.format` as a canonical format.
 
-## 11. MessageFormat: định dạng thông báo dựa trên locale
+## 11. MessageFormat: locale-based message formatting
 
-Để kết hợp bản dịch câu với các đối số là số/ngày/tiền, Java 8 có `java.text.MessageFormat`.
+To combine translated sentence templates with number/date/currency arguments, Java 8 provides `java.text.MessageFormat`.
 
 ~~~java
 MessageFormat message = new MessageFormat(
@@ -555,68 +555,68 @@ String result = message.format(new Object[] {3});
 // "You've got 3 items"
 ~~~
 
-Ở đây `{0,number,integer}` yêu cầu định dạng đối số index 0 như số nguyên. `MessageFormat` dùng locale khi tạo các subformats; code không nên tự ghép string với số tiền/ngày bằng dấu cộng cho mọi ngôn ngữ.
+Here `{0,number,integer}` formats argument index 0 as an integer. `MessageFormat` uses the locale when creating subformats; code should not concatenate numbers/dates with `+` identically across all languages.
 
-### 11.1. Quy tắc dấu nháy đơn đặc biệt
+### 11.1. Special single-quote rule
 
-Trong pattern của `MessageFormat`, dấu nháy đơn `'` được dùng để quote phần literal; muốn hiện **một dấu nháy đơn** thường phải viết `''`.
+In `MessageFormat` patterns, the single quote `'` quotes literal text; to display **one single quote**, you typically must write `''`.
 
 ~~~text
 Pattern: You''ve got {0,number,integer} items
 Output:  You've got 3 items
 ~~~
 
-Nếu dịch giả sửa message pattern nhưng không biết luật dấu nháy, placeholder có thể bị quote sai và không được thay đối số. Cần tests cho những message chứa apostrophes, dấu ngoặc nhọn, nhiều tham số.
+If translators edit message patterns without knowing the quoting rule, placeholders can accidentally become quoted literals and stop substituting arguments. Add tests for messages containing apostrophes, braces, and multiple arguments.
 
-### 11.2. Đừng gọi setLocale rồi tin mọi subformat đã tạo tự đổi
+### 11.2. Do not call setLocale expecting existing subformats to update automatically
 
-`MessageFormat.setLocale` thay locale liên quan đến việc tạo/so sánh subformats, nhưng các subformats đã được tạo từ pattern trước đó **không nhất thiết thay đổi theo**. Thay vì mutate một formatter được chia sẻ giữa các request locale khác nhau, tạo `MessageFormat(pattern, requestLocale)` riêng, hoặc quản lý immutable configuration + fresh formatter.
+`MessageFormat.setLocale` changes the locale used for subsequent subformat creation/comparison, yet subformats already built from an earlier pattern **do not necessarily update**. Instead of mutating a shared formatter across different request locales, construct a dedicated `MessageFormat(pattern, requestLocale)`, or manage immutable configuration + fresh formatters.
 
-### 11.3. MessageFormat khác ResourceBundle
+### 11.3. MessageFormat vs. ResourceBundle
 
-- `ResourceBundle` chọn **nội dung chuỗi dịch** theo locale (cùng các fallback/control rules).
-- `MessageFormat` thay tham số và **định dạng giá trị** trong chuỗi đó theo locale.
-- `NumberFormat` và `DateTimeFormatter` xử lý số/ngày độc lập với văn bản câu.
+- `ResourceBundle` selects **translated string content** by locale (with fallback/control rules).
+- `MessageFormat` substitutes arguments and **formats values** inside that string by locale.
+- `NumberFormat` and `DateTimeFormatter` handle numbers/dates independently of sentence text.
 
-Một locale number formatter không tự dịch các nhãn “Order”, “Total”, “Paid”. Muốn quốc tế hóa UI, cần cả translation content và formatting.
+A locale number formatter does not automatically translate labels like "Order", "Total", or "Paid". Internationalizing a UI requires both translation content and formatting.
 
-### 11.4. Hạn chế của MessageFormat với ngữ pháp đa ngôn ngữ
+### 11.4. Limitations of MessageFormat for multilingual grammar
 
-`MessageFormat` cơ bản có index parameters và choice formats, nhưng không tự giải quyết mọi vấn đề plural/gender/grammar của mọi ngôn ngữ. Với sản phẩm yêu cầu internationalization phức tạp, cân nhắc giải pháp message localization hỗ trợ chuẩn plurals theo công cụ/ngôn ngữ ứng dụng và quản lý translation workflow phù hợp.
+Basic `MessageFormat` has indexed arguments and choice formats, yet does not automatically solve plural/gender/grammar rules for every language. For products requiring rich internationalization, consider localization tooling supporting standard plural rules appropriate for your stack and translation workflow.
 
-## 12. Các phiên bản JDK có thể dùng dữ liệu locale KHÁC nhau
+## 12. Different JDK versions can use DIFFERENT locale data
 
-### 12.1. “Hiện hành” là dữ liệu của runtime, không phải một bảng đóng băng
+### 12.1. "Current" means runtime data, not a frozen table
 
-Theo tài liệu Oracle, từ JDK 9, locale data CLDR được ưu tiên theo mặc định. Các bản JDK mới tiếp tục cập nhật CLDR, làm thay đổi text hiển thị như pattern ngày/giờ, symbol currency, grouping, month/era names hoặc các quy tắc liên quan.
+Per Oracle documentation, since JDK 9, CLDR locale data has been preferred by default. Newer JDK releases continue updating CLDR, changing display text such as date/time patterns, currency symbols, grouping, month/era names, or related rules.
 
-**Dẫn chứng hiện hành:** Oracle JDK 26 dùng dữ liệu **CLDR 48**. Không nên giả định chuỗi định dạng chính xác giống nhau giữa JDK 8, 17, 21, 25 và 26, dù cùng `Locale` và cùng code.
+**Current evidence:** Oracle JDK 26 uses **CLDR 48**. Never assume exact formatted strings stay identical across JDK 8, 17, 21, 25, and 26, even with the same `Locale` and code.
 
-### 12.2. Ví dụ tình huống khác biệt
+### 12.2. Example difference scenario
 
-Một hệ thống có test cố định:
+A system with a hardcoded test:
 
 ~~~text
 DateFormat.MEDIUM(Locale.UK) == "19-Mar-2024"
 ~~~
 
-có thể hỏng sau nâng JDK/CLDR vì cách viết ngày thay đổi. **Đừng sửa test bằng cách bắt format tự quay về pattern cũ trên mọi locale** nếu sản phẩm thật muốn dùng quy ước locale cập nhật.
+can break after a JDK/CLDR upgrade when date formatting conventions update. **Do not fix the test by forcing every locale back to the old pattern** if the product genuinely wants up-to-date locale conventions.
 
-Giải pháp tùy mục tiêu:
+Solutions by goal:
 
-1. **UI hiển thị theo hiện hành:** chấp nhận/kiểm tra thay đổi dữ liệu locale, test semantic + visual snapshot có version.
-2. **Output contract bắt buộc cố định:** chọn pattern/ISO/decimal symbols rõ và version hợp đồng.
-3. **Chính sách phiên bản dữ liệu locale:** ghi nhận phiên bản JDK/CLDR/runtime cho deployment, đánh giá regression khi nâng cấp.
+1. **Live localized UI:** accept/review locale data updates, test semantics + versioned visual snapshots.
+2. **Strict fixed output contract:** use explicit patterns/ISO/decimal symbols and version the contract.
+3. **Locale data versioning policy:** record JDK/CLDR/runtime versions per deployment and evaluate regressions during upgrades.
 
-### 12.3. Đừng phụ thuộc cơ chế legacy provider
+### 12.3. Do not depend on legacy provider mechanisms
 
-Một số bài hướng dẫn cũ khuyên dùng `java.locale.providers=COMPAT` hoặc `JRE` để phục hồi behavior cũ. Đây **không phải khuyến nghị cho Java hiện đại**: Oracle đã loại bỏ dữ liệu locale legacy `COMPAT/JRE` từ JDK 23. JDK hiện đại mặc định dùng CLDR; tùy platform/config có thể có `HOST` và `SPI`.
+Some older guides advise `java.locale.providers=COMPAT` or `JRE` to restore legacy behavior. This is **not recommended for modern Java**: Oracle removed legacy `COMPAT/JRE` locale data in JDK 23. Modern JDKs default to CLDR; `HOST` and `SPI` may also exist depending on platform/config.
 
-Nếu ứng dụng cần provider preference, property `java.locale.providers` được đọc/cached khi khởi tạo locale services; phải cấu hình theo **launcher/runtime deployment**, không kỳ vọng đổi nó giữa request bằng `System.setProperty` sẽ tác động ngay.
+If your application needs a provider preference, the `java.locale.providers` property is read/cached when locale services initialize; configure it at **launcher/runtime deployment**, rather than expecting runtime `System.setProperty` calls between requests to take effect immediately.
 
-### 12.4. Không dùng pattern xưa để cố đúng “ngữ pháp hiện hành”
+### 12.4. Do not use old patterns to force "current grammar"
 
-Nếu sản phẩm chủ đích hiển thị chuẩn locale hiện hành, hãy dùng các factories localized:
+If the product intends to display current locale standards, use localized factories:
 
 ~~~java
 NumberFormat.getNumberInstance(locale);
@@ -624,34 +624,34 @@ DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
         .withLocale(locale);
 ~~~
 
-Chúng cho phép runtime cung cấp dữ liệu locale hiện có. Dùng pattern cố định chỉ khi product requirement thật sự nói “mọi lần phải có thứ tự và dấu này”, và cần chấp nhận rằng output khi đó có thể **không hoàn toàn theo quy ước locale mới nhất**.
+These let the runtime supply current locale data. Use fixed patterns only when product requirements genuinely mandate "always use this exact order and punctuation", accepting that output may **not match the newest locale conventions**.
 
-### 12.5. Locale data không giống tzdb
+### 12.5. Locale data is not tzdb
 
-JDK cũng cập nhật dữ liệu múi giờ (tzdb) theo các thay đổi luật địa phương. **CLDR** ảnh hưởng tên/format; **tzdb** ảnh hưởng offset/DST. Cần test cả hai khi ứng dụng có lịch hẹn, chuyến bay, hóa đơn theo giờ địa phương hoặc các sự kiện xuyên múi giờ.
+The JDK also updates timezone data (`tzdb`) for local legislative changes. **CLDR** affects display names/formats; **tzdb** affects offsets/DST. Test both when applications schedule appointments, flights, invoices in local time, or cross-timezone events.
 
-## 13. Ví dụ Java 8 hoàn chỉnh: dùng dữ liệu locale mà vẫn kiểm thử ổn định
+## 13. Complete Java 8 example: using locale data while testing reliably
 
-Bài sample kiểm tra:
+This sample verifies:
 
-1. Đọc `Locale.Category.FORMAT` và `DISPLAY`.
-2. Chứng minh no-arg `NumberFormat.getNumberInstance()` tuân theo default FORMAT.
-3. Định dạng số theo Mỹ/Đức và kiểm tra hai biểu diễn khác nhau.
-4. Round-trip số theo formatter/locale Đức, kiểm tra toàn input bằng `ParsePosition`.
-5. Nhận biết parser có thể chấp nhận prefix của input.
-6. Định dạng percent 0.125 theo Mỹ.
-7. Xác định currency codes theo US, JP, VN, nhưng không hard-code currency symbol.
-8. Format+parse date SHORT theo Mỹ/Đức với cùng date.
-9. Dùng ISO local date cho dữ liệu ổn định.
-10. Chứng minh `DateTimeFormatter.withLocale` không mutate original.
-11. Chứng minh timezone làm đổi wall time nhưng giữ cùng Instant.
-12. `MessageFormat` với apostrophe escaping.
-13. Custom `DecimalFormat` có symbols, pattern và rounding policy tường minh.
-14. `String.format(Locale,...)` khác nhau theo locale.
+1. Reading `Locale.Category.FORMAT` and `DISPLAY`.
+2. Proving no-arg `NumberFormat.getNumberInstance()` follows the `FORMAT` default.
+3. Formatting numbers for US/Germany and checking the two representations differ.
+4. Round-tripping a number with the German formatter/locale, checking full input consumption via `ParsePosition`.
+5. Detecting that the parser can accept an input prefix.
+6. Formatting percent `0.125` for US.
+7. Checking currency codes for US, JP, VN without hard-coding currency symbols.
+8. Formatting + parsing SHORT dates for US/Germany on the same date.
+9. Using ISO local date for stable data.
+10. Proving `DateTimeFormatter.withLocale` does not mutate the original.
+11. Proving timezone changes wall time while keeping the same `Instant`.
+12. `MessageFormat` with apostrophe escaping.
+13. Custom `DecimalFormat` with explicit symbols, pattern, and rounding policy.
+14. `String.format(Locale,...)` differing by locale.
 
-**Vì output localized có thể thay đổi giữa JDK/CLDR versions, demo in kết quả semantic dạng boolean thay vì khóa chặt toàn bộ chuỗi localized.** Chỉ những chuỗi được chỉ rõ hợp đồng (`vi-VN` tag, ISO, currency codes, MessageFormat tiếng Anh, decimal profile) mới được in nguyên văn. Đây là cách kiểm thử đúng trọng tâm “dữ liệu locale hiện hành”.
+**Because localized output can change across JDK/CLDR versions, the demo prints semantic boolean results instead of locking down all localized strings.** Only contract-fixed strings (`vi-VN` tag, ISO, currency codes, English MessageFormat, explicit decimal profile) are printed verbatim. This is the right way to test "current locale data".
 
-Lưu vào **LocaleFormattingDemo.java**:
+Save to **LocaleFormattingDemo.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -773,16 +773,16 @@ public final class LocaleFormattingDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK có hỗ trợ target Java 8:
+Compile and run on a JDK supporting target Java 8:
 
 ~~~bash
 javac --release 8 LocaleFormattingDemo.java
 java LocaleFormattingDemo
 ~~~
 
-Nếu dùng trực tiếp JDK 8, lệnh biên dịch là `javac LocaleFormattingDemo.java`. Mã dùng API Java 8; trên một số JDK mới, compiler có thể cảnh báo target 8 cũ nhưng vẫn biên dịch/chạy thành công.
+If using JDK 8 directly, the compile command is `javac LocaleFormattingDemo.java`. The code uses Java 8 APIs; on newer JDKs, the compiler may warn about legacy target 8 while still compiling/running cleanly.
 
-**Stdout thực tế đã chạy và kiểm chứng:**
+**Actual stdout run and verified:**
 
 ~~~text
 Vietnam language tag = vi-VN
@@ -809,481 +809,481 @@ explicit decimal profile = 1,234.57
 String.format differs by locale = true
 ~~~
 
-### 13.1. Vì sao default FORMAT matched là true?
+### 13.1. Why is default FORMAT matched true?
 
-`NumberFormat.getNumberInstance()` không nhận locale sử dụng default của `Locale.Category.FORMAT`. So sánh với factory được truyền chính locale FORMAT là cách xác minh hợp đồng mà không phụ thuộc tên/định dạng chuỗi của máy chạy.
+`NumberFormat.getNumberInstance()` without a locale uses the `Locale.Category.FORMAT` default. Comparing it with the factory given the explicit `FORMAT` locale verifies the contract without depending on the host machine's formatting strings.
 
-Trong hệ thống thật, **đừng gọi default factory cho request nhiều user**; hãy truyền request locale tường minh.
+In real systems, **do not call the default factory for multi-user requests**; pass the request locale explicitly.
 
-### 13.2. Vì sao không in chính xác localized text cho Đức/Vietnam?
+### 13.2. Why not print exact localized text for Germany/Vietnam?
 
-Mục tiêu là kiểm thử semantics vẫn đúng khi JDK cập nhật dữ liệu CLDR. Nếu in và assert nguyên văn tất cả strings localized, một upgrade hoàn toàn hợp lệ (dấu nhóm, kiểu viết ngày, symbol) có thể khiến test hỏng không liên quan đến logic.
+The goal is semantic testing that stays valid when the JDK updates CLDR data. If you print and assert every localized string verbatim, a completely valid upgrade (grouping separator, date style, symbol) can break tests unrelated to logic.
 
-Ở sản phẩm cần screenshot/layout QA, có thể **kiểm tra trực quan text thật** trong một test được pin JDK/CLDR version, song song với test semantic ổn định như demo.
+In products needing screenshot/layout QA, you can **visually inspect real text** in tests pinned to a JDK/CLDR version, alongside stable semantic tests like this demo.
 
-### 13.3. Vì sao parse text Đức thành công chưa đủ đảm bảo input luôn hợp lệ?
+### 13.3. Why is successfully parsing German text insufficient to guarantee input is always valid?
 
-Ở ví dụ, parser đọc lại chính chuỗi do formatter Đức tạo ra và có `ParsePosition` xác nhận đã consume hết. Nhưng một chuỗi khác có prefix số hợp lệ và trailing garbage vẫn có thể tạo `Number` non-null. Vì vậy demo in `partial parse detectable = true`.
+In the example, the parser re-reads the exact string generated by the German formatter and uses `ParsePosition` to confirm full consumption. However, another string with a valid numeric prefix and trailing garbage can still yield a non-null `Number`. Hence the demo prints `partial parse detectable = true`.
 
-**Quan trọng:** kiểm tra `pos.getIndex()==input.length()` là điều kiện cần trong nhiều use cases, nhưng không phải validation đầy đủ cho canonical numeric text.
+**Important:** checking `pos.getIndex()==input.length()` is necessary in many use cases, yet not sufficient validation for canonical numeric text.
 
-### 13.4. Vì sao các currency codes ổn định mà symbols không được in?
+### 13.4. Why are currency codes stable while symbols are not printed?
 
-`Currency.getInstance(Locale.US/JAPAN/vi-VN)` cung cấp các currency codes `USD`, `JPY`, `VND` trong dữ liệu runtime được thử. Symbols và vị trí symbol là dữ liệu display có thể thay đổi theo locale/profile/JDK, nên demo chỉ khẳng định formatter chọn currency tương ứng.
+`Currency.getInstance(Locale.US/JAPAN/vi-VN)` yields currency codes `USD`, `JPY`, `VND` in the tested runtime data. Symbols and symbol placement are display data that vary by locale/profile/JDK, so the demo only asserts that the formatter selects the corresponding currency.
 
-Nếu giao dịch thực có currencyCode khác currency của vùng, ứng dụng phải chỉ định currency thực và test currency code của transaction.
+If an actual transaction has a `currencyCode` different from the region's currency, the application must specify the actual currency and test the transaction's currency code.
 
-### 13.5. Vì sao các dates round-trip trong demo?
+### 13.5. Why do dates round-trip in the demo?
 
-`DateTimeFormatter.ofLocalizedDate(SHORT)` với US hoặc Germany chuyển ngày 29-02-2024 thành chuỗi theo locale và parse lại bằng **cùng formatter**. Đây là trường hợp được thử xác minh, **không phải chứng minh mọi ngày lịch sử có thể round-trip với short pattern hai chữ số năm**.
+`DateTimeFormatter.ofLocalizedDate(SHORT)` with US or Germany formats 2024-02-29 into a localized string and parses it back with **the same formatter**. This verifies the tested case, **not that every historical date round-trips with a two-digit year short pattern**.
 
-### 13.6. Vì sao timezone thay đổi wall time nhưng không Instant?
+### 13.6. Why does timezone change wall time but not Instant?
 
-`08:30Z` tại UTC và local time tại Asia/Ho_Chi_Minh là hai cách biểu diễn **cùng một thời điểm**. Zone rules xác định giờ local; locale ảnh hưởng cách viết ra cho người xem. Hai trục phải được chọn riêng.
+`08:30Z` in UTC and local time in `Asia/Ho_Chi_Minh` are two views of **the exact same point in time**. Zone rules govern local clock time; locale governs how it is written for the viewer. Both axes must be selected independently.
 
-### 13.7. Vì sao custom decimal profile khác localized number factory?
+### 13.7. Why does a custom decimal profile differ from a localized number factory?
 
-`DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))` với rounding HALF_UP tạo output theo **quy tắc đã khóa**. Nó hữu ích khi contract yêu cầu chính xác grouping/digits/rounding. Ngược lại localized factory để runtime chọn conventions hiện hành cho locale.
+`DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))` with `HALF_UP` rounding produces output under **locked rules**. It is useful when a contract demands exact grouping/digits/rounding. Conversely, localized factories let the runtime apply current conventions for a locale.
 
-### 13.8. Những gì chương trình không làm
+### 13.8. What the program does not do
 
-- Không tự thay JVM default locale, tránh shared mutable global state.
-- Không yêu cầu internet hoặc đọc resource bundle ngoài.
-- Không hard-code expected month names từ CLDR.
-- Không dùng số thời gian hiện tại dễ biến đổi.
-- Không so throughput các formatter.
-- Không khẳng định văn bản localized của mọi JDK/version sẽ giống nhau.
+- Does not mutate the JVM default locale, avoiding shared mutable global state.
+- Does not require internet access or external resource bundles.
+- Does not hard-code expected CLDR month names.
+- Does not use volatile current-time clocks.
+- Does not benchmark formatter throughput.
+- Does not assert that localized text across all JDK/versions will be identical.
 
-## 14. Thiết kế backend nhiều người dùng và caching formatters
+## 14. Multi-user backend design and caching formatters
 
-### 14.1. Request context nên mang đủ ba thông tin
+### 14.1. Request context should carry all three pieces of info
 
-Một model hiển thị sự kiện thường cần:
+An event display model typically needs:
 
 ~~~text
-localeTag   = "vi-VN"
-zoneId      = "Asia/Ho_Chi_Minh"
-currencyCode = "USD"  // Nếu hiển thị số tiền bằng USD
+localeTag    = "vi-VN"
+zoneId       = "Asia/Ho_Chi_Minh"
+currencyCode = "USD"  // If displaying amounts in USD
 ~~~
 
-**Đừng chỉ lưu `Locale` rồi suy ra zone/currency.** User có thể đổi preferred language mà không đổi timezone, hoặc thực hiện giao dịch nhiều loại tiền.
+**Do not store only `Locale` and infer zone/currency.** A user can switch preferred language without changing timezone, or transact in multiple currencies.
 
-### 14.2. DateTimeFormatter có thể cache theo locale/style/zone nếu cấu hình đúng
+### 14.2. DateTimeFormatter can be cached by locale/style/zone if configured properly
 
-Vì `DateTimeFormatter` immutable/thread-safe, có thể cache formatter được cấu hình đầy đủ theo locale và format style khi workload cần. Cần hiểu runtime data updates xảy ra theo deployment, không giả định CLDR tự cập nhật giữa chừng trên một JVM đang chạy.
+Because `DateTimeFormatter` is immutable/thread-safe, fully configured formatters can be cached by locale and format style when workloads warrant it. Note that runtime data updates occur upon deployment; do not assume CLDR refreshes mid-flight inside a running JVM.
 
-### 14.3. NumberFormat và DecimalFormat không thread-safe
+### 14.3. NumberFormat and DecimalFormat are not thread-safe
 
-Javadoc Java 8 nói `NumberFormat` nhìn chung không synchronized. `DecimalFormat` là mutable subclass với setters như `setMinimumFractionDigits`, `setRoundingMode`, `setCurrency`.
+Java 8 JavaDoc states `NumberFormat` is generally not synchronized. `DecimalFormat` is a mutable subclass with setters such as `setMinimumFractionDigits`, `setRoundingMode`, and `setCurrency`.
 
-**Không** đặt một `NumberFormat` mutable global singleton rồi gọi format/parse đồng thời từ hàng trăm request:
+**Do not** place a mutable `NumberFormat` in a global singleton and call format/parse concurrently from hundreds of requests:
 
 ~~~java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 static final NumberFormat SHARED =
         NumberFormat.getNumberInstance(Locale.US);
 ~~~
 
-Ngay cả nếu không đổi locale giữa các calls, một formatter mutable dùng chung không có external synchronization vẫn có thể không thread-safe. Tạo formatter per call/per thread, clone an toàn khi phù hợp, hoặc quản lý pooling đúng. Với JVM server, cách đơn giản **tạo formatter trong request** thường đáng ưu tiên trước tối ưu bằng cache phức tạp.
+Even without switching locales between calls, sharing a mutable formatter without external synchronization is not thread-safe. Create formatters per call/per thread, clone safely where appropriate, or pool properly. On modern JVMs, simply **creating the formatter per request** is usually preferable before introducing complex caching.
 
-### 14.4. MessageFormat cũng mutable
+### 14.4. MessageFormat is also mutable
 
-`MessageFormat` có `setLocale`, `applyPattern`, `setFormat`; không chia sẻ một mutable instance giữa các request đồng thời trừ khi có synchronization/protocol rõ. Đặc biệt, đổi locale không có nghĩa đã đổi lại mọi created subformats cũ.
+`MessageFormat` has `setLocale`, `applyPattern`, `setFormat`; never share a mutable instance across concurrent requests without synchronization/proper protocol. In particular, changing locale does not necessarily re-create previously created subformats.
 
-### 14.5. Cache key phải bao gồm cấu hình ảnh hưởng output
+### 14.5. Cache keys must include all configuration affecting output
 
-Nếu cache:
+If caching:
 
 ~~~text
 Key = (localeTag, style, fractionDigits,
        roundingMode, currencyCode, zoneId)
 ~~~
 
-đó là một **schema minh họa**, không phải Java API. Tham số nào không ảnh hưởng loại formatter cụ thể có thể bỏ. Nhưng nếu quên currencyCode hoặc timezone ở một formatter cần chúng, hai user có thể nhận kết quả của nhau.
+this is an **illustrative schema**, not a Java API. Parameters irrelevant to a specific formatter type can be omitted. However, forgetting `currencyCode` or `timezone` where needed can leak one user's settings into another's output.
 
-### 14.6. Localized data cũng là dependency của build/runtime
+### 14.6. Localized data is also a build/runtime dependency
 
-Nếu service dùng custom runtime image có `jdk.localedata` bị loại bớt, một vài locales có thể fallback khác kỳ vọng. Hãy kiểm tra locale coverage trên artifact deploy thực, không chỉ laptop của developer.
+If a service uses a custom runtime image where `jdk.localedata` was stripped, some locales may fall back unexpectedly. Verify locale coverage on the actual deployed artifact, not solely on a developer's laptop.
 
-## 15. Bộ kiểm thử đúng cho locale data hiện hành
+## 15. Proper test suite for current locale data
 
-### 15.1. Phân loại ba nhóm test
+### 15.1. Separating three test categories
 
-| Loại test | Mục tiêu | Cách assert |
+| Test type | Goal | How to assert |
 | --- | --- | --- |
-| **Semantic unit test** | Format/parse cùng contract, zone và amount đúng | Typed values và invariant |
-| **Locale integration test** | Formatter lấy locale data đúng trên runtime triển khai | Kiểm tra kết quả/format elements theo locale đã chọn |
-| **Visual snapshot/golden test** | UI layout, RTL spacing, NBSP, currency symbol | Pin JDK/CLDR version hoặc cập nhật snapshots có review |
+| **Semantic unit test** | Format/parse adhere to contract, zone and amount are accurate | Typed values and invariants |
+| **Locale integration test** | Formatter pulls proper locale data on the deployment runtime | Check outputs/format elements for selected locale |
+| **Visual snapshot/golden test** | UI layout, RTL spacing, NBSP, currency symbols | Pin JDK/CLDR version or review snapshot updates |
 
-Đừng bắt mọi bài test locale-sensitive đều phải so exact string trong mọi JDK khác nhau. Ngược lại, nếu product contract **yêu cầu biểu diễn cụ thể**, exact output test là đúng và cần pin format profile/runtime.
+Do not force every locale-sensitive test to assert exact strings across disparate JDKs. Conversely, if a product contract **mandates a specific representation**, exact output tests are appropriate and the format profile/runtime should be pinned.
 
-### 15.2. Ma trận locale nên có
+### 15.2. Recommended locale matrix
 
-- `vi-VN` cho người dùng Việt Nam.
-- `en-US` cho dấu số/thứ tự ngày kiểu Mỹ.
-- `de-DE` cho grouping/decimal khác Mỹ.
-- `fr-FR` cho dấu cách đặc biệt trong grouping.
-- `ja-JP` cho currency pattern/fraction digits khác.
-- Một locale dùng hệ chữ số khác nếu sản phẩm hỗ trợ.
-- Một locale RTL nếu UI cần hỗ trợ.
-- Locale không được sản phẩm hỗ trợ để kiểm tra fallback.
+- `vi-VN` for Vietnamese users.
+- `en-US` for US number separators/date ordering.
+- `de-DE` for grouping/decimal opposite of US.
+- `fr-FR` for special grouping whitespace.
+- `ja-JP` for different currency patterns/fraction digits.
+- A locale using a different numbering system if supported by the product.
+- An RTL locale if the UI supports RTL.
+- An unsupported locale to test fallback.
 
-Chọn chỉ những locale product thực sự hỗ trợ khi đánh giá release. Mỗi locale có thể cần kiểm tra theo provider/config runtime.
+Pick only the locales your product actually supports when gating releases. Each locale may need checking against runtime providers/config.
 
-### 15.3. Cases về số
+### 15.3. Number test cases
 
-1. Số nguyên 0, âm và dương.
-2. Fraction nhỏ hơn 1.
-3. Giá trị có grouping lớn.
-4. Tiền với số fraction digits khác nhau.
-5. Rounding theo business policy.
-6. Input có dấu nhóm khác locale.
-7. Input parse chỉ hợp lệ một phần.
-8. Data dùng ký tự khoảng trắng NBSP/narrow NBSP.
-9. BigDecimal có nhiều chữ số.
-10. Currency code khác user locale.
-11. Format percent đầu vào là tỷ lệ vs đã nhân 100.
-12. Giá trị null/NaN/Infinity nếu domain có.
+1. Zero, negative, and positive integers.
+2. Fractions less than 1.
+3. Large values with grouping.
+4. Currencies with varying fraction digit counts.
+5. Business-policy rounding.
+6. Input using another locale's grouping separator.
+7. Partially valid parsed input.
+8. Data containing NBSP/narrow NBSP whitespace characters.
+9. High-precision `BigDecimal` values.
+10. Currency code differing from user locale.
+11. Percent formatting with ratio input vs pre-multiplied 100.
+12. `null`/`NaN`/`Infinity` values if applicable in the domain.
 
-### 15.4. Cases về ngày giờ
+### 15.4. Date and time test cases
 
-1. Ngày 29/02 trong năm nhuận.
-2. Ngày đầu/cuối năm.
-3. Short date có năm hai chữ số.
-4. Month/day text có dấu và ký tự Unicode.
-5. Cùng Instant ở nhiều zones.
-6. DST gap/overlap ở timezone hỗ trợ DST.
-7. Formatter yêu cầu field không có trong temporal.
-8. Date parse theo locale khác date format.
-9. ISO output cho machine protocol.
-10. Nâng JDK/CLDR thay đổi localized strings.
+1. Feb 29 in a leap year.
+2. Start/end of year dates.
+3. Short dates with two-digit years.
+4. Month/day text with diacritics and Unicode characters.
+5. Same `Instant` across multiple zones.
+6. DST gap/overlap in DST-observing timezones.
+7. Formatter requiring fields absent in the temporal object.
+8. Parsing a date with a different locale than formatted.
+9. ISO output for machine protocols.
+10. JDK/CLDR upgrades changing localized strings.
 
-### 15.5. Cases về code và deployment
+### 15.5. Code and deployment test cases
 
-- Một JVM nhận request A/B với locales khác nhau cùng lúc.
-- Không gọi `Locale.setDefault` per request.
-- NumberFormat mutable không bị share unsafely.
-- Mỗi request dùng đúng currencyCode và zone.
-- Runtime image có locale data cần thiết.
-- MessageFormat escaping apostrophe/braces đúng.
-- Chữ số/format đặc biệt hiển thị không bị font/layout lỗi.
-- Tests không giả định tất cả người dùng thuộc timezone dựa trên locale.
+- Single JVM handling concurrent requests A/B with different locales.
+- No `Locale.setDefault` calls per request.
+- Mutable `NumberFormat` not shared unsafely.
+- Each request uses the right `currencyCode` and `zone`.
+- Runtime image contains required locale data.
+- `MessageFormat` apostrophe/brace escaping works properly.
+- Special digits/formats render without font/layout breakage.
+- Tests do not assume all users share a timezone inferred from locale.
 
-## 16. Những sai lầm thường gặp khi định dạng theo locale
+## 16. Common mistakes when formatting by locale
 
-### Lỗi 1 — Dùng Locale.US cho mọi user
+### Mistake 1 — Using Locale.US for all users
 
-UI hiển thị sai quy ước của người dùng khác. **Sửa:** chọn request locale và truyền vào formatter.
+UI shows wrong conventions for non-US users. **Fix:** select the request locale and pass it to formatters.
 
-### Lỗi 2 — Dùng default JVM như locale của từng request
+### Mistake 2 — Using the JVM default as each request's locale
 
-Backend multi-tenant không thể dựa vào một default duy nhất. **Sửa:** giữ locale trong request/user context.
+Multi-tenant backends cannot rely on a single global default. **Fix:** carry locale in request/user context.
 
-### Lỗi 3 — Gọi Locale.setDefault giữa các request
+### Mistake 3 — Calling Locale.setDefault between requests
 
-Có shared global mutable state và race. **Sửa:** truyền locale tường minh.
+Introduces shared global mutable state and races. **Fix:** pass locale explicitly.
 
-### Lỗi 4 — Nhầm FORMAT với DISPLAY
+### Mistake 4 — Confusing FORMAT with DISPLAY
 
-Tên vùng/ngôn ngữ và formatting có thể cần hai locale khác nhau. **Sửa:** dùng `Locale.getDefault(Category.FORMAT)` cho default date/number/currency, DISPLAY cho display names/UI phù hợp.
+Region/language names and data formatting can need two distinct locales. **Fix:** use `Locale.getDefault(Category.FORMAT)` for default date/number/currency, `DISPLAY` for display names/UI where appropriate.
 
-### Lỗi 5 — Nghĩ Locale đổi timezone
+### Mistake 5 — Thinking Locale changes timezone
 
-Locale không tự xác định `ZoneId`. **Sửa:** lưu chọn zone riêng và áp cho Instant.
+Locale does not determine `ZoneId`. **Fix:** store zone independently and apply to `Instant`.
 
-### Lỗi 6 — Nghĩ locale của user là currency giao dịch
+### Mistake 6 — Treating user locale as transaction currency
 
-User vi-VN vẫn có thể mua bằng USD. **Sửa:** giữ currencyCode độc lập.
+A `vi-VN` user can still pay in USD. **Fix:** keep `currencyCode` independent.
 
-### Lỗi 7 — Hard-code dấu nhóm/thập phân
+### Mistake 7 — Hard-coding grouping/decimal separators
 
-Dấu khác giữa locales và có thể dùng Unicode spaces. **Sửa:** dùng NumberFormat/DecimalFormatSymbols.
+Separators vary across locales and can use Unicode spaces. **Fix:** use `NumberFormat`/`DecimalFormatSymbols`.
 
-### Lỗi 8 — Giả định grouping separator luôn là ASCII space
+### Mistake 8 — Assuming grouping separator is always an ASCII space
 
-Một số locales có NBSP/narrow NBSP. **Sửa:** kiểm tra dữ liệu thực và UI Unicode.
+Some locales use NBSP/narrow NBSP. **Fix:** verify actual data and Unicode UI handling.
 
-### Lỗi 9 — Format một tỷ lệ 12.5 thành percent mà không chuẩn hóa
+### Mistake 9 — Formatting 12.5 as a percent without normalizing
 
-Percent formatter hiểu 0.125 là 12.5%. **Sửa:** định nghĩa nội bộ tỷ lệ 0..1 hay percent 0..100.
+Percent formatter treats 0.125 as 12.5%. **Fix:** standardize internally on ratio 0..1 or percent 0..100.
 
-### Lỗi 10 — Nghĩ mọi currency có hai decimal places
+### Mistake 10 — Assuming all currencies have two decimal places
 
-JPY, VND và currencies khác có quy định riêng. **Sửa:** xác định currency metadata và contract precision.
+JPY, VND, and other currencies differ. **Fix:** consult currency metadata and precision contracts.
 
-### Lỗi 11 — Nghĩ Currency.getSymbol luôn xác định currency
+### Mistake 11 — Thinking Currency.getSymbol uniquely identifies currency
 
-Ký hiệu trùng và locale-dependent. **Sửa:** lưu ISO currencyCode.
+Symbols collide and are locale-dependent. **Fix:** store ISO currency codes.
 
-### Lỗi 12 — Dùng Double cho số tiền cần chính xác
+### Mistake 12 — Using Double for exact monetary amounts
 
-Binary floating-point làm tròn sai trong phép tính tài chính. **Sửa:** BigDecimal/minor-unit model.
+Binary floating point introduces rounding errors in financial math. **Fix:** `BigDecimal`/minor-unit model.
 
-### Lỗi 13 — Dùng localized number text như DB numeric value
+### Mistake 13 — Storing localized number text as a DB numeric value
 
-Nó có thể biến đổi theo locale/JDK. **Sửa:** lưu structured numeric type.
+It can vary by locale/JDK. **Fix:** store structured numeric types.
 
-### Lỗi 14 — Parse number bằng locale khác locale đã nhập
+### Mistake 14 — Parsing numbers with a different locale than entered
 
-`1.234` có thể khác nghĩa. **Sửa:** parse cùng locale/context được thỏa thuận.
+`1.234` can flip meaning. **Fix:** parse with the agreed input locale/context.
 
-### Lỗi 15 — Chỉ kiểm tra NumberFormat.parse trả non-null
+### Mistake 15 — Only checking that NumberFormat.parse returns non-null
 
-Parser có thể chấp nhận prefix. **Sửa:** ParsePosition + validation chặt hơn nếu cần.
+The parser can accept a prefix. **Fix:** `ParsePosition` + stricter validation if needed.
 
-### Lỗi 16 — Tin parse tiêu thụ hết nghĩa là canonical
+### Mistake 16 — Assuming full consumption means canonical syntax
 
-Lenient parser có thể nhận nhiều biểu diễn. **Sửa:** schema/grammar validation cho input kỹ thuật nghiêm ngặt.
+Lenient parsers accept many variants. **Fix:** schema/grammar validation for strict technical inputs.
 
-### Lỗi 17 — Dùng LocalDate với time-only formatter
+### Mistake 17 — Passing LocalDate to a time-only formatter
 
-Temporal thiếu giờ nên format có thể throw. **Sửa:** chọn đúng Temporal type và format style.
+Temporal lacks time fields so formatting throws. **Fix:** match temporal type to format style.
 
-### Lỗi 18 — Dùng Locale như thay thế ZoneId khi format Instant
+### Mistake 18 — Using Locale instead of ZoneId when formatting Instant
 
-Instant chưa có giờ local. **Sửa:** chuyển sang ZonedDateTime bằng zone trước rồi format.
+`Instant` has no local clock. **Fix:** convert to `ZonedDateTime` with a zone before formatting.
 
-### Lỗi 19 — Nghĩ SHORT date luôn round-trip mọi năm
+### Mistake 19 — Thinking SHORT dates round-trip for every year
 
-Hai chữ số năm có quy tắc suy diễn. **Sửa:** ISO date cho lưu trữ, test edge years.
+Two-digit years apply century inference rules. **Fix:** ISO dates for storage, test edge years.
 
-### Lỗi 20 — Hard-code tiếng/tên tháng CLDR trong unit tests đa JDK
+### Mistake 20 — Hard-coding CLDR month/weekday names in cross-JDK unit tests
 
-Locale data thay đổi hợp lệ. **Sửa:** semantic tests và version-pinned golden tests khi cần.
+Locale data evolves validly. **Fix:** semantic tests and version-pinned golden tests where required.
 
-### Lỗi 21 — Phụ thuộc COMPAT/JRE locale provider cũ trên Java hiện đại
+### Mistake 21 — Relying on legacy COMPAT/JRE locale providers on modern Java
 
-Provider legacy đã bị loại từ JDK 23. **Sửa:** chuyển sang CLDR và chọn định dạng explicit nếu contract cố định.
+Legacy providers were removed in JDK 23. **Fix:** migrate to CLDR and define explicit patterns when contracts are fixed.
 
-### Lỗi 22 — Đổi java.locale.providers khi ứng dụng đang chạy
+### Mistake 22 — Changing java.locale.providers at runtime
 
-Locale services cache provider preference ở startup. **Sửa:** cấu hình launcher/deployment và restart/test đúng cách.
+Locale services cache provider preferences at startup. **Fix:** configure at launcher/deployment and restart/test properly.
 
-### Lỗi 23 — Share NumberFormat mutable giữa threads
+### Mistake 23 — Sharing mutable NumberFormat across threads
 
-NumberFormat không đảm bảo thread safety. **Sửa:** tạo instance per operation/per thread hoặc sync.
+`NumberFormat` does not guarantee thread safety. **Fix:** create instances per operation/thread or synchronize.
 
-### Lỗi 24 — Share MessageFormat mutable và setLocale liên tục
+### Mistake 24 — Sharing mutable MessageFormat and repeatedly calling setLocale
 
-Subformats cũ không tự cập nhật hoàn toàn. **Sửa:** tạo mới theo locale/pattern.
+Existing subformats do not fully update. **Fix:** instantiate fresh formatters per locale/pattern.
 
-### Lỗi 25 — Nghĩ DateTimeFormatter.withLocale mutate instance
+### Mistake 25 — Thinking DateTimeFormatter.withLocale mutates the instance
 
-Nó trả formatter mới, old formatter không đổi. **Sửa:** dùng returned instance.
+It returns a new formatter; the old one is unchanged. **Fix:** capture the returned instance.
 
-### Lỗi 26 — Dùng String.format không truyền locale trong API boundary
+### Mistake 26 — Calling String.format without a locale at API boundaries
 
-Output phụ thuộc default JVM. **Sửa:** truyền Locale rõ ràng cho human-facing output, hoặc dùng định dạng invariant cho machine.
+Output depends on the JVM default. **Fix:** pass explicit `Locale` for human-facing text, or use invariant formats for machines.
 
-### Lỗi 27 — Dùng localized dates trong signed tokens/IDs
+### Mistake 27 — Using localized dates inside signed tokens/IDs
 
-Chuỗi có thể thay giữa runtime versions. **Sửa:** dùng ISO hoặc canonical binary/JSON representation.
+Strings can change across runtime versions. **Fix:** use ISO or canonical binary/JSON representations.
 
-### Lỗi 28 — Tự ghép tiền tệ bằng "$" + amount
+### Mistake 28 — Concatenating currency via "$" + amount
 
-Vị trí, symbol và spacing khác giữa locales; $ cũng mơ hồ. **Sửa:** currency formatter với currencyCode đúng.
+Placement, symbol, and spacing vary across locales; `$` is ambiguous. **Fix:** currency formatter with the proper `currencyCode`.
 
-### Lỗi 29 — Dùng ISO format rồi nghĩ người dùng sẽ luôn hiểu
+### Mistake 29 — Using ISO format assuming every user finds it friendly
 
-ISO là tốt cho interoperability nhưng không nhất thiết thân thiện với mọi user. **Sửa:** ISO cho máy, localized format cho hiển thị.
+ISO excels at interoperability, not always user friendliness. **Fix:** ISO for machines, localized formatting for display.
 
-### Lỗi 30 — Áp regex ASCII để loại whitespace trong số Pháp
+### Mistake 30 — Applying ASCII whitespace regexes to French numbers
 
-NBSP/narrow NBSP có thể bị mất hoặc bị hiểu sai. **Sửa:** kiểm tra Unicode input và locale parser.
+NBSP/narrow NBSP can be stripped or mishandled. **Fix:** test Unicode input and locale-aware parsers.
 
-### Lỗi 31 — Nghĩ Locale.forLanguageTag tự xác thực user preference
+### Mistake 31 — Thinking Locale.forLanguageTag validates user preferences
 
-BCP47 parsing không đồng nghĩa allowlist của sản phẩm. **Sửa:** canonicalize, whitelist/fallback và ghi nhận request locale.
+BCP 47 parsing is not a product allowlist. **Fix:** canonicalize, whitelist/fallback, and record request locale.
 
-### Lỗi 32 — Bỏ quên region khi định dạng currency
+### Mistake 32 — Omitting region when formatting currency
 
-Locale chỉ có language có thể không đủ để chọn currency của quốc gia. **Sửa:** cung cấp region/currency cụ thể.
+A language-only locale may not identify a national currency. **Fix:** supply explicit region/currency.
 
-### Lỗi 33 — Nhầm ResourceBundle với numeric formatting
+### Mistake 33 — Confusing ResourceBundle with numeric formatting
 
-ResourceBundle đưa ra chuỗi dịch, không tự thay số/ngày theo đúng locale. **Sửa:** phối hợp translation + NumberFormat/DateTimeFormatter.
+`ResourceBundle` provides translated strings, not localized numbers/dates. **Fix:** combine translation + `NumberFormat`/`DateTimeFormatter`.
 
-### Lỗi 34 — Quên escape apostrophe trong MessageFormat
+### Mistake 34 — Forgetting to escape apostrophes in MessageFormat
 
-Pattern có thể quote placeholder thay vì thay argument. **Sửa:** kiểm tra dấu `''` và curly braces trong translation tests.
+Unescaped quotes can treat placeholders as literals. **Fix:** test `''` and curly braces in translation tests.
 
-### Lỗi 35 — Mỗi lần nâng JDK đều “fix” bằng pattern cố định
+### Mistake 35 — "Fixing" every JDK upgrade with a hardcoded pattern
 
-Có thể vô tình khiến UI không còn cập nhật theo locale thật. **Sửa:** phân biệt UI sống theo CLDR với machine contract cố định.
+Can unintentionally stop the UI from tracking real locale updates. **Fix:** distinguish live CLDR UI from fixed machine contracts.
 
-### Lỗi 36 — Không test custom jlink runtime
+### Mistake 36 — Not testing custom jlink runtimes
 
-Thiếu locale data khiến fallback khác JDK đầy đủ. **Sửa:** kiểm thử deployed runtime image.
+Missing locale data alters fallback compared to a full JDK. **Fix:** test the actual deployed runtime image.
 
-### Lỗi 37 — Coi locale data là một phần của source code cố định
+### Mistake 37 — Treating locale data as static source code
 
-CLDR có thể được nâng cấp mà code không đổi. **Sửa:** pin/ghi nhận runtime version và kiểm tra release changes.
+CLDR can change without code changes. **Fix:** pin/record runtime versions and test release changes.
 
-### Lỗi 38 — Không phân biệt display formatting với business validation
+### Mistake 38 — Not separating display formatting from business validation
 
-Một giá trị đẹp theo locale vẫn có thể vi phạm limits/rounding/currency policy. **Sửa:** validate domain typed values trước khi format.
+A nicely formatted localized value can still violate limits/rounding/currency rules. **Fix:** validate typed domain values before formatting.
 
-## 17. Checklist triển khai sản phẩm
+## 17. Production deployment checklist
 
-| Câu hỏi | Quy tắc kiểm tra |
+| Question | Verification rule |
 | --- | --- |
-| Locale đến từ đâu? | User preference/Accept-Language/fallback có thứ tự rõ |
-| Runtime default FORMAT có bị dùng ngoài ý muốn? | Factory explicit locale trong request code |
-| Locale và timezone có được lưu riêng? | ZoneId tường minh |
-| Có lưu ISO currencyCode riêng? | Không suy toàn bộ từ locale |
-| Số cần mấy fraction digits? | Business rounding/precision policy |
-| Có xử lý phần trăm theo 0..1? | Representation cố định |
-| Có parsing localized input? | Locale metadata và ParsePosition/validation |
-| Có dùng date SHORT làm lưu trữ? | Chuyển sang ISO/typed values |
-| Có DateTimeFormatter phù hợp temporal? | Date/time fields/zone đúng |
-| Có share NumberFormat qua threads? | Per call/per thread/sync |
-| Có dùng MessageFormat? | Test apostrophe/braces |
-| Có Unicode spaces/RTL/digits? | Visual QA locale-specific |
-| Dữ liệu CLDR từ JDK nào? | Ghi nhận runtime/provider version |
-| Có phụ thuộc COMPAT/JRE? | Không dùng provider legacy |
-| Có custom jlink runtime? | Xác minh locale data đầy đủ |
-| Có test các locale sản phẩm hỗ trợ? | vi-VN, en-US, de-DE, v.v. |
-| Có giao thức máy–máy cần ổn định? | ISO/typed numbers/currency code |
-| Có sự kiện theo DST? | Test zone rules và ambiguous times |
-| Có metadata đủ cho audit? | Locale/zone/currency/version theo nhu cầu |
+| Where does Locale come from? | Clear precedence across user preference/Accept-Language/fallback |
+| Is the runtime FORMAT default used accidentally? | Explicit locale factories in request code |
+| Are Locale and timezone stored separately? | Explicit `ZoneId` |
+| Is ISO `currencyCode` stored separately? | Never inferred solely from locale |
+| How many fraction digits do numbers need? | Business rounding/precision policy |
+| Are percentages handled as 0..1? | Consistent internal representation |
+| Is localized input parsed? | Locale metadata and `ParsePosition`/validation |
+| Are SHORT dates used for storage? | Convert to ISO/typed values |
+| Does `DateTimeFormatter` match the temporal type? | Matching date/time fields and zone |
+| Is `NumberFormat` shared across threads? | Per call/per thread/synchronized |
+| Is `MessageFormat` used? | Test apostrophes/braces |
+| Are Unicode spaces/RTL/digits handled? | Locale-specific visual QA |
+| Which JDK provides CLDR data? | Record runtime/provider version |
+| Is anything relying on COMPAT/JRE? | Avoid legacy providers |
+| Is a custom `jlink` runtime used? | Verify sufficient locale data |
+| Are product-supported locales tested? | `vi-VN`, `en-US`, `de-DE`, etc. |
+| Are machine-to-machine protocols stable? | ISO/typed numbers/currency codes |
+| Are there DST-sensitive events? | Test zone rules and ambiguous times |
+| Is metadata sufficient for audit? | Locale/zone/currency/version as needed |
 
-### 17.1. Bộ test regression ưu tiên
+### 17.1. Priority regression test suite
 
-1. Một amount với locale US và DE có formatting khác nhau.
-2. NumberFormat không truyền locale tương đương default FORMAT.
-3. Locale.DISPLAY có thể không giống FORMAT; không gộp.
-4. Cùng một numeric value sau formatter→parser có đúng ngữ nghĩa trong case được thử.
-5. Input có trailing text bị phát hiện.
-6. Currency formatter hiển thị theo code của giao dịch.
-7. Percent formatter dùng giá trị tỷ lệ đúng.
-8. Date locale US/DE có style khác; ISO date vẫn ổn định.
-9. DateTimeFormatter.withLocale trả instance mới.
-10. Instant giữa hai zones có cùng instant, khác wall time.
-11. MessageFormat apostrophe escaping đúng.
-12. Thread pool không share mutable NumberFormat/MessageFormat sai protocol.
-13. Nâng JDK/CLDR có test thay đổi chính đáng.
-14. Tài nguyên UI xử lý NBSP/narrow NBSP, RTL, các scripts khác.
-15. Runtime compact có `jdk.localedata` được đóng gói theo scope hỗ trợ.
-16. Không dùng locale display string làm DB key hoặc signature.
+1. Same amount formats differently in US and DE locales.
+2. Parameterless `NumberFormat` matches the `FORMAT` default.
+3. `Locale.DISPLAY` can differ from `FORMAT`; do not merge them.
+4. Numeric value round-trips semantically through formatter → parser in tested cases.
+5. Input with trailing text is detected.
+6. Currency formatter displays using the transaction's currency code.
+7. Percent formatter uses proper ratio values.
+8. US/DE date locales differ in style; ISO date remains stable.
+9. `DateTimeFormatter.withLocale` returns a new instance.
+10. Same `Instant` across two zones keeps the same instant and changes wall time.
+11. `MessageFormat` apostrophe escaping works properly.
+12. Thread pools do not share mutable `NumberFormat`/`MessageFormat` unsafely.
+13. JDK/CLDR upgrades undergo review of legitimate formatting shifts.
+14. UI handles NBSP/narrow NBSP, RTL, and diverse scripts.
+15. Compact runtimes bundle `jdk.localedata` for the supported scope.
+16. Localized display strings are never used as DB keys or signatures.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Locale có phải timezone không?
+**Question 1.** Is Locale a timezone?
 
-**Đáp án:** Không. Locale quyết định quy ước hiển thị, `ZoneId` quyết định giờ local/offset từ một Instant.
+**Answer:** No. Locale determines display conventions; `ZoneId` determines local clock/offset from an `Instant`.
 
-**Câu 2.** `Locale.getDefault()` và `Locale.getDefault(Locale.Category.FORMAT)` có luôn giống nhau không?
+**Question 2.** Are `Locale.getDefault()` and `Locale.getDefault(Locale.Category.FORMAT)` always identical?
 
-**Đáp án:** Không nhất thiết, nhất là khi ứng dụng/hệ thống cấu hình category-specific defaults.
+**Answer:** Not necessarily, especially when the app or OS configures category-specific defaults.
 
-**Câu 3.** `NumberFormat.getNumberInstance()` dùng default nào?
+**Question 3.** Which default does `NumberFormat.getNumberInstance()` use?
 
-**Đáp án:** Default `Locale.Category.FORMAT`.
+**Answer:** Default `Locale.Category.FORMAT`.
 
-**Câu 4.** Có nên dùng `Locale.setDefault` cho mỗi request user không?
+**Question 4.** Should `Locale.setDefault` be used for each user request?
 
-**Đáp án:** Không. Nó thay đổi process-wide global state và dễ ảnh hưởng request khác.
+**Answer:** No. It mutates process-wide global state and easily affects other requests.
 
-**Câu 5.** `Locale.forLanguageTag("vi-VN")` hỗ trợ gì?
+**Question 5.** What does `Locale.forLanguageTag("vi-VN")` provide?
 
-**Đáp án:** Tạo Locale từ BCP 47 tag; cần validation/fallback theo danh sách được sản phẩm hỗ trợ.
+**Answer:** Creates a `Locale` from a BCP 47 tag; still requires validation/fallback against the product's supported list.
 
-**Câu 6.** Vì sao dấu grouping của locale không nên hard-code?
+**Question 6.** Why shouldn't locale grouping separators be hard-coded?
 
-**Đáp án:** Dữ liệu locale quy định separators; Unicode spaces và CLDR updates có thể ảnh hưởng output.
+**Answer:** Locale data governs separators; Unicode spaces and CLDR updates can change output.
 
-**Câu 7.** `NumberFormat.getPercentInstance` hiểu 0.125 như thế nào?
+**Question 7.** How does `NumberFormat.getPercentInstance` interpret 0.125?
 
-**Đáp án:** Một tỷ lệ 12.5%, định dạng theo conventions của locale; không truyền 12.5 nếu muốn 12.5%.
+**Answer:** As a 12.5% ratio, formatted per locale conventions; do not pass `12.5` if you want `12.5%`.
 
-**Câu 8.** Người dùng locale vi-VN có giao dịch USD thì làm sao?
+**Question 8.** What should you do when a `vi-VN` user has a USD transaction?
 
-**Đáp án:** Giữ currencyCode USD độc lập, tạo money formatter với display locale vi-VN và đặt currency thực tế; kiểm soát precision/rounding riêng.
+**Answer:** Keep `currencyCode` `USD` separate, construct the currency formatter with display locale `vi-VN`, and set the actual currency; control precision/rounding separately.
 
-**Câu 9.** Vì sao `Currency.getSymbol` không dùng làm identity?
+**Question 9.** Why shouldn't `Currency.getSymbol` be used as an identifier?
 
-**Đáp án:** Symbol locale-dependent, có thể trùng; lưu ISO currency code.
+**Answer:** Symbols are locale-dependent and can collide; store the ISO currency code.
 
-**Câu 10.** `NumberFormat.parse("1234xyz",pos)` có thể thành công không?
+**Question 10.** Can `NumberFormat.parse("1234xyz",pos)` succeed?
 
-**Đáp án:** Có thể parse prefix và dừng trước “xyz”; kiểm tra `ParsePosition.getIndex` và grammar domain.
+**Answer:** It can parse the prefix and stop before `"xyz"`; check `ParsePosition.getIndex` and domain grammar.
 
-**Câu 11.** `DateTimeFormatter.ofLocalizedDate(SHORT)` có làm đổi LocalDate không?
+**Question 11.** Does `DateTimeFormatter.ofLocalizedDate(SHORT)` alter a `LocalDate`?
 
-**Đáp án:** Không. Nó định dạng ngày hiện có thành text; giá trị ngày không đổi.
+**Answer:** No. It formats the existing date into text; the underlying date value is unchanged.
 
-**Câu 12.** `DateTimeFormatter.withLocale` có thread-safe không?
+**Question 12.** Is `DateTimeFormatter.withLocale` thread-safe?
 
-**Đáp án:** DateTimeFormatter immutable/thread-safe, `withLocale` trả formatter copy được cấu hình khác.
+**Answer:** `DateTimeFormatter` is immutable/thread-safe, and `withLocale` returns a reconfigured copy.
 
-**Câu 13.** Locale có thể quyết định múi giờ hiện tại của user không?
+**Question 13.** Can Locale determine the user's current timezone?
 
-**Đáp án:** Không. Phải có ZoneId/preference hoặc business location context phù hợp.
+**Answer:** No. You need an explicit `ZoneId`/preference or business location context.
 
-**Câu 14.** Dữ liệu locale có giữ nguyên 100% từ JDK 8 sang JDK 26 không?
+**Question 14.** Does locale data remain 100% identical from JDK 8 to JDK 26?
 
-**Đáp án:** Không. JDK cập nhật CLDR; localized strings/patterns có thể thay đổi. JDK 26 dùng CLDR 48.
+**Answer:** No. JDK updates CLDR; localized strings/patterns can change. JDK 26 uses CLDR 48.
 
-**Câu 15.** Có nên dùng `-Djava.locale.providers=COMPAT` trên Java hiện đại để giữ UI cũ không?
+**Question 15.** Should `-Djava.locale.providers=COMPAT` be used on modern Java to preserve old UI output?
 
-**Đáp án:** Không. Dữ liệu provider legacy COMPAT/JRE đã bị loại từ JDK 23; cần di chuyển sang CLDR hoặc định nghĩa contract định dạng cụ thể khi cần.
+**Answer:** No. Legacy `COMPAT/JRE` provider data was removed in JDK 23; migrate to CLDR or define an explicit format contract when needed.
 
-**Câu 16.** `NumberFormat` có thread-safe để share không?
+**Question 16.** Is `NumberFormat` thread-safe to share?
 
-**Đáp án:** Không được bảo đảm; thường phải per thread/per call hoặc đồng bộ hóa.
+**Answer:** Not guaranteed; normally instantiate per thread/per call or synchronize.
 
-**Câu 17.** `MessageFormat` có tự dịch chữ trong pattern không?
+**Question 17.** Does `MessageFormat` translate text inside its pattern automatically?
 
-**Đáp án:** Không. Nó định dạng arguments; phần bản dịch từ ResourceBundle/translation service.
+**Answer:** No. It formats arguments; translations come from `ResourceBundle`/translation services.
 
-**Câu 18.** Tại sao phải viết `You''ve` trong MessageFormat pattern?
+**Question 18.** Why must you write `You''ve` in a `MessageFormat` pattern?
 
-**Đáp án:** Để thể hiện một apostrophe literal; một dấu nháy có ý nghĩa quote trong pattern.
+**Answer:** To produce one literal apostrophe; a single quote acts as a quoting delimiter in patterns.
 
-**Câu 19.** Localized date SHORT có nên dùng trong JSON API không?
+**Question 19.** Should localized `SHORT` dates be used in JSON APIs?
 
-**Đáp án:** Không nếu cần stable machine format. Dùng ISO 8601/typed schema và timezone/offset theo nghĩa dữ liệu.
+**Answer:** No, if a stable machine format is needed. Use ISO 8601/typed schemas and timezone/offset per data semantics.
 
-**Câu 20.** Một Locale không có country có xác định được currency mặc định quốc gia không?
+**Question 20.** Can a countryless `Locale` determine a national default currency?
 
-**Đáp án:** Không phải lúc nào. Đối với money hãy chỉ định currencyCode; không giả định language = currency.
+**Answer:** Not always. For money, specify `currencyCode` explicitly; do not assume language equals currency.
 
-**Câu 21.** Tại sao test demo không in nguyên văn ngày tiếng Đức?
+**Question 21.** Why didn't the demo print the German date verbatim?
 
-**Đáp án:** Vì localized text có thể thay đổi theo CLDR/JDK; demo test semantic và so sánh locale. Golden output nên pin version nếu product cần.
+**Answer:** Because localized text can change across CLDR/JDK releases; the demo tests semantics and cross-locale comparison. Golden outputs should pin versions if the product requires them.
 
-**Câu 22.** NumberFormat parse dùng locale German cho chuỗi nhập theo US thì sao?
+**Question 22.** What happens if `NumberFormat` parses US-formatted input using a German locale?
 
-**Đáp án:** Có thể lỗi hoặc diễn giải dấu không đúng nghĩa. Giữ locale input hoặc dùng machine grammar ổn định.
+**Answer:** It can fail or misinterpret separators. Keep input locale context or use a stable machine grammar.
 
-**Câu 23.** Khi cần một chuỗi số chính xác cố định cho đối tác, dùng factory localized hay pattern?
+**Question 23.** When a partner integration requires an exact fixed numeric string, should you use a localized factory or a pattern?
 
-**Đáp án:** Dùng một wire-format/pattern/schema được thỏa thuận, rounding và symbols rõ. Localized factory dành cho human-facing output theo conventions hiện hành.
+**Answer:** Use an agreed wire-format/pattern/schema with explicit rounding and symbols. Localized factories are for human-facing output following current conventions.
 
-**Câu 24.** CLDR và tzdb khác gì?
+**Question 24.** How do CLDR and tzdb differ?
 
-**Đáp án:** CLDR chứa dữ liệu hiển thị ngôn ngữ/vùng; tzdb chứa rules múi giờ/DST. Locale và timezone cần được quản lý riêng.
+**Answer:** CLDR holds language/region display data; tzdb holds timezone/DST rules. Locale and timezone must be managed separately.
 
-**Câu 25.** Vì sao cần kiểm thử ở runtime production chứ không chỉ laptop?
+**Question 25.** Why test on the production runtime rather than only on a laptop?
 
-**Đáp án:** JDK/provider/CLDR version, timezone database, OS preferences và runtime-image locale coverage có thể khác nhau.
+**Answer:** JDK/provider/CLDR versions, timezone databases, OS settings, and runtime-image locale coverage can all differ.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **`Locale` là định danh quy ước hiển thị**, không phải timezone, currency transaction hay một bản snapshot của mọi format data.
-- **`Locale.Category.FORMAT`** là category mặc định cho number/date/currency formatting; **`DISPLAY`** cho tên locale/UI. Một JVM backend nhiều người dùng nên dùng locale **tường minh** theo request.
-- **`NumberFormat`**, `DecimalFormat`, `DecimalFormatSymbols`, `Currency` giúp render số, percent và tiền; quy tắc precision/rounding/currencyCode là trách nhiệm riêng của ứng dụng.
-- **`DateTimeFormatter.ofLocalizedDate/Time/DateTime`** kết hợp `FormatStyle` và `withLocale`; formatter bất biến và an toàn để tái sử dụng. **ZoneId** vẫn phải được chỉ định riêng.
-- **`NumberFormat.parse` có thể lenient hoặc parse prefix**; nếu dữ liệu cần canonical validation, chỉ check non-null là không đủ.
-- **`MessageFormat`** ghép thông báo với number/date subformats, nhưng translation content và luật apostrophe cần test riêng.
-- **Dữ liệu locale CLDR không cố định giữa các bản JDK**: Oracle JDK 26 sử dụng CLDR 48, và provider legacy COMPAT/JRE đã được loại khỏi JDK 23+.
-- **Định dạng theo locale hiện hành cho UI**, còn **ISO/typed numeric/currency code** cho lưu trữ và trao đổi dữ liệu cần bền vững.
-- **Java 8 runnable demo đã được kiểm thử** về FORMAT default, number/date locale variation, parser prefix, currencies, timezone, MessageFormat và explicit decimal profile.
-- Các API và thực hành chính đều **còn áp dụng hiện nay**, tuân thủ ghi chú chỉ trình bày kiến thức không legacy.
+- **`Locale` is a display-convention identifier**, not a timezone, transaction currency, or frozen snapshot of all format data.
+- **`Locale.Category.FORMAT`** is the default category for number/date/currency formatting; **`DISPLAY`** is for locale/UI names. Multi-user JVM backends should pass locales **explicitly** per request.
+- **`NumberFormat`**, `DecimalFormat`, `DecimalFormatSymbols`, and `Currency` render numbers, percentages, and money; precision/rounding/currencyCode rules remain the application's responsibility.
+- **`DateTimeFormatter.ofLocalizedDate/Time/DateTime`** combines `FormatStyle` and `withLocale`; formatters are immutable and safe to reuse. **`ZoneId`** still must be specified separately.
+- **`NumberFormat.parse` can be lenient or parse prefixes**; if canonical validation is required, checking non-null alone is insufficient.
+- **`MessageFormat`** combines messages with number/date subformats, while translation content and apostrophe quoting require separate testing.
+- **CLDR locale data is not static across JDK releases**: Oracle JDK 26 uses CLDR 48, and legacy `COMPAT/JRE` providers were removed in JDK 23+.
+- **Format by current locale data for UI**, and use **ISO/typed numbers/currency codes** for durable storage and data exchange.
+- **The runnable Java 8 demo was verified** for `FORMAT` default, US/DE number/date variation, parser prefixes, currencies, timezone, `MessageFormat`, and an explicit decimal profile.
+- All key APIs and practices **remain applicable today**, adhering to the principle of presenting non-legacy knowledge.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Oracle Java SE 8 — Locale, Categories và BCP 47](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html)
+- [Oracle Java SE 8 — Locale, Categories, and BCP 47](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html)
 - [Oracle Java SE 8 — Locale.Category](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.Category.html)
 - [Oracle Java SE 8 — NumberFormat](https://docs.oracle.com/javase/8/docs/api/java/text/NumberFormat.html)
 - [Oracle Java SE 8 — DecimalFormat](https://docs.oracle.com/javase/8/docs/api/java/text/DecimalFormat.html)
@@ -1293,7 +1293,7 @@ Một giá trị đẹp theo locale vẫn có thể vi phạm limits/rounding/cu
 - [Oracle Java SE 8 — FormatStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/FormatStyle.html)
 - [Oracle Java SE 8 — MessageFormat](https://docs.oracle.com/javase/8/docs/api/java/text/MessageFormat.html)
 - [Oracle Java SE 8 — ResourceBundle](https://docs.oracle.com/javase/8/docs/api/java/util/ResourceBundle.html)
-- [Oracle Java SE 26 — LocaleServiceProvider và CLDR versions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html)
+- [Oracle Java SE 26 — LocaleServiceProvider and CLDR versions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html)
 - [Oracle JDK 26 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html)
 - [Oracle JDK 8 → JDK 26 Migration Guide — Locale Data](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html)
 - [Oracle Java SE 26 — NumberFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html)

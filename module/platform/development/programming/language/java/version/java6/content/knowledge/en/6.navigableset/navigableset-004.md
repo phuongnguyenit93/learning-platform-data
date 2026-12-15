@@ -1,18 +1,18 @@
-# subSet, headSet, tailSet và cờ bao gồm biên
+# subSet, headSet, tailSet, and Boundary Inclusion Flags
 
-## 1. Lấy một khoảng theo thứ tự của NavigableSet
+## 1. Obtaining a Range According to NavigableSet Order
 
-`NavigableSet<E>` duy trì phần tử theo thứ tự tự nhiên hoặc theo một `Comparator`. Khi chỉ cần làm việc với một đoạn của tập hợp, ba phương thức sau diễn đạt trực tiếp phạm vi cần dùng:
+`NavigableSet<E>` maintains elements in natural order or according to a `Comparator`. When you only need to work with a segment of the set, the following three methods directly express the required range:
 
-- `subSet`: phần nằm giữa hai mốc.
-- `headSet`: phần đứng trước một mốc.
-- `tailSet`: phần đứng sau một mốc.
+- `subSet`: the portion between two bounds.
+- `headSet`: the portion before a bound.
+- `tailSet`: the portion after a bound.
 
-Ví dụ một tập mã số có thứ tự `[20, 40, 60, 80, 100]`. Nếu muốn xem mã từ 40 đến 80, cần quyết định rõ: **có lấy 40 không, có lấy 80 không?** Hai cờ boolean trong overload của `NavigableSet` trả lời chính xác hai câu hỏi đó.
+For example, an ordered set of codes `[20, 40, 60, 80, 100]`. To view codes from 40 to 80, you must clearly decide: **include 40 or not, include 80 or not?** The two boolean flags in the `NavigableSet` overloads answer those exact two questions.
 
-Kết quả là một **khung nhìn theo khoảng** (range view) của tập hợp gốc. Hiểu cả điều kiện biên và việc dùng chung dữ liệu là cần thiết trước khi thêm, xóa hoặc truyền kết quả cho nơi khác. Các API này vẫn được dùng trong Java hiện hành; xem [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+The result is a **range view** of the backing set. Understanding both boundary conditions and data sharing is essential before adding, removing, or passing the result elsewhere. These APIs are still used in current Java; see [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-## 2. Chữ ký và cách đọc từng đối số
+## 2. Signatures and How to Read Each Argument
 
 ```java
 NavigableSet<E> subSet(E fromElement, boolean fromInclusive,
@@ -23,13 +23,13 @@ NavigableSet<E> headSet(E toElement, boolean inclusive);
 NavigableSet<E> tailSet(E fromElement, boolean inclusive);
 ```
 
-Đây là chữ ký minh họa API, không phải chương trình độc lập.
+These are API illustration signatures, not a standalone program.
 
-`true` nghĩa là **cho phép phần tử bằng mốc tham gia khoảng**; `false` nghĩa là **loại điểm bằng mốc**. Nó không có nghĩa là đảo thứ tự hoặc bắt đầu/kết thúc việc lọc.
+`true` means **allow an element equal to the bound to belong to the range**; `false` means **exclude the point equal to the bound**. It does not mean reversing order or starting/stopping filtering.
 
-Với thứ tự tự nhiên của số nguyên:
+With natural integer ordering:
 
-| Lời gọi | Điều kiện phần tử x |
+| Call | Condition for element x |
 | --- | --- |
 | `subSet(a, true, b, true)` | `a <= x && x <= b` |
 | `subSet(a, true, b, false)` | `a <= x && x < b` |
@@ -40,40 +40,40 @@ Với thứ tự tự nhiên của số nguyên:
 | `tailSet(a, true)` | `x >= a` |
 | `tailSet(a, false)` | `x > a` |
 
-Dấu `[` hoặc `]` biểu thị có bao gồm biên; dấu `(` hoặc `)` biểu thị không bao gồm. Ví dụ `[40, 80)` tương ứng `subSet(40, true, 80, false)`.
+Brackets `[` or `]` indicate inclusive bounds; parentheses `(` or `)` indicate exclusive bounds. For example, `[40, 80)` corresponds to `subSet(40, true, 80, false)`.
 
-Các điều kiện này phải hiểu theo comparator nếu tập hợp dùng thứ tự riêng. Hợp đồng và ý nghĩa tham số được mô tả tại [NavigableSet.subSet/headSet/tailSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+These conditions must be interpreted according to the comparator if the set uses a custom ordering. Contracts and parameter meanings are described at [NavigableSet.subSet/headSet/tailSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-### Mốc không cần tồn tại trong tập hợp
+### Bounds do not need to exist in the set
 
-Với dữ liệu `[20, 40, 60, 80, 100]`, `subSet(25, true, 75, true)` trả về `[40, 60]`. Mốc chỉ định điều kiện phạm vi, không yêu cầu có sẵn 25 hay 75.
+With data `[20, 40, 60, 80, 100]`, `subSet(25, true, 75, true)` returns `[40, 60]`. Bounds specify range conditions; they do not require 25 or 75 to already exist.
 
-Cờ `true` cũng không tự thêm một giá trị biên còn thiếu. Nếu cần thêm giá trị, đó là một thao tác sửa dữ liệu riêng.
+The `true` flag also does not automatically insert a missing boundary value. If you need to add a value, that is a separate mutating operation.
 
-## 3. Overload không có cờ dùng quy ước nào?
+## 3. Which Convention Do the Flagless Overloads Use?
 
-Các overload kế thừa từ `SortedSet` vẫn hợp lệ và có quy ước cố định:
+The overloads inherited from `SortedSet` remain valid and have fixed conventions:
 
-| Lời gọi ngắn | Tương đương |
+| Short call | Equivalent |
 | --- | --- |
 | `subSet(a, b)` | `subSet(a, true, b, false)` |
 | `headSet(b)` | `headSet(b, false)` |
 | `tailSet(a)` | `tailSet(a, true)` |
 
-Như vậy `subSet(a, b)` là khoảng nửa mở `[a, b)`; `headSet` mặc định loại biên, còn `tailSet` mặc định gồm biên. Không nên nhớ rằng tất cả overload ngắn đều có chung một giá trị boolean mặc định. Xem [SortedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html).
+Thus `subSet(a, b)` is the half-open interval `[a, b)`; `headSet` excludes the bound by default, while `tailSet` includes the bound by default. Do not memorize that all short overloads share the same default boolean value. See [SortedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html).
 
-Qua kiểu biến `NavigableSet<E>`, các overload không có cờ được khai báo trả về `SortedSet<E>`. Nếu cần giữ các phương thức điều hướng trên kết quả trong mã gọi, dùng overload có cờ:
+On a `NavigableSet<E>` variable, the flagless overloads are declared to return `SortedSet<E>`. To keep navigation methods on the result at the call site, use the overloads with flags:
 
 ```java
-// set la NavigableSet<Integer>.
+// set is NavigableSet<Integer>.
 NavigableSet<Integer> range = set.subSet(40, true, 80, false);
 ```
 
-Không cần ép kiểu chỉ để khôi phục khả năng điều hướng.
+No cast is needed just to restore navigability.
 
-## 4. Ví dụ đầy đủ chạy trên Java 17+
+## 4. Complete Example Running on Java 17+
 
-Lưu tệp `NavigableSetRangeDemo.java`:
+Save file `NavigableSetRangeDemo.java`:
 
 ```java
 import java.util.List;
@@ -143,14 +143,14 @@ public class NavigableSetRangeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 NavigableSetRangeDemo.java
 java NavigableSetRangeDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 [40,80]=[40, 60, 80]
@@ -182,106 +182,106 @@ descending head(80,true)=[100, 80]
 descending tail(80,false)=[55, 20]
 ```
 
-## 5. Khung nhìn đang hoạt động, không phải bản sao
+## 5. A Live View, Not a Copy
 
-Trong chương trình:
+In the program:
 
 ```java
 NavigableSet<Integer> live = set.subSet(40, true, 80, false);
 ```
 
-`live` đại diện cho khoảng `[40, 80)` trong cùng dữ liệu nền với `set`.
+`live` represents the interval `[40, 80)` over the same backing data as `set`.
 
-- `live.add(50)` thêm 50 vào cả tập gốc.
-- `set.add(70)` làm 70 xuất hiện trong khung nhìn vì nằm trong khoảng.
-- `live.remove(100)` trả `false` trong ví dụ `TreeSet`: 100 có trong tập gốc nhưng nằm ngoài phạm vi mà khung nhìn thấy.
-- `live.clear()` xóa các phần tử thuộc khoảng khỏi tập gốc. Nó không xóa 20, 80 và 100.
-- Sau khi đã clear, `set.add(55)` khiến `live` lại chứa 55. Khung nhìn vẫn giữ phạm vi `[40, 80)`.
+- `live.add(50)` adds 50 to the backing set as well.
+- `set.add(70)` makes 70 appear in the view because it falls within the range.
+- `live.remove(100)` returns `false` in the `TreeSet` example: 100 is in the backing set, but outside the range visible to the view.
+- `live.clear()` removes the elements belonging to the range from the backing set. It does not remove 20, 80, and 100.
+- After clearing, `set.add(55)` causes `live` to contain 55 again. The view still retains the range `[40, 80)`.
 
-Đây là quan hệ dữ liệu hai chiều, không phải thao tác chạy lại một bộ lọc và lưu kết quả cũ. Hợp đồng dùng chung dữ liệu và các giới hạn thêm phần tử được xác nhận tại [TreeSet: các khung nhìn theo khoảng](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+This is a bidirectional data relationship, not an operation that re-runs a filter and saves old results. The data-sharing contract and insertion-range restrictions are confirmed at [TreeSet: range views](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-### Khi cần dữ liệu độc lập
+### When independent data is needed
 
-Chương trình tạo bản sao trước khi xóa:
+The program creates a copy before clearing:
 
 ```java
 NavigableSet<Integer> copy = new TreeSet<>(live);
 ```
 
-Constructor nhận `SortedSet` giữ cùng thứ tự với nguồn. Khi `live.clear()` thay đổi tập gốc, `copy` vẫn giữ `[40, 50, 60, 70]`. Tập sao chép độc lập về cấu trúc, nhưng nếu phần tử là đối tượng có thể thay đổi thì các tham chiếu phần tử vẫn có thể dùng chung. Xem [constructor TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+The constructor taking `SortedSet` keeps the same ordering as the source. When `live.clear()` mutates the backing set, `copy` still holds `[40, 50, 60, 70]`. The copied set is structurally independent, though if elements are mutable objects, element references can still be shared. See [TreeSet constructor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-Bản sao này không tự giữ lại ràng buộc khoảng của `live`: nó là một `TreeSet` mới gồm các phần tử đã sao chép. Nếu sau đó thêm một giá trị ngoài khoảng cũ nhưng hợp lệ với comparator, tập sao chép không từ chối chỉ vì giá trị ấy từng nằm ngoài khoảng.
+This copy does not inherit the range constraint of `live`: it is a new `TreeSet` containing the copied elements. If you later add a value outside the old range that is valid under the comparator, the copied set does not reject it merely because it was once out of range.
 
-## 6. Phạm vi hợp lệ và lỗi biên
+## 6. Valid Ranges and Boundary Errors
 
-### Thêm vào điểm bị loại không chỉ “không hiện ra”
+### Adding at an excluded point does not just "not show up"
 
-Với `live = set.subSet(40, true, 80, false)`, 80 là biên trên bị loại. `live.add(80)` ném `IllegalArgumentException`. Nó không âm thầm thêm vào tập gốc rồi ẩn khỏi khung nhìn.
+With `live = set.subSet(40, true, 80, false)`, 80 is an excluded upper bound. `live.add(80)` throws `IllegalArgumentException`. It does not silently add 80 to the backing set and hide it from the view.
 
-Tương tự, `live.add(30)` nằm dưới biên và cũng không hợp lệ. Hãy phân biệt thao tác **thêm qua khung nhìn bị giới hạn** với thao tác thêm trực tiếp vào tập gốc: `set.add(30)` có thể hợp lệ, nhưng 30 không xuất hiện trong `live`.
+Similarly, `live.add(30)` falls below the bound and is also invalid. Distinguish **adding through a bounded view** from adding directly to the backing set: `set.add(30)` can succeed, yet 30 does not appear in `live`.
 
-### from phải đứng trước hoặc bằng to theo thứ tự tập hợp
+### from must precede or equal to in set order
 
-Với thứ tự tự nhiên, `subSet(80, true, 40, true)` ném `IllegalArgumentException`. Hai cờ boolean không sửa được việc đảo hai mốc.
+Under natural order, `subSet(80, true, 40, true)` throws `IllegalArgumentException`. Boolean flags cannot fix swapped bounds.
 
-Khi lấy tiếp một khoảng từ khung nhìn đã bị giới hạn, không được mở rộng ra ngoài phạm vi cha. Ví dụ `live.subSet(20, true, 60, true)` vượt dưới biên 40 nên lỗi. Đây không phải phép tự động lấy giao rồi bỏ qua phần ngoài.
+When taking a further sub-range from an already bounded view, you cannot widen beyond the parent range. For instance, `live.subSet(20, true, 60, true)` crosses below the lower bound 40 and fails. This is not an automatic intersection that discards the out-of-bounds part.
 
-Nếu mốc trùng với biên bị loại của khoảng cha, còn phải xét cờ có yêu cầu bao gồm điểm ấy hay không. Khi lồng nhiều khoảng, hãy viết rõ điều kiện của từng tầng thay vì chỉ nhìn giá trị số của hai mốc.
+If a bound coincides with an excluded bound of the parent range, you must also check whether the flag asks to include that point. When nesting multiple ranges, write down the condition of each layer clearly rather than looking solely at the numeric values of the two bounds.
 
-### Hai mốc bằng nhau
+### Equal bounds
 
-Nếu hai mốc bằng nhau theo phép so sánh:
+If both bounds are equal according to comparison:
 
-- Cả hai cờ đều `true`: khoảng cho phép các phần tử so sánh bằng mốc đó. Với một set hợp lệ, có tối đa một đại diện.
-- Có ít nhất một cờ `false`: khoảng rỗng.
+- Both flags `true`: the range allows elements comparing equal to that bound. For a valid set, there is at most one representative.
+- At least one flag `false`: the range is empty.
 
-Trong ví dụ, `subSet(40, true, 40, true)` là `[40]`; `subSet(40, true, 40, false)` là `[]`. Nếu tập gốc chưa có 40, ngay cả khoảng đóng `[40, 40]` cũng chưa có phần tử; nó không tự tạo 40.
+In the example, `subSet(40, true, 40, true)` is `[40]`; `subSet(40, true, 40, false)` is `[]`. If the backing set does not yet contain 40, even the closed range `[40, 40]` has no elements; it does not create 40 automatically.
 
-Các điều kiện về mốc, khoảng lồng nhau và ngoại lệ được mô tả tại [NavigableSet.subSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+Conditions on bounds, nested ranges, and exceptions are described at [NavigableSet.subSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-## 7. Comparator đảo làm đổi cách hiểu head và tail
+## 7. Reverse Comparator Changes How head and tail Are Understood
 
-Sau các thay đổi trong ví dụ, tập gốc là `[20, 55, 80, 100]`. Khung nhìn ngược thấy `[100, 80, 55, 20]`.
+After the modifications in the example, the backing set is `[20, 55, 80, 100]`. The reverse view sees `[100, 80, 55, 20]`.
 
-Trong thứ tự này:
+In this order:
 
-- `subSet(100, true, 20, false)` đi từ 100 đến trước 20, nhận `[100, 80, 55]`.
-- `headSet(80, true)` lấy phần đứng trước hoặc bằng 80 theo thứ tự đảo, nhận `[100, 80]`.
-- `tailSet(80, false)` lấy phần đứng sau 80 theo thứ tự đảo, nhận `[55, 20]`.
+- `subSet(100, true, 20, false)` goes from 100 up to before 20, yielding `[100, 80, 55]`.
+- `headSet(80, true)` takes the portion before or equal to 80 in reverse order, yielding `[100, 80]`.
+- `tailSet(80, false)` takes the portion after 80 in reverse order, yielding `[55, 20]`.
 
-Không áp dụng máy móc điều kiện số học `x < 80` cho `headSet(80, false)` khi comparator đã đảo. “Nhỏ hơn”, “lớn hơn”, “trước” và “sau” của API đều gắn với thứ tự đang dùng. Xem [NavigableSet.descendingSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+Do not mechanically apply the arithmetic condition `x < 80` to `headSet(80, false)` when the comparator is reversed. "Less than", "greater than", "before", and "after" in the API are all tied to the active order. See [NavigableSet.descendingSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-Một cách tự kiểm tra dễ hiểu là viết ra thứ tự duyệt của set trước, rồi đánh dấu hai mốc theo thứ tự ấy. Với tập ngược, lời gọi `subSet(20, true, 100, true)` lại bị đảo mốc theo comparator, dù 20 nhỏ hơn 100 theo số học.
+An easy self-check is to write out the set's iteration order first, then mark the two bounds along that order. On a reversed set, calling `subSet(20, true, 100, true)` has its bounds inverted according to the comparator, even though 20 is arithmetically smaller than 100.
 
-## 8. Áp dụng vào yêu cầu thực tế
+## 8. Applying to Real-World Requirements
 
-### Chia các khoảng liền nhau
+### Partitioning contiguous intervals
 
-Khoảng nửa mở `[a, b)` hữu ích khi chia dữ liệu thành nhiều đoạn: `[0, 100)`, `[100, 200)`, `[200, 300)`. Giá trị 100 thuộc đoạn thứ hai, không bị tính hai lần.
+Half-open intervals `[a, b)` are useful when partitioning data into segments: `[0, 100)`, `[100, 200)`, `[200, 300)`. Value 100 belongs to the second segment and is not counted twice.
 
-Đối với ngày tháng, có thể dùng `NavigableSet<LocalDate>` và lấy dữ liệu từ ngày đầu đến trước ngày cuối bằng `subSet(start, true, end, false)`. Cần hiểu đúng yêu cầu “đến hết ngày” hay “trước ngày” trước khi chọn cờ.
+For dates, you can use `NavigableSet<LocalDate>` and take data from the start date up to before the end date using `subSet(start, true, end, false)`. Clarify whether the requirement means "through the end of the day" or "before the day" before picking flags.
 
-### Xóa theo khoảng
+### Deleting by range
 
-Khi chủ động muốn xóa dữ liệu trong một khoảng, `set.subSet(...).clear()` diễn đạt trực tiếp mục tiêu. Nhưng nếu chỉ đang tính toán hoặc hiển thị dữ liệu, không gọi `clear()` trên kết quả với suy nghĩ đó là một tập tạm.
+When you intentionally want to delete data within a range, `set.subSet(...).clear()` expresses the goal directly. However, if you are only computing or displaying data, do not call `clear()` on the result assuming it is a temporary set.
 
-### Mốc không phải chỉ số
+### Bounds are not indices
 
-`subSet(20, true, 80, false)` không có nghĩa “phần tử từ vị trí 20 đến vị trí 79”. Hai mốc là **giá trị được so sánh**. `NavigableSet` không cung cấp truy cập chỉ số như `List`.
+`subSet(20, true, 80, false)` does not mean "elements from position 20 to position 79". Both bounds are **compared values**. `NavigableSet` does not provide indexed access like `List`.
 
-## 9. Lưu ý và cách kiểm thử
+## 9. Notes and How to Test
 
-- Biên phải so sánh được với dữ liệu theo comparator. Mốc không hợp lệ về kiểu hoặc `null` không được hỗ trợ có thể gây ngoại lệ; ví dụ `TreeSet` theo thứ tự tự nhiên không dùng `null` làm mốc.
-- Khung nhìn của `TreeSet` không tạo cơ chế an toàn đa luồng mới. Không sửa qua tập gốc trong lúc iterator trên khung nhìn đang duyệt rồi dựa vào may mắn.
-- Một phương thức nhận khung nhìn và xóa phần tử có thể làm thay đổi dữ liệu của nơi gọi. Khi truyền dữ liệu qua ranh giới thành phần, cần xác định rõ có cho phép sửa dữ liệu gốc không.
-- Không giả định mọi thao tác trên khoảng đều có cùng độ phức tạp hoặc chi phí như đọc một biến. Việc tạo khung nhìn và việc duyệt toàn bộ phần tử là hai loại công việc khác nhau.
+- Bounds must be comparable with the data under the comparator. An incompatible type or unsupported `null` bound can throw an exception; for example, `TreeSet` in natural order does not accept `null` as a bound.
+- A `TreeSet` view introduces no new thread-safety mechanism. Do not mutate through the backing set while an iterator on the view is traversing and rely on luck.
+- A method that accepts a view and removes elements can mutate the caller's data. When passing data across component boundaries, clearly specify whether mutating the original data is permitted.
+- Do not assume all operations on a range have the same complexity or cost as reading a variable. Creating a view and iterating over all elements are two different kinds of work.
 
-Các ca kiểm thử nên gồm: bốn tổ hợp cờ; mốc có sẵn và chưa có sẵn; hai mốc bằng nhau; khoảng không chứa phần tử; thêm trong/ngoài khoảng; thay đổi qua tập gốc; `clear()`; và comparator đảo. Với thao tác sửa, kiểm tra cả khung nhìn lẫn tập gốc, không chỉ giá trị trả về.
+Test cases should cover: all four flag combinations; existing and non-existing bounds; equal bounds; a range containing no elements; adding inside/outside the range; mutating via the backing set; `clear()`; and a reverse comparator. For mutating operations, inspect both the view and the backing set, not just the return value.
 
-## 10. Thực hành
+## 10. Practice
 
-1. Với `[10, 20, 30, 40, 50]`, dự đoán bốn kết quả `subSet(20, ..., 40, ...)` trước khi chạy.
-2. Tạo hai khung nhìn `headSet(30, false)` và `tailSet(30, true)`. Chứng minh rằng 30 chỉ thuộc phía sau và hai phạm vi không chồng nhau.
-3. Tạo `subSet(20, false, 40, false)`, thêm 25 qua khung nhìn rồi thêm 35 qua tập gốc. Đối chiếu dữ liệu ở cả hai biến.
-4. Sao chép khoảng bằng `new TreeSet<>(range)`, xóa khoảng gốc, rồi xác nhận bản sao còn dữ liệu. Thử thêm một giá trị ngoài khoảng cũ vào bản sao và giải thích kết quả.
-5. Đổi sang `descendingSet()`, viết lại các mốc sao cho hợp lệ theo thứ tự đảo và dự đoán kết quả `headSet/tailSet` bằng thứ tự duyệt.
+1. With `[10, 20, 30, 40, 50]`, predict all four results of `subSet(20, ..., 40, ...)` before running.
+2. Create two views `headSet(30, false)` and `tailSet(30, true)`. Show that 30 belongs only to the second view and the two ranges do not overlap.
+3. Create `subSet(20, false, 40, false)`, add 25 through the view, then add 35 through the backing set. Compare data in both variables.
+4. Copy the range via `new TreeSet<>(range)`, clear the original range, and confirm the copy still holds data. Try adding a value outside the old range to the copy and explain the result.
+5. Switch to `descendingSet()`, rewrite the bounds so they are valid in reverse order, and predict the results of `headSet/tailSet` using iteration order.

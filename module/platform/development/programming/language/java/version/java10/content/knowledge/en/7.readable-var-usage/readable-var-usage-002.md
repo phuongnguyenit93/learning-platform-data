@@ -1,36 +1,36 @@
-# Đặt tên biến theo ý nghĩa dữ liệu và vai trò khi sử dụng `var`
+# Naming Variables by Data Meaning and Role When Using `var`
 
-*Chủ đề cha: Sử dụng var rõ ràng. Các quy tắc và ví dụ dưới đây còn phù hợp với Java hiện đại; chương trình hoàn chỉnh chạy với JDK 17 trở lên.*
+*Parent topic: Readable var usage. The rules and examples below still apply to modern Java; complete programs run on JDK 17 or later.*
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Bạn cần biết cách:
+You need to know how to:
 
-1. Đặt tên biến để thể hiện **dữ liệu là gì**, **đang ở trạng thái nào**, **có vai trò gì trong phép xử lý** và **đơn vị đo** nếu cần.
-2. Phân biệt **kiểu tĩnh suy luận từ initializer** với **nghĩa nghiệp vụ do tên biến truyền đạt**.
-3. Đặt tên đúng cho các biến giữ đối tượng đơn, collection, Stream, Optional, cờ boolean và kết quả chuyển đổi.
-4. Giữ code dùng `var` ngắn mà vẫn đọc được khi không thấy toàn bộ biểu thức bên phải.
-5. Nhận ra tên gây hiểu nhầm và xác định khi nên dùng **kiểu tường minh** thay vì `var`.
+1. Name variables to express **what the data is**, **what state it is in**, **what role it plays in processing**, and **the unit of measurement** if needed.
+2. Distinguish **the static type inferred from the initializer** from **the business meaning communicated by the variable name**.
+3. Properly name variables holding single objects, collections, Streams, Optionals, boolean flags, and transformation results.
+4. Keep code using `var` concise yet readable even when the entire right-hand expression is not visible.
+5. Spot misleading names and determine when to use an **explicit type** instead of `var`.
 
-Khi gặp:
+When encountering:
 
 ```java
 var x = orders.stream().filter(Order::paid).toList();
 ```
 
-Trình biên dịch có thể suy luận kiểu của `x`, nhưng người đọc phải xem hết biểu thức mới biết nó mang vai trò gì. Nếu viết:
+The compiler can infer the type of `x`, but a reader has to examine the entire expression to know what role it plays. If written as:
 
 ```java
 var paidOrders = orders.stream().filter(Order::paid).toList();
 ```
 
-thì `paidOrders` diễn đạt chính xác: đây là các đơn hàng đã thanh toán. Đây là lợi ích chính của tên có nghĩa khi dùng `var`.
+then `paidOrders` expresses it accurately: these are the orders that have been paid. This is the primary benefit of meaningful names when using `var`.
 
-**`var` là suy luận kiểu cục bộ (Java 10+), không phải kiểu động.** Compiler cố định kiểu của biến khi biên dịch; tên biến không thay đổi kiểu và không thay thế kiểm tra dữ liệu, nullability hay hợp đồng API.
+**`var` is local-variable type inference (Java 10+), not dynamic typing.** The compiler fixes the variable's type at compile time; the variable name does not alter the type and does not replace data validation, nullability checks, or API contracts.
 
-## 2. Kiểu tĩnh và ý nghĩa nghiệp vụ là hai lớp thông tin
+## 2. Static Type and Business Meaning Are Two Layers of Information
 
-Xem ba giá trị:
+Consider three values:
 
 ```java
 var customerId = "C-42";
@@ -38,62 +38,62 @@ var orderId = "O-42";
 var couponCode = "SAVE10";
 ```
 
-Cả ba được suy ra là `String` nhưng không thể thay thế cho nhau về ý nghĩa: ID khách hàng, ID đơn hàng và mã giảm giá. Nếu đặt hết là `value` hoặc `id` trong cùng một phương thức, người đọc dễ nhầm khi truyền đối số.
+All three are inferred as `String`, yet they are not interchangeable in meaning: customer ID, order ID, and coupon code. If all are named `value` or `id` within the same method, readers can easily mix them up when passing arguments.
 
-Ngược lại, một khái niệm có thể được biểu diễn qua các kiểu khác nhau:
+Conversely, a single concept can be represented across different types:
 
 ```java
-// Đoạn minh họa bên trong một phương thức
+// Illustrative snippet inside a method
 var orderId = "O-42";                         // String
 var orderIds = java.util.List.of("O-42");      // List<String>
 var orderCount = orderIds.size();             // int
 ```
 
-Tên biến truyền tải **vai trò và số lượng**; kiểu biên dịch truyền tải **các thao tác hợp lệ**. Cả hai phải đúng.
+The variable name conveys **role and cardinality**; the compile-time type conveys **valid operations**. Both must be right.
 
-Hãy chọn mức thông tin vừa đủ:
+Choose just enough detail:
 
-| Khía cạnh | Ví dụ tên | Ý nghĩa |
+| Aspect | Example Name | Meaning |
 | --- | --- | --- |
-| Thực thể | `customer`, `order`, `invoice` | Đối tượng nghiệp vụ nào |
-| Thuộc tính | `customerId`, `billingAddress` | Thuộc tính của đối tượng nào |
-| Tập hợp | `customers`, `orderIds` | Nhiều phần tử, khác một giá trị đơn |
-| Điều kiện | `paidOrders`, `activeUsers` | Tập đã đáp ứng điều kiện nào |
-| Giai đoạn | `rawInput`, `normalizedName` | Dữ liệu trước/sau biến đổi nào |
-| Có thể vắng mặt | `maybeCustomer` | Chưa chắc tìm thấy đối tượng |
-| Đơn vị | `retryDelaySeconds`, `sizeBytes` | Số đo được hiểu theo đơn vị nào |
-| Câu hỏi đúng/sai | `hasPaidOrders`, `isExpired` | Ý nghĩa giá trị boolean |
-| Cách tra cứu | `customersById` | Map có khóa nào và giá trị nào |
+| Entity | `customer`, `order`, `invoice` | Which business object |
+| Attribute | `customerId`, `billingAddress` | Which property of an object |
+| Collection | `customers`, `orderIds` | Multiple elements, distinct from a single value |
+| Condition | `paidOrders`, `activeUsers` | Which condition the set satisfies |
+| Stage | `rawInput`, `normalizedName` | Data before/after a transformation |
+| Potentially absent | `maybeCustomer` | The object might not be found |
+| Unit | `retryDelaySeconds`, `sizeBytes` | In which unit the measurement is interpreted |
+| True/false question | `hasPaidOrders`, `isExpired` | Meaning of a boolean value |
+| Lookup structure | `customersById` | Which key and value the Map holds |
 
-Không ghép mọi khía cạnh vào một tên dài. Chỉ nêu những thông tin nếu thiếu sẽ làm người đọc hiểu sai.
+Do not cram every aspect into one long name. Only include details whose absence would mislead the reader.
 
-## 3. Quy ước Java hiện đại: rõ, ngắn, nhất quán
+## 3. Modern Java Conventions: Clear, Concise, Consistent
 
-Biến cục bộ Java thường dùng **`lowerCamelCase`**: `customerName`, `paidOrderCount`, `timeoutMillis`. Đặt cùng một từ cho cùng một khái niệm trong phạm vi module; chẳng hạn đã dùng `customer` thì không tự đổi thành `client` ở một hàm khác nếu hai từ không có ý nghĩa khác nhau trong nghiệp vụ.
+Java local variables typically use **`lowerCamelCase`**: `customerName`, `paidOrderCount`, `timeoutMillis`. Use the same term for the same concept within a module; for instance, if you already use `customer`, do not arbitrarily switch to `client` in another method unless the two words carry distinct business meanings.
 
-Tránh biến như `a`, `t2`, `obj`, `tmp`, `value1` và `result2` khi nhiều loại dữ liệu tồn tại. Đổi thành `currentOrder`, `requestedCustomerId`, `normalizedName` hoặc `eligibleOrders` tùy hành vi thực tế.
+Avoid variables like `a`, `t2`, `obj`, `tmp`, `value1`, and `result2` when multiple kinds of data coexist. Rename them to `currentOrder`, `requestedCustomerId`, `normalizedName`, or `eligibleOrders` depending on actual behavior.
 
-Không cần cố định số từ hay số ký tự. Tên `i` trong vòng lặp nhỏ có thể dễ đọc; tên `id` đủ trong lambda chỉ có một loại ID. Khi phương thức làm việc với ID khách hàng và ID đơn hàng, `customerId` và `orderId` an toàn hơn.
+There is no need to fix the number of words or characters. The name `i` in a small loop can be clear; `id` is sufficient in a lambda dealing with only one kind of ID. When a method works with both customer IDs and order IDs, `customerId` and `orderId` are safer.
 
-Tránh viết **thông tin kiểu dư thừa theo kiểu tiền tố Hungary**:
+Avoid **redundant type information in Hungarian-prefix style**:
 
-| Tên khó đọc | Tên đề xuất | Lý do |
+| Hard-to-Read Name | Suggested Name | Reason |
 | --- | --- | --- |
-| `strName` | `customerName` | Ý nghĩa cụ thể hơn kiểu `String` |
-| `intNum` | `retryCount` | Biết đang đếm gì |
-| `lst1` | `pendingOrders` | Biết danh sách đại diện tập nào |
-| `map2` | `ordersById` | Biết cách tra cứu |
-| `boolFlag` | `isEligible` | Biết câu hỏi đúng/sai |
-| `res` | `paidOrderIds` | Biết kết quả chứa dữ liệu gì |
+| `strName` | `customerName` | Specific meaning rather than `String` type |
+| `intNum` | `retryCount` | Tells what is being counted |
+| `lst1` | `pendingOrders` | Tells which set the list represents |
+| `map2` | `ordersById` | Tells how lookup works |
+| `boolFlag` | `isEligible` | States the true/false question |
+| `res` | `paidOrderIds` | Tells what data the result contains |
 
-Tuy vậy, những hậu tố như `ById`, `Millis`, `Ids` hay đôi khi `Stream` **có thể cần thiết**: chúng mô tả vai trò, đơn vị, tính chất tập hợp hoặc vòng đời pipeline, không đơn thuần là ghi lại kiểu.
+However, suffixes like `ById`, `Millis`, `Ids`, or occasionally `Stream` **can be necessary**: they describe role, unit, collection nature, or pipeline lifecycle, rather than merely restating the type.
 
-## 4. Đặt tên theo đúng điều kiện nghiệp vụ
+## 4. Name According to Actual Business Conditions
 
-Một tên nên mô tả điều gì đã thật sự xảy ra với dữ liệu. Ví dụ:
+A name should describe what has actually happened to the data. For example:
 
 ```java
-// Đoạn minh họa: orders là danh sách Order có sẵn
+// Illustrative snippet: orders is an existing List of Order
 var paidOrders = orders.stream()
         .filter(Order::paid)
         .toList();
@@ -107,13 +107,13 @@ var paidRevenueCents = paidOrders.stream()
         .sum();
 ```
 
-Những tên này cho biết một luồng xử lý rõ ràng: chọn đơn thanh toán → lấy mã đơn hoặc tính tổng tiền. Nếu đặt `approvedOrders` sau bộ lọc `paid()` thì sai, trừ khi nghiệp vụ xác định `paid` tương đương `approved`. **Đừng đặt tên khẳng định trạng thái chưa được code bảo đảm.**
+These names indicate a clear processing flow: select paid orders → extract order IDs or compute total revenue. Naming it `approvedOrders` after filtering on `paid()` would be wrong unless the business defines `paid` as equivalent to `approved`. **Do not choose a name that asserts a state the code has not guaranteed.**
 
-Tên `paidRevenueCents` còn cho biết đơn vị là cent; vì cùng là `long`, compiler không tự kiểm tra tính tương thích đơn vị giữa cent và đồng/giây/mili giây. Tên phải phản ánh đúng quy ước dữ liệu.
+The name `paidRevenueCents` also indicates the unit is cents; since both would be `long`, the compiler does not automatically check unit compatibility between cents and dollars/seconds/milliseconds. The name must accurately reflect the data convention.
 
-## 5. Chương trình chạy được: tên biểu đạt dữ liệu và vai trò
+## 5. Runnable Program: Names Expressing Data and Role
 
-Tạo **`OrderNamingDemo.java`**:
+Create **`OrderNamingDemo.java`**:
 
 ```java
 import java.util.List;
@@ -150,14 +150,14 @@ public class OrderNamingDemo {
 }
 ```
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac --release 17 OrderNamingDemo.java
 java OrderNamingDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 paidOrderIds=[O-101, O-103]
@@ -166,25 +166,25 @@ hasPaidOrders=true
 allOrderCount=3
 ```
 
-Các biến được suy luận và mang vai trò:
+Inferred variables and their roles:
 
-| Biến | Kiểu tĩnh | Vai trò |
+| Variable | Static Type | Role |
 | --- | --- | --- |
-| `orders` | `List<Order>` | Toàn bộ đơn hàng đầu vào |
-| `paidOrders` | `List<Order>` | Chỉ đơn đã thanh toán |
-| `paidOrderIds` | `List<String>` | Mã của các đơn đã thanh toán |
-| `paidRevenueCents` | `long` | Tổng số cent của tập đã lọc |
-| `hasPaidOrders` | `boolean` | Có ít nhất một đơn đã thanh toán? |
+| `orders` | `List<Order>` | All input orders |
+| `paidOrders` | `List<Order>` | Only paid orders |
+| `paidOrderIds` | `List<String>` | IDs of the paid orders |
+| `paidRevenueCents` | `long` | Total cents of the filtered set |
+| `hasPaidOrders` | `boolean` | Is there at least one paid order? |
 
-Chính tên biến giúp hiểu phép biến đổi dù người đọc chưa nhớ mọi chữ ký `Stream`. Trình biên dịch vẫn kiểm tra các kiểu chính xác. Mô hình dùng `long` và cent để có số minh họa nguyên; bài toán tiền tệ thực tế cần quy ước về loại tiền và độ chính xác riêng, không chỉ dựa vào tên `Cents`.
+The variable names themselves make the transformations understandable even if the reader has not memorized every `Stream` signature. The compiler still verifies the exact types. The model uses `long` and cents for integer illustration; real-world monetary problems require dedicated currency and precision conventions, not just a `Cents` suffix.
 
-Lưu ý `Stream.toList()` có từ Java 16 và trả danh sách **không hỗ trợ sửa bằng `add`/`remove`/`set`**. Tên `paidOrders` không tự bảo đảm mutable hay immutable; điều đó thuộc hợp đồng API.
+Note that `Stream.toList()` was introduced in Java 16 and returns a list that **does not support modification via `add`/`remove`/`set`**. The name `paidOrders` does not itself guarantee mutability or immutability; that belongs to the API contract.
 
-## 6. Collection, Stream, một phần tử và kết quả terminal
+## 6. Collections, Streams, Single Elements, and Terminal Results
 
-### 6.1. Dùng số ít/số nhiều đúng vai trò
+### 6.1. Use Singular/Plural According to Role
 
-`order` thường là một `Order`; `orders` hoặc `paidOrders` là tập nhiều phần tử. Kể cả danh sách có 0 hoặc 1 phần tử, tên số nhiều vẫn hợp lý vì kiểu dữ liệu mang ý nghĩa tập.
+`order` typically refers to one `Order`; `orders` or `paidOrders` refers to a collection of elements. Even when a list has 0 or 1 element, a plural name remains appropriate because the data type represents a collection.
 
 ```java
 for (var order : orders) {
@@ -192,26 +192,26 @@ for (var order : orders) {
 }
 ```
 
-Ở đây `orders` có kiểu `List<Order>` và `order` là từng `Order`. Tên nhất quán giúp người đọc phân biệt collection và element mà không phải tự giải mã `var`.
+Here `orders` has type `List<Order>` and `order` is each individual `Order`. Consistent naming helps readers distinguish the collection from the element without manually decoding `var`.
 
-### 6.2. Phân biệt pipeline với dữ liệu đã có
+### 6.2. Distinguish a Pipeline from Materialized Data
 
 ```java
-// Minh họa bên trong method:
+// Illustrative snippet inside a method:
 var paidOrderStream = orders.stream().filter(Order::paid);
 var paidOrders = paidOrderStream.toList();
 ```
 
-`paidOrderStream` có kiểu `Stream<Order>`, còn `paidOrders` là `List<Order>`. Hậu tố `Stream` ở đây có ích vì một Stream gắn với **một pipeline** và không được sử dụng lại sau khi tiêu thụ. Không gọi tiếp `paidOrderStream.count()` sau `toList()`.
+`paidOrderStream` has type `Stream<Order>`, whereas `paidOrders` is `List<Order>`. The `Stream` suffix is useful here because a Stream represents **a single-use pipeline** and cannot be reused after being consumed. Do not call `paidOrderStream.count()` after `toList()`.
 
-Để đếm hoặc xử lý theo cách khác, tạo Stream mới từ collection nguồn hoặc từ `paidOrders`:
+To count or process in another way, create a new Stream from the source collection or from `paidOrders`:
 
 ```java
 var paidOrderCount = paidOrders.size(); // int
 var allOrderCount = orders.stream().count(); // long
 ```
 
-Nếu pipeline chỉ có một mục đích, dạng chain thường rõ hơn:
+If the pipeline serves only a single purpose, a chained form is usually clearer:
 
 ```java
 var paidOrders = orders.stream()
@@ -219,12 +219,12 @@ var paidOrders = orders.stream()
         .toList();
 ```
 
-Không tạo thêm biến `stream1`, `stream2` chỉ vì muốn viết mọi bước trên một dòng riêng. Chỉ tách khi tên mỗi bước giúp giải thích nghĩa hoặc làm rõ kiểu.
+Do not create extra variables like `stream1`, `stream2` just to put every step on its own line. Only split when naming each step helps explain meaning or clarify types.
 
-### 6.3. Tên trước/sau biến đổi
+### 6.3. Names Before and After Transformation
 
 ```java
-// Giả sử rawNames là List<String>
+// Assume rawNames is List<String>
 var trimmedNames = rawNames.stream()
         .map(String::strip)
         .toList();
@@ -238,22 +238,22 @@ var uniqueNames = nonBlankNames.stream()
         .toList();
 ```
 
-`trimmedNames` đã bỏ khoảng trắng ở hai đầu chuỗi; `nonBlankNames` đã loại các tên chỉ chứa khoảng trắng; `uniqueNames` đã loại trùng. Không gọi các bước này là `validatedNames` nếu chưa có điều kiện kiểm tra tính hợp lệ thực sự.
+`trimmedNames` has leading and trailing whitespace stripped; `nonBlankNames` has whitespace-only names removed; `uniqueNames` has duplicates removed. Do not call these steps `validatedNames` if no actual validation check has been performed.
 
-`map` có thể thay kiểu phần tử, còn `filter` và `distinct` không thay đổi `T`. Tên phản ánh ngữ nghĩa biến đổi; IDE/`javac` vẫn là nơi xác nhận `Stream<T>` hoặc `List<T>` thật.
+`map` can change the element type, while `filter` and `distinct` do not change `T`. Names reflect transformation semantics; the IDE/`javac` remains the authority that verifies the real `Stream<T>` or `List<T>`.
 
-## 7. Tên cho `Optional` và kết quả có thể vắng mặt
+## 7. Naming `Optional` and Potentially Absent Results
 
-Khi có `var`, dễ bỏ sót một API trả **`Optional<T>` thay vì `T`**. Ví dụ:
+With `var`, it is easy to overlook an API returning **`Optional<T>` instead of `T`**. For example:
 
 ```java
 var maybeDisplayName = findDisplayName(namesById, "u9");
 var displayName = maybeDisplayName.orElse("Guest");
 ```
 
-`maybeDisplayName` là kết quả tìm có thể rỗng; `displayName` là chuỗi đã có fallback. Nếu cùng đặt `displayName` cho Optional, người đọc dễ gọi nhầm các phương thức của `String`.
+`maybeDisplayName` is a lookup result that may be empty; `displayName` is a string with a fallback already applied. If the `Optional` were also named `displayName`, readers could easily try to call `String` methods on it by mistake.
 
-Tạo **`OptionalNamingDemo.java`** để thấy rõ:
+Create **`OptionalNamingDemo.java`** to see this clearly:
 
 ```java
 import java.util.Map;
@@ -277,7 +277,7 @@ public class OptionalNamingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 OptionalNamingDemo.java
@@ -291,36 +291,36 @@ hasDisplayName=false
 displayName=Guest
 ```
 
-Tên `maybe...` là một lựa chọn diễn đạt trạng thái, không phải quy tắc Java bắt buộc hoặc tên kiểu. Dự án có thể chọn `displayNameCandidate` hay quy ước khác miễn nhất quán và không gây hiểu nhầm. `Optional.ofNullable` nhận đầu vào có thể là `null`, nhưng bản thân `Optional` vẫn là đối tượng có hợp đồng riêng; tên không thay thế xử lý rỗng.
+The `maybe...` prefix is one way to express state, not a mandatory Java rule or a type name. A project might choose `displayNameCandidate` or another convention as long as it is consistent and unambiguous. `Optional.ofNullable` accepts input that may be `null`, but the `Optional` itself is still an object with its own contract; naming does not replace null/empty handling.
 
-## 8. Đặt tên cho boolean như một câu hỏi
+## 8. Naming Booleans Like a Question
 
-Biến kiểu `boolean` nên đọc được như một điều kiện đúng/sai rõ ràng:
+A `boolean` variable should read like a clear true/false condition:
 
-| Khó hiểu | Dễ hiểu hơn | Điều kiện được hỏi |
+| Confusing | Clearer | Condition Asked |
 | --- | --- | --- |
-| `var flag = orders.isEmpty();` | `var hasNoOrders = orders.isEmpty();` | Không có đơn hàng? |
-| `var test = attempts < retryLimit;` | `var canRetry = attempts < retryLimit;` | Có thể thử lại? |
-| `var ok = age >= 18;` | `var isAdult = age >= 18;` | Có đủ điều kiện tuổi theo quy tắc này? |
-| `var b = !paidOrders.isEmpty();` | `var hasPaidOrders = !paidOrders.isEmpty();` | Có đơn đã thanh toán? |
+| `var flag = orders.isEmpty();` | `var hasNoOrders = orders.isEmpty();` | Are there no orders? |
+| `var test = attempts < retryLimit;` | `var canRetry = attempts < retryLimit;` | Is retrying allowed? |
+| `var ok = age >= 18;` | `var isAdult = age >= 18;` | Meets the age requirement under this rule? |
+| `var b = !paidOrders.isEmpty();` | `var hasPaidOrders = !paidOrders.isEmpty();` | Are there any paid orders? |
 
-Các tiền tố `is...`, `has...`, `can...`, `should...` hoặc động từ `matches...` đều ổn tùy nghĩa. Không đặt `isValid` chỉ vì mới kiểm tra một điều kiện nhỏ; tên `isSyntaxValid` hoặc `matchesPattern` chính xác hơn nếu chỉ kiểm tra cú pháp/mẫu.
+Prefixes such as `is...`, `has...`, `can...`, `should...`, or verbs like `matches...` all work depending on meaning. Do not name something `isValid` if only one minor condition was checked; `isSyntaxValid` or `matchesPattern` is more accurate if only syntax/pattern was checked.
 
-Tránh phủ định chồng phủ định làm khó hiểu:
+Avoid double negatives that reduce readability:
 
 ```java
-// Minh họa trong method:
+// Illustrative snippet inside a method:
 var hasNoOrders = orders.isEmpty();
 if (!hasNoOrders) {
-    System.out.println("Có đơn hàng");
+    System.out.println("Has orders");
 }
 ```
 
-Trong trường hợp này `var hasOrders = !orders.isEmpty();` có thể dễ đọc hơn ở nhiều nơi. Chọn tên khớp đúng điều kiện và hướng suy nghĩ của đoạn code, không ép một tiền tố duy nhất.
+In this case `var hasOrders = !orders.isEmpty();` can be easier to read in many places. Pick a name that matches the condition and the code's reasoning direction rather than forcing a single prefix.
 
-## 9. Đơn vị đo và mốc thời gian
+## 9. Units of Measurement and Points in Time
 
-Vì `var duration = 5000;` không cho biết giá trị là đơn vị nào, tên nên thể hiện đơn vị khi số đo còn biểu diễn dưới dạng primitive:
+Because `var duration = 5000;` does not tell what unit the value is in, the name should specify the unit when measurements are still represented as primitives:
 
 ```java
 var timeoutMillis = 5000L;
@@ -329,22 +329,22 @@ var payloadSizeBytes = 4096L;
 var subtotalCents = 1299L;
 ```
 
-Tên có đơn vị giảm rủi ro hiểu sai, nhưng Java **không kiểm tra đơn vị bằng tên biến**. Một phương thức nhận `long` có thể vẫn chấp nhận nhầm mili giây thay vì giây.
+Unit-suffixed names reduce misunderstanding, but Java **does not verify units through variable names**. A method taking `long` can still mistakenly receive milliseconds instead of seconds.
 
-Khi API cho phép, dùng kiểu mang ý nghĩa rõ ràng:
+When the API permits, use types that carry clear semantics:
 
 ```java
 var timeout = java.time.Duration.ofSeconds(5); // Duration
 var startedAt = java.time.Instant.now();       // Instant
 ```
 
-`Duration` là khoảng thời gian; `Instant` là một mốc thời gian. Tên `startedAt` nói đây là thời điểm bắt đầu, khác với `timeout`. Đây là API Java vẫn áp dụng hiện nay, tốt hơn việc dựa vào số nguyên không đơn vị cho mọi phép xử lý thời gian.
+`Duration` represents a length of time; `Instant` represents a point in time. The name `startedAt` indicates a timestamp, distinct from `timeout`. These are modern Java APIs that remain preferable to relying on unitless integers for all time calculations.
 
-Một tên như `totalCents` chỉ đúng khi mô hình quy định tiền dùng cent và các giá trị có cùng loại tiền. Nếu ứng dụng xử lý nhiều loại tiền, cần mô hình dữ liệu có currency, không trộn chỉ vì cả hai là `long`.
+A name like `totalCents` is only valid when the model specifies money in cents and values share the same currency. If the application handles multiple currencies, you need a data model with currency rather than mixing values just because both are `long`.
 
-## 10. Tên biểu diễn vòng đời và trạng thái chuyển đổi
+## 10. Names Expressing Lifecycle and Transformation State
 
-Trong code xử lý đầu vào, nên dùng tên thể hiện đúng bước đã thực hiện:
+In input-processing code, use names that reflect the exact step already performed:
 
 ```java
 var rawGreeting = "  Hello  ";
@@ -352,15 +352,15 @@ var trimmedGreeting = rawGreeting.strip();
 var upperGreeting = trimmedGreeting.toUpperCase(java.util.Locale.ROOT);
 ```
 
-`rawGreeting` là đầu vào, `trimmedGreeting` đã được bỏ khoảng trắng hai đầu theo `strip`, `upperGreeting` được chuyển chữ hoa. Không đặt tên `validatedGreeting` nếu code chưa kiểm tra hợp đồng dữ liệu.
+`rawGreeting` is the input, `trimmedGreeting` has leading and trailing whitespace stripped via `strip`, and `upperGreeting` has been converted to uppercase. Do not name it `validatedGreeting` if the code has not checked any data contract.
 
-Với nghiệp vụ có trạng thái như draft, approved, persisted, cached, chỉ dùng `approvedOrder` hoặc `savedOrder` sau khi thao tác tương ứng đã được thực hiện và xác nhận đúng. Không suy đoán rằng đối tượng đã lưu chỉ vì một hàm tên `save` được gọi mà không xem hợp đồng của API.
+For business states such as draft, approved, persisted, or cached, only use `approvedOrder` or `savedOrder` after the corresponding operation has been executed and properly verified. Do not assume an object has been saved merely because a method named `save` was called without checking the API contract.
 
-Trong hàm dài, các tên trạng thái giúp thấy chuyển đổi rõ; nhưng nhiều tên gần giống như `result`, `result2`, `newResult`, `finalResult` là dấu hiệu cần cải thiện scope hoặc tách hàm theo nhiệm vụ.
+In long methods, state names make transitions clear; however, having many similar names like `result`, `result2`, `newResult`, `finalResult` is a sign that you should tighten scope or extract methods by responsibility.
 
-## 11. Tên Map, Set và các định danh
+## 11. Naming Maps, Sets, and Identifiers
 
-Với `Map`, tên tốt thường nêu rõ quan hệ khóa → giá trị:
+For `Map`, good names usually state the key → value relationship:
 
 ```java
 var displayNamesById = java.util.Map.of(
@@ -370,9 +370,9 @@ var displayNamesById = java.util.Map.of(
 var activeUserIds = java.util.Set.of("u1", "u2");
 ```
 
-`displayNamesById` có nghĩa là tra tên hiển thị theo ID, không chỉ là một “map”. `activeUserIds` thể hiện các ID đang hoạt động, không phải `Set<User>`.
+`displayNamesById` means looking up display names by ID, rather than just a "map". `activeUserIds` expresses the IDs of active users, not a `Set<User>`.
 
-Khi duyệt:
+When iterating:
 
 ```java
 for (var userEntry : displayNamesById.entrySet()) {
@@ -382,27 +382,27 @@ for (var userEntry : displayNamesById.entrySet()) {
 }
 ```
 
-`userEntry` được suy luận là `Map.Entry<String, String>`. `userId` và `displayName` đều là `String` nhưng khác nghĩa. Vì `Map.of` không bảo đảm thứ tự duyệt, không dùng đoạn này để dạy một stdout có thứ tự dòng cố định.
+`userEntry` is inferred as `Map.Entry<String, String>`. `userId` and `displayName` are both `String` but have different meanings. Since `Map.of` does not guarantee iteration order, do not rely on this snippet to demonstrate a fixed line order in stdout.
 
-Tên `map` hoặc `set` có thể chấp nhận trong một helper tổng quát thực sự xử lý cấu trúc dữ liệu; trong mã nghiệp vụ, nên đặt theo nội dung và cách truy xuất.
+Names like `map` or `set` may be acceptable inside a truly generic data-structure helper; in business code, name them after their contents and access pattern.
 
-## 12. Tên đẹp không sửa được suy luận kiểu sai của `var`
+## 12. Good Names Cannot Fix Wrong `var` Type Inference
 
-`var` suy ra kiểu từ biểu thức khởi tạo. Ví dụ:
+`var` infers its type from the initializer expression. For example:
 
 ```java
-// Đoạn minh họa trong method:
+// Illustrative snippet inside a method:
 var customerNames = new java.util.ArrayList<>();
 customerNames.add("Lan");
-// String first = customerNames.get(0); // Lỗi biên dịch: Object không gán được cho String
+// String first = customerNames.get(0); // Compile error: Object cannot be assigned to String
 ```
 
-Tên `customerNames` gợi ý danh sách `String`, nhưng compiler suy luận `ArrayList<Object>` khi `new ArrayList<>()` không có ngữ cảnh phần tử cụ thể.
+The name `customerNames` suggests a list of `String`, yet the compiler infers `ArrayList<Object>` when `new ArrayList<>()` has no specific element context.
 
-Sửa bằng cách cung cấp kiểu thực:
+Fix this by providing the actual type:
 
 ```java
-// Hai lựa chọn tương đương về ý định nhưng khác kiểu biến
+// Two options equivalent in intent but different in variable type
 var customerNames = new java.util.ArrayList<String>();
 // customerNames: ArrayList<String>
 
@@ -410,22 +410,22 @@ java.util.List<String> namesAsList = new java.util.ArrayList<>();
 // namesAsList: List<String>
 ```
 
-Đây là đoạn minh họa hai lựa chọn; nếu dùng trong cùng phương thức, tránh trùng tên biến. Kiểu tường minh `List<String>` có thể tốt khi muốn nhấn mạnh hợp đồng interface thay vì lớp triển khai.
+This illustrates two options; if used within the same method, avoid duplicate variable names. The explicit type `List<String>` can be preferable when you want to emphasize the interface contract rather than the implementation class.
 
-Một trường hợp khác:
+Another case:
 
 ```java
-// var customer = null; // Lỗi: null không cung cấp kiểu suy luận cho var
-String customer = null; // Hợp lệ, vì kiểu đích đã rõ
+// var customer = null; // Error: null provides no type for var inference
+String customer = null; // Valid, because the target type is explicit
 ```
 
-Tên `customer` hay `maybeCustomer` không làm `var ... = null` trở thành hợp lệ. Suy luận kiểu và diễn đạt ý nghĩa phải được thiết kế đồng thời.
+Naming it `customer` or `maybeCustomer` does not make `var ... = null` valid. Type inference and semantic expression must be designed together.
 
-Với generic factory `Stream.empty()` hoặc `new ArrayList<>()`, đôi khi kiểu phần tử được suy luận là `Object` khi không có ngữ cảnh hẹp hơn. Nếu API cần `String`, hãy ghi `Stream.<String>empty()`, `new ArrayList<String>()` hoặc khai báo kiểu đích tường minh.
+With generic factories like `Stream.empty()` or `new ArrayList<>()`, the element type can sometimes be inferred as `Object` when no narrower context exists. If the API needs `String`, write `Stream.<String>empty()`, `new ArrayList<String>()`, or declare an explicit target type.
 
-## 13. Khi nào dùng `var`, khi nào ghi kiểu?
+## 13. When to Use `var`, When to Write the Type?
 
-Dùng `var` khi initializer và tên giúp nhận diện kiểu/vai trò dễ dàng:
+Use `var` when the initializer and name make the type and role easy to identify:
 
 ```java
 var customerId = "C-42";
@@ -433,25 +433,25 @@ var createdAt = java.time.Instant.now();
 var paidOrderIds = paidOrders.stream().map(Order::id).toList();
 ```
 
-Cân nhắc ghi kiểu khi:
+Consider writing the type explicitly when:
 
-- Muốn dùng abstraction `List<Order>` thay vì ràng buộc vào `ArrayList<Order>`.
-- Kiểu generic khó nhìn ra từ initializer hoặc diamond `<>` có thể suy luận quá rộng.
-- Cần khai báo với `null` ban đầu (vì `var x = null` không hợp lệ).
-- Kiểu trả về API ít quen thuộc và người đọc phải hover nhiều lần mới hiểu.
-- Codebase có quy tắc rõ ràng để ưu tiên kiểu tường minh tại ranh giới quan trọng.
+- You want to use the abstraction `List<Order>` rather than coupling to `ArrayList<Order>`.
+- The generic type is hard to see from the initializer, or diamond `<>` could infer too broadly.
+- You need to initialize with `null` (since `var x = null` is invalid).
+- The API return type is unfamiliar and readers would have to hover repeatedly to understand it.
+- The codebase has a clear rule preferring explicit types at important boundaries.
 
 ```java
 java.util.List<String> labels = new java.util.ArrayList<>();
 ```
 
-Trong ví dụ này, `labels` là tên ngắn và đủ rõ; kiểu tường minh cung cấp hợp đồng element `String` và interface `List`. Không cần ép tất cả biến sang `var`.
+In this example, `labels` is short and clear; the explicit type provides both the `String` element contract and the `List` interface. There is no need to force every variable to `var`.
 
-`var` chỉ áp dụng ở những vị trí Java hỗ trợ như khai báo biến cục bộ có initializer và biến trong vòng lặp thích hợp; không dùng thay kiểu field, kiểu trả về phương thức hay tham số phương thức thông thường. `var` cũng không làm một đối tượng trở nên mutable hay immutable.
+`var` only applies where Java supports it, such as local variable declarations with initializers and suitable loop variables; it cannot replace field types, method return types, or regular method parameters. Nor does `var` make an object mutable or immutable.
 
-## 14. Tên trong lambda, vòng lặp và phương thức dài
+## 14. Names in Lambdas, Loops, and Long Methods
 
-Xét:
+Consider:
 
 ```java
 var eligibleOrderIds = orders.stream()
@@ -460,63 +460,63 @@ var eligibleOrderIds = orders.stream()
         .toList();
 ```
 
-Tên `order` trong lambda giúp đọc điều kiện; `eligibleOrderIds` nói đây là các ID đã qua một quy tắc chọn. Tuy nhiên, nếu “eligible” trong nghiệp vụ còn yêu cầu điều kiện khác, tên này không đủ chính xác; khi đó đặt `paidLargeOrderIds` hoặc tên diễn đạt đúng quy tắc được áp dụng.
+The name `order` in the lambda makes the condition readable; `eligibleOrderIds` tells us these are IDs that passed a selection rule. However, if "eligible" in the business domain also requires other conditions, that name is not accurate enough; in that case use `paidLargeOrderIds` or a name reflecting the exact rule applied.
 
-Với lambda một dòng rất ngắn, `n -> n * 2` có thể đủ rõ. Nhưng khi có hai đối tượng cùng tham gia, `sourceOrder` và `targetOrder` rõ hơn `a` và `b`. Không lặp lại toàn bộ tên kiểu trong từng tham số nếu ngữ cảnh đã đủ.
+For very short one-line lambdas, `n -> n * 2` may be clear enough. But when two objects are involved together, `sourceOrder` and `targetOrder` are clearer than `a` and `b`. Do not repeat the full type name in every parameter if context is already sufficient.
 
-Một phương thức xử lý cả nhiều loại định danh nên giữ `customerId`, `orderId` riêng. Đừng dùng cùng một tên `id` ở nhiều scope chồng nhau khiến người review phải dò lại đối tượng.
+A method handling multiple kinds of identifiers should keep `customerId` and `orderId` distinct. Do not reuse the same name `id` across overlapping scopes, forcing reviewers to trace back the object.
 
-Tên tốt giúp code đọc dễ hơn, nhưng không thay thế chia nhỏ phương thức quá dài. Nếu code chứa hàng chục biến kiểu `raw...`, `new...`, `final...` không có ý nghĩa rõ, cân nhắc chia các bước xử lý thành hàm riêng với hợp đồng đầu vào/đầu ra chính xác.
+Good names make code easier to read, but they do not replace breaking up overly long methods. If code contains dozens of variables named `raw...`, `new...`, `final...` without clear purpose, consider extracting processing steps into separate methods with precise input/output contracts.
 
-## 15. Các lỗi đặt tên phổ biến
+## 15. Common Naming Mistakes
 
-| Mẫu gây khó hiểu | Vấn đề | Cách xử lý |
+| Confusing Pattern | Problem | How to Fix |
 | --- | --- | --- |
-| `var data = loadOrders();` | Không nói dữ liệu nào | `var orders = loadOrders();` nếu API thật sự trả đơn hàng |
-| `var count = orders.stream();` | Biến không phải số đếm | `orderStream` hoặc dùng `.count()` để nhận `orderCount` |
-| `var validatedEmail = rawEmail.strip();` | Chưa validate, chỉ strip | `trimmedEmail` |
-| `var approvedOrders = orders.stream().filter(Order::paid).toList();` | Nhầm paid với approved | `paidOrders` nếu quy tắc là đã thanh toán |
-| `var x = amountMillis;` | Mất đơn vị ở tên | Giữ `durationMillis` hoặc dùng `Duration` |
-| `var user = findUser(id);` khi API trả Optional | Dễ tưởng có User chắc chắn | `maybeUser` hoặc tên thể hiện kết quả tìm |
-| `var listOfEveryPaidOrderWithAnId = ...` | Quá dài, lặp thông tin | `paidOrders` nếu mọi Order đều có ID |
-| `var productNames = new ArrayList<>();` | Tên không quyết định generic T | Chỉ rõ `new ArrayList<String>()` hoặc kiểu đích |
+| `var data = loadOrders();` | Does not say what data | `var orders = loadOrders();` if the API actually returns orders |
+| `var count = orders.stream();` | Variable is not a count | `orderStream`, or call `.count()` to get `orderCount` |
+| `var validatedEmail = rawEmail.strip();` | Not validated, only stripped | `trimmedEmail` |
+| `var approvedOrders = orders.stream().filter(Order::paid).toList();` | Confuses paid with approved | `paidOrders` if the rule is paid |
+| `var x = amountMillis;` | Loses unit in the name | Keep `durationMillis` or use `Duration` |
+| `var user = findUser(id);` when API returns Optional | Easily mistaken for a guaranteed User | `maybeUser` or a name indicating lookup result |
+| `var listOfEveryPaidOrderWithAnId = ...` | Too long, repeats information | `paidOrders` if every Order has an ID |
+| `var productNames = new ArrayList<>();` | Name does not determine generic `T` | Specify `new ArrayList<String>()` or target type |
 
-Không có tên nào tốt cho mọi hoàn cảnh. Tên `result` đôi khi hợp lý trong một hàm chuyển đổi có đúng một kết quả duy nhất; vấn đề là tên có **gây mơ hồ trong phạm vi đang đọc hay không**.
+No single name fits every situation. A name like `result` is sometimes reasonable in a transformation method with a single clear output; the real issue is whether the name **creates ambiguity in the scope being read**.
 
-## 16. Kiểm tra khi review hoặc đổi tên bằng IDE
+## 16. Checking During Review or IDE Renaming
 
-Đọc code chứa `var` theo hai trục:
+Read code containing `var` along two axes:
 
-**Kiểu tĩnh:** hover biến trong IDE để xem kiểu được suy luận; kiểm tra generic parameter, `Optional<T>`, `Stream<T>`/`List<T>`, primitive và kiểu trả về API. Khi không rõ, biên dịch với `javac` theo đúng version và language level của dự án. Không dùng cast không an toàn chỉ để “làm tên và kiểu khớp nhau”.
+**Static type:** hover over the variable in the IDE to see the inferred type; check generic parameters, `Optional<T>`, `Stream<T>`/`List<T>`, primitives, and API return types. When unsure, compile with `javac` at the project's exact version and language level. Never use unsafe casts just to "make the name and type match".
 
-**Ngữ nghĩa:** hỏi biến mô tả thực thể gì, điều kiện lọc nào, trạng thái chuyển đổi nào, đơn vị nào và người đọc có thể hiểu phép dùng tiếp theo khi initializer nằm ngoài màn hình hay không.
+**Semantics:** ask what entity the variable describes, what filter condition applies, what transformation stage it is in, what unit it uses, and whether readers can understand subsequent operations when the initializer is off-screen.
 
-IDE hỗ trợ Rename refactoring để đổi tên các tham chiếu trong scope an toàn hơn thay thế văn bản thủ công. Tuy vậy, IDE không thể tự xác minh `paid` có tương đương `approved` theo nghiệp vụ: con người vẫn cần review tên sau refactor.
+IDEs support Rename refactoring to rename references within scope more safely than manual text replacement. However, an IDE cannot verify whether `paid` equals `approved` in business terms: a human still needs to review names after refactoring.
 
-Checklist ngắn:
+Short checklist:
 
-1. Tên thể hiện dữ liệu và vai trò cụ thể, không chỉ là tên kiểu?
-2. Tên số nhiều/số ít phù hợp collection hay phần tử?
-3. Tên boolean đọc được như câu hỏi chính xác?
-4. Số đo có đơn vị khi cần?
-5. Tên trước–sau biến đổi phản ánh thao tác thật?
-6. Tên Optional/Stream có tránh nhầm với đối tượng/kết quả terminal?
-7. Kiểu mà `var` suy luận có đúng ý định?
-8. Có nên ghi kiểu tường minh để truyền tải API contract?
-9. Tên đủ ngắn, nhất quán và phù hợp domain?
+1. Does the name express the specific data and role, rather than just the type name?
+2. Does singular/plural naming match whether it is a collection or an element?
+3. Does a boolean name read like a precise question?
+4. Do measurements include units when needed?
+5. Do pre-/post-transformation names reflect the actual operations?
+6. Do Optional/Stream names avoid confusion with unwrapped objects or terminal results?
+7. Does the type inferred by `var` match the intent?
+8. Should an explicit type be written to communicate an API contract?
+9. Is the name concise, consistent, and aligned with the domain?
 
-## 17. Bài tập có lời giải
+## 17. Exercises with Solutions
 
-### Bài 1: Đổi tên theo vai trò và đơn vị
+### Exercise 1: Rename by Role and Unit
 
 ```java
-// Giả sử orders là List<Order>
+// Assume orders is List<Order>
 var a = 2500L;
 var b = orders.stream().filter(Order::paid).toList();
 var c = b.size();
 ```
 
-`a` là thời gian chờ tính bằng mili giây. Đặt tên:
+`a` is a wait time in milliseconds. Rename them:
 
 ```java
 var timeoutMillis = 2500L;
@@ -524,15 +524,15 @@ var paidOrders = orders.stream().filter(Order::paid).toList();
 var paidOrderCount = paidOrders.size();
 ```
 
-Kiểu lần lượt là `long`, `List<Order>`, `int`. `paidOrderCount` rõ hơn `c` và `timeoutMillis` cho biết đơn vị.
+The types are `long`, `List<Order>`, and `int` respectively. `paidOrderCount` is clearer than `c`, and `timeoutMillis` states the unit.
 
-### Bài 2: Tên sai với Stream
+### Exercise 2: Misleading Name for a Stream
 
 ```java
 var orderCount = orders.stream().filter(Order::paid);
 ```
 
-Biến đang là `Stream<Order>`, chưa phải count. Nếu muốn số đếm:
+The variable is a `Stream<Order>`, not yet a count. If you want the count:
 
 ```java
 var paidOrderCount = orders.stream()
@@ -540,24 +540,24 @@ var paidOrderCount = orders.stream()
         .count(); // long
 ```
 
-Nếu muốn giữ pipeline, tên `paidOrderStream` là phù hợp.
+If you want to keep the pipeline, the name `paidOrderStream` is appropriate.
 
-### Bài 3: Giá trị có thể vắng mặt
+### Exercise 3: Potentially Absent Value
 
 ```java
 var displayName = findDisplayName(namesById, userId);
 ```
 
-Giả sử `findDisplayName` trả `Optional<String>`. Tên `displayName` dễ làm người đọc tưởng đây là `String`. Có thể sửa:
+Suppose `findDisplayName` returns `Optional<String>`. The name `displayName` easily makes readers think it is a `String`. You can fix it as:
 
 ```java
 var maybeDisplayName = findDisplayName(namesById, userId);
 var displayName = maybeDisplayName.orElse("Guest");
 ```
 
-Như vậy tên thứ hai mới thực sự giữ một chuỗi dùng được.
+This way the second name genuinely holds a usable string.
 
-### Bài 4: Có tên tốt nhưng kiểu chưa đúng
+### Exercise 4: Good Name, Wrong Type
 
 ```java
 var productNames = new java.util.ArrayList<>();
@@ -565,9 +565,9 @@ productNames.add("Mouse");
 // String first = productNames.get(0);
 ```
 
-Dòng gán cho `String` nếu bỏ chú thích sẽ không biên dịch vì kiểu phần tử bị suy luận `Object`. Hãy khai báo `var productNames = new ArrayList<String>();` hoặc `List<String> productNames = new ArrayList<>();`. Tên `productNames` không tự thay đổi generic type.
+If uncommented, the assignment to `String` will not compile because the element type is inferred as `Object`. Declare `var productNames = new ArrayList<String>();` or `List<String> productNames = new ArrayList<>();`. The name `productNames` does not automatically change the generic type.
 
-### Bài 5: Trạng thái chưa được đảm bảo
+### Exercise 5: State Not Yet Guaranteed
 
 ```java
 var approvedOrders = orders.stream()
@@ -575,17 +575,17 @@ var approvedOrders = orders.stream()
         .toList();
 ```
 
-Nếu `paid` chỉ biểu thị đã thanh toán, tên nên là `paidOrders`; chỉ gọi `approvedOrders` sau khi điều kiện approved thật sự được áp dụng.
+If `paid` only indicates payment, the name should be `paidOrders`; only call it `approvedOrders` after an approval condition is actually applied.
 
-### Bài 6: Tên trước và sau biến đổi
+### Exercise 6: Names Before and After Transformation
 
 ```java
 var x = "  Hello  ";
 var y = x.strip();
 ```
 
-Đề xuất `rawGreeting` và `trimmedGreeting`. Không đặt `validatedGreeting` nếu chưa kiểm tra bất kỳ ràng buộc hợp lệ nào.
+Suggested names: `rawGreeting` and `trimmedGreeting`. Do not name it `validatedGreeting` if no validation constraints have been checked.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Khi dùng `var`, **kiểu tĩnh** đến từ initializer, còn **ý nghĩa dữ liệu** đến từ tên và ngữ cảnh. Tên nên diễn đạt đúng thực thể, trạng thái, mục đích, số lượng, khả năng vắng mặt hoặc đơn vị nếu chúng ảnh hưởng cách sử dụng. Tránh tên sai nghĩa dù compiler vẫn chấp nhận; tránh cho rằng tên đẹp có thể sửa generic inference sai. Chọn kiểu tường minh khi nó làm hợp đồng API rõ hơn. Một tên tốt giúp người đọc hiểu được đoạn code ngay cả khi không nhìn thấy cả dòng initializer, trong khi `javac` vẫn bảo đảm quy tắc kiểu tĩnh của Java.
+When using `var`, the **static type** comes from the initializer, while the **data meaning** comes from the variable name and context. Names should express the exact entity, state, purpose, cardinality, potential absence, or unit whenever these affect usage. Avoid misleading names even though the compiler accepts them; avoid assuming a good name can fix wrong generic inference. Choose an explicit type when it makes an API contract clearer. A good name lets readers understand the code even when the initializer line is out of sight, while `javac` continues to enforce Java's static type rules.

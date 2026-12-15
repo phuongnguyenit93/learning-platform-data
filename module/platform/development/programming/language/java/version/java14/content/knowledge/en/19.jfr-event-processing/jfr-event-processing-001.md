@@ -1,30 +1,30 @@
-# RecordedEvent, EventType và các trường có kiểu trong Java Flight Recorder
+# RecordedEvent, EventType, and Typed Fields in Java Flight Recorder
 
-## Mục tiêu
+## Objectives
 
-Khi ứng dụng đã thu thập được **Java Flight Recorder (JFR) events**, bước tiếp theo là **đọc và hiểu đúng dữ liệu sự kiện**. Trong API Java hiện đại, ba khái niệm cần nắm chắc là:
+Once an application has collected **Java Flight Recorder (JFR) events**, the next step is to **read and interpret the event data accurately**. In the modern Java API, three concepts must be firmly understood:
 
-- **`RecordedEvent`**: một **sự kiện đã được ghi lại**, với thời điểm, duration, thread, stack trace (nếu có) và các giá trị fields.
-- **`EventType`**: mô tả **loại sự kiện**, gồm tên định danh, nhãn, category, các fields, metadata và các event settings.
-- **`ValueDescriptor`**: metadata của **một field**, chẳng hạn tên, kiểu dữ liệu, nhãn và annotations xác định đơn vị đo.
+- **`RecordedEvent`**: a **recorded event**, with a timestamp, duration, thread, stack trace (if present), and field values.
+- **`EventType`**: describes an **event type**, including its identifying name, label, category, fields, metadata, and event settings.
+- **`ValueDescriptor`**: metadata for **a single field**, such as its name, data type, label, and annotations specifying units of measurement.
 
-Cả ba kết hợp cho phép bạn viết **consumer có kiểm tra schema**, tránh nhầm `int` với `String`, `long` lưu số mili-giây với `Duration`, hoặc đọc một field không có trong loại event đang xử lý.
+Together, these three allow you to write **schema-checked consumers**, avoiding confusing `int` with `String`, a `long` storing milliseconds with a `Duration`, or reading a field that does not exist in the event type being processed.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **event instance** với **event type**, và giá trị của field với metadata field.
-2. Đọc events từ file `.jfr` bằng `RecordingFile` và xử lý tương tự với callback `RecordingStream.onEvent(...)`.
-3. Tra tên/kiểu của field bằng `EventType.getField`, `getFields` và `ValueDescriptor`.
-4. Sử dụng đúng **typed getters** `getString`, `getInt`, `getLong`, `getBoolean`, `getDouble`, `getDuration`, `getInstant` và `getValue`.
-5. Xử lý **field không tồn tại, sai kiểu, null, nested fields** và khác biệt schema giữa các JDK/recordings.
-6. Đọc an toàn timestamp, duration, thread và stack trace của event, không nhầm với những trường có tên tương tự.
-7. Biên dịch và chạy một ví dụ **Java 17+** tạo event tùy chỉnh, dump recording rồi đọc lại đầy đủ các giá trị có kiểu.
+1. Distinguish an **event instance** from an **event type**, and field values from field metadata.
+2. Read events from a `.jfr` file using `RecordingFile` and process them similarly with the `RecordingStream.onEvent(...)` callback.
+3. Look up a field's name and type using `EventType.getField`, `getFields`, and `ValueDescriptor`.
+4. Use the appropriate **typed getters** `getString`, `getInt`, `getLong`, `getBoolean`, `getDouble`, `getDuration`, `getInstant`, and `getValue`.
+5. Handle **missing fields, wrong types, null values, nested fields**, and schema differences across JDKs/recordings.
+6. Safely read an event's timestamp, duration, thread, and stack trace without confusing them with similarly named fields.
+7. Compile and run a **Java 17+** example that creates a custom event, dumps a recording, and reads back all typed values.
 
-**Phạm vi hiện hành:** JFR có trong OpenJDK từ Java 11 (JEP 328); việc streaming events được bổ sung trong **Java 14** (JEP 349). Các API trong bài thuộc module `jdk.jfr` và vẫn được hỗ trợ ở Java hiện đại. Ví dụ dùng **JDK 17 trở lên**, không dùng cú pháp preview hoặc thư viện đã lỗi thời.
+**Current scope:** JFR has been in OpenJDK since Java 11 (JEP 328); event streaming was added in **Java 14** (JEP 349). The APIs in this lesson belong to the `jdk.jfr` module and remain supported in modern Java. The examples use **JDK 17 or later**, without preview syntax or deprecated libraries.
 
-## 1. Từ một hiện tượng tới RecordedEvent
+## 1. From an Occurrence to a RecordedEvent
 
-Khi JVM hoặc ứng dụng phát sinh một sự kiện đủ điều kiện thu thập, JFR có thể ghi lại dữ liệu của nó vào một recording.
+When the JVM or application produces an event eligible for collection, JFR can record its data into a recording.
 
 ~~~text
 JVM/application activity
@@ -36,34 +36,34 @@ Event type: schema + settings
 Event instance: values + time + context
         |
         v
-JFR recording hoặc streaming
+JFR recording or streaming
         |
-        +--> File .jfr --> RecordingFile --> RecordedEvent
+        +--> .jfr file --> RecordingFile --> RecordedEvent
         |
         +--> RecordingStream.onEvent(...) --> RecordedEvent
                            |
                            v
-                  EventType và typed getters
+                  EventType and typed getters
 ~~~
 
-**Ý nghĩa của từng đối tượng:**
+**Meaning of each component:**
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `EventType` | Bản mô tả **loại** sự kiện, không phải một lần xảy ra | `jdk.GarbageCollection` hoặc `demo.OrderMeasured` |
-| `RecordedEvent` | **Một lần ghi nhận** dữ liệu đã xảy ra trong recording | Đơn hàng `ORD-7` có 3 sản phẩm |
-| `ValueDescriptor` | Mô tả một field của event type | `units` có kiểu `int`, `elapsedMillis` có kiểu `long` |
-| `Recording` | Phiên thu thập events theo loại/cấu hình | Bật `demo.OrderMeasured` với threshold 0 |
-| `RecordingFile` | API đọc tuần tự các events từ file `.jfr` | `readEvent()` |
-| `RecordingStream` | API callback nhận events khi JVM hiện tại đang chạy | `onEvent("jdk.CPULoad", e -> ...)` |
+| `EventType` | Description of an event **type**, not a single occurrence | `jdk.GarbageCollection` or `demo.OrderMeasured` |
+| `RecordedEvent` | **A single recorded occurrence** of data in a recording | Order `ORD-7` has 3 units |
+| `ValueDescriptor` | Describes a field of an event type | `units` of type `int`, `elapsedMillis` of type `long` |
+| `Recording` | A session collecting events by type/configuration | Enabling `demo.OrderMeasured` with threshold 0 |
+| `RecordingFile` | API for sequentially reading events from a `.jfr` file | `readEvent()` |
+| `RecordingStream` | Callback API receiving events while the current JVM is running | `onEvent("jdk.CPULoad", e -> ...)` |
 
-**Không nhầm:** `jdk.jfr.Event` là **lớp cơ sở để tạo custom event trước khi ghi**, còn `jdk.jfr.consumer.RecordedEvent` là **đối tượng dữ liệu đã ghi được consumer đọc ra**. Bạn không làm `new RecordedEvent()` để phát một sự kiện.
+**Do not confuse them:** `jdk.jfr.Event` is the **base class for creating custom events before recording**, whereas `jdk.jfr.consumer.RecordedEvent` is the **recorded data object read by a consumer**. You do not do `new RecordedEvent()` to emit an event.
 
-Một `RecordedEvent` luôn gắn với một `EventType` phù hợp với nó, nhưng một `EventType` có thể mô tả **rất nhiều instances** trong file.
+A `RecordedEvent` is always associated with its matching `EventType`, whereas a single `EventType` can describe **many instances** in a file.
 
-## 2. Nhìn đúng lớp và package
+## 2. Looking at the Right Classes and Packages
 
-Các lớp chính:
+Main classes:
 
 ~~~java
 import jdk.jfr.Event;
@@ -76,23 +76,23 @@ import jdk.jfr.consumer.RecordingFile;
 import jdk.jfr.consumer.RecordingStream;
 ~~~
 
-Chúng thuộc module `jdk.jfr`. `RecordedEvent` **kế thừa `RecordedObject`** nên dùng được các phương thức đọc fields theo tên từ `RecordedObject`.
+They belong to the `jdk.jfr` module. `RecordedEvent` **extends `RecordedObject`**, so it inherits the methods from `RecordedObject` for reading fields by name.
 
-Những mối quan hệ quan trọng:
+Key relationships:
 
-- `RecordedEvent.getEventType()` trả về `EventType` **không null** để xác định schema của instance.
-- `EventType.getName()` là **tên định danh ổn định theo khai báo loại event**, ví dụ `jdk.CPULoad`, hoặc tên ứng dụng định nghĩa bằng `@Name`.
-- `EventType.getLabel()` là **nhãn để đọc**, có thể null, không phải khóa định danh kỹ thuật.
-- `EventType.getFields()` trả danh sách `ValueDescriptor` mô tả các trường của loại event.
-- `EventType.getField("units")` trả descriptor nếu field tồn tại, hoặc **null** khi không có.
-- `RecordedObject.hasField("units")` cho biết object đọc được có trường mang tên đó hay không.
-- `RecordedEvent.getString("orderId")` hoặc `getInt("units")` đọc **giá trị** field theo kiểu tương ứng.
+- `RecordedEvent.getEventType()` returns a **non-null** `EventType` identifying the instance's schema.
+- `EventType.getName()` is the **stable identifying name according to the event type declaration**, such as `jdk.CPULoad`, or an application-defined name via `@Name`.
+- `EventType.getLabel()` is a **human-readable label**, which may be null and is not a technical identifier key.
+- `EventType.getFields()` returns a list of `ValueDescriptor` describing the fields of the event type.
+- `EventType.getField("units")` returns the descriptor if the field exists, or **null** if it does not.
+- `RecordedObject.hasField("units")` indicates whether the recorded object has a field with that name.
+- `RecordedEvent.getString("orderId")` or `getInt("units")` reads the field **value** according to the corresponding type.
 
-**Vì sao phải phân biệt metadata và value?** `EventType.getField("units").getTypeName()` cho biết field có kiểu `int`; nhưng số lượng `3` hoặc `5` phải lấy bằng `recordedEvent.getInt("units")` ở từng event instance.
+**Why distinguish metadata from values?** `EventType.getField("units").getTypeName()` tells you the field has type `int`; however, the actual quantity `3` or `5` must be retrieved via `recordedEvent.getInt("units")` on each event instance.
 
-## 3. EventType: tên, metadata và tập field
+## 3. EventType: Name, Metadata, and Field Set
 
-Ví dụ một loại event tùy chỉnh:
+Example of a custom event type:
 
 ~~~java
 @Name("demo.OrderMeasured")
@@ -104,9 +104,9 @@ static class OrderMeasured extends Event {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một lớp Java**, chưa phải chương trình độc lập; phần 7 cung cấp đầy đủ imports, lớp, `main` và lệnh chạy.
+This is an **illustrative snippet inside a Java class**, not a standalone program; section 7 provides the complete imports, class, `main` method, and run commands.
 
-`EventType` mô tả loại này:
+`EventType` describes this type:
 
 ~~~java
 EventType type = recorded.getEventType();
@@ -114,24 +114,24 @@ System.out.println(type.getName());
 System.out.println(type.getLabel());
 ~~~
 
-Biến `recorded` là một `RecordedEvent` đã được đọc. Kết quả tên định danh là `demo.OrderMeasured`, còn label do `@Label` định nghĩa là `Order measured`.
+The variable `recorded` is a `RecordedEvent` that has been read. The resulting identifying name is `demo.OrderMeasured`, and the label defined by `@Label` is `Order measured`.
 
-### 3.1. Các API metadata hay dùng
+### 3.1. Commonly Used Metadata APIs
 
-| API | Trả về | Dùng cho |
+| API | Returns | Used for |
 |---|---|---|
-| `type.getName()` | `String` | Xác định/fil­ter đúng **loại** event, thay vì dựa vào label |
-| `type.getLabel()` | `String` hoặc null | Hiển thị tên thân thiện |
-| `type.getDescription()` | `String` hoặc null | Mô tả loại event nếu được khai báo |
-| `type.getCategoryNames()` | `List<String>` | Phân nhóm trong công cụ hiển thị |
-| `type.getId()` | `long` | ID của event type **trong JVM**, không phải khóa bền vững liên ứng dụng |
-| `type.getFields()` | `List<ValueDescriptor>` | Duyệt schema, xây bảng dữ liệu/validator |
-| `type.getField("units")` | `ValueDescriptor` hoặc null | Kiểm tra một field cụ thể trước khi đọc |
-| `type.getSettingDescriptors()` | `List<SettingDescriptor>` | Hiểu các settings của event type, như enabled/threshold/stack trace khi được hỗ trợ |
+| `type.getName()` | `String` | Identifying/filtering the exact event **type**, instead of relying on the label |
+| `type.getLabel()` | `String` or null | Displaying a friendly name |
+| `type.getDescription()` | `String` or null | Describing the event type if declared |
+| `type.getCategoryNames()` | `List<String>` | Grouping in visualization tools |
+| `type.getId()` | `long` | ID of the event type **within the JVM**, not a durable cross-application key |
+| `type.getFields()` | `List<ValueDescriptor>` | Inspecting the schema, building data tables/validators |
+| `type.getField("units")` | `ValueDescriptor` or null | Checking a specific field before reading |
+| `type.getSettingDescriptors()` | `List<SettingDescriptor>` | Understanding settings of the event type, such as enabled/threshold/stack trace when supported |
 
-**Không sử dụng `getId()` làm định danh có thể lưu vĩnh viễn** xuyên JVM/process. Theo JDK, ID duy nhất trong bối cảnh JVM chứa event type và không phải khóa dùng để so sánh độc lập mọi bản ghi. Khi xây consumer đọc nhiều files/phiên bản, thường cần **event name + schema của từng file**.
+**Do not use `getId()` as a persistently storable identifier** across JVMs/processes. According to the JDK, the ID is unique only within the context of the JVM containing the event type and is not a key for comparing across independent recordings. When building consumers that read multiple files/versions, you generally need **event name + per-file schema**.
 
-### 3.2. ValueDescriptor là mô tả, không phải dữ liệu
+### 3.2. ValueDescriptor Is a Description, Not Data
 
 ~~~java
 ValueDescriptor descriptor = type.getField("units");
@@ -142,47 +142,47 @@ if (descriptor != null) {
 }
 ~~~
 
-Đây là **đoạn minh họa** với `type` đã được lấy từ `RecordedEvent`.
+This is an **illustrative snippet** with `type` already obtained from a `RecordedEvent`.
 
-- `getName()`: tên field, ví dụ `units`.
-- `getTypeName()`: tên kiểu mô tả trong JFR, ví dụ `int` hoặc `java.lang.String`.
-- `getLabel()`: nhãn hiển thị, **có thể null**.
-- `getAnnotationElements()`/`getAnnotation(...)`: metadata annotations, hữu ích để xác định đơn vị thời gian, dữ liệu hoặc ý nghĩa field khi cần.
-- `getFields()` trên descriptor của kiểu dữ liệu phức hợp có thể mô tả các trường nested của kiểu đó.
+- `getName()`: field name, e.g., `units`.
+- `getTypeName()`: type name described in JFR, e.g., `int` or `java.lang.String`.
+- `getLabel()`: display label, **which may be null**.
+- `getAnnotationElements()`/`getAnnotation(...)`: metadata annotations, useful for determining units of time, data, or field semantics when needed.
+- `getFields()` on a descriptor of a composite data type can describe the nested fields of that type.
 
-**Lưu ý đặc biệt:** Metadata cho biết field là một số `long`, nhưng **chưa đủ để suy ra đơn vị**. Chẳng hạn `elapsedMillis` được đánh dấu `@Timespan(Timespan.MILLISECONDS)` mới cho phép đọc đúng ý nghĩa thời lượng của field qua `getDuration("elapsedMillis")`; tên Java `elapsedMillis` là quy ước của tác giả, không thay thế annotation/schema.
+**Special note:** Metadata indicates that a field is a `long` number, but **that alone is not enough to infer the unit**. For example, `elapsedMillis` is annotated with `@Timespan(Timespan.MILLISECONDS)` so that the field's duration meaning can be read properly via `getDuration("elapsedMillis")`; the Java name `elapsedMillis` is an author's convention and does not replace the annotation/schema.
 
-### 3.3. `EventType.getFields()` và `RecordedEvent.getFields()`
+### 3.3. `EventType.getFields()` and `RecordedEvent.getFields()`
 
-Cả hai đều cung cấp metadata fields, nhưng khác điểm xuất phát:
+Both provide field metadata, but from different starting points:
 
 ~~~java
 List<ValueDescriptor> typeFields = type.getFields();
 List<ValueDescriptor> recordedFields = recorded.getFields();
 ~~~
 
-Đây là **đoạn minh họa** cần import `java.util.List` và các biến liên quan.
+This is an **illustrative snippet** requiring `import java.util.List` and the relevant variables.
 
-- `type.getFields()` là schema của **loại event**.
-- `recorded.getFields()` mô tả các fields có trong **đối tượng đã đọc** (API kế thừa/override từ `RecordedObject`).
+- `type.getFields()` is the schema of the **event type**.
+- `recorded.getFields()` describes the fields present in the **read object** (an API inherited/overridden from `RecordedObject`).
 
-Với consumer tổng quát, hãy dùng metadata đúng với `RecordedEvent` đang xử lý. Đừng hardcode mọi field name của một event `jdk.*` từ một bản JDK khác: schema có thể được bổ sung, thay đổi hoặc thiếu đi giữa versions/recordings.
+For a general-purpose consumer, use metadata matching the `RecordedEvent` being processed. Do not hardcode every field name of a `jdk.*` event from another JDK version: schemas can have fields added, changed, or omitted across versions/recordings.
 
-## 4. RecordedEvent: timestamp, duration, thread, stack trace
+## 4. RecordedEvent: Timestamp, Duration, Thread, Stack Trace
 
-Các getter đặc thù của `RecordedEvent`:
+Specific getters of `RecordedEvent`:
 
-| Getter | Kiểu trả về | Lưu ý |
+| Getter | Return type | Notes |
 |---|---|---|
-| `getStartTime()` | `java.time.Instant` | Điểm bắt đầu, không null |
-| `getEndTime()` | `java.time.Instant` | Điểm kết thúc, không null |
-| `getDuration()` | `java.time.Duration` | Độ dài của **bản thân event**, không null |
-| `getThread()` | `RecordedThread` hoặc null | Thread gắn với event **nếu được ghi** |
-| `getStackTrace()` | `RecordedStackTrace` hoặc null | Stack trace tại commit **nếu có** |
-| `getEventType()` | `EventType` | Schema, không null |
+| `getStartTime()` | `java.time.Instant` | Start point, non-null |
+| `getEndTime()` | `java.time.Instant` | End point, non-null |
+| `getDuration()` | `java.time.Duration` | Length of the **event itself**, non-null |
+| `getThread()` | `RecordedThread` or null | Thread associated with the event **if recorded** |
+| `getStackTrace()` | `RecordedStackTrace` or null | Stack trace at commit **if available** |
+| `getEventType()` | `EventType` | Schema, non-null |
 
 ~~~java
-// Đoạn minh họa trong consumer; event có kiểu RecordedEvent.
+// Illustrative snippet in a consumer; event has type RecordedEvent.
 Instant began = event.getStartTime();
 Instant ended = event.getEndTime();
 Duration measuredByJfr = event.getDuration();
@@ -195,67 +195,67 @@ if (event.getStackTrace() != null) {
 }
 ~~~
 
-**Không nhầm hai loại duration:**
+**Do not confuse the two types of duration:**
 
-- `event.getDuration()`: thời lượng **được ghi cho event** (JFR tạo từ begin/end hoặc quy tắc của event type).
-- `event.getDuration("elapsedMillis")`: **giá trị của field tên `elapsedMillis`** được đánh dấu metadata `@Timespan`; field này có thể mô tả một phép đo nghiệp vụ **khác** duration event.
+- `event.getDuration()`: the duration **recorded for the event** (generated by JFR from begin/end or the event type's rules).
+- `event.getDuration("elapsedMillis")`: the **value of the field named `elapsedMillis`** annotated with `@Timespan` metadata; this field may describe a business measurement **different** from the event duration.
 
-Tương tự, `event.getStartTime()` lấy timestamp của event theo JFR, còn `event.getInstant("createdMillis")` đọc một field `long` được đánh dấu `@Timestamp`. Hai giá trị có thể khác nhau; đừng giả định luôn bằng nhau.
+Similarly, `event.getStartTime()` gets the event's timestamp according to JFR, whereas `event.getInstant("createdMillis")` reads a `long` field annotated with `@Timestamp`. The two values can differ; do not assume they are always equal.
 
-### Instant event
+### Instant events
 
-Theo Javadoc, với event tức thời, start time và end time bằng nhau; duration tương ứng có thể là `Duration.ZERO`. Không phải event nào cũng đại diện một khoảng đo được. Vì vậy không dùng `getDuration() > 0` như điều kiện chung để xác nhận “event hợp lệ”.
+According to the Javadoc, for an instant event, the start time and end time are equal; the corresponding duration can be `Duration.ZERO`. Not every event represents a measurable interval. Therefore, do not use `getDuration() > 0` as a general condition to validate whether an "event is valid."
 
-### Thread/stack trace có thể vắng
+### Thread/stack trace may be absent
 
-Một số events không ghi thông tin thread hoặc stack trace theo cấu hình/schema; `getThread()` và `getStackTrace()` có thể trả `null`. Không gọi `event.getThread().getJavaName()` hoặc `event.getStackTrace().getFrames()` khi chưa kiểm tra null.
+Some events do not record thread or stack trace information depending on configuration/schema; `getThread()` and `getStackTrace()` can return `null`. Do not call `event.getThread().getJavaName()` or `event.getStackTrace().getFrames()` without checking for null first.
 
-Ngay cả khi có stack, đó là ngữ cảnh được ghi ở thời điểm phù hợp, **không bảo đảm** bao trọn toàn bộ lịch sử call stack hay giải thích mọi nguyên nhân hiệu năng.
+Even when a stack trace is present, it is the context recorded at the appropriate point in time, **not guaranteed** to cover the entire call stack history or explain every performance cause.
 
-## 5. Typed getters: đọc trường theo kiểu đã định nghĩa
+## 5. Typed Getters: Reading Fields According to Their Defined Types
 
-Vì `RecordedEvent extends RecordedObject`, bạn có thể dùng các phương thức đọc theo tên:
+Because `RecordedEvent extends RecordedObject`, you can use methods to read fields by name:
 
-| Getter | Kiểu dữ liệu đọc ra | Một trường hợp nên dùng |
+| Getter | Returned data type | When to use |
 |---|---|---|
-| `getString("orderId")` | `String`, có thể null | Mã nghiệp vụ hoặc mô tả |
-| `getInt("units")` | `int`, cho phép một số primitive widening hợp lệ | Số lượng, số đếm |
-| `getLong("bytes")` | `long`, cho phép widening từ số nguyên nhỏ hơn | Bytes hoặc bộ đếm |
-| `getBoolean("successful")` | `boolean` | Trạng thái đúng/sai |
-| `getDouble("ratio")` | `double`, chấp nhận widening từ một số primitive số | Giá trị đo đã được định nghĩa |
-| `getDuration("elapsedMillis")` | `Duration` | Field số có **`@Timespan`** |
-| `getInstant("createdMillis")` | `Instant` | Field số có **`@Timestamp`** |
-| `getThread("eventThread")` | `RecordedThread` hoặc null | Field kiểu `Thread` |
-| `getClass("eventClass")` | `RecordedClass` hoặc null | Field kiểu `Class` |
-| `getValue("units")` | generic `T`, cần chú ý runtime type | Consumer động muốn kiểm tra/dispatch theo metadata |
-| `hasField("units")` | `boolean` | Kiểm tra tên field trước khi đọc |
+| `getString("orderId")` | `String`, may be null | Business ID or description |
+| `getInt("units")` | `int`, allows certain valid primitive widenings | Quantity, count |
+| `getLong("bytes")` | `long`, allows widening from smaller integer primitives | Bytes or counters |
+| `getBoolean("successful")` | `boolean` | True/false status |
+| `getDouble("ratio")` | `double`, accepts widening from certain numeric primitives | Defined measured value |
+| `getDuration("elapsedMillis")` | `Duration` | Numeric field with **`@Timespan`** |
+| `getInstant("createdMillis")` | `Instant` | Numeric field with **`@Timestamp`** |
+| `getThread("eventThread")` | `RecordedThread` or null | Field of type `Thread` |
+| `getClass("eventClass")` | `RecordedClass` or null | Field of type `Class` |
+| `getValue("units")` | generic `T`, pay attention to runtime type | Dynamic consumer wanting to check/dispatch by metadata |
+| `hasField("units")` | `boolean` | Checking field name before reading |
 
-**Đúng kiểu quan trọng hơn tên getter trông gần giống.**
+**The right type matters more than a similar-looking getter name.**
 
 ~~~java
-int n = event.getInt("units");       // units có schema kiểu int
-String id = event.getString("orderId"); // orderId có kiểu String
-long size = event.getLong("bytes");  // bytes có kiểu long
+int n = event.getInt("units");          // units has schema type int
+String id = event.getString("orderId"); // orderId has type String
+long size = event.getLong("bytes");     // bytes has type long
 ~~~
 
-Các dòng là **đoạn minh họa trong consumer**.
+These lines are an **illustrative snippet in a consumer**.
 
-### 5.1. Lỗi sai kiểu là lỗi của caller, không phải tự động convert mọi thứ
+### 5.1. Type mismatch is a caller error, not automatic conversion of everything
 
 ~~~java
-// Sai kiểu: orderId là String, không phải int.
+// Wrong type: orderId is String, not int.
 int bad = event.getInt("orderId");
 ~~~
 
-Khi gọi `getInt` trên trường có kiểu `String`, JFR ném `IllegalArgumentException`. Đó là lỗi chọn accessor, **không tự parse** chuỗi số thành `int`.
+When calling `getInt` on a field of type `String`, JFR throws `IllegalArgumentException`. That is an accessor selection error; it **does not automatically parse** numeric strings into `int`.
 
-### 5.2. Một số primitive widening được hỗ trợ
+### 5.2. Some primitive widenings are supported
 
-Theo Javadoc `RecordedObject`, các getter số có thể chấp nhận một số kiểu primitive **có thể widening** sang kiểu đích; ví dụ một field `int` có thể đọc qua `getLong(...)`. Nhưng **không** có quy tắc tự narrowing tùy tiện: field `long` không mặc định đọc được bằng `getInt(...)`.
+According to the `RecordedObject` Javadoc, numeric getters may accept certain primitive types **that can widen** to the target type; for example, an `int` field can be read via `getLong(...)`. However, there is **no** arbitrary automatic narrowing rule: a `long` field cannot by default be read using `getInt(...)`.
 
-**Thiết kế consumer tốt:** Dùng getter khớp type schema khi đã biết. Chỉ dùng widening nếu được Javadoc bảo đảm và bạn thật sự cần. Không dựa vào cách cast thô hoặc ép kiểu mất thông tin.
+**Good consumer design:** Use the getter matching the schema type when known. Only rely on widening if guaranteed by the Javadoc and you genuinely need it. Do not rely on raw casts or lossy type conversions.
 
-### 5.3. `getValue(...)` không tự bảo đảm cast đúng
+### 5.3. `getValue(...)` does not automatically guarantee the right cast
 
 ~~~java
 Object raw = event.getValue("units");
@@ -264,16 +264,16 @@ if (raw instanceof Integer count) {
 }
 ~~~
 
-Đây là **đoạn minh họa Java 17**. `getValue` giúp consumer xử lý dynamic fields, nhưng không thay thế validation về type. Đừng viết ngay `(String) event.getValue("units")` nếu field thực tế là `int` đã boxed thành `Integer`: ép kiểu sai sẽ thất bại.
+This is a **Java 17 illustrative snippet**. `getValue` helps consumers handle dynamic fields, but it does not replace type validation. Do not immediately write `(String) event.getValue("units")` if the field is actually an `int` boxed as `Integer`: an invalid cast will fail.
 
-Khi cần thao tác có type safety, ưu tiên `getInt`, `getString`, `getDuration` hoặc `getInstant` nếu schema tương ứng. Với bảng dữ liệu động, kết hợp `ValueDescriptor` và xử lý cụ thể cho từng kiểu field.
+When type safety is needed, prefer `getInt`, `getString`, `getDuration`, or `getInstant` if the schema matches. For dynamic data tables, combine `ValueDescriptor` with specific handling for each field type.
 
-## 6. Metadata đơn vị: @Timespan, @Timestamp và @DataAmount
+## 6. Unit Metadata: `@Timespan`, `@Timestamp`, and `@DataAmount`
 
-**Kiểu Java không đủ để xác định đơn vị đo.** Cùng kiểu `long` có thể đại diện bytes, nanos, milliseconds hoặc epoch time. JFR cung cấp các annotations metadata để diễn đạt ý nghĩa:
+**Java types alone are not enough to determine units of measurement.** The same `long` type can represent bytes, nanos, milliseconds, or epoch time. JFR provides metadata annotations to express semantics:
 
 ~~~java
-// Đoạn minh họa bên trong class extends jdk.jfr.Event.
+// Illustrative snippet inside a class extending jdk.jfr.Event.
 @DataAmount(DataAmount.BYTES)
 long bytes;
 
@@ -284,49 +284,49 @@ long elapsedMillis;
 long createdMillis;
 ~~~
 
-### 6.1. `@Timespan` và `getDuration(fieldName)`
+### 6.1. `@Timespan` and `getDuration(fieldName)`
 
-`@Timespan(Timespan.MILLISECONDS)` chỉ rõ field số lưu **mili-giây**. `recorded.getDuration("elapsedMillis")` đọc dữ liệu và chuyển thành `java.time.Duration`.
+`@Timespan(Timespan.MILLISECONDS)` specifies that the numeric field stores **milliseconds**. `recorded.getDuration("elapsedMillis")` reads the data and converts it into a `java.time.Duration`.
 
-Ví dụ trường lưu `25`, kết quả `getDuration("elapsedMillis").toMillis()` là `25`. Đừng lấy raw `25` rồi tùy ý gọi `Duration.ofNanos(25)`: đó là sai đơn vị.
+For example, if the field stores `25`, `getDuration("elapsedMillis").toMillis()` returns `25`. Do not take the raw `25` and arbitrarily call `Duration.ofNanos(25)`: that is the wrong unit.
 
-**Mặc định của `@Timespan` là nanoseconds** khi không chỉ rõ unit. Nếu field không được annotate đúng, `getDuration(name)` có thể ném `IllegalArgumentException`. Hãy kiểm tra metadata và khai báo đơn vị có chủ đích.
+**The default of `@Timespan` is nanoseconds** when no unit is specified. If a field is not properly annotated, `getDuration(name)` may throw `IllegalArgumentException`. Always check the metadata and declare units intentionally.
 
-### 6.2. `@Timestamp` và `getInstant(fieldName)`
+### 6.2. `@Timestamp` and `getInstant(fieldName)`
 
-`@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)` diễn đạt field lưu milliseconds từ Unix epoch UTC. `getInstant("createdMillis")` chuyển field đó thành `java.time.Instant`.
+`@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)` expresses that the field stores milliseconds since the UTC Unix epoch. `getInstant("createdMillis")` converts that field into a `java.time.Instant`.
 
-Ví dụ:
+Example:
 
 ~~~java
 long millis =
         Instant.parse("2026-01-02T03:04:05Z").toEpochMilli();
 ~~~
 
-Khi lưu `millis` ở field có annotation trên, `getInstant("createdMillis")` sẽ cho `2026-01-02T03:04:05Z`.
+When `millis` is stored in a field with the annotation above, `getInstant("createdMillis")` will yield `2026-01-02T03:04:05Z`.
 
-**Không nhầm**:
+**Do not confuse**:
 
-- `event.getStartTime()`: thời điểm sự kiện bắt đầu theo dữ liệu JFR.
-- `event.getInstant("createdMillis")`: timestamp **do code ứng dụng lưu** trong field cùng tên.
+- `event.getStartTime()`: the time the event started according to JFR data.
+- `event.getInstant("createdMillis")`: the timestamp **stored by application code** in the field of that name.
 
-### 6.3. `@DataAmount` và bytes
+### 6.3. `@DataAmount` and bytes
 
-`@DataAmount(DataAmount.BYTES)` mô tả ý nghĩa của một field như số bytes. Nó **không đổi kiểu primitive** của field: field vẫn là `long`, nên bạn đọc qua `getLong("bytes")`, không phải một getter trả `DataSize`.
+`@DataAmount(DataAmount.BYTES)` describes a field's meaning as a number of bytes. It **does not change the primitive type** of the field: the field remains a `long`, so you read it via `getLong("bytes")`, not via a getter returning a `DataSize`.
 
-### 6.4. Trường null và thiếu metadata
+### 6.4. Null fields and missing metadata
 
-- Một `String` field có thể là null; `getString` có thể trả null. Code consumer phải xử lý theo hợp đồng.
-- Primitive numeric/boolean fields không mang null theo Java primitive semantics; nhưng field **không tồn tại** là vấn đề khác.
-- Không suy ra sự tồn tại hay ý nghĩa của field chỉ từ tên dễ đoán. Xác minh `EventType.getField(name)` hoặc `recorded.hasField(name)`; kiểm tra annotation nếu cách đọc phụ thuộc đơn vị.
+- A `String` field can be null; `getString` can return null. Consumer code must handle it per contract.
+- Primitive numeric/boolean fields cannot be null under Java primitive semantics; however, a **non-existent** field is a different matter.
+- Do not infer a field's existence or meaning solely from a guessable name. Verify `EventType.getField(name)` or `recorded.hasField(name)`; check annotations when reading depends on units.
 
-## 7. Chương trình Java 17 hoàn chỉnh: tạo và đọc 6 trường có kiểu
+## 7. Complete Java 17 Program: Creating and Reading 6 Typed Fields
 
-Chương trình dưới đây tự tạo một custom JFR event. Nó chỉ dùng module `jdk.jfr` có trong JDK, không yêu cầu Maven/Gradle hay thư viện thứ ba.
+The program below creates a custom JFR event. It uses only the `jdk.jfr` module included in the JDK and requires no Maven/Gradle or third-party libraries.
 
-Bài thực hành chủ động chọn các giá trị cố định để đầu ra có thể so sánh chính xác; **timestamp của event thực tế vẫn do JVM sinh ra** và không được in như một giá trị cố định.
+This exercise deliberately chooses fixed values so the output can be compared accurately; **the actual event timestamp is still generated by the JVM** and is not printed as a fixed value.
 
-### 7.1. Tệp `JfrTypedFieldsDemo.java`
+### 7.1. File `JfrTypedFieldsDemo.java`
 
 ~~~java
 import java.nio.file.Files;
@@ -450,14 +450,14 @@ public class JfrTypedFieldsDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 JfrTypedFieldsDemo.java
 java JfrTypedFieldsDemo
 ~~~
 
-**Đầu ra đã kiểm chứng bằng biên dịch và chạy Java thật:**
+**Output verified by actual Java compilation and execution:**
 
 ~~~text
 eventType=demo.OrderMeasured
@@ -473,45 +473,45 @@ missingGetterRejected=true
 matchedEvents=1
 ~~~
 
-### 7.2. Vì sao kết quả như vậy?
+### 7.2. Why does the output look like this?
 
-1. **`eventType=demo.OrderMeasured`**: `@Name` gán tên loại custom event. Khi đọc file, `getEventType().getName()` cho đúng định danh.
-2. **`metadata=int,long`**: hai field `units` và `elapsedMillis` có **kiểu lưu trữ primitive** `int` và `long`, dù field `elapsedMillis` mang annotation đơn vị `@Timespan`.
-3. **`fields=true,false`**: `hasField("orderId")` có, còn `hasField("unknown")` không.
-4. **`values=ORD-7,3,true,2048`**: các typed getters `getString`, `getInt`, `getBoolean` và `getLong` trả đúng loại và giá trị.
-5. **`elapsed=25`**: `getDuration("elapsedMillis")` chuyển giá trị `25` milliseconds thành `Duration`.
-6. **`created=2026-01-02T03:04:05Z`**: `@Timestamp(MILLISECONDS_SINCE_EPOCH)` cho phép `getInstant` khôi phục đúng thời điểm đã ghi trong field, không phụ thuộc thời điểm chạy chương trình.
-7. **`rawInt=true`**: `getValue("units")` trả giá trị boxed `Integer` khi field là `int`.
-8. **`timeOrder=true`**: thời điểm bắt đầu không lớn hơn kết thúc của event, nhưng program không hardcode timestamp thực tế.
-9. **`wrongGetterRejected=true`**: thử đọc `orderId` (String) bằng `getInt` thất bại với `IllegalArgumentException`.
-10. **`missingGetterRejected=true`**: thử đọc tên `unknown` không tồn tại cũng thất bại, khác với trường có giá trị null.
-11. **`matchedEvents=1`**: code commit một custom event và lọc theo tên. File `.jfr` có thể chứa các loại events khác; vòng lặp chỉ in loại mong muốn.
+1. **`eventType=demo.OrderMeasured`**: `@Name` assigns the custom event type name. When reading the file, `getEventType().getName()` yields the exact identifier.
+2. **`metadata=int,long`**: the two fields `units` and `elapsedMillis` have **primitive storage types** `int` and `long`, even though `elapsedMillis` carries the `@Timespan` unit annotation.
+3. **`fields=true,false`**: `hasField("orderId")` exists, while `hasField("unknown")` does not.
+4. **`values=ORD-7,3,true,2048`**: the typed getters `getString`, `getInt`, `getBoolean`, and `getLong` return the exact types and values.
+5. **`elapsed=25`**: `getDuration("elapsedMillis")` converts the value `25` milliseconds into a `Duration`.
+6. **`created=2026-01-02T03:04:05Z`**: `@Timestamp(MILLISECONDS_SINCE_EPOCH)` lets `getInstant` reconstruct the exact timestamp stored in the field, independent of when the program runs.
+7. **`rawInt=true`**: `getValue("units")` returns a boxed `Integer` value when the field is `int`.
+8. **`timeOrder=true`**: the event's start time is not after its end time, yet the program does not hardcode actual timestamps.
+9. **`wrongGetterRejected=true`**: attempting to read `orderId` (String) with `getInt` fails with `IllegalArgumentException`.
+10. **`missingGetterRejected=true`**: attempting to read the non-existent name `unknown` also fails, unlike a field whose value is null.
+11. **`matchedEvents=1`**: the code commits one custom event and filters by name. The `.jfr` file may contain other event types; the loop only prints the desired type.
 
-**Vì sao dùng `Duration.ZERO` khi bật event?** Chương trình chỉ chạy thời gian ngắn và muốn ghi cả event tức thời; setting threshold 0 tránh loại bỏ nó vì duration quá nhỏ.
+**Why use `Duration.ZERO` when enabling the event?** The program runs briefly and wants to record even instant events; setting threshold 0 avoids dropping it due to a tiny duration.
 
-**Vì sao có `Files.deleteIfExists(...)`?** Ví dụ dùng file tạm và dọn sau khi đọc. Nếu cần mở kết quả bằng JDK Mission Control hoặc lệnh `jfr`, hãy dùng file cố định, bỏ bước xóa và quản lý quyền truy cập/dung lượng trước khi chia sẻ.
+**Why is `Files.deleteIfExists(...)` present?** The example uses a temporary file and cleans up after reading. If you need to open the result in JDK Mission Control or with the `jfr` command, use a permanent file, remove the deletion step, and manage access permissions and disk space before sharing.
 
-**Ranh giới đầu ra:** Event timestamp thật, thread ID và stack trace phụ thuộc JVM/workload; bài không giả định các giá trị runtime đó cố định. Kết quả đã nêu chỉ in các trường mẫu chủ động đặt và các kiểm tra logic.
+**Output boundary:** Actual event timestamps, thread IDs, and stack traces depend on the JVM/workload; the lesson does not assume those runtime values are fixed. The output shown prints only the explicitly set sample fields and logical checks.
 
-## 8. Viết consumer chịu được khác biệt schema
+## 8. Writing Schema-Resilient Consumers
 
-Các event `jdk.*` có thể khác fields giữa phiên bản JDK, tùy nền tảng hoặc cấu hình thu thập. Một consumer tổng quát cần **kiểm tra schema trước khi đọc**.
+`jdk.*` events can differ in fields across JDK versions, depending on platform or collection settings. A general-purpose consumer must **verify the schema before reading**.
 
-### 8.1. Lọc theo event name trước
+### 8.1. Filter by event name first
 
 ~~~java
-// Mã minh họa trong consumer; event là RecordedEvent.
+// Illustrative code in a consumer; event is a RecordedEvent.
 if (!"jdk.SocketRead".equals(event.getEventType().getName())) {
     return;
 }
 ~~~
 
-Đoạn minh họa có `return` nên giả định được đặt trong một callback/phương thức có kiểu trả về `void`. Không dùng `getLabel()` để so sánh định danh: label có thể dành cho hiển thị, bản địa hóa hoặc không tồn tại.
+This snippet uses `return`, so it assumes it is inside a callback or method returning `void`. Do not use `getLabel()` for identity comparison: labels can be intended for display, localized, or absent.
 
-### 8.2. Kiểm tra field/kiểu trước khi gọi getter
+### 8.2. Check field/type before calling a getter
 
 ~~~java
-// Đoạn minh họa, với event có kiểu RecordedEvent.
+// Illustrative snippet, where event has type RecordedEvent.
 EventType t = event.getEventType();
 ValueDescriptor field = t.getField("bytesRead");
 if (field != null && "long".equals(field.getTypeName())) {
@@ -520,48 +520,48 @@ if (field != null && "long".equals(field.getTypeName())) {
 }
 ~~~
 
-Trong một số JFR events, tên/kiểu có thể khác giả định. Đây là **mẫu kiểm tra**, không cam kết mọi JDK có `bytesRead` trong mọi event. Khi muốn hỗ trợ widening hoặc dynamic schemas, dùng metadata để chọn nhánh chứ không gắn cứng mọi field cùng getter.
+In some JFR events, field names/types may differ from assumptions. This is a **checking pattern**, not a promise that every JDK has `bytesRead` in every event. When you want to support widening or dynamic schemas, use metadata to branch rather than hardcoding the same getter for all fields.
 
-### 8.3. Không đánh đồng missing field và null value
+### 8.3. Do not conflate a missing field with a null value
 
-**Trường hợp A:** metadata không có `orderId`. Khi đó `hasField("orderId")` là `false`; `getString("orderId")` có thể ném `IllegalArgumentException` vì tên không tồn tại.
+**Case A:** metadata does not have `orderId`. Then `hasField("orderId")` is `false`; `getString("orderId")` may throw `IllegalArgumentException` because the name does not exist.
 
-**Trường hợp B:** metadata có `orderId` kiểu `String`, nhưng giá trị thực là null. `hasField("orderId")` vẫn có thể là `true`; `getString("orderId")` trả **null**. Đây là hai tình huống khác nhau, cần xử lý riêng.
+**Case B:** metadata has `orderId` of type `String`, but the actual value is null. `hasField("orderId")` can still be `true`; `getString("orderId")` returns **null**. These are two distinct situations and must be handled separately.
 
-Thói quen tốt:
+Good habit:
 
 ~~~java
 if (!event.hasField("orderId")) {
-    // Schema không cung cấp field này.
+    // The schema does not provide this field.
 } else {
     String id = event.getString("orderId");
     if (id == null) {
-        // Field tồn tại nhưng không có giá trị trong instance.
+        // The field exists but has no value in this instance.
     }
 }
 ~~~
 
-Đây là **đoạn minh họa trong method**.
+This is an **illustrative snippet inside a method**.
 
-### 8.4. Nested fields và đường dẫn có dấu chấm
+### 8.4. Nested fields and dotted paths
 
-`RecordedObject` hỗ trợ truy cập một số nested fields qua cú pháp `"a.b.c"` khi schema thực sự chứa cấu trúc lồng nhau, chẳng hạn thông tin thread/class:
+`RecordedObject` supports accessing certain nested fields via `"a.b.c"` syntax when the schema actually contains a nested structure, such as thread/class information:
 
 ~~~java
-// Pseudocode minh họa, không giả định mọi event có field này.
+// Illustrative pseudocode, do not assume every event has this field.
 if (event.hasField("eventThread.javaName")) {
     String javaName = event.getString("eventThread.javaName");
 }
 ~~~
 
-**Cẩn thận:** Khi đi qua nested object mà giá trị trung gian null, API có thể ném `NullPointerException` ngay cả khi schema mô tả đường dẫn ấy. Không nên tin rằng `hasField("a.b")` tự chứng minh mọi intermediate value đều khác null; dùng API typed cho nested object hoặc xử lý ngoại lệ/kiểm tra null theo hợp đồng của field.
+**Be careful:** When traversing a nested object whose intermediate value is null, the API may throw `NullPointerException` even if the schema describes that path. You should not assume `hasField("a.b")` automatically proves every intermediate value is non-null; use the typed API for the nested object or handle exceptions/null checks according to the field's contract.
 
-## 9. Đọc file, đọc stream và điều tra schema bằng CLI
+## 9. Reading Files, Reading Streams, and Inspecting Schemas with CLI
 
-### 9.1. RecordingFile: đọc tuần tự để tránh tải cả file lớn
+### 9.1. RecordingFile: read sequentially to avoid loading huge files
 
 ~~~java
-// Mã minh họa; path là Path trỏ tới file JFR tin cậy.
+// Illustrative code; path is a Path pointing to a trusted JFR file.
 try (RecordingFile file = new RecordingFile(path)) {
     while (file.hasMoreEvents()) {
         RecordedEvent event = file.readEvent();
@@ -570,36 +570,36 @@ try (RecordingFile file = new RecordingFile(path)) {
 }
 ~~~
 
-`RecordingFile.readAllEvents(path)` là API tiện lợi để lấy một `List<RecordedEvent>`, nhưng Javadoc khuyến nghị dùng cho trường hợp đơn giản, **không phù hợp để đọc file rất lớn chỉ trong một lần**. Với recording có dung lượng lớn, duyệt tuần tự theo `hasMoreEvents()` / `readEvent()` và lọc sớm sẽ tiết kiệm memory hơn.
+`RecordingFile.readAllEvents(path)` is a convenient API for obtaining a `List<RecordedEvent>`, but the Javadoc recommends it for simple cases and **not for reading very large files at once**. For large recordings, iterating sequentially with `hasMoreEvents()` / `readEvent()` and filtering early saves memory.
 
-**Không đọc file JFR không tin cậy tùy tiện**: `RecordingFile` là parser dữ liệu nhị phân và Javadoc khuyến nghị chỉ dùng với nguồn đáng tin. Giới hạn kích thước, quyền truy cập và đường dẫn theo yêu cầu vận hành.
+**Do not arbitrarily read untrusted JFR files**: `RecordingFile` is a binary data parser and the Javadoc recommends using it only with trusted sources. Restrict size, access permissions, and paths according to operational requirements.
 
-### 9.2. RecordingStream: cùng kiểu RecordedEvent trong callback
+### 9.2. RecordingStream: the same RecordedEvent type in callbacks
 
 ~~~java
 import java.time.Duration;
 import jdk.jfr.consumer.RecordingStream;
 
-// Đoạn minh họa: ứng dụng được phép ghi events JFR.
+// Illustrative snippet: the application is allowed to record JFR events.
 try (RecordingStream stream = new RecordingStream()) {
     stream.enable("jdk.CPULoad")
           .withPeriod(Duration.ofSeconds(1));
     stream.onEvent("jdk.CPULoad", event -> {
         System.out.println(event.getEventType().getName());
-        // Đọc các fields của event sau khi xác minh schema.
+        // Read event fields after verifying the schema.
     });
     stream.startAsync();
     Thread.sleep(3_000);
 }
 ~~~
 
-Callback `onEvent` nhận đối tượng **`RecordedEvent`**, nên có thể áp dụng cùng mô hình `getEventType`, `getFields` và typed getters như đọc file.
+The `onEvent` callback receives a **`RecordedEvent`** object, so you can apply the same `getEventType`, `getFields`, and typed getters pattern as when reading a file.
 
-**Không bảo đảm chính xác ba samples** trong ba giây: events phát sinh theo chu kỳ, khả năng thu thập và scheduling; ví dụ không cố định stdout. Khi dừng block, `try-with-resources` đóng stream.
+**There is no guarantee of exactly three samples** in three seconds: events are emitted according to period, collection availability, and scheduling; the example does not assert fixed stdout. When the block ends, `try-with-resources` closes the stream.
 
-### 9.3. Dùng jfr metadata để thấy schema thật
+### 9.3. Use `jfr metadata` to inspect the actual schema
 
-Với một file recording tin cậy:
+With a trusted recording file:
 
 ~~~bash
 jfr summary recording.jfr
@@ -607,110 +607,110 @@ jfr metadata recording.jfr
 jfr print --events jdk.CPULoad recording.jfr
 ~~~
 
-`jfr metadata` giúp tra types và fields thực trong file trước khi viết consumer hardcode. `jfr print` giúp đối chiếu giá trị thực. Những lệnh này dùng công cụ `jfr` đi kèm JDK hiện đại; `recording.jfr` là file minh họa, không giả định sẵn có trên máy người học.
+`jfr metadata` helps look up actual types and fields in a file before writing a hardcoded consumer. `jfr print` helps cross-check actual values. These commands use the `jfr` tool bundled with modern JDKs; `recording.jfr` is an illustrative filename and is not assumed to exist on the learner's machine.
 
-### 9.4. Đọc thời lượng và timestamp đúng tầng
+### 9.4. Reading durations and timestamps at the right layer
 
-Trong công cụ phân tích, có thể tồn tại:
+In an analysis tool, several layers may exist:
 
-- Timestamp bản thân event (start/end).
-- Thời lượng event (`getDuration()`).
-- Field có đơn vị thời gian riêng (`@Timespan`).
-- Field dữ liệu thời gian của ứng dụng (`@Timestamp`).
+- The event's own timestamp (start/end).
+- The event duration (`getDuration()`).
+- A field with its own time unit (`@Timespan`).
+- An application time-data field (`@Timestamp`).
 
-Đừng đổi tất cả về `long` và tự suy diễn đơn vị, vì mỗi con đường truy xuất có thể mang semantics khác nhau. Ưu tiên `Duration`/`Instant` do API trả ra khi phù hợp.
+Do not convert everything to `long` and guess units yourself, because each access path can carry different semantics. Prefer `Duration`/`Instant` returned by the API when appropriate.
 
-## 10. Lỗi phổ biến và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| Nhầm `Event` và `RecordedEvent` | Một cái dùng để phát custom event, một cái là event đã ghi để consumer xử lý | Phân biệt `jdk.jfr.Event` với `jdk.jfr.consumer.RecordedEvent` |
-| Dùng `EventType` như một instance chứa giá trị | EventType chỉ mô tả schema | Lấy fields bằng getter của từng `RecordedEvent` |
-| Lọc theo `getLabel()` | Label là tên hiển thị, có thể null hoặc thay đổi | Lọc theo `getName()` |
-| Hardcode `EventType.getId()` xuyên runs | ID được cấp trong JVM, không phải ID lâu bền giữa recordings/JVM | Dùng name/schema hoặc khóa nghiệp vụ tường minh |
-| Chọn `getInt` chỉ vì giá trị “trông như số” | Field có thể là `String` hoặc `long` | Xem `ValueDescriptor.getTypeName` trước |
-| Gọi `getInt("orderId")` | Field `orderId` là String | Dùng `getString`; nếu muốn số, parse/validate ở tầng ứng dụng |
-| Dùng `getInt` cho field `long` | Narrowing không được tự thực hiện | Dùng `getLong` và kiểm tra overflow nếu cần chuyển hẹp |
-| Dùng `getDuration("bytes")` | Bytes không phải field `@Timespan` | Dùng `getLong("bytes")` và metadata `@DataAmount` |
-| Coi `getDuration()` giống `getDuration("elapsedMillis")` | Một bên là duration event, một bên là field được annotate | Giải thích, đặt tên và kiểm thử tách biệt |
-| Tự coi mọi `long` là milliseconds | Có thể là bytes, ticks, nanos hoặc timestamp | Đọc annotations/field schema, dùng typed conversions |
-| Gọi `getInstant("x")` trên field không có `@Timestamp` | Không đủ metadata chuyển đổi đúng | Chỉ dùng với timestamp field hợp lệ |
-| Không kiểm tra field tồn tại | Event schema có thể khác phiên bản | `getField(...)`/`hasField(...)` trước khi đọc |
-| Nhầm missing với null | Lỗi schema khác dữ liệu instance không có giá trị | Xử lý hai trường hợp tách biệt |
-| Dereference `getThread()`/`getStackTrace()` khi null | Một số event không ghi những context này | Kiểm tra null và cấu hình recording |
-| Tin `getValue` luôn đúng kiểu generic mong muốn | Có thể cần cast và sai runtime type | Xử lý theo metadata; ưu tiên typed getter |
-| Đọc file nhiều GB bằng `readAllEvents` | Tốn memory không cần thiết | Đọc tuần tự bằng `RecordingFile` |
-| In mọi field/event vào log production | Tạo overhead, phơi bày dữ liệu nhạy cảm | Lọc loại sự kiện và field, kiểm soát quyền truy cập/retention |
-| Tin số event nhận được bằng mọi hoạt động thực tế | Sampling/threshold/period có thể bỏ qua hoạt động | Diễn giải trong phạm vi recording và settings |
+| Confusing `Event` and `RecordedEvent` | One is for emitting custom events, the other is a recorded event for consumers to process | Distinguish `jdk.jfr.Event` from `jdk.jfr.consumer.RecordedEvent` |
+| Using `EventType` as an instance holding values | EventType only describes the schema | Retrieve fields via getters on each `RecordedEvent` |
+| Filtering by `getLabel()` | Label is a display name, can be null or change | Filter by `getName()` |
+| Hardcoding `EventType.getId()` across runs | IDs are assigned within a JVM, not durable across recordings/JVMs | Use name/schema or an explicit business key |
+| Choosing `getInt` just because a value "looks like a number" | The field might be `String` or `long` | Check `ValueDescriptor.getTypeName` first |
+| Calling `getInt("orderId")` | Field `orderId` is String | Use `getString`; if a number is needed, parse/validate at the application layer |
+| Using `getInt` for a `long` field | Narrowing is not performed automatically | Use `getLong` and check for overflow if narrowing is required |
+| Using `getDuration("bytes")` | Bytes is not a `@Timespan` field | Use `getLong("bytes")` and `@DataAmount` metadata |
+| Treating `getDuration()` as `getDuration("elapsedMillis")` | One is event duration, the other is an annotated field | Explain, name, and test them separately |
+| Assuming every `long` is milliseconds | It could be bytes, ticks, nanos, or a timestamp | Read annotations/field schema and use typed conversions |
+| Calling `getInstant("x")` on a field without `@Timestamp` | Insufficient metadata for accurate conversion | Use only with valid timestamp fields |
+| Not checking if a field exists | Event schemas can differ across versions | Check `getField(...)`/`hasField(...)` before reading |
+| Confusing missing with null | A schema error differs from an instance having no value | Handle the two cases separately |
+| Dereferencing `getThread()`/`getStackTrace()` when null | Some events do not record this context | Check for null and recording configuration |
+| Trusting `getValue` always matches the desired generic type | May require casting and fail at runtime | Handle according to metadata; prefer typed getters |
+| Reading multi-GB files with `readAllEvents` | Wastes memory unnecessarily | Read sequentially with `RecordingFile` |
+| Printing all fields/events to production logs | Adds overhead and exposes sensitive data | Filter event types and fields; control access/retention |
+| Assuming received event count equals all actual activity | Sampling/threshold/period may omit activity | Interpret within the scope of the recording and settings |
 
-## 11. Checklist thiết kế consumer JFR
+## 11. JFR Consumer Design Checklist
 
-1. **Xác định nguồn:** file `.jfr` hay stream đang chạy? Có quyền truy cập và dữ liệu tin cậy không?
-2. **Lọc event type:** dựa trên `getEventType().getName()`; tránh dùng nhãn hiển thị.
-3. **Kiểm tra schema:** `EventType.getField/getFields` hoặc `RecordedEvent.hasField`.
-4. **Chọn getter phù hợp:** string/int/long/boolean, hoặc annotation-aware duration/timestamp.
-5. **Kiểm tra null:** dữ liệu reference có thể null; `RecordedThread`/`RecordedStackTrace` có thể null.
-6. **Hiểu đơn vị đo:** metadata `@Timespan`, `@Timestamp`, `@DataAmount`; tránh tự ép raw long sang một đơn vị tùy ý.
-7. **Xử lý schema khác JDK:** field có thể được thêm/bỏ/đổi kiểu; ghi rõ JDK, recording settings và nguồn dữ liệu.
-8. **Giới hạn chi phí:** đọc file lớn tuần tự, tránh xử lý nặng trên callback stream; lọc events trước khi tính toán.
-9. **Bảo vệ dữ liệu:** recording có thể chứa stack traces, tên class/paths và custom payload. Không ghi token, mật khẩu hay dữ liệu cá nhân không cần thiết vào custom events.
-10. **Viết test:** kiểm tra cả success cases, thiếu field, sai getter và conversion có annotation. Nếu phải suy luận hiệu năng, xét sampling/threshold và đặt event vào đúng ngữ cảnh thời gian.
+1. **Identify the source:** `.jfr` file or live stream? Are permissions and trusted data in place?
+2. **Filter event types:** based on `getEventType().getName()`; avoid display labels.
+3. **Inspect the schema:** `EventType.getField/getFields` or `RecordedEvent.hasField`.
+4. **Choose the right getter:** string/int/long/boolean, or annotation-aware duration/timestamp.
+5. **Check for null:** reference values can be null; `RecordedThread`/`RecordedStackTrace` can be null.
+6. **Understand units of measurement:** `@Timespan`, `@Timestamp`, `@DataAmount` metadata; avoid arbitrarily coercing raw longs into an assumed unit.
+7. **Handle cross-JDK schema differences:** fields may be added, removed, or change type; document JDK, recording settings, and data source.
+8. **Limit overhead:** read large files sequentially, avoid heavy work inside stream callbacks; filter events before computing.
+9. **Protect data:** recordings can contain stack traces, class names/paths, and custom payloads. Do not write tokens, passwords, or unnecessary personal data into custom events.
+10. **Write tests:** test success cases, missing fields, wrong getters, and annotation-based conversions. If inferring performance, account for sampling/thresholds and place events in proper time context.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** `EventType.getField("units")` và `RecordedEvent.getInt("units")` khác nhau thế nào?
+**Question 1.** How do `EventType.getField("units")` and `RecordedEvent.getInt("units")` differ?
 
-**Đáp án:** API đầu trả **metadata field** (hoặc null) để biết tên/kiểu/annotations; API sau trả **giá trị `int` của field** trong instance đã ghi, và ném lỗi nếu tên/kiểu không phù hợp.
+**Answer:** The first API returns **field metadata** (or null) to inspect name/type/annotations; the second returns the **`int` value of the field** in a recorded instance, and throws an error if the name/type is incompatible.
 
-**Câu 2.** `getInt("orderId")` có tự chuyển mã `"123"` thành số nguyên không?
+**Question 2.** Does `getInt("orderId")` automatically convert `"123"` into an integer?
 
-**Đáp án:** Không. Typed getter tuân schema; field kiểu `String` phải đọc bằng `getString`. Nếu ứng dụng cần số, parse/validate sau đó ở tầng nghiệp vụ.
+**Answer:** No. Typed getters obey the schema; a `String` field must be read with `getString`. If the application needs a number, parse/validate it afterward at the business layer.
 
-**Câu 3.** Nếu `event.hasField("name")` là `true` nhưng `event.getString("name")` trả null, có mâu thuẫn không?
+**Question 3.** If `event.hasField("name")` is `true` but `event.getString("name")` returns null, is that a contradiction?
 
-**Đáp án:** Không. Field có thể **tồn tại trong schema**, còn **giá trị cụ thể** trong event instance là null.
+**Answer:** No. A field can **exist in the schema**, while its **specific value** in the event instance is null.
 
-**Câu 4.** Vì sao không nên dùng `event.getDuration()` để thay cho `event.getDuration("elapsedMillis")`?
+**Question 4.** Why should you not use `event.getDuration()` in place of `event.getDuration("elapsedMillis")`?
 
-**Đáp án:** `getDuration()` mô tả duration của **chính event**; overload có tên field đọc một số được annotate `@Timespan`. Hai đại lượng có thể khác nhau.
+**Answer:** `getDuration()` describes the duration of the **event itself**; the overload taking a field name reads a number annotated with `@Timespan`. The two quantities can differ.
 
-**Câu 5.** Với `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH) long createdMillis`, getter nào tạo ra `Instant`?
+**Question 5.** Given `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH) long createdMillis`, which getter produces an `Instant`?
 
-**Đáp án:** `event.getInstant("createdMillis")`. Getter `getStartTime()` lấy timestamp riêng của JFR event, không phải field tùy chỉnh.
+**Answer:** `event.getInstant("createdMillis")`. The `getStartTime()` getter retrieves the JFR event's own timestamp, not the custom field.
 
-**Câu 6.** Nếu một event có field `long bytes` với `@DataAmount(DataAmount.BYTES)`, nên đọc thế nào?
+**Question 6.** If an event has a field `long bytes` with `@DataAmount(DataAmount.BYTES)`, how should it be read?
 
-**Đáp án:** `event.getLong("bytes")`, sau đó hiểu đơn vị là bytes dựa trên metadata. `@DataAmount` không đổi kiểu primitive thành `Duration`.
+**Answer:** `event.getLong("bytes")`, then interpret the unit as bytes based on metadata. `@DataAmount` does not change the primitive type into a `Duration`.
 
-**Câu 7.** Bạn viết consumer đọc file JFR từ bản JDK khác và không tìm thấy field quen thuộc. Có nên mặc định giá trị bằng 0 rồi kết luận không có hoạt động?
+**Question 7.** You write a consumer reading a JFR file from another JDK version and cannot find a familiar field. Should you default the value to 0 and conclude there was no activity?
 
-**Đáp án:** Không. Cần kiểm tra event type, schema, cấu hình, phiên bản JDK và lý do field không tồn tại. “Missing field” không đồng nghĩa “giá trị 0” hoặc “không có hiện tượng”.
+**Answer:** No. You must inspect the event type, schema, configuration, JDK version, and why the field is absent. A "missing field" does not mean "value 0" or "nothing happened."
 
-**Câu 8.** `getThread()` có bảo đảm khác null không? Vì sao?
+**Question 8.** Is `getThread()` guaranteed to be non-null? Why or why not?
 
-**Đáp án:** Không. Loại event/cấu hình có thể không ghi thread. Nếu cần Java thread name, kiểm tra null trước khi gọi `getJavaName()`.
+**Answer:** No. The event type or configuration might not record thread information. If the Java thread name is needed, check for null before calling `getJavaName()`.
 
-**Câu 9.** Với một file JFR rất lớn, nên dùng `RecordingFile.readAllEvents` hay vòng lặp `hasMoreEvents/readEvent`?
+**Question 9.** For a very large JFR file, should you use `RecordingFile.readAllEvents` or a `hasMoreEvents/readEvent` loop?
 
-**Đáp án:** Ưu tiên vòng lặp tuần tự để không phải đưa toàn bộ recording vào memory cùng lúc; lọc sớm theo tên event và fields cần thiết.
+**Answer:** Prefer the sequential loop so you do not load the entire recording into memory at once; filter early by event name and required fields.
 
-**Câu 10.** Vì sao `getValue("units") instanceof Integer` trả true trong chương trình mẫu?
+**Question 10.** Why does `getValue("units") instanceof Integer` return true in the sample program?
 
-**Đáp án:** Field được khai báo kiểu primitive `int` và dữ liệu được truy xuất dưới dạng object được boxed thành `Integer`. `getValue` không tự đổi nó thành `String`.
+**Answer:** The field is declared as primitive `int`, and when retrieved as an object it is boxed into `Integer`. `getValue` does not automatically convert it to `String`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): nền tảng JFR trong OpenJDK.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): sự kiện streaming và API tiêu thụ từ Java 14.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR foundation in OpenJDK.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): event streaming and consumer APIs since Java 14.
 - [Java SE 17 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): event time, duration, thread, stack trace, event type.
 - [Java SE 17 — `RecordedObject`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): typed getters, nested fields, `hasField`, `getValue`.
-- [Java SE 17 — `EventType`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/EventType.html): tên, ID, fields, settings và metadata của loại event.
-- [Java SE 17 — `ValueDescriptor`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html): tên và kiểu dữ liệu của một field, annotations/labels.
-- [Java SE 17 — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc `.jfr` tuần tự; khuyến cáo chỉ đọc files tin cậy và không dùng `readAllEvents` cho files lớn.
-- [Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): nhận `RecordedEvent` trong callback khi streaming.
-- [Java SE 17 — `Timespan`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Timespan.html): đơn vị đo và annotation cho duration field.
-- [Java SE 17 — `Timestamp`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Timestamp.html): đơn vị epoch/ticks cho timestamp field.
-- [Java SE 17 — `DataAmount`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/DataAmount.html): đơn vị số lượng dữ liệu như bytes.
-- [Oracle Java 17 — `jfr` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `summary`, `metadata`, `print` để kiểm chứng file JFR.
+- [Java SE 17 — `EventType`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/EventType.html): name, ID, fields, settings, and metadata of an event type.
+- [Java SE 17 — `ValueDescriptor`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html): field name and data type, annotations/labels.
+- [Java SE 17 — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading `.jfr` sequentially; advises reading only trusted files and avoiding `readAllEvents` for large files.
+- [Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): receiving `RecordedEvent` in streaming callbacks.
+- [Java SE 17 — `Timespan`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Timespan.html): measurement units and annotation for duration fields.
+- [Java SE 17 — `Timestamp`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Timestamp.html): epoch/ticks units for timestamp fields.
+- [Java SE 17 — `DataAmount`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/DataAmount.html): data quantity units such as bytes.
+- [Oracle Java 17 — `jfr` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `summary`, `metadata`, `print` for inspecting JFR files.
 
-**Ghi nhớ:** `RecordedEvent` là **một event đã được ghi**, `EventType` là **schema của loại event**, còn `ValueDescriptor` mô tả **kiểu và metadata của từng field**. Hãy kiểm tra event type/field tồn tại, chọn **typed getter đúng với schema** và chú ý annotations đơn vị; không gộp mọi field về `String` hoặc `long` một cách tùy tiện. Khi xử lý JFR trong hệ thống thật, kiểm soát version, sampling, quyền truy cập và khối lượng dữ liệu trước khi rút ra kết luận.
+**Key takeaway:** `RecordedEvent` is **a recorded event**, `EventType` is the **schema of the event type**, and `ValueDescriptor` describes the **type and metadata of each field**. Verify the event type and field existence, pick the **typed getter matching the schema**, and pay attention to unit annotations; do not arbitrarily treat all fields as `String` or `long`. When processing JFR in real systems, account for versions, sampling, access permissions, and data volume before drawing conclusions.

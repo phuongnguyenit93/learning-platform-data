@@ -1,43 +1,43 @@
-# Chèn logging hoặc đo thời gian vào bytecode và giữ nguyên hành vi phương thức
+# Injecting Logging or Timing into Bytecode While Preserving Method Behavior
 
-Class-File API cho phép đọc, tạo và biến đổi Java class file bằng API chuẩn của JDK. Ta có thể dùng API này để chèn lời gọi logging hoặc đo thời gian vào thân phương thức mà không cần viết lại toàn bộ bytecode thủ công.
+The Class-File API enables reading, generating, and transforming Java class files using the standard JDK API. You can use this API to insert logging or timing calls into method bodies without manually rewriting all the bytecode.
 
-Một ví dụ thường gặp là đo thời gian chạy của phương thức @@BT@@calculate@@BT@@: ghi nhận thời điểm bắt đầu khi vào phương thức, tính thời gian đã trôi qua trước mỗi lệnh trả về và gửi kết quả đến một helper. Các lệnh gốc vẫn được giữ lại; giá trị trả về tiếp tục nằm trên operand stack và được trả về như trước.
+A common example is measuring the execution time of the @@BT@@calculate@@BT@@ method: record the start time upon entering the method, compute the elapsed time before each return instruction, and send the result to a helper. The original instructions remain intact; the return value stays on the operand stack and is returned as before.
 
-Class-File API từng là preview trong Java 22 và Java 23, sau đó trở thành API ổn định trong Java 24 theo JEP 484. Khi áp dụng trên JDK hiện đại, hãy dùng package @@BT@@java.lang.classfile@@BT@@ đã hoàn thiện; không cần bật preview feature.
+The Class-File API was in preview in Java 22 and Java 23, and then became a stable API in Java 24 under JEP 484. When applying it on modern JDKs, use the finalized @@BT@@java.lang.classfile@@BT@@ package; preview features do not need to be enabled.
 
-## 1. Các lớp chính trong Class-File API
+## 1. Main classes in the Class-File API
 
-Class-File API mô hình hóa class file thành các model và element:
+The Class-File API models a class file as models and elements:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| @@BT@@ClassFile@@BT@@ | Tạo ngữ cảnh để parse và transform class file |
-| @@BT@@ClassModel@@BT@@ | Biểu diễn một class file đã được đọc |
-| @@BT@@MethodModel@@BT@@ | Biểu diễn một phương thức, gồm metadata và code |
-| @@BT@@CodeModel@@BT@@ | Biểu diễn phần bytecode trong thuộc tính Code |
-| @@BT@@ClassTransform@@BT@@ | Chọn các thành phần của class cần biến đổi |
-| @@BT@@CodeTransform@@BT@@ | Biến đổi từng @@BT@@CodeElement@@BT@@ trong thân phương thức |
-| @@BT@@CodeBuilder@@BT@@ | Phát ra các instruction mới và chuyển tiếp instruction gốc |
+| @@BT@@ClassFile@@BT@@ | Creates a context for parsing and transforming class files |
+| @@BT@@ClassModel@@BT@@ | Represents a parsed class file |
+| @@BT@@MethodModel@@BT@@ | Represents a method, including metadata and code |
+| @@BT@@CodeModel@@BT@@ | Represents the bytecode section in the Code attribute |
+| @@BT@@ClassTransform@@BT@@ | Selects which class components to transform |
+| @@BT@@CodeTransform@@BT@@ | Transforms each @@BT@@CodeElement@@BT@@ in a method body |
+| @@BT@@CodeBuilder@@BT@@ | Emits new instructions and forwards original instructions |
 
-Luồng làm việc thường có ba bước:
+The workflow typically has three steps:
 
 @@BT@@@@BT@@@@BT@@mermaid
 flowchart TD
-    A["Đọc byte[] của class file"] --> B["ClassFile.parse"]
+    A["Read byte[] of class file"] --> B["ClassFile.parse"]
     B --> C["ClassModel"]
-    C --> D["ClassTransform chọn phương thức"]
-    D --> E["CodeTransform chèn instruction"]
+    C --> D["ClassTransform selects method"]
+    D --> E["CodeTransform inserts instructions"]
     E --> F["ClassFile.transformClass"]
-    F --> G["byte[] class file mới"]
-    G --> H["Verify và nạp class đã biến đổi"]
+    F --> G["New class file byte[]"]
+    G --> H["Verify and load transformed class"]
 @@BT@@@@BT@@@@BT@@
 
-@@BT@@ClassFile.transformClass(model, transform)@@BT@@ tạo ra byte array mới. Bản thân lời gọi này không thực thi class và cũng không tự thay thế class đang được JVM nạp. Việc ghi file, nạp bằng class loader hoặc tích hợp vào Java agent là bước triển khai riêng.
+@@BT@@ClassFile.transformClass(model, transform)@@BT@@ produces a new byte array. This call itself does not execute the class nor automatically replace a class already loaded by the JVM. Writing the file, loading it with a class loader, or integrating into a Java agent is a separate deployment step.
 
-## 2. Ví dụ phương thức cần đo thời gian
+## 2. Example method to time
 
-Giả sử có class sau:
+Suppose we have the following class:
 
 @@BT@@@@BT@@@@BT@@java
 package com.example;
@@ -54,9 +54,9 @@ public class PriceCalculator {
 }
 @@BT@@@@BT@@@@BT@@
 
-Khi biên dịch, phương thức @@BT@@calculate(int, int)@@BT@@ có hai nhánh trả về. Ta muốn đo thời gian từ lúc phương thức bắt đầu đến ngay trước mỗi lệnh @@BT@@ireturn@@BT@@.
+When compiled, the @@BT@@calculate(int, int)@@BT@@ method has two return branches. We want to measure the time from when the method begins until immediately before each @@BT@@ireturn@@BT@@ instruction.
 
-Một helper nhận tên phương thức và thời gian tính bằng nanosecond:
+A helper that receives the method name and duration in nanoseconds:
 
 @@BT@@@@BT@@@@BT@@java
 package com.example;
@@ -66,21 +66,21 @@ public final class TimingLog {
     private TimingLog() {}
 
     public static void record(String methodName, long elapsedNanos) {
-        // Gửi dữ liệu tới hệ thống logging hoặc metrics.
-        // Helper này cần được thiết kế để không ném exception ra ngoài.
+        // Send data to a logging or metrics system.
+        // This helper must be designed not to throw exceptions outward.
     }
 }
 @@BT@@@@BT@@@@BT@@
 
-Trong môi trường thực tế, helper có thể ghi vào logger, metrics registry hoặc hàng đợi ghi log. Nên giữ helper ngắn và không ném exception ra ngoài để lỗi ghi log không làm thay đổi kết quả của phương thức đang được đo.
+In a real environment, the helper might write to a logger, metrics registry, or logging queue. Keep the helper short and ensure it does not throw exceptions outward so that logging errors do not alter the result of the method being measured.
 
-## 3. Tạo CodeTransform để chèn thời điểm bắt đầu và kết thúc
+## 3. Creating a CodeTransform to inject start and end timing
 
-Ta cần lưu thời điểm bắt đầu vào một local variable mới. Khi gặp mỗi instruction trả về, transformer tính thời gian đã trôi qua và gọi @@BT@@TimingLog.record@@BT@@.
+We need to store the start time in a new local variable. Upon encountering each return instruction, the transformer computes the elapsed time and calls @@BT@@TimingLog.record@@BT@@.
 
-### Lưu thời điểm bắt đầu trong atStart
+### Saving the start time in atStart
 
-@@BT@@CodeTransform.atStart@@BT@@ được gọi trước khi các code element gốc được xử lý. Có thể dùng @@BT@@CodeBuilder.allocateLocal(TypeKind.LONG)@@BT@@ để xin một local slot mới, sau đó gọi @@BT@@System.nanoTime()@@BT@@ và lưu kết quả:
+@@BT@@CodeTransform.atStart@@BT@@ is called before the original code elements are processed. You can use @@BT@@CodeBuilder.allocateLocal(TypeKind.LONG)@@BT@@ to request a new local slot, then call @@BT@@System.nanoTime()@@BT@@ and store the result:
 
 @@BT@@@@BT@@@@BT@@java
 int startTimeSlot = builder.allocateLocal(TypeKind.LONG);
@@ -93,13 +93,13 @@ builder.invokestatic(
 builder.lstore(startTimeSlot);
 @@BT@@@@BT@@@@BT@@
 
-Khi đang transform một phương thức có sẵn, @@BT@@allocateLocal@@BT@@ cấp slot mới sau vùng local mà phương thức gốc đang sử dụng. Nhờ vậy, biến được thêm vào không ghi đè tham số hay local variable hiện có.
+When transforming an existing method, @@BT@@allocateLocal@@BT@@ allocates a new slot after the local region used by the original method. As a result, the added variable does not overwrite existing parameters or local variables.
 
-### Chèn lệnh ghi thời gian trước ReturnInstruction
+### Inserting timing instructions before ReturnInstruction
 
-@@BT@@ReturnInstruction@@BT@@ đại diện cho các lệnh trả về của phương thức, gồm trả về @@BT@@void@@BT@@, kiểu số nguyên, số thực, @@BT@@long@@BT@@, @@BT@@double@@BT@@ hoặc reference.
+@@BT@@ReturnInstruction@@BT@@ represents method return instructions, including returning @@BT@@void@@BT@@, integers, floating-point types, @@BT@@long@@BT@@, @@BT@@double@@BT@@, or references.
 
-Tại vị trí này, giá trị trả về của phương thức đã nằm trên operand stack. Ta đẩy các đối số dành cho helper lên phía trên, gọi helper, rồi chuyển tiếp instruction trả về gốc:
+At this position, the method's return value is already on the operand stack. We push the helper's arguments on top of it, call the helper, and then forward the original return instruction:
 
 @@BT@@@@BT@@@@BT@@java
 if (element instanceof ReturnInstruction) {
@@ -124,15 +124,15 @@ if (element instanceof ReturnInstruction) {
 builder.with(element);
 @@BT@@@@BT@@@@BT@@
 
-Thứ tự trên tạo ra lời gọi có dạng @@BT@@TimingLog.record(methodName, System.nanoTime() - startTime)@@BT@@.
+The sequence above produces a call of the form @@BT@@TimingLog.record(methodName, System.nanoTime() - startTime)@@BT@@.
 
-@@BT@@builder.with(element)@@BT@@ chuyển tiếp instruction gốc. Nếu phần tử hiện tại là @@BT@@ireturn@@BT@@, nó vẫn được phát ra sau lời gọi helper.
+@@BT@@builder.with(element)@@BT@@ forwards the original instruction. If the current element is @@BT@@ireturn@@BT@@, it is still emitted after the helper call.
 
-Điểm quan trọng là giá trị trả về đã nằm bên dưới các đối số mới trên operand stack. Lệnh gọi helper tiêu thụ tên phương thức và thời gian, trả về @@BT@@void@@BT@@, nên giá trị gốc vẫn còn trên stack để instruction return sử dụng. Cách này áp dụng cho cả kiểu trả về nguyên thủy và reference.
+The crucial point is that the return value is already sitting beneath the new arguments on the operand stack. Calling the helper consumes the method name and duration and returns @@BT@@void@@BT@@, so the original value remains on the stack for the return instruction to use. This approach applies to both primitive and reference return types.
 
-## 4. CodeTransform hoàn chỉnh
+## 4. Complete CodeTransform
 
-Đoạn code sau tạo một transformer có state riêng cho mỗi lần biến đổi thân phương thức:
+The following code creates a transformer with its own state for each method body transformation:
 
 @@BT@@@@BT@@@@BT@@java
 package com.example;
@@ -198,7 +198,7 @@ public final class TimingTransforms {
                     );
                 }
 
-                // Giữ nguyên code element gốc.
+                // Keep the original code element unchanged.
                 builder.with(element);
             }
         });
@@ -206,18 +206,18 @@ public final class TimingTransforms {
 }
 @@BT@@@@BT@@@@BT@@
 
-Có hai chi tiết quan trọng:
+There are two important details:
 
-- @@BT@@CodeTransform.ofStateful@@BT@@ nhận một supplier tạo transformer mới cho mỗi lần duyệt code. Biến @@BT@@startTimeSlot@@BT@@ vì thế thuộc riêng từng phương thức đang được biến đổi.
-- @@BT@@atStart@@BT@@ chạy một lần trước các code element; @@BT@@accept@@BT@@ xử lý từng element và chuyển tiếp các element không cần thay đổi bằng @@BT@@builder.with(element)@@BT@@.
+- @@BT@@CodeTransform.ofStateful@@BT@@ takes a supplier that creates a new transformer for each code traversal. The @@BT@@startTimeSlot@@BT@@ variable therefore belongs individually to each method being transformed.
+- @@BT@@atStart@@BT@@ runs once before the code elements; @@BT@@accept@@BT@@ processes each element and forwards elements that do not need modification using @@BT@@builder.with(element)@@BT@@.
 
-Trong ví dụ này, tên @@BT@@measureNormalReturns@@BT@@ nhấn mạnh rằng thời gian chỉ được ghi khi phương thức đi tới một instruction return bình thường. Nếu phương thức ném exception trước khi return, transformer không ghi thời gian kết thúc cho lần gọi đó.
+In this example, the name @@BT@@measureNormalReturns@@BT@@ emphasizes that duration is only recorded when the method reaches a normal return instruction. If the method throws an exception before returning, the transformer does not record an end time for that call.
 
-## 5. Chọn phương thức và biến đổi class file
+## 5. Selecting the method and transforming the class file
 
-Ta dùng @@BT@@ClassTransform.transformingMethodBodies@@BT@@ để chỉ áp dụng CodeTransform cho phương thức cần đo.
+We use @@BT@@ClassTransform.transformingMethodBodies@@BT@@ to apply the CodeTransform only to the method to measure.
 
-Ví dụ dưới đây chỉ chọn @@BT@@calculate(int, int)@@BT@@. Descriptor @@BT@@(II)I@@BT@@ có nghĩa là nhận hai tham số @@BT@@int@@BT@@ và trả về @@BT@@int@@BT@@:
+The example below selects only @@BT@@calculate(int, int)@@BT@@. The descriptor @@BT@@(II)I@@BT@@ means taking two @@BT@@int@@BT@@ parameters and returning @@BT@@int@@BT@@:
 
 @@BT@@@@BT@@@@BT@@java
 package com.example;
@@ -248,13 +248,13 @@ public final class InstrumentPriceCalculator {
 }
 @@BT@@@@BT@@@@BT@@
 
-Nếu class có nhiều overload cùng tên, hãy kiểm tra cả method descriptor để chỉ chọn đúng chữ ký. Có thể mở rộng predicate để bỏ qua constructor, static initializer, bridge method hoặc method được sinh tự động nếu không muốn đo các trường hợp đó.
+If the class has multiple overloads with the same name, check the method descriptor as well to select only the exact signature. You can extend the predicate to skip constructors, static initializers, bridge methods, or synthetic methods if you do not want to measure those cases.
 
-@@BT@@transformingMethodBodies@@BT@@ chỉ biến đổi phần code của những method thỏa predicate. Các method khác và những thành phần class không nằm trong phạm vi transform được chuyển tiếp.
+@@BT@@transformingMethodBodies@@BT@@ transforms only the code part of methods matching the predicate. Other methods and class components outside the transform scope are forwarded.
 
-## 6. Ghi và kiểm tra class file mới
+## 6. Writing and verifying the new class file
 
-Sau khi nhận được byte array đã biến đổi, có thể ghi ra một thư mục output riêng:
+After obtaining the transformed byte array, you can write it to a separate output directory:
 
 @@BT@@@@BT@@@@BT@@java
 import java.nio.file.Files;
@@ -272,9 +272,9 @@ Files.createDirectories(outputClassPath.getParent());
 Files.write(outputClassPath, instrumented);
 @@BT@@@@BT@@@@BT@@
 
-Không nên ghi đè class gốc trong lần thử đầu tiên. Hãy giữ bản gốc để so sánh và có thể quay lại nếu class sau biến đổi không chạy đúng.
+Do not overwrite the original class on the first attempt. Keep the original for comparison and so you can roll back if the transformed class does not run properly.
 
-JDK 24 cung cấp @@BT@@ClassFile.verify(byte[])@@BT@@ để kiểm tra class file và trả về danh sách lỗi xác minh:
+JDK 24 provides @@BT@@ClassFile.verify(byte[])@@BT@@ to check a class file and return a list of verification errors:
 
 @@BT@@@@BT@@@@BT@@java
 import java.lang.classfile.ClassFile;
@@ -291,11 +291,11 @@ if (!errors.isEmpty()) {
 }
 @@BT@@@@BT@@@@BT@@
 
-Sau bước xác minh, vẫn nên nạp class trong môi trường thử nghiệm và kiểm tra kết quả với nhiều nhánh thực thi. Việc xác minh cấu trúc class file không thay thế kiểm thử hành vi khi chạy ứng dụng.
+After the verification step, you should still load the class in a test environment and verify results across multiple execution paths. Structural class-file verification does not replace behavioral testing when running the application.
 
-## 7. Vì sao cách chèn này giữ được giá trị trả về?
+## 7. Why does this injection preserve the return value?
 
-Xét phương thức gốc:
+Consider the original method:
 
 @@BT@@@@BT@@@@BT@@java
 public int calculate(int quantity, int unitPrice) {
@@ -303,78 +303,78 @@ public int calculate(int quantity, int unitPrice) {
 }
 @@BT@@@@BT@@@@BT@@
 
-Trước lệnh @@BT@@ireturn@@BT@@, bytecode gốc đã đặt giá trị kết quả lên operand stack. Transformer thêm các lệnh gọi helper nhưng không lấy hoặc thay đổi giá trị đó:
+Before the @@BT@@ireturn@@BT@@ instruction, the original bytecode has already placed the result value on the operand stack. The transformer adds instructions to call the helper without popping or altering that value:
 
 @@BT@@@@BT@@@@BT@@mermaid
 flowchart TD
-    A["Bytecode gốc tính kết quả"] --> B["Đẩy int kết quả lên operand stack"]
-    B --> C["Đẩy tên method và elapsed time"]
-    C --> D["Gọi TimingLog.record"]
-    D --> E["Giá trị int gốc vẫn còn trên stack"]
-    E --> F["ireturn gốc"]
+    A["Original bytecode computes result"] --> B["Push int result onto operand stack"]
+    B --> C["Push method name and elapsed time"]
+    C --> D["Call TimingLog.record"]
+    D --> E["Original int value remains on stack"]
+    E --> F["Original ireturn"]
 @@BT@@@@BT@@@@BT@@
 
-Điều này giữ nguyên:
+This preserves:
 
-- Các phép tính và nhánh điều kiện trong thân phương thức.
-- Giá trị trả về khi đi qua đường return bình thường.
-- Các instruction gốc, vì transformer luôn gọi @@BT@@builder.with(element)@@BT@@.
-- Việc truyền exception gốc trên các đường không đi qua @@BT@@ReturnInstruction@@BT@@, vì mẫu transform này không bắt hoặc thay thế exception.
+- Computations and conditional branches in the method body.
+- The return value when going through a normal return path.
+- Original instructions, because the transformer always calls @@BT@@builder.with(element)@@BT@@.
+- Original exception propagation on paths that do not go through @@BT@@ReturnInstruction@@BT@@, because this transform pattern does not catch or replace exceptions.
 
-Tuy nhiên, instrumentation vẫn tạo thêm lời gọi phương thức và tiêu tốn thời gian. Để tránh làm thay đổi kết quả quan sát được, helper logging phải không ném exception ra ngoài. Nếu helper ném exception, exception đó có thể thay thế giá trị trả về ban đầu. Logging cũng có thể gây thêm cấp phát, I/O hoặc tranh chấp thread; cần thiết kế helper phù hợp với yêu cầu hiệu năng.
+However, instrumentation still introduces an extra method call and consumes time. To avoid altering observable results, the logging helper must not throw exceptions outward. If the helper throws an exception, that exception may replace the original return value. Logging can also cause extra allocations, I/O, or thread contention; design the helper to meet performance requirements.
 
-## 8. Đo thời gian khi phương thức ném exception
+## 8. Measuring timing when a method throws an exception
 
-Mẫu @@BT@@measureNormalReturns@@BT@@ chỉ ghi thời gian cho các đường kết thúc bằng return bình thường. Nó không ghi thời gian nếu một lời gọi bên trong ném exception, nếu phương thức thực hiện @@BT@@athrow@@BT@@ hoặc nếu exception thoát ra từ một đoạn code khác.
+The @@BT@@measureNormalReturns@@BT@@ pattern only records duration for paths that end with a normal return. It does not record duration if an inner call throws an exception, if the method executes @@BT@@athrow@@BT@@, or if an exception escapes from another piece of code.
 
-Muốn đo cả trường hợp thành công và thất bại, cần bổ sung exception handler bao quanh phần thân phương thức:
+To measure both success and failure cases, you must add an exception handler wrapping the method body:
 
-1. Ghi thời điểm bắt đầu trước khi chạy code gốc.
-2. Đặt nhãn bắt đầu và kết thúc cho vùng được bảo vệ.
-3. Tại handler, lưu exception gốc vào local variable.
-4. Ghi thời gian thất bại bằng helper không ném exception.
-5. Ném lại chính exception gốc bằng @@BT@@athrow@@BT@@.
+1. Record the start time before running the original code.
+2. Place start and end labels for the protected region.
+3. In the handler, store the original exception in a local variable.
+4. Record the failure duration using a non-throwing helper.
+5. Re-throw the exact original exception using @@BT@@athrow@@BT@@.
 
-Đây là biến đổi phức tạp hơn vì phải phối hợp exception table hiện có, các @@BT@@try/finally@@BT@@ đã được compiler chuyển thành bytecode, nhãn nhảy và stack map. Cần kiểm tra kỹ thứ tự handler và bảo đảm exception gốc không bị thay thế. Với nhu cầu cơ bản, đo các đường return bình thường thường là điểm bắt đầu dễ kiểm chứng hơn.
+This is a more complex transformation because it must coordinate with the existing exception table, compiler-generated @@BT@@try/finally@@BT@@ bytecode, jump labels, and stack maps. You must carefully check handler ordering and ensure the original exception is not replaced. For basic needs, measuring normal return paths is usually an easier starting point to verify.
 
-## 9. Những giới hạn cần lưu ý
+## 9. Limitations to note
 
-| Vấn đề | Ảnh hưởng và cách xử lý |
+| Issue | Impact and handling |
 |---|---|
-| Constructor | Không chèn lời gọi helper trước khi constructor hoàn tất khởi tạo @@BT@@this@@BT@@ nếu helper có thể quan sát trạng thái đối tượng chưa khởi tạo |
-| Method overload | Lọc theo cả tên và descriptor để tránh biến đổi nhầm phương thức cùng tên |
-| Abstract hoặc native method | Không có Code attribute thông thường để chèn instruction |
-| Exception path | Mẫu trên chỉ ghi thời gian ở các đường return bình thường |
-| Helper logging | Phải được class loader và module của class đích truy cập được; nên không ném exception |
-| Local variable | Dùng @@BT@@allocateLocal@@BT@@ để tránh ghi đè slot gốc |
-| Operand stack | Giữ giá trị trả về trên stack; helper phải có descriptor chính xác và trả về @@BT@@void@@BT@@ |
-| Class version và attributes | Kiểm tra class file sau transform, đặc biệt khi xử lý class có cấu trúc hoặc attributes đặc biệt |
-| Hiệu năng | Đo thêm lời gọi @@BT@@nanoTime@@BT@@, helper logging và chi phí biến đổi |
-| Nạp class | ClassFile API tạo byte array mới; cần bước ghi file, class loader hoặc agent để sử dụng class đó |
+| Constructor | Do not insert helper calls before the constructor finishes initializing @@BT@@this@@BT@@ if the helper could observe an uninitialized object state |
+| Method overloads | Filter by both name and descriptor to avoid mistakenly transforming methods with the same name |
+| Abstract or native methods | Have no normal Code attribute in which to insert instructions |
+| Exception paths | The pattern above only records duration on normal return paths |
+| Logging helper | Must be accessible by the target class's class loader and module; should not throw exceptions |
+| Local variables | Use @@BT@@allocateLocal@@BT@@ to avoid overwriting original slots |
+| Operand stack | Keep the return value on the stack; the helper must have an exact descriptor and return @@BT@@void@@BT@@ |
+| Class version and attributes | Inspect the class file after transformation, especially when processing classes with special structures or attributes |
+| Performance | Accounts for extra @@BT@@nanoTime@@BT@@ calls, logging helper, and transformation overhead |
+| Class loading | The ClassFile API produces a new byte array; a file write, class loader, or agent step is needed to use that class |
 
-Không nên biến đổi constructor, method đồng bộ hoặc method có vòng đời đặc biệt một cách máy móc. Ví dụ, chèn logging trước return của một synchronized method vẫn chạy khi monitor còn được giữ; helper chậm có thể kéo dài thời gian giữ khóa. Hãy cân nhắc vị trí chèn và tác động của helper đến luồng thực thi.
+Do not transform constructors, synchronized methods, or methods with special lifecycles mechanically. For example, inserting logging before the return of a synchronized method still runs while the monitor is held; a slow helper can extend lock hold times. Consider the insertion point and the helper's impact on execution flow.
 
-## 10. Khi nào nên dùng Class-File API?
+## 10. When should you use the Class-File API?
 
-Class-File API phù hợp khi cần:
+The Class-File API is suitable when you need to:
 
-- Chèn logging, tracing hoặc đo thời gian vào các method đã biên dịch.
-- Tạo công cụ phân tích và biến đổi bytecode chạy trên nhiều phiên bản JDK hiện đại.
-- Viết bộ xử lý class file mà không phụ thuộc vào các package nội bộ của JDK.
-- Chỉ biến đổi một nhóm method bằng predicate, giữ nguyên các thành phần khác của class.
-- Kết hợp nhiều CodeTransform hoặc ClassTransform thành các bước xử lý có thể tái sử dụng.
+- Inject logging, tracing, or timing into compiled methods.
+- Build bytecode analysis and transformation tools that run across modern JDK releases.
+- Write class-file processors without depending on internal JDK packages.
+- Transform only a subset of methods using a predicate while keeping other class components unchanged.
+- Compose multiple CodeTransforms or ClassTransforms into reusable processing steps.
 
-Class-File API xử lý cấu trúc class file; nó không tự cung cấp cơ chế cài đặt agent hoặc thay thế class đã nạp. Nếu muốn biến đổi class ngay khi JVM tải class, cần tích hợp bước transform với cơ chế nạp class phù hợp, chẳng hạn Java Instrumentation API hoặc một class loader riêng.
+The Class-File API processes class-file structures; it does not itself provide a mechanism to install an agent or replace loaded classes. If you want to transform classes as the JVM loads them, integrate the transform step with an appropriate class-loading mechanism, such as the Java Instrumentation API or a custom class loader.
 
-## Kết luận
+## Conclusion
 
-Class-File API cho phép chèn logging hoặc đo thời gian bằng cách kết hợp @@BT@@ClassTransform@@BT@@ và @@BT@@CodeTransform@@BT@@. Với mẫu đo thời gian, @@BT@@atStart@@BT@@ lưu thời điểm bắt đầu vào local slot mới, còn @@BT@@accept@@BT@@ chèn lời gọi helper trước các @@BT@@ReturnInstruction@@BT@@ và chuyển tiếp instruction gốc.
+The Class-File API allows inserting logging or timing by combining @@BT@@ClassTransform@@BT@@ and @@BT@@CodeTransform@@BT@@. With the timing pattern, @@BT@@atStart@@BT@@ stores the start time in a new local slot, while @@BT@@accept@@BT@@ inserts helper calls before @@BT@@ReturnInstruction@@BT@@s and forwards original instructions.
 
-Cách làm này giữ nguyên các lệnh nghiệp vụ và giá trị trả về trên đường return bình thường, với điều kiện helper logging không ném exception. Mẫu cơ bản không ghi thời gian cho đường thoát bằng exception; muốn hỗ trợ trường hợp đó cần bổ sung exception handler và kiểm tra kỹ exception table.
+This approach preserves business instructions and return values on normal return paths, provided the logging helper does not throw exceptions. The basic pattern does not record duration for paths exiting via exceptions; supporting that case requires adding an exception handler and carefully checking the exception table.
 
-Class-File API được hoàn thiện trong Java 24 theo JEP 484. Đây là API chuẩn còn dùng được trên JDK hiện đại để phân tích, tạo và biến đổi bytecode mà không cần dựa vào các package nội bộ.
+The Class-File API was finalized in Java 24 under JEP 484. It is the standard API usable on modern JDKs for analyzing, generating, and transforming bytecode without relying on internal packages.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 457: Class-File API (Preview), JDK 22](https://openjdk.org/jeps/457)
 - [JEP 466: Class-File API (Second Preview), JDK 23](https://openjdk.org/jeps/466)

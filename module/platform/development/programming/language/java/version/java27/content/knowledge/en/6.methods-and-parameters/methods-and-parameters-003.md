@@ -1,12 +1,12 @@
-# Nạp chồng phương thức và cách chọn lời gọi phù hợp
+# Method Overloading and Choosing the Appropriate Invocation
 
-Nạp chồng phương thức (*method overloading*) cho phép một lớp định nghĩa nhiều phương thức cùng tên nhưng nhận các danh sách tham số khác nhau. Khi gặp lời gọi, trình biên dịch xác định phương thức phù hợp dựa trên tên, số lượng và kiểu đối số, kiểu đích của một số biểu thức như lambda, cùng các quy tắc chuyển đổi kiểu của Java.
+Method overloading (*method overloading*) allows a class to define multiple methods with the same name that accept different parameter lists. When encountering a call, the compiler determines the appropriate method based on the name, number and types of arguments, the target type of certain expressions such as lambdas, and Java's type conversion rules.
 
-Trong Java 27, overload resolution vẫn là quá trình được thực hiện tại thời điểm biên dịch. Hiểu cách trình biên dịch chọn overload giúp bạn thiết kế API dễ dùng, tránh lời gọi mơ hồ và dự đoán chính xác phương thức nào được gọi.
+In Java 27, overload resolution remains a compile-time process. Understanding how the compiler chooses an overload helps you design usable APIs, avoid ambiguous calls, and accurately predict which method will be invoked.
 
-## 1. Nạp chồng phương thức là gì?
+## 1. What Is Method Overloading?
 
-Một lớp có thể cung cấp nhiều phiên bản của một thao tác với cùng tên, miễn là các phương thức có chữ ký khác nhau:
+A class can provide multiple versions of an operation with the same name, provided the methods have different signatures:
 
 ```java
 class TextFormatter {
@@ -25,7 +25,7 @@ class TextFormatter {
 }
 ```
 
-Các lời gọi sau chọn phiên bản phù hợp theo đối số:
+The following calls select the appropriate version based on the arguments:
 
 ```java
 var formatter = new TextFormatter();
@@ -35,9 +35,9 @@ formatter.format("  Java 27  ", true);
 formatter.format(27);
 ```
 
-Cách thiết kế này hữu ích khi các thao tác có cùng ý nghĩa nhưng cần nhận các dạng dữ liệu hoặc số lượng thông tin khác nhau. Người dùng API có thể ghi nhớ một tên phương thức thay vì nhiều tên gần giống nhau.
+This design is useful when operations share the same meaning but need to accept different data formats or amounts of information. API users can remember one method name instead of several similar names.
 
-Nạp chồng cũng áp dụng cho constructor. Một lớp có thể có nhiều constructor với danh sách tham số khác nhau để hỗ trợ nhiều cách khởi tạo đối tượng:
+Overloading also applies to constructors. A class can have multiple constructors with different parameter lists to support multiple ways of initializing an object:
 
 ```java
 class User {
@@ -55,13 +55,13 @@ class User {
 }
 ```
 
-Lời gọi `new User("Lan")` chọn constructor một tham số; lời gọi `new User("Lan", 25)` chọn constructor hai tham số. Constructor không có kiểu trả về và không được kế thừa như phương thức thông thường.
+The call `new User("Lan")` selects the single-parameter constructor; `new User("Lan", 25)` selects the two-parameter constructor. Constructors have no return type and are not inherited like regular methods.
 
-## 2. Chữ ký phương thức và điều kiện để overload
+## 2. Method Signatures and Conditions for Overloading
 
-Theo Java Language Specification, chữ ký phương thức gồm tên phương thức, các tham số kiểu (nếu có) và kiểu của các tham số hình thức. Khi so sánh các chữ ký generic, cần áp dụng quy tắc thích hợp về việc thích nghi tham số kiểu. Số lượng tham số và thứ tự kiểu tham số cũng tạo nên khác biệt.
+According to the Java Language Specification, a method signature consists of the method name, type parameters (if any), and the types of the formal parameters. When comparing generic signatures, the appropriate rules for adapting type parameters apply. The number of parameters and the order of parameter types also create distinct signatures.
 
-Ví dụ, các phương thức sau có chữ ký khác nhau:
+For example, the following methods have different signatures:
 
 ```java
 void log(String message) {}
@@ -71,37 +71,37 @@ void log(String message, int level) {}
 void log(int level, String message) {}
 ```
 
-Những khác biệt sau không đủ để tạo overload:
+The following differences are not sufficient to create an overload:
 
-| Khác biệt | Có tạo overload không? | Giải thích |
+| Difference | Creates an overload? | Explanation |
 |---|---|---|
-| Tên tham số | Không | Tên tham số không thuộc chữ ký |
-| Kiểu trả về | Không | Chỉ đổi kiểu trả về không tạo chữ ký mới |
-| Kiểu tham số | Có | Kiểu tham số khác nhau có thể tạo chữ ký khác |
-| Số lượng tham số | Có | Danh sách tham số có độ dài khác nhau |
-| Thứ tự kiểu tham số | Có | Ví dụ `(String, int)` và `(int, String)` |
-| `throws` clause | Không | Khai báo ngoại lệ không phân biệt overload |
+| Parameter names | No | Parameter names are not part of the signature |
+| Return type | No | Changing only the return type does not create a new signature |
+| Parameter types | Yes | Different parameter types can create different signatures |
+| Number of parameters | Yes | Parameter lists of different lengths |
+| Order of parameter types | Yes | For example `(String, int)` and `(int, String)` |
+| `throws` clause | No | Exception declarations do not distinguish overloads |
 
-Không thể khai báo hai phương thức chỉ khác kiểu trả về:
+You cannot declare two methods that differ only in their return type:
 
 ```java
 class InvalidCalculator {
     // int calculate(int value) { return value; }
 
-    // Không hợp lệ: cùng chữ ký với phương thức trên
+    // Invalid: same signature as the method above
     // double calculate(int value) { return value; }
 }
 ```
 
-Nếu cần hai cách tính khác nhau, hãy thay đổi danh sách tham số hoặc chọn tên phương thức thể hiện rõ ý nghĩa. Đừng trông chờ trình biên dịch chọn theo kiểu biến nhận kết quả:
+If you need two different calculations, change the parameter list or choose a method name that clearly expresses the meaning. Do not expect the compiler to choose based on the type of the variable receiving the result:
 
 ```java
 // int result = calculate(10);
 // double result = calculate(10);
-// Hai khai báo trên không thể phân biệt một overload chỉ bằng kiểu trả về.
+// The two declarations above cannot distinguish an overload by return type alone.
 ```
 
-Một overload có thể khác kiểu tham số sau khi xét generic:
+An overload can differ in parameter types after considering generics:
 
 ```java
 void process(java.util.List<String> values) {}
@@ -109,29 +109,29 @@ void process(java.util.List<String> values) {}
 void process(java.util.Set<String> values) {}
 ```
 
-Hai phương thức này có kiểu tham số được xóa khác nhau (`List` và `Set`), nên có thể cùng tồn tại. Tuy nhiên, không thể tạo overload chỉ bằng cách đổi đối số kiểu generic:
+These two methods have different erased parameter types (`List` and `Set`), so they can coexist. However, you cannot create an overload merely by changing generic type arguments:
 
 ```java
-// Không hợp lệ: cả hai đều có erasure là process(List)
+// Invalid: both have the erasure process(List)
 // void process(java.util.List<String> values) {}
 // void process(java.util.List<Integer> values) {}
 ```
 
-Java dùng type erasure cho generic. Vì vậy, các chữ ký có cùng erasure có thể gây *name clash* dù phần khai báo kiểu generic trông khác nhau. Khi thiết kế API generic, hãy kiểm tra chữ ký sau erasure, không chỉ nhìn vào đối số kiểu trong mã nguồn.
+Java uses type erasure for generics. Therefore, signatures with the same erasure can cause a *name clash* even though the generic type declarations look different. When designing generic APIs, check the signatures after erasure, not just the type arguments in source code.
 
-## 3. Trình biên dịch chọn overload như thế nào?
+## 3. How Does the Compiler Choose an Overload?
 
-Khi biên dịch một lời gọi phương thức, Java thực hiện các bước chính:
+When compiling a method invocation, Java performs these main steps:
 
-1. Xác định kiểu khai báo hoặc kiểu biên dịch của biểu thức nhận lời gọi, nếu có.
-2. Tìm các phương thức có thể truy cập với tên được gọi trong phạm vi thích hợp.
-3. Xác định các phương thức áp dụng được với số lượng đối số và kiểu đối số.
-4. Chọn phương thức cụ thể nhất (*most specific method*) trong số các phương thức áp dụng được.
-5. Nếu không có phương thức phù hợp hoặc có nhiều phương thức tốt nhất không thể phân định, báo lỗi biên dịch.
+1. Determine the declared or compile-time type of the receiver expression, if any.
+2. Find the accessible methods with the invoked name in the appropriate scope.
+3. Identify the methods that are applicable for the number and types of arguments.
+4. Select the *most specific method* among the applicable methods.
+5. If no method matches, or if there are multiple best methods that cannot be disambiguated, report a compile-time error.
 
-Overload resolution dựa trên kiểu tại thời điểm biên dịch. Đối với phương thức instance đã được override, sau khi chữ ký được chọn, cơ chế dispatch động có thể quyết định phần triển khai nào chạy theo kiểu thực tế của đối tượng.
+Overload resolution is based on compile-time types. For an overridden instance method, after the signature is selected, dynamic dispatch determines which implementation runs based on the actual runtime type of the object.
 
-### Ưu tiên đối số khớp chính xác
+### Preferring Exact Argument Matches
 
 ```java
 class Printer {
@@ -149,7 +149,7 @@ class Printer {
 }
 ```
 
-Với lời gọi:
+Given the calls:
 
 ```java
 var printer = new Printer();
@@ -159,19 +159,19 @@ printer.print(10L);   // long
 printer.print(10.0);  // double
 ```
 
-Khi có phương thức nhận đúng kiểu đối số, phương thức đó thường được ưu tiên hơn phương thức cần chuyển đổi kiểu. Nếu chỉ có `print(long)` và truyền `int`, Java có thể mở rộng `int` thành `long` để gọi.
+When a method accepts the exact argument type, that method is generally preferred over a method requiring a type conversion. If only `print(long)` exists and `int` is passed, Java can widen `int` to `long` for the call.
 
-### Thứ tự các giai đoạn áp dụng
+### Order of Applicability Phases
 
-Java không thử mọi kiểu chuyển đổi cùng lúc. Quy tắc gọi phương thức xét các giai đoạn theo thứ tự, dừng tại giai đoạn đầu tiên có phương thức áp dụng được:
+Java does not try every conversion at once. Method invocation rules evaluate phases in order, stopping at the first phase that yields an applicable method:
 
-| Giai đoạn | Loại chuyển đổi chính | Varargs |
+| Phase | Main Conversions | Varargs |
 |---|---|---|
-| 1. Strict invocation | Khớp identity và mở rộng kiểu nguyên thủy/tham chiếu; có thể có unchecked conversion theo quy tắc JLS | Không dùng arity biến đổi |
-| 2. Loose invocation | Cho phép boxing/unboxing cùng các chuyển đổi được phép trong loose invocation context | Không dùng arity biến đổi |
-| 3. Variable arity | Áp dụng phương thức varargs khi các giai đoạn trước không tìm được phương thức | Có |
+| 1. Strict invocation | Identity match and primitive/reference widening; unchecked conversion may apply per JLS rules | No variable arity |
+| 2. Loose invocation | Allows boxing/unboxing along with conversions permitted in a loose invocation context | No variable arity |
+| 3. Variable arity | Applies varargs methods when earlier phases find no applicable method | Yes |
 
-Một hệ quả quan trọng: phương thức cần mở rộng kiểu nguyên thủy có thể được chọn trước phương thức cần boxing, dù người đọc có thể nghĩ rằng kiểu wrapper gần với đối số hơn.
+An important consequence: a method requiring primitive widening can be chosen before a method requiring boxing, even if a reader might think the wrapper type is closer to the argument.
 
 ```java
 class ConversionDemo {
@@ -188,32 +188,32 @@ var demo = new ConversionDemo();
 demo.accept(5); // long
 ```
 
-Với đối số literal `5` kiểu `int`, overload `accept(long)` áp dụng được ngay ở giai đoạn strict bằng widening primitive conversion. Overload `accept(Integer)` cần boxing và chỉ được xét ở giai đoạn loose. Giai đoạn đầu đã có ứng viên nên Java chọn `accept(long)`.
+With the `int` literal argument `5`, the overload `accept(long)` is applicable right in the strict phase via widening primitive conversion. The overload `accept(Integer)` requires boxing and is only considered in the loose phase. Because the first phase already has a candidate, Java chooses `accept(long)`.
 
-Nếu truyền một biến kiểu `Integer`, overload nhận `Integer` có thể khớp trực tiếp:
+If an `Integer` variable is passed, the overload taking `Integer` can match directly:
 
 ```java
 Integer number = 5;
 demo.accept(number); // Integer
 ```
 
-Ví dụ này cho thấy kiểu của biểu thức đối số rất quan trọng, ngay cả khi giá trị runtime của chúng có vẻ tương tự nhau.
+This example shows that the type of the argument expression matters greatly, even when their runtime values appear similar.
 
-### Boxing, unboxing và widening
+### Boxing, Unboxing, and Widening
 
-Các chuyển đổi thường gặp trong overload gồm:
+Common conversions in overloading include:
 
-- **Widening primitive:** ví dụ `int` sang `long`, `long` sang `float`, hoặc `float` sang `double`.
-- **Widening reference:** ví dụ `String` sang `CharSequence` hoặc `Object`.
-- **Boxing:** ví dụ `int` thành `Integer`.
-- **Unboxing:** ví dụ `Integer` thành `int`.
-- **Varargs:** gom nhiều đối số thành một mảng cho tham số có dấu `...`.
+- **Widening primitive:** e.g., `int` to `long`, `long` to `float`, or `float` to `double`.
+- **Widening reference:** e.g., `String` to `CharSequence` or `Object`.
+- **Boxing:** e.g., `int` to `Integer`.
+- **Unboxing:** e.g., `Integer` to `int`.
+- **Varargs:** packing multiple arguments into an array for a `...` parameter.
 
-Không phải mọi chuỗi chuyển đổi đều hợp lệ. Chẳng hạn, Java không tự thực hiện widening primitive rồi boxing thành wrapper trong cùng một phép chuyển đổi để làm cho overload áp dụng được. Unchecked conversion có thể được áp dụng sau những chuyển đổi invocation được phép nếu kết quả là raw type, theo quy tắc của JLS. Hãy ưu tiên kiểu tham số rõ ràng, tránh thiết kế các overload mà lựa chọn phụ thuộc vào một chuỗi chuyển đổi khó nhận biết.
+Not every sequence of conversions is valid. For instance, Java does not automatically perform primitive widening followed by boxing into a wrapper in a single conversion to make an overload applicable. Unchecked conversion may be applied after permitted invocation conversions if the result is a raw type, according to JLS rules. Prefer clear parameter types and avoid designing overloads whose selection depends on a subtle conversion chain.
 
-## 4. Chọn phương thức cụ thể nhất
+## 4. Selecting the Most Specific Method
 
-Nếu nhiều phương thức cùng áp dụng được, Java so sánh mức độ cụ thể của các kiểu tham số. Phương thức có kiểu tham số cụ thể hơn có thể được ưu tiên so với phương thức nhận kiểu tổng quát hơn.
+If multiple methods are applicable, Java compares the specificity of their parameter types. A method with more specific parameter types can be preferred over a method accepting more general types.
 
 ```java
 class MessageSender {
@@ -234,13 +234,13 @@ var sender = new MessageSender();
 sender.send("Hello"); // String
 ```
 
-Với đối số kiểu `String`, cả ba overload đều có thể áp dụng bằng mở rộng tham chiếu. `String` là kiểu cụ thể nhất trong ba kiểu tham số, nên `send(String)` được chọn.
+For a `String` argument, all three overloads are applicable via reference widening. `String` is the most specific among the three parameter types, so `send(String)` is selected.
 
-Nếu chỉ có `send(Object)` và `send(CharSequence)`, lời gọi với `String` chọn `send(CharSequence)`, bởi `String` triển khai `CharSequence` và `CharSequence` cụ thể hơn `Object` trong quan hệ kiểu này.
+If only `send(Object)` and `send(CharSequence)` exist, a call with `String` selects `send(CharSequence)`, because `String` implements `CharSequence` and `CharSequence` is more specific than `Object` in this type hierarchy.
 
-### Khi nào lời gọi bị mơ hồ?
+### When Is a Call Ambiguous?
 
-Hai overload có thể cùng áp dụng nhưng không có overload nào cụ thể hơn overload còn lại:
+Two overloads may both be applicable, yet neither is more specific than the other:
 
 ```java
 class AmbiguousFormatter {
@@ -254,12 +254,12 @@ class AmbiguousFormatter {
 }
 
 // var formatter = new AmbiguousFormatter();
-// formatter.format(null); // Lỗi biên dịch: lời gọi mơ hồ
+// formatter.format(null); // Compile-time error: ambiguous call
 ```
 
-Literal `null` có thể chuyển đổi sang mọi kiểu tham chiếu. Nhưng `String` và `Integer` không phải kiểu con của nhau, nên không có overload nào cụ thể hơn. Trình biên dịch không chọn dựa trên giá trị có thể có lúc chạy.
+The `null` literal can be converted to any reference type. However, `String` and `Integer` are not subtypes of each other, so neither overload is more specific. The compiler does not choose based on possible runtime values.
 
-Nếu thực sự muốn gọi một overload cụ thể, hãy cung cấp kiểu rõ ràng bằng cách ép kiểu:
+If you genuinely want to call a specific overload, supply an explicit type using a cast:
 
 ```java
 var formatter = new AmbiguousFormatter();
@@ -268,9 +268,9 @@ formatter.format((String) null);
 formatter.format((Integer) null);
 ```
 
-Trong API công khai, nên cân nhắc tránh các overload nhận những kiểu tham chiếu không liên quan nếu người gọi thường truyền `null`. Một phương án khác là dùng tên phương thức riêng hoặc yêu cầu đối số không null bằng hợp đồng rõ ràng.
+In public APIs, consider avoiding overloads that accept unrelated reference types if callers frequently pass `null`. Another approach is to use distinct method names or require non-null arguments through an explicit contract.
 
-Một trường hợp khác là kiểu đối số triển khai nhiều interface không có quan hệ kế thừa:
+Another case is when an argument type implements multiple interfaces that have no inheritance relationship:
 
 ```java
 interface JsonValue {}
@@ -284,14 +284,14 @@ class DocumentWriter {
 }
 
 // var writer = new DocumentWriter();
-// writer.write(new DocumentValue()); // Mơ hồ
+// writer.write(new DocumentValue()); // Ambiguous
 ```
 
-`DocumentValue` có thể chuyển đổi sang cả hai interface, nhưng `JsonValue` và `XmlValue` không cụ thể hơn nhau. Hãy thêm overload nhận `DocumentValue`, ép kiểu rõ ràng tại điểm gọi, hoặc điều chỉnh API để thể hiện ý định.
+`DocumentValue` is convertible to both interfaces, but neither `JsonValue` nor `XmlValue` is more specific than the other. Add an overload accepting `DocumentValue`, cast explicitly at the call site, or adjust the API to express the intent.
 
-## 5. Nạp chồng với varargs
+## 5. Overloading with Varargs
 
-Varargs cho phép một phương thức nhận số lượng đối số thay đổi:
+Varargs allows a method to accept a variable number of arguments:
 
 ```java
 class TagPrinter {
@@ -310,20 +310,20 @@ tags.print("java", "jdk", "jshell"); // many: java, jdk, jshell
 tags.print();                        // many:
 ```
 
-Tham số `String... values` được biểu diễn bằng mảng `String[]`. Khi gọi với nhiều đối số, Java tạo mảng để truyền cho phương thức. Khi gọi với một đối số `String`, overload một tham số thông thường được xét ở giai đoạn fixed arity trước overload varargs ở giai đoạn variable arity.
+The parameter `String... values` is represented as a `String[]` array. When invoked with multiple arguments, Java creates an array to pass to the method. When invoked with a single `String` argument, the regular single-parameter overload is evaluated in the fixed-arity phase before the varargs overload in the variable-arity phase.
 
-Một phương thức varargs cũng có thể được gọi như phương thức nhận mảng:
+A varargs method can also be invoked as a method taking an array:
 
 ```java
 String[] values = {"java", "jdk"};
 tags.print(values);
 ```
 
-Khi thiết kế overload có varargs, cần nhớ rằng varargs chỉ được xét ở giai đoạn thứ ba của overload resolution. Một phương thức fixed-arity có thể được chọn trước, dù overload varargs có vẻ linh hoạt hơn.
+When designing overloads with varargs, remember that varargs is only considered in the third phase of overload resolution. A fixed-arity method can be selected first, even if the varargs overload seems more flexible.
 
-## 6. Nạp chồng với kiểu tham số generic
+## 6. Overloading with Generic Parameter Types
 
-Các phương thức nhận kiểu tham số generic có thể được overload nếu chữ ký của chúng khác nhau và không gây xung đột sau type erasure:
+Methods accepting generic parameter types can be overloaded if their signatures differ and do not conflict after type erasure:
 
 ```java
 import java.util.Collection;
@@ -345,25 +345,25 @@ class CollectionInspector {
 }
 ```
 
-Các overload trên khác kiểu tham số được xóa: `List`, `Set` và `Collection`. Tuy nhiên, khi truyền một đối tượng có kiểu cụ thể, cần xét kiểu khai báo của đối số và quan hệ kế thừa của các kiểu collection.
+The overloads above have different erased parameter types: `List`, `Set`, and `Collection`. However, when passing an object of a concrete type, you need to consider the declared type of the argument and the inheritance hierarchy of the collection types.
 
-Không thể overload chỉ dựa trên đối số kiểu generic vì type erasure:
+You cannot overload solely on generic type arguments due to type erasure:
 
 ```java
 class InvalidRepository {
     // void save(List<String> values) {}
     // void save(List<Integer> values) {}
-    // Cả hai có cùng erasure: save(List)
+    // Both have the same erasure: save(List)
 }
 ```
 
-Một phương thức generic và một phương thức không generic cũng có thể tạo xung đột nếu chữ ký sau khi áp dụng quy tắc type erasure trùng nhau. Khi compiler báo *name clash*, hãy xem thông báo về erasure và thiết kế lại danh sách tham số hoặc tên phương thức.
+A generic method and a non-generic method can also conflict if their signatures collide after applying type erasure rules. When the compiler reports a *name clash*, inspect the erasure error message and redesign the parameter list or method name.
 
-## 7. Nạp chồng với lambda và method reference
+## 7. Overloading with Lambdas and Method References
 
-Lambda không có kiểu độc lập theo cách literal như `"text"` hay `10`. Kiểu của lambda được xác định từ kiểu hàm đích (*target type*) mà ngữ cảnh cung cấp. Vì vậy, khi overload nhận các kiểu functional interface khác nhau, trình biên dịch phải xét khả năng tương thích của lambda với từng kiểu đích.
+A lambda does not have a standalone type in the way a literal like `"text"` or `10` does. A lambda's type is determined from the *target type* provided by its context. Therefore, when overloads accept different functional interface types, the compiler must check the lambda's compatibility with each target type.
 
-Ví dụ, một lambda có thân chỉ in ra thông báo phù hợp với `Runnable`:
+For example, a lambda whose body simply prints a message matches `Runnable`:
 
 ```java
 class JobRunner {
@@ -386,9 +386,9 @@ var runner = new JobRunner();
 runner.run(() -> System.out.println("working"));
 ```
 
-Lambda trên không trả về giá trị, nên phù hợp với `Runnable` và không phù hợp với `Callable<String>`.
+The lambda above does not return a value, so it is compatible with `Runnable` and incompatible with `Callable<String>`.
 
-Nếu lambda trả về một biểu thức có giá trị, nó có thể phù hợp với nhiều kiểu hàm đích tùy dạng thân lambda và chữ ký của functional interface. Ví dụ, lời gọi phương thức trả về giá trị là một statement expression, do đó lambda expression body có thể tương thích với cả kiểu hàm đích void-compatible lẫn value-compatible trong những trường hợp tương ứng:
+If a lambda returns a value-producing expression, it may match multiple target types depending on the lambda body form and the functional interface signatures. For example, a method call that returns a value is a statement expression, so an expression-bodied lambda can be compatible with both void-compatible and value-compatible target types in corresponding cases:
 
 ```java
 class Handler {
@@ -405,39 +405,39 @@ class Lookup {
 var lookup = new Lookup();
 var handler = new Handler();
 
-// Cả hai functional interface có tham số String và không có quan hệ subtype.
-// Lambda expression body là lời gọi phương thức có giá trị trả về,
-// đồng thời là statement expression nên có thể tương thích với cả hai.
-// handler.handle(key -> lookup.fetch(key)); // Lỗi biên dịch: mơ hồ
+// Both functional interfaces take a String parameter and have no subtype relationship.
+// The expression-bodied lambda is a value-returning method invocation,
+// which is also a statement expression, so it can be compatible with both.
+// handler.handle(key -> lookup.fetch(key)); // Compile-time error: ambiguous
 
 handler.handle(key -> { return lookup.fetch(key); }); // Function<String, String>
 handler.handle(key -> { lookup.fetch(key); });        // Consumer<String>
 ```
 
-Hai lambda block được viết rõ ý định: block có `return` trả về một giá trị; block chỉ thực hiện câu lệnh thì không trả về giá trị. Dạng expression body `key -> lookup.fetch(key)` có thể thỏa mãn cả hai kiểu tương thích và gây mơ hồ vì các functional interface không có quan hệ subtype và lambda có tham số được suy luận kiểu.
+The two block lambdas state their intent explicitly: the block with `return` returns a value; the block that only executes a statement does not return a value. The expression-body form `key -> lookup.fetch(key)` satisfies compatibility for both and causes ambiguity because the functional interfaces have no subtype relationship and the lambda has an inferred parameter type.
 
-Method reference cũng được xét theo kiểu hàm đích. Khi có nhiều overload nhận functional interface khác nhau, hãy kiểm tra tham số, kiểu trả về và khả năng tương thích của method reference với từng interface. Nếu lựa chọn không rõ, dùng lambda có kiểu hoặc khai báo biến functional interface trước khi gọi:
+Method references are also evaluated against target types. When multiple overloads accept different functional interfaces, check the parameters, return type, and compatibility of the method reference with each interface. If the choice is unclear, use a typed lambda or declare a functional interface variable before the call:
 
 ```java
 java.util.function.Function<String, String> task = lookup::fetch;
 handler.handle(task);
 ```
 
-Khi thiết kế API, tránh nhiều overload functional interface có hình dạng gần giống nhau nếu chúng khiến lambda phổ biến trở nên mơ hồ. Có thể dùng tên phương thức riêng, kiểu wrapper có ý nghĩa hoặc một functional interface chuyên biệt với hợp đồng rõ ràng.
+When designing APIs, avoid multiple functional interface overloads with similar shapes if they make common lambdas ambiguous. You can use distinct method names, meaningful wrapper types, or a dedicated functional interface with a clear contract.
 
-## 8. Overloading và overriding khác nhau như thế nào?
+## 8. How Do Overloading and Overriding Differ?
 
-Overloading và overriding đều liên quan đến nhiều phương thức cùng tên, nhưng cơ chế hoạt động khác nhau:
+Overloading and overriding both involve multiple methods with the same name, but their mechanisms differ:
 
-| Tiêu chí | Overloading (nạp chồng) | Overriding (ghi đè) |
+| Criterion | Overloading | Overriding |
 |---|---|---|
-| Mục đích | Cung cấp nhiều danh sách tham số cho một thao tác | Thay đổi triển khai phương thức kế thừa |
-| Chữ ký | Khác nhau | Phải đáp ứng quy tắc override |
-| Quyết định chính | Trình biên dịch chọn overload | Runtime dispatch chọn triển khai override |
-| Quan hệ kế thừa | Không bắt buộc | Thường liên quan đến lớp con và lớp cha/interface |
-| Kiểu trả về | Không dùng để phân biệt overload | Có thể dùng kiểu trả về hiệp biến theo quy tắc |
+| Purpose | Provide multiple parameter lists for an operation | Change the implementation of an inherited method |
+| Signature | Different | Must satisfy override rules |
+| Primary decision | Compiler selects the overload | Runtime dispatch selects the overridden implementation |
+| Inheritance relationship | Not required | Typically involves a subclass and superclass/interface |
+| Return type | Not used to distinguish overloads | May use a covariant return type per rules |
 
-Ví dụ kết hợp cả hai cơ chế:
+Example combining both mechanisms:
 
 ```java
 class Animal {
@@ -467,56 +467,56 @@ System.out.println(pet.sound()); // woof
 pet.describe(pet);               // Animal
 ```
 
-Ở lời gọi `pet.sound()`, chữ ký `sound()` được xác định tại biên dịch. Vì đây là phương thức instance được override, triển khai `Dog.sound()` được gọi theo đối tượng thực tế.
+In `pet.sound()`, the `sound()` signature is determined at compile time. Because it is an overridden instance method, the `Dog.sound()` implementation is invoked based on the actual object.
 
-Ở lời gọi `pet.describe(pet)`, kiểu biên dịch của đối số `pet` là `Animal`, nên overload `describe(Animal)` được chọn. Việc đối tượng thực tế là `Dog` không làm overload `describe(Dog)` được chọn tự động. Overload resolution dựa trên kiểu biên dịch của biểu thức đối số.
+In `pet.describe(pet)`, the compile-time type of the argument `pet` is `Animal`, so the `describe(Animal)` overload is selected. The fact that the actual object is a `Dog` does not automatically cause `describe(Dog)` to be selected. Overload resolution relies on the compile-time type of the argument expression.
 
-## 9. Quy trình phân tích một lời gọi overload
+## 9. Step-by-Step Process for Analyzing an Overload Call
 
-Khi không chắc phương thức nào được chọn, hãy phân tích theo trình tự:
+When unsure which method is chosen, analyze in sequence:
 
-1. **Xác định kiểu biên dịch của từng đối số.** Không chỉ nhìn giá trị runtime; xem biến được khai báo bằng kiểu nào và biểu thức có kiểu trả về gì.
-2. **Liệt kê các overload có thể truy cập.** Xem cả phương thức được kế thừa, generic method và các phương thức varargs.
-3. **So khớp số lượng tham số.** Xác định overload fixed-arity và overload variable-arity.
-4. **Xét chuyển đổi kiểu theo từng giai đoạn.** Strict invocation trước, loose invocation sau, cuối cùng mới variable arity.
-5. **So sánh tính cụ thể.** Nếu nhiều phương thức áp dụng được, xác định phương thức nào most specific theo quy tắc Java.
-6. **Kiểm tra tính mơ hồ.** Nếu không có một phương thức cụ thể nhất duy nhất, lời gọi không hợp lệ và cần điều chỉnh API hoặc biểu thức đối số.
-7. **Phân biệt dispatch runtime.** Sau khi overload được chọn, nếu phương thức instance bị override, triển khai runtime phù hợp sẽ được thực thi.
+1. **Determine the compile-time type of each argument.** Do not look only at the runtime value; check the declared type of the variable and the return type of the expression.
+2. **List the accessible overloads.** Include inherited methods, generic methods, and varargs methods.
+3. **Match the number of parameters.** Identify fixed-arity overloads and variable-arity overloads.
+4. **Evaluate type conversions by phase.** Strict invocation first, loose invocation second, and variable arity last.
+5. **Compare specificity.** If multiple methods are applicable, determine which method is most specific under Java's rules.
+6. **Check for ambiguity.** If there is no single most specific method, the call is invalid and the API or argument expression must be adjusted.
+7. **Distinguish runtime dispatch.** After the overload is selected, if the instance method is overridden, the appropriate runtime implementation will be executed.
 
-Một cách kiểm tra hữu ích là gán biểu thức vào biến có kiểu tường minh hoặc ép kiểu đối số trong một ví dụ nhỏ để quan sát cách thay đổi kiểu biên dịch ảnh hưởng đến lựa chọn. Không nên dùng ép kiểu để che giấu một API mơ hồ trong mã sản phẩm; hãy sửa thiết kế khi nhiều lời gọi hợp lệ vẫn khó phân biệt.
+A useful testing technique is to assign the expression to a variable with an explicit type or cast the argument in a small example to observe how changing the compile-time type affects selection. Do not use casts to mask an ambiguous API in production code; fix the design when valid calls remain hard to distinguish.
 
-## 10. Hướng dẫn thiết kế overload dễ dùng
+## 10. Guidelines for Designing Usable Overloads
 
-Một nhóm overload tốt nên thể hiện cùng một ý nghĩa nghiệp vụ và có quy tắc lựa chọn dễ dự đoán.
+A good group of overloads should express the same domain meaning and have predictable selection rules.
 
-- Dùng overload khi các phiên bản thực hiện cùng một thao tác nhưng khác dữ liệu đầu vào hoặc mức thông tin.
-- Ưu tiên một overload có tham số mặc định thông qua constructor hoặc factory method khi điều đó làm ý định rõ hơn; Java không có cú pháp tham số mặc định cho phương thức.
-- Tránh các overload chỉ khác nhau bởi các kiểu tham chiếu không liên quan nếu người gọi thường truyền `null`.
-- Cẩn thận khi kết hợp overload nhận wrapper, primitive và varargs; các giai đoạn chuyển đổi có thể dẫn đến kết quả ít trực quan.
-- Hạn chế overload nhận các functional interface có hình dạng tương tự vì lambda và method reference có thể trở nên mơ hồ.
-- Không tạo overload generic có cùng erasure.
-- Dùng tên phương thức riêng nếu hai thao tác khác ý nghĩa hoặc nếu việc phân giải overload quá khó đoán.
-- Viết Javadoc mô tả khác biệt về ngữ nghĩa, điều kiện đầu vào, giá trị trả về và ngoại lệ của từng overload.
+- Use overloading when the versions perform the same operation with different input data or levels of detail.
+- Prefer an overload with defaults via a constructor or factory method when that clarifies intent; Java has no default parameter syntax for methods.
+- Avoid overloads that differ only by unrelated reference types if callers often pass `null`.
+- Be careful when combining overloads that accept wrappers, primitives, and varargs; conversion phases can lead to unintuitive results.
+- Limit overloads taking functional interfaces with similar shapes because lambdas and method references can become ambiguous.
+- Do not create generic overloads with the same erasure.
+- Use distinct method names if two operations have different meanings or if overload resolution is too hard to predict.
+- Write Javadoc describing semantic differences, input conditions, return values, and exceptions for each overload.
 
-Nếu có nhiều tham số cùng kiểu, hãy cân nhắc một kiểu miền hoặc builder để tránh nhầm thứ tự đối số:
+If there are multiple parameters of the same type, consider a domain type or builder to avoid mixing up argument order:
 
 ```java
-// Hai tham số int cùng kiểu: lời gọi khó đọc
+// Two int parameters of the same type: call is hard to read
 void transfer(String source, String target, int amount) {}
 
-// Kiểu miền có tên giúp làm rõ ý nghĩa
+// A named domain type clarifies meaning
 record Money(long minorUnits, String currency) {}
 
 void transfer(String source, String target, Money amount) {}
 ```
 
-Một API dễ dùng giúp người gọi ít phải ghi nhớ quy tắc chuyển đổi và có thể hiểu lời gọi chỉ từ tên phương thức, kiểu tham số và tài liệu.
+A usable API reduces the need for callers to memorize conversion rules and lets them understand a call just from the method name, parameter types, and documentation.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Giả sử các lớp và phương thức trong từng câu được khai báo như ví dụ.
+Assume the classes and methods in each question are declared as shown.
 
-**Câu 1.** Với các overload:
+**Question 1.** Given the overloads:
 
 ```java
 void show(int value) {}
@@ -524,47 +524,47 @@ void show(long value) {}
 void show(Integer value) {}
 ```
 
-Lời gọi `show(7)` chọn phương thức nào?
+Which method does the call `show(7)` select?
 
-**Câu 2.** Với các overload:
+**Question 2.** Given the overloads:
 
 ```java
 void print(Object value) {}
 void print(String value) {}
 ```
 
-Lời gọi `print(null)` chọn phương thức nào?
+Which method does the call `print(null)` select?
 
-**Câu 3.** Với các overload:
+**Question 3.** Given the overloads:
 
 ```java
 void write(String value) {}
 void write(Integer value) {}
 ```
 
-Lời gọi `write(null)` có hợp lệ không?
+Is the call `write(null)` valid?
 
-**Câu 4.** Vì sao hai phương thức `save(List<String>)` và `save(List<Integer>)` không thể cùng tồn tại trong một lớp?
+**Question 4.** Why cannot the two methods `save(List<String>)` and `save(List<Integer>)` coexist in the same class?
 
-**Câu 5.** Với các overload `run(Runnable)` và `run(Callable<String>)`, lambda `() -> System.out.println("run")` phù hợp với overload nào?
+**Question 5.** Given the overloads `run(Runnable)` and `run(Callable<String>)`, which overload does the lambda `() -> System.out.println("run")` match?
 
-**Câu 6.** Một biến có kiểu biên dịch `Animal` nhưng tham chiếu tới đối tượng `Dog`. Khi gọi overload `describe(Animal)` và `describe(Dog)`, kiểu nào được dùng để chọn overload?
+**Question 6.** A variable has compile-time type `Animal` but refers to a `Dog` object. When invoking the overloads `describe(Animal)` and `describe(Dog)`, which type is used to select the overload?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. `show(int)`: đối số `7` có kiểu `int`, khớp chính xác ở giai đoạn strict.
-2. `print(String)`: `String` cụ thể hơn `Object` trong các kiểu tham chiếu áp dụng được cho null.
-3. Không. Hai kiểu `String` và `Integer` không có quan hệ subtype với nhau nên lời gọi mơ hồ.
-4. Vì type erasure khiến cả hai có cùng erasure `save(List)`.
-5. `run(Runnable)`: lambda chỉ thực hiện câu lệnh và không trả về giá trị.
-6. Kiểu biên dịch `Animal` của biểu thức đối số được dùng để chọn overload; kiểu runtime `Dog` không thay đổi quyết định đó.
+1. `show(int)`: the argument `7` has type `int`, matching exactly in the strict phase.
+2. `print(String)`: `String` is more specific than `Object` among the reference types applicable to null.
+3. No. `String` and `Integer` have no subtype relationship with each other, so the call is ambiguous.
+4. Because type erasure gives both the same erasure `save(List)`.
+5. `run(Runnable)`: the lambda only executes a statement and returns no value.
+6. The compile-time type `Animal` of the argument expression is used to select the overload; the runtime type `Dog` does not alter that decision.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — §8.4.2 Method Signature](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.2): cách xác định chữ ký phương thức.
-- [Java Language Specification, Java SE 27 — §8.4.9 Overloading](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.9): quy tắc nạp chồng phương thức.
-- [Java Language Specification, Java SE 27 — §15.12 Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): xác định phương thức được gọi và overload resolution.
-- [Java Language Specification, Java SE 27 — §5.3 Method Invocation Contexts](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.3): strict và loose invocation conversions.
-- [Java Language Specification, Java SE 27 — §15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): kiểu hàm đích và khả năng tương thích của lambda.
-- [Java Language Specification, Java SE 27 — §15.13 Method Reference Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.13): method reference và target typing.
-- [Java Language Specification, Java SE 27 — §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.6): ảnh hưởng của type erasure đến chữ ký generic.
+- [Java Language Specification, Java SE 27 — §8.4.2 Method Signature](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.2): how method signatures are defined.
+- [Java Language Specification, Java SE 27 — §8.4.9 Overloading](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.9): method overloading rules.
+- [Java Language Specification, Java SE 27 — §15.12 Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): determining the invoked method and overload resolution.
+- [Java Language Specification, Java SE 27 — §5.3 Method Invocation Contexts](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.3): strict and loose invocation conversions.
+- [Java Language Specification, Java SE 27 — §15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): target types and lambda compatibility.
+- [Java Language Specification, Java SE 27 — §15.13 Method Reference Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.13): method references and target typing.
+- [Java Language Specification, Java SE 27 — §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.6): impact of type erasure on generic signatures.

@@ -1,55 +1,55 @@
-# Khai báo -javaagent hoặc -agentlib theo hướng dẫn của công cụ
+# Declaring -javaagent or -agentlib According to Tool Documentation
 
-Một công cụ giám sát, profiler, coverage hoặc debugger có thể yêu cầu nạp agent khi khởi động JVM. Trước khi thêm tùy chọn vào lệnh chạy, cần xác định công cụ yêu cầu **Java agent** hay **native agent**:
+A monitoring tool, profiler, coverage tool, or debugger may require loading an agent at JVM startup. Before adding an option to the launch command, determine whether the tool requires a **Java agent** or a **native agent**:
 
-- **-javaagent** nạp agent được đóng gói trong JAR và khởi chạy bằng phương thức Java **premain()**.
-- **-agentlib** nạp thư viện native agent theo tên thư viện; với JVMTI, JVM gọi native entry point **Agent_OnLoad()**.
-- **-agentpath** cũng nạp native agent, nhưng chỉ rõ đường dẫn tuyệt đối đến thư viện.
+- **-javaagent** loads an agent packaged in a JAR and starts it via the Java **premain()** method.
+- **-agentlib** loads a native agent library by library name; with JVMTI, the JVM calls the native entry point **Agent_OnLoad()**.
+- **-agentpath** also loads a native agent, but explicitly specifies the full path to the library.
 
-Ba tùy chọn không thể thay thế tùy ý cho nhau. Hãy làm theo chính xác tài liệu cài đặt của công cụ, gồm loại agent, đường dẫn, tham số và thứ tự khởi chạy.
+These three options cannot be arbitrarily interchanged. Follow the tool's installation documentation precisely, including agent type, path, parameters, and startup order.
 
-## 1. Xác định loại agent mà công cụ yêu cầu
+## 1. Identify which agent type the tool requires
 
-| Dấu hiệu trong tài liệu công cụ | Tùy chọn thường dùng | Artifact cần có |
+| Clue in tool documentation | Common option | Required artifact |
 |---|---|---|
-| Agent JAR, Premain-Class, premain() | -javaagent:<jarpath>[=<options>] | JAR có manifest khai báo agent class |
-| Native library, JVMTI, Agent_OnLoad | -agentlib:<libname>[=<options>] | Thư viện native tương ứng với hệ điều hành và kiến trúc |
-| Đường dẫn đầy đủ đến DLL hoặc shared library | -agentpath:<pathname>[=<options>] | File thư viện native tại đường dẫn chỉ định |
-| Java debugger dùng JDWP | -agentlib:jdwp=<options> | JDWP agent đi kèm JDK |
+| Agent JAR, Premain-Class, premain() | -javaagent:<jarpath>[=<options>] | JAR with a manifest declaring the agent class |
+| Native library, JVMTI, Agent_OnLoad | -agentlib:<libname>[=<options>] | Native library matching the operating system and architecture |
+| Full path to DLL or shared library | -agentpath:<pathname>[=<options>] | Native library file at the specified path |
+| Java debugger using JDWP | -agentlib:jdwp=<options> | JDWP agent bundled with the JDK |
 
-Java agent thuộc cơ chế **java.lang.instrument**. Agent nhận đối tượng **Instrumentation** để đăng ký transformer hoặc thực hiện các thao tác instrumentation được JVM hỗ trợ.
+A Java agent belongs to the **java.lang.instrument** mechanism. The agent receives an **Instrumentation** object to register transformers or perform instrumentation operations supported by the JVM.
 
-Native agent thường sử dụng **JVM Tool Interface (JVMTI)**. Đây là giao diện native dành cho công cụ cần quan sát hoặc điều khiển trạng thái JVM, chẳng hạn debugger, profiler hoặc công cụ phân tích thread.
+A native agent typically uses the **JVM Tool Interface (JVMTI)**. This is a native interface for tools that need to observe or control JVM state, such as debuggers, profilers, or thread analysis tools.
 
-Nếu tài liệu chỉ ghi "enable agent", hãy kiểm tra phần cài đặt của công cụ để biết artifact và loại agent. Không suy luận loại agent từ tên file hoặc đổi -javaagent thành -agentlib khi lệnh ban đầu không chạy.
+If the documentation only says "enable agent", check the tool's installation section to find the artifact and agent type. Do not guess the agent type from the filename or swap `-javaagent` for `-agentlib` when the initial command fails.
 
-## 2. Khai báo Java agent bằng -javaagent
+## 2. Declaring a Java agent with -javaagent
 
-Cú pháp của launcher Java 21:
+Java 21 launcher syntax:
 
 ~~~text
 -javaagent:<jarpath>[=<options>]
 ~~~
 
-- **jarpath** là đường dẫn tới agent JAR.
-- **options** là chuỗi tùy chọn riêng của agent, được truyền vào phương thức premain().
-- Phần =<options> có thể bỏ qua nếu agent không cần tham số.
+- **jarpath** is the path to the agent JAR.
+- **options** is the agent-specific option string passed to the premain() method.
+- The =<options> part can be omitted if the agent does not need parameters.
 
-Ví dụ chạy ứng dụng JAR với một agent:
+Example running a JAR application with an agent:
 
 ~~~bash
 java -javaagent:tools/metrics-agent.jar=env=prod,interval=10 -jar application.jar
 ~~~
 
-Tùy chọn agent phải nằm trong nhóm tùy chọn của JVM, trước tên main class hoặc trước -jar application.jar. Trong ví dụ, JVM nạp metrics-agent trước khi gọi main của ứng dụng.
+The agent option must be placed among the JVM options, before the main class name or before -jar application.jar. In the example, the JVM loads metrics-agent before calling the application's main.
 
-Không đặt -javaagent sau tên JAR ứng dụng. Khi đó, phần nằm sau -jar application.jar được truyền cho main(String[] args) dưới dạng đối số ứng dụng, không còn là tùy chọn khởi động agent.
+Do not place -javaagent after the application JAR name. When placed after -jar application.jar, it is passed to main(String[] args) as an application argument rather than being treated as an agent startup option.
 
-## 3. Agent JAR phải khai báo Premain-Class
+## 3. Agent JAR must declare Premain-Class
 
-Agent JAR khởi chạy bằng -javaagent phải có thuộc tính **Premain-Class** trong phần main của manifest. Giá trị là tên nhị phân đầy đủ của lớp agent, gồm package nếu có.
+An agent JAR launched with -javaagent must have the **Premain-Class** attribute in the main section of its manifest. The value is the fully qualified binary name of the agent class, including the package if any.
 
-Ví dụ META-INF/MANIFEST.MF:
+Example META-INF/MANIFEST.MF:
 
 ~~~text
 Manifest-Version: 1.0
@@ -59,7 +59,7 @@ Can-Retransform-Classes: true
 
 ~~~
 
-Lớp agent cần khai báo một trong hai chữ ký premain() hợp lệ:
+The agent class must declare one of the two valid premain() signatures:
 
 ~~~java
 package com.example.monitor;
@@ -77,195 +77,195 @@ public final class MonitorAgent {
 }
 ~~~
 
-JVM ưu tiên gọi premain(String, Instrumentation). Nếu lớp không có chữ ký này, JVM thử premain(String). Phương thức phải là **public static**. Với Java agent không cần truy cập Instrumentation, có thể dùng chữ ký chỉ nhận String.
+The JVM prioritizes calling premain(String, Instrumentation). If the class does not have this signature, the JVM tries premain(String). The method must be **public static**. For a Java agent that does not need access to Instrumentation, the signature accepting only String can be used.
 
-Nếu không có Premain-Class, lớp agent không tải được, không có phương thức premain hợp lệ hoặc premain ném lỗi không được xử lý, JVM sẽ dừng khởi động trước khi gọi main của ứng dụng.
+If Premain-Class is missing, the agent class fails to load, there is no valid premain method, or premain throws an unhandled error, the JVM aborts startup before calling the application's main.
 
-## 4. Khai báo khả năng redefine và retransform khi thật sự cần
+## 4. Declaring redefine and retransform capabilities only when actually needed
 
-Manifest có thể khai báo các thuộc tính:
+The manifest can declare the following attributes:
 
-| Thuộc tính | Ý nghĩa | Mặc định nếu bỏ qua |
+| Attribute | Meaning | Default if omitted |
 |---|---|---|
-| Can-Redefine-Classes | Agent cần khả năng redefine lớp đã nạp | false |
-| Can-Retransform-Classes | Agent cần khả năng retransform lớp đã nạp | false |
-| Can-Set-Native-Method-Prefix | Agent cần đặt prefix cho native method | false |
+| Can-Redefine-Classes | Agent needs capability to redefine loaded classes | false |
+| Can-Retransform-Classes | Agent needs capability to retransform loaded classes | false |
+| Can-Set-Native-Method-Prefix | Agent needs to set a prefix for native methods | false |
 
-Ví dụ:
+Example:
 
 ~~~text
 Premain-Class: com.example.monitor.MonitorAgent
 Can-Retransform-Classes: true
 ~~~
 
-Chỉ bật capability mà công cụ thực sự sử dụng. JVM vẫn có thể không hỗ trợ một capability; agent nên kiểm tra bằng các phương thức như **Instrumentation.isRetransformClassesSupported()** hoặc **isRedefineClassesSupported()** trước khi gọi thao tác tương ứng.
+Only enable capabilities that the tool actually uses. The JVM may still not support a capability; the agent should check using methods such as **Instrumentation.isRetransformClassesSupported()** or **isRedefineClassesSupported()** before invoking the corresponding operation.
 
-Can-Retransform-Classes: true không tự động biến mọi class thành có thể sửa. Một số class không thể sửa đổi; hãy kiểm tra **isModifiableClass(Class<?>)** và xử lý ngoại lệ theo tài liệu công cụ.
+Can-Retransform-Classes: true does not automatically make every class modifiable. Some classes cannot be modified; check **isModifiableClass(Class<?>)** and handle exceptions according to the tool's documentation.
 
-## 5. Truyền options cho Java agent
+## 5. Passing options to a Java agent
 
-Phần sau dấu = trong -javaagent được chuyển thành một chuỗi duy nhất cho tham số agentArgs của premain(). JVM không định nghĩa cấu trúc key-value, dấu phẩy hay cách parse chuỗi này; agent tự quy định định dạng.
+The part after the = sign in -javaagent is passed as a single string to the agentArgs parameter of premain(). The JVM does not define key-value structure, commas, or how this string is parsed; the agent defines its own format.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -javaagent:tools/trace-agent.jar=service=orders,level=basic -jar application.jar
 ~~~
 
-Trong ví dụ, premain() nhận chuỗi:
+In the example, premain() receives the string:
 
 ~~~text
 service=orders,level=basic
 ~~~
 
-Nếu agent yêu cầu một đường dẫn hoặc giá trị có khoảng trắng, hãy quote đối số theo quy tắc của shell đang dùng để toàn bộ tùy chọn được truyền thành một argument. Không tự thêm dấu phẩy, dấu chấm phẩy hoặc đổi tên key nếu tài liệu công cụ quy định định dạng khác.
+If the agent requires a path or value containing spaces, quote the argument according to the shell's rules so the entire option is passed as a single argument. Do not add commas, semicolons, or rename keys on your own if the tool documentation specifies a different format.
 
-## 6. Nạp nhiều Java agent và thứ tự khởi chạy
+## 6. Loading multiple Java agents and startup order
 
-Có thể khai báo -javaagent nhiều lần trên cùng lệnh. Các phương thức premain() được gọi theo thứ tự agent xuất hiện trong command line, trước khi ứng dụng gọi main:
+-javaagent can be declared multiple times on the same command. The premain() methods are called in the order the agents appear on the command line, before the application calls main:
 
 ~~~bash
 java -javaagent:tools/telemetry-agent.jar=service=orders -javaagent:tools/coverage-agent.jar=output=coverage.exec -jar application.jar
 ~~~
 
-Trong ví dụ, telemetry agent khởi chạy trước coverage agent. Nếu agent thứ nhất thay đổi class loading hoặc bytecode, agent tiếp theo có thể quan sát kết quả đã qua các transformer trước đó. Thứ tự có thể ảnh hưởng kết quả instrumentation; hãy dùng thứ tự mà nhà cung cấp công cụ khuyến nghị.
+In the example, the telemetry agent starts before the coverage agent. If the first agent modifies class loading or bytecode, subsequent agents may observe results that have already passed through earlier transformers. Ordering can affect instrumentation results; use the order recommended by the tool vendor.
 
-Nếu một agent không khởi chạy được trong giai đoạn startup, JVM dừng trước main. Vì vậy, khi ứng dụng không khởi động sau khi thêm agent, hãy kiểm tra lỗi nạp JAR, manifest, tên lớp agent, chữ ký premain và options trước khi điều tra logic main của ứng dụng.
+If an agent fails to start during the startup phase, the JVM stops before main. Therefore, when an application fails to start after adding an agent, check for JAR loading errors, manifest issues, agent class name, premain signature, and options before investigating the application's main logic.
 
-## 7. Nạp native agent bằng -agentlib
+## 7. Loading a native agent with -agentlib
 
-Native agent được nạp bằng tên thư viện:
+A native agent is loaded by library name:
 
 ~~~text
 -agentlib:<libname>[=<options>]
 ~~~
 
-JVM tìm thư viện theo quy tắc tên và đường dẫn của hệ điều hành:
+The JVM locates the library according to the operating system's naming and path rules:
 
-| Hệ điều hành | Ví dụ tên file được tìm |
+| Operating system | Example searched filename |
 |---|---|
-| Linux và hệ POSIX | lib<libname>.so |
+| Linux and POSIX systems | lib<libname>.so |
 | macOS | lib<libname>.dylib |
 | Windows | <libname>.dll |
 
-Với thư viện native có tên libprofiler.so trên Linux, tên libname thường là profiler:
+For a native library named libprofiler.so on Linux, libname is typically profiler:
 
 ~~~bash
 java -agentlib:profiler=mode=cpu,interval=10 -jar application.jar
 ~~~
 
-JVM cần tìm thấy thư viện theo cơ chế tìm kiếm thư viện native của nền tảng, ví dụ **LD_LIBRARY_PATH** trên Linux, **DYLD_LIBRARY_PATH** trên macOS hoặc **PATH** trên Windows. Hãy làm theo hướng dẫn cài đặt của công cụ để cấu hình đúng thư mục thư viện.
+The JVM must be able to find the library through the platform's native library search mechanism, such as **LD_LIBRARY_PATH** on Linux, **DYLD_LIBRARY_PATH** on macOS, or **PATH** on Windows. Follow the tool's installation instructions to configure the library directory properly.
 
-Với native JVMTI agent, JVM gọi entry point **Agent_OnLoad(JavaVM*, char*, void*)** trong thư viện khi khởi động. Chuỗi options được chuyển cho agent; định dạng và cách phân tích do công cụ quy định. Nếu Agent_OnLoad trả về mã lỗi, JVM kết thúc quá trình khởi động.
+For a native JVMTI agent, the JVM calls the **Agent_OnLoad(JavaVM*, char*, void*)** entry point in the library at startup. The options string is passed to the agent; format and parsing are defined by the tool. If Agent_OnLoad returns an error code, the JVM terminates startup.
 
-## 8. Dùng -agentpath khi công cụ yêu cầu đường dẫn tuyệt đối
+## 8. Using -agentpath when the tool requires an absolute path
 
 ~~~text
 -agentpath:<pathname>[=<options>]
 ~~~
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ~~~bash
 java -agentpath:/opt/profiler/lib/libprofiler.so=mode=cpu -jar application.jar
 ~~~
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~powershell
 java -agentpath:C:/tools/profiler/profiler.dll=mode=cpu -jar application.jar
 ~~~
 
--agentpath nạp cùng loại native agent như -agentlib, nhưng dùng đường dẫn đầy đủ và không mở rộng tên thư viện theo quy tắc tìm kiếm tên. Đường dẫn phải trỏ đến file native tương thích với hệ điều hành, kiến trúc CPU và JVM đang chạy.
+-agentpath loads the same kind of native agent as -agentlib, but uses a full path and does not expand the library name via name-search rules. The path must point to a native file compatible with the running operating system, CPU architecture, and JVM.
 
-## 9. Ví dụ JDWP debugger bằng -agentlib
+## 9. Example JDWP debugger with -agentlib
 
-JDWP là giao thức debugger được dùng trong Java Platform Debugger Architecture. Trên JDK 21, có thể nạp JDWP agent bằng -agentlib:jdwp:
+JDWP is the debugger protocol used in the Java Platform Debugger Architecture. On JDK 21, the JDWP agent can be loaded with -agentlib:jdwp:
 
 ~~~bash
 java -agentlib:jdwp=transport=dt_socket,server=y,address=127.0.0.1:5005,suspend=n -jar application.jar
 ~~~
 
-Ý nghĩa các tùy chọn ví dụ:
+Meaning of the example options:
 
-- transport=dt_socket: dùng socket transport.
-- server=y: JVM chờ debugger kết nối vào.
-- address=127.0.0.1:5005: lắng nghe trên loopback interface, cổng 5005.
-- suspend=n: không tạm dừng JVM chờ debugger trước khi chạy ứng dụng.
+- transport=dt_socket: uses the socket transport.
+- server=y: JVM waits for the debugger to connect.
+- address=127.0.0.1:5005: listens on the loopback interface, port 5005.
+- suspend=n: does not pause the JVM waiting for the debugger before running the application.
 
-Nếu công cụ hướng dẫn dùng suspend=y, JVM sẽ tạm dừng ở giai đoạn khởi động cho đến khi debugger kết nối. Hãy dùng đúng cấu hình của IDE hoặc debugger. Không mở cổng debug ra mạng công cộng; chọn địa chỉ và quy tắc mạng phù hợp với môi trường triển khai.
+If the tool instructs using suspend=y, the JVM will pause at startup until the debugger connects. Use the exact configuration from your IDE or debugger. Do not expose the debug port to public networks; choose an address and network rules appropriate for the deployment environment.
 
-## 10. Java agent và native agent khác nhau ở điểm nào?
+## 10. How do Java agents and native agents differ?
 
-| Tiêu chí | Java agent | Native JVMTI agent |
+| Criterion | Java agent | Native JVMTI agent |
 |---|---|---|
-| Tùy chọn khởi động | -javaagent | -agentlib hoặc -agentpath |
-| Artifact | JAR | DLL, .so, .dylib hoặc thư viện native tương ứng |
-| Điểm vào khi startup | premain() | Agent_OnLoad() |
-| API chính | java.lang.instrument.Instrumentation | JVM Tool Interface (JVMTI) |
-| Cách truyền options | Một chuỗi agentArgs | Chuỗi options native |
-| Phụ thuộc nền tảng | Thường ít phụ thuộc hệ điều hành hơn | Phải khớp OS, kiến trúc và ABI/runtime |
+| Startup option | -javaagent | -agentlib or -agentpath |
+| Artifact | JAR | DLL, .so, .dylib, or corresponding native library |
+| Startup entry point | premain() | Agent_OnLoad() |
+| Primary API | java.lang.instrument.Instrumentation | JVM Tool Interface (JVMTI) |
+| Passing options | A single agentArgs string | Native options string |
+| Platform dependency | Generally less OS-dependent | Must match OS, architecture, and ABI/runtime |
 
-Một công cụ có thể cung cấp cả Java agent và native agent cho các mục đích khác nhau. Chọn đúng loại theo hướng dẫn của nhà cung cấp; không đổi qua lại chỉ để thử sửa lỗi nạp.
+A tool may provide both a Java agent and a native agent for different purposes. Choose the right type according to the vendor's instructions; do not switch between them just to try fixing a loading error.
 
-## 11. Đặt agent đúng vị trí trong lệnh chạy
+## 11. Placing agents in the right position in the launch command
 
-Tùy chọn agent là tùy chọn của JVM, vì vậy phải đặt trước main class, -jar hoặc -m:
+Agent options are JVM options, so they must be placed before the main class, -jar, or -m:
 
 ~~~bash
 java -Xms1g -Xmx2g -javaagent:tools/monitor.jar -agentlib:jdwp=transport=dt_socket,server=y,address=127.0.0.1:5005,suspend=n -jar application.jar --spring.profiles.active=prod
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- -Xms, -Xmx, -javaagent và -agentlib là tùy chọn JVM.
-- -jar application.jar xác định ứng dụng được khởi chạy.
-- Đối số phía sau application.jar được truyền cho main của ứng dụng.
+- -Xms, -Xmx, -javaagent, and -agentlib are JVM options.
+- -jar application.jar specifies the application to launch.
+- Arguments after application.jar are passed to the application's main.
 
-Nếu ứng dụng được khởi chạy bằng main class hoặc module, nguyên tắc vẫn giống nhau: đặt tùy chọn agent trong phần options của launcher, trước tên main class hoặc module.
+If the application is launched via a main class or module, the same principle applies: place agent options in the launcher's options section, before the main class or module name.
 
-## 12. Kiểm tra cấu hình khi agent không khởi chạy
+## 12. Checking configuration when the agent fails to start
 
-Khi thêm agent làm ứng dụng không thể khởi động, kiểm tra theo thứ tự:
+When adding an agent prevents the application from starting, check in order:
 
-1. **Loại agent**: tài liệu công cụ yêu cầu Java agent, native agent hay debugger?
-2. **Đường dẫn**: JAR hoặc native library có tồn tại và tiến trình có quyền đọc không?
-3. **Tương thích nền tảng**: native library có đúng hệ điều hành, CPU architecture và JVM không?
-4. **Manifest**: Java agent JAR có Premain-Class đúng tên binary class không?
-5. **Điểm vào**: lớp agent có premain hợp lệ hoặc thư viện native có Agent_OnLoad không?
-6. **Options**: chuỗi tham số có đúng định dạng mà công cụ quy định không?
-7. **Vị trí trong command line**: tùy chọn agent có nằm trước main class hoặc -jar không?
-8. **Thứ tự agent**: có xung đột hoặc phụ thuộc thứ tự giữa các agent không?
-9. **Log khởi động**: đọc thông báo JVM và log của chính agent để xác định bước nạp thất bại.
+1. **Agent type**: does the tool documentation require a Java agent, native agent, or debugger?
+2. **Path**: does the JAR or native library exist and does the process have read permission?
+3. **Platform compatibility**: does the native library match the OS, CPU architecture, and JVM?
+4. **Manifest**: does the Java agent JAR have Premain-Class with the exact binary class name?
+5. **Entry point**: does the agent class have a valid premain or does the native library have Agent_OnLoad?
+6. **Options**: does the argument string match the format specified by the tool?
+7. **Command-line position**: is the agent option placed before the main class or -jar?
+8. **Agent order**: are there conflicts or ordering dependencies between agents?
+9. **Startup logs**: read the JVM messages and the agent's own logs to identify the failing loading step.
 
-Với Java agent, lỗi manifest hoặc premain thường làm JVM dừng trước main. Với native agent, lỗi tìm thư viện, thiếu dependency native hoặc Agent_OnLoad trả mã lỗi cũng có thể khiến startup thất bại.
+For Java agents, manifest or premain errors typically cause the JVM to stop before main. For native agents, library lookup failures, missing native dependencies, or Agent_OnLoad returning an error code can also cause startup to fail.
 
-## 13. Lưu ý bảo mật và vận hành
+## 13. Security and operational notes
 
-Agent chạy trong cùng tiến trình với ứng dụng và có thể quan sát hoặc thay đổi bytecode, trạng thái JVM theo capability được cấp. Native agent có thể thực thi mã native với quyền của tiến trình. Vì vậy:
+An agent runs in the same process as the application and can observe or modify bytecode and JVM state according to granted capabilities. A native agent can execute native code with the process's privileges. Therefore:
 
-- Chỉ nạp agent từ nhà cung cấp và nguồn phát hành đáng tin cậy.
-- Xác minh file JAR hoặc thư viện native đúng phiên bản và đúng môi trường.
-- Không đưa options chứa secret vào command line nếu chúng có thể bị lộ qua process listing hoặc log.
-- Hạn chế quyền truy cập tới file agent và thư mục chứa native library.
-- Đánh giá tác động hiệu năng và tương thích trước khi triển khai production.
-- Dùng đúng cấu hình theo phiên bản JDK; không sao chép tùy chọn nội bộ hoặc lỗi thời từ hướng dẫn cũ.
+- Only load agents from trusted vendors and release sources.
+- Verify that the JAR file or native library matches the right version and environment.
+- Do not include options containing secrets on the command line if they could be exposed via process listings or logs.
+- Restrict access permissions to agent files and directories containing native libraries.
+- Evaluate performance impact and compatibility before deploying to production.
+- Use configurations appropriate for the JDK version; do not copy internal or outdated options from old guides.
 
-## 14. Checklist khai báo agent
+## 14. Agent declaration checklist
 
-- [ ] Xác định rõ công cụ yêu cầu Java agent hay native agent.
-- [ ] Dùng -javaagent cho agent JAR có Premain-Class.
-- [ ] Dùng -agentlib cho native library theo tên hoặc -agentpath cho đường dẫn tuyệt đối.
-- [ ] Đặt tùy chọn agent trước main class, -jar hoặc -m.
-- [ ] Truyền options đúng định dạng được tài liệu công cụ quy định.
-- [ ] Kiểm tra manifest và chữ ký premain đối với Java agent.
-- [ ] Kiểm tra thư viện native đúng OS, CPU architecture và dependency.
-- [ ] Chỉ bật redefine/retransform khi công cụ cần và JVM hỗ trợ.
-- [ ] Kiểm tra thứ tự nếu nạp nhiều Java agent.
-- [ ] Xem log startup nếu agent không nạp được.
-- [ ] Xác minh nguồn gốc và quyền truy cập agent trước khi đưa vào production.
+- [ ] Clearly identify whether the tool requires a Java agent or a native agent.
+- [ ] Use -javaagent for an agent JAR with Premain-Class.
+- [ ] Use -agentlib for a native library by name or -agentpath for an absolute path.
+- [ ] Place agent options before the main class, -jar, or -m.
+- [ ] Pass options in the exact format specified by the tool documentation.
+- [ ] Verify manifest and premain signature for Java agents.
+- [ ] Verify native library matches OS, CPU architecture, and dependencies.
+- [ ] Only enable redefine/retransform when the tool needs it and the JVM supports it.
+- [ ] Check ordering if loading multiple Java agents.
+- [ ] Inspect startup logs if the agent fails to load.
+- [ ] Verify agent origin and access permissions before deploying to production.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: The java Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
 - [Java SE 21 API: java.lang.instrument package](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html)

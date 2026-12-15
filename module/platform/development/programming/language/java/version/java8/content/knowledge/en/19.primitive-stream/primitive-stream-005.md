@@ -1,61 +1,61 @@
-# asLongStream, asDoubleStream và chuyển đổi giá trị trong Primitive Stream
+# asLongStream, asDoubleStream, and Value Conversions in Primitive Streams
 
-Khi xử lý số bằng Java Stream, kiểu phần tử quyết định **phạm vi số nguyên, độ chính xác số thực, kiểu phép tính và kiểu kết quả**. Hai phương thức `asLongStream()` và `asDoubleStream()` cho phép chuyển các primitive stream sang kiểu rộng hơn mà không cần tự boxing phần tử thành `Integer`, `Long` hay `Double`.
+When processing numbers with Java Streams, the element type determines **integer range, floating-point precision, arithmetic type, and result type**. The two methods `asLongStream()` and `asDoubleStream()` let you widen primitive streams without manually boxing elements into `Integer`, `Long`, or `Double`.
 
-Trong Java hiện hành, ba loại primitive stream chuẩn là `IntStream`, `LongStream` và `DoubleStream`. Không có `FloatStream` hay `ShortStream` chuẩn trong `java.util.stream`. Các API chuyển kiểu được giới thiệu từ Java 8 vẫn sử dụng được trên JDK hiện nay; các chương trình mẫu trong bài chạy với Java 17+.
+In current Java, the three standard primitive stream types are `IntStream`, `LongStream`, and `DoubleStream`. There is no standard `FloatStream` or `ShortStream` in `java.util.stream`. These conversion APIs were introduced in Java 8 and still work on current JDKs; the sample programs in this article run on Java 17+.
 
-Bài học hướng đến bốn câu hỏi:
+This lesson addresses four questions:
 
-1. **Đang có stream kiểu gì?** `IntStream`, `LongStream` hay `DoubleStream`?
-2. **Muốn chuyển sang kiểu gì?** Khi nào dùng `asLongStream`, `asDoubleStream`, khi nào dùng `mapToLong` hoặc `mapToDouble`?
-3. **Chuyển kiểu có giữ nguyên giá trị không?** `int → long` và `int → double` chính xác; `long → double` có thể mất chữ số nguyên.
-4. **Thời điểm chuyển kiểu có ảnh hưởng phép tính không?** Có: tính toán ở `int` rồi mới chuyển `long` vẫn có thể bị tràn số trước khi chuyển.
+1. **What stream type do you currently have?** `IntStream`, `LongStream`, or `DoubleStream`?
+2. **What type do you want to convert to?** When to use `asLongStream`, `asDoubleStream`, versus `mapToLong` or `mapToDouble`?
+3. **Does the conversion preserve exact values?** `int → long` and `int → double` are exact; `long → double` can lose integer digits.
+4. **Does the timing of conversion affect arithmetic?** Yes: computing in `int` before converting to `long` can still overflow prior to conversion.
 
-## 1. Bảng phương thức chuyển kiểu có sẵn
+## 1. Table of Available Conversion Methods
 
-| Kiểu nguồn | Phương thức | Kiểu kết quả | Chuyển đổi từng phần tử | Có thể mất giá trị gốc? |
+| Source type | Method | Result type | Per-element conversion | Can original value be lost? |
 | --- | --- | --- | --- | --- |
-| `IntStream` | `asLongStream()` | `LongStream` | Widening `int → long` | Không |
-| `IntStream` | `asDoubleStream()` | `DoubleStream` | Widening `int → double` | Không, riêng giá trị từng `int` luôn biểu diễn chính xác |
-| `LongStream` | `asDoubleStream()` | `DoubleStream` | Widening `long → double` | **Có**, với một số `long` lớn |
-| `IntStream` | `mapToLong(IntToLongFunction)` | `LongStream` | Tính giá trị `long` theo lambda | Phụ thuộc phép tính trong lambda |
-| `IntStream` | `mapToDouble(IntToDoubleFunction)` | `DoubleStream` | Tính giá trị `double` theo lambda | Phụ thuộc phép tính trong lambda |
-| `LongStream` | `mapToDouble(LongToDoubleFunction)` | `DoubleStream` | Tính giá trị `double` theo lambda | Có thể mất chính xác |
-| `LongStream` | `mapToInt(LongToIntFunction)` | `IntStream` | Chuyển về miền `int` bằng quy tắc tự chọn | Có thể mất phần giá trị/tràn miền |
-| `DoubleStream` | `mapToLong(DoubleToLongFunction)` hoặc `mapToInt(DoubleToIntFunction)` | `LongStream` hoặc `IntStream` | Chuyển số thực sang số nguyên theo hàm tự viết | Có thể mất phần thập phân hoặc vượt miền |
+| `IntStream` | `asLongStream()` | `LongStream` | Widening `int → long` | No |
+| `IntStream` | `asDoubleStream()` | `DoubleStream` | Widening `int → double` | No, each individual `int` value is always represented exactly |
+| `LongStream` | `asDoubleStream()` | `DoubleStream` | Widening `long → double` | **Yes**, for some large `long` values |
+| `IntStream` | `mapToLong(IntToLongFunction)` | `LongStream` | Computes `long` value via lambda | Depends on arithmetic in lambda |
+| `IntStream` | `mapToDouble(IntToDoubleFunction)` | `DoubleStream` | Computes `double` value via lambda | Depends on arithmetic in lambda |
+| `LongStream` | `mapToDouble(LongToDoubleFunction)` | `DoubleStream` | Computes `double` value via lambda | Can lose precision |
+| `LongStream` | `mapToInt(LongToIntFunction)` | `IntStream` | Narrows to `int` range using a chosen rule | Can lose part of value/overflow range |
+| `DoubleStream` | `mapToLong(DoubleToLongFunction)` or `mapToInt(DoubleToIntFunction)` | `LongStream` or `IntStream` | Converts floating-point to integer via custom function | Can lose fractional part or exceed range |
 
-Các phương thức `asLongStream()` và `asDoubleStream()` là **intermediate operations**: xây dựng pipeline mới, chưa tự kích hoạt duyệt dữ liệu. Một terminal operation như `sum()`, `average()`, `toArray()`, `collect()` hay `forEach()` mới tiêu thụ pipeline.
+`asLongStream()` and `asDoubleStream()` are **intermediate operations**: they construct a new pipeline without triggering data traversal on their own. Only a terminal operation such as `sum()`, `average()`, `toArray()`, `collect()`, or `forEach()` consumes the pipeline.
 
-Không có phương thức `DoubleStream.asLongStream()` hay `LongStream.asIntStream()` trong API chuẩn. Chiều chuyển xuống miền giá trị hẹp dùng `mapToInt`/`mapToLong` với chính sách kiểm tra rõ ràng. `IntStream.asLongStream` không thể được gọi trên một `Stream<Integer>` tham chiếu: cần chuyển `Stream<Integer>` thành primitive stream trước, ví dụ `mapToInt(Integer::intValue)`.
+There is no `DoubleStream.asLongStream()` or `LongStream.asIntStream()` in the standard API. Narrowing to a smaller range uses `mapToInt`/`mapToLong` with explicit validation policies. `IntStream.asLongStream` cannot be called on a reference `Stream<Integer>`: convert `Stream<Integer>` to a primitive stream first, e.g., via `mapToInt(Integer::intValue)`.
 
-### Widening khác với boxing
+### Widening Differs from Boxing
 
-- `IntStream.asLongStream()`: đổi phần tử primitive `int` thành primitive `long`.
-- `IntStream.asDoubleStream()`: đổi primitive `int` thành primitive `double`.
-- `LongStream.asDoubleStream()`: đổi primitive `long` thành primitive `double`.
-- `IntStream.boxed()`: chuyển primitive `int` thành wrapper `Integer`, cho ra `Stream<Integer>`. Đây là **boxing**, không phải mở rộng miền số.
-- `IntStream.mapToObj(String::valueOf)`: tạo `Stream<String>` theo hàm ánh xạ, cũng không phải `asDoubleStream`.
+- `IntStream.asLongStream()`: converts primitive `int` elements to primitive `long`.
+- `IntStream.asDoubleStream()`: converts primitive `int` elements to primitive `double`.
+- `LongStream.asDoubleStream()`: converts primitive `long` elements to primitive `double`.
+- `IntStream.boxed()`: converts primitive `int` to wrapper `Integer`, producing `Stream<Integer>`. This is **boxing**, not numeric widening.
+- `IntStream.mapToObj(String::valueOf)`: produces `Stream<String>` via a mapping function, also not `asDoubleStream`.
 
-Khi chỉ cần đổi kiểu số theo quy tắc widening có sẵn, `asLongStream/asDoubleStream` diễn đạt ý định gọn và trực tiếp. Khi cần tính toán thêm trên từng phần tử, dùng `mapToLong` hoặc `mapToDouble` với phép biến đổi cụ thể.
+When you only need standard widening type conversion, `asLongStream/asDoubleStream` expresses the intent concisely and directly. When per-element computation is also needed, use `mapToLong` or `mapToDouble` with a specific transformation.
 
-## 2. `IntStream.asLongStream()`: mở rộng số nguyên chính xác
+## 2. `IntStream.asLongStream()`: Exact Integer Widening
 
-`int` là số nguyên có dấu 32 bit; `long` là số nguyên có dấu 64 bit. Mọi giá trị `int` đều nằm trong miền `long`, nên chuyển `int → long` **không mất thông tin**. Ví dụ:
+`int` is a 32-bit signed integer; `long` is a 64-bit signed integer. Every `int` value fits within `long`, so converting `int → long` **loses no information**. Example:
 
 ```java
 long x = (long) Integer.MAX_VALUE; // 2147483647L
 long y = (long) Integer.MIN_VALUE; // -2147483648L
 ```
 
-`asLongStream()` áp dụng phép widening tương đương cho từng phần tử:
+`asLongStream()` applies the equivalent widening to each element:
 
 ```java
 LongStream longNumbers = IntStream.of(-2, 0, 3).asLongStream();
 ```
 
-Hãy chú ý **đổi kiểu trước khi làm phép cộng/nhân có nguy cơ tràn `int`**. Nếu `IntStream.sum()` được gọi trước, kết quả đã bị tính theo `int`; ép kết quả sau đó sang `long` không khôi phục tổng đúng.
+Be careful to **widen before performing addition or multiplication that risks `int` overflow**. If `IntStream.sum()` is called first, the result is already computed in `int`; casting the result to `long` afterward does not recover the true sum.
 
-Một ứng dụng thường gặp là tổng các giá trị đếm, số lượng hoặc số tiền lưu tạm dưới kiểu `int` nhưng tổng có thể vượt `Integer.MAX_VALUE`:
+A common use case is summing counts, quantities, or amounts stored temporarily as `int` where the total may exceed `Integer.MAX_VALUE`:
 
 ```java
 long total = IntStream.of(2_000_000_000, 2_000_000_000)
@@ -63,52 +63,52 @@ long total = IntStream.of(2_000_000_000, 2_000_000_000)
         .sum(); // 4_000_000_000L
 ```
 
-Tổng `4_000_000_000L` nằm ngoài miền `int` nhưng nằm trong miền `long`. Dù vậy, **`long` cũng có giới hạn**: `LongStream.sum()` có thể tràn nếu kết quả toán học vượt miền `long`. Cần định nghĩa miền giá trị và chính sách tràn, nhất là với tài chính hoặc số lượng rất lớn.
+The sum `4_000_000_000L` is outside the `int` range but within `long`. Even so, **`long` also has limits**: `LongStream.sum()` can overflow if the mathematical sum exceeds `long`. Define value bounds and overflow policies, especially for financial values or very large counts.
 
-## 3. `IntStream.asDoubleStream()`: chuyển sang số thực để tính toán
+## 3. `IntStream.asDoubleStream()`: Converting to Floating-Point for Computation
 
-`double` là kiểu số dấu phẩy động 64 bit theo IEEE 754 (binary64), có khoảng **53 bit độ chính xác ở phần trị**. Vì `int` chỉ có 32 bit có dấu, mọi giá trị nguyên `int` được chuyển sang `double` **chính xác về giá trị số**. Ví dụ:
+`double` is an IEEE 754 64-bit floating-point type (binary64) with about **53 bits of significand precision**. Because `int` has only 32 signed bits, every `int` integer value converts to `double` **with exact numeric value**. Example:
 
 ```java
 DoubleStream ds = IntStream.of(-2, 0, 3).asDoubleStream();
-// Khi đưa vào mảng double[]: [-2.0, 0.0, 3.0]
+// When collected into double[]: [-2.0, 0.0, 3.0]
 ```
 
-Sau chuyển đổi, có thể dùng các phép toán của `DoubleStream` như `map` với hệ số thực, `sum`, `average` và `summaryStatistics`. Nếu đơn giản chỉ muốn trung bình các số nguyên, `IntStream.average()` **đã trả `OptionalDouble`**, nên không bắt buộc chuyển sang `DoubleStream`:
+After conversion, you can use `DoubleStream` operations such as `map` with floating-point factors, `sum`, `average`, and `summaryStatistics`. If you simply want the average of integers, `IntStream.average()` **already returns `OptionalDouble`**, so converting to `DoubleStream` is unnecessary:
 
 ```java
 OptionalDouble mean1 = IntStream.rangeClosed(1, 4).average();
 OptionalDouble mean2 = IntStream.rangeClosed(1, 4).asDoubleStream().average();
-// Cả hai là OptionalDouble[2.5]
+// Both are OptionalDouble[2.5]
 ```
 
-Mặc dù phép chuyển **mỗi `int` sang `double`** giữ giá trị chính xác, phép cộng, chia, nhân `double` về sau vẫn có thể chịu sai số làm tròn của số dấu phẩy động. Không suy ra từ `int → double` chính xác rằng **mọi kết quả tính toán trên DoubleStream đều chính xác tuyệt đối**.
+Although converting **each individual `int` to `double`** preserves the exact value, subsequent `double` addition, division, and multiplication can still suffer floating-point rounding errors. Do not infer from exact `int → double` conversion that **every calculation on `DoubleStream` is completely exact**.
 
-## 4. `LongStream.asDoubleStream()`: widening nhưng có thể mất độ chính xác nguyên
+## 4. `LongStream.asDoubleStream()`: Widening That Can Lose Integer Precision
 
-Mọi số `long` đều có thể chuyển thành một giá trị `double` hữu hạn, nhưng **không phải mọi số nguyên `long` đều được biểu diễn chính xác** bằng binary64.
+Every `long` value can be converted to a finite `double`, yet **not every `long` integer is represented exactly** in binary64.
 
-Lý do: `long` có 64 bit có dấu, còn phần trị `double` cho độ chính xác khoảng 53 bit. Các số nguyên có độ lớn từ `-(2^53)` đến `2^53` đều biểu diễn được chính xác; **ngoài khoảng này**, một số nguyên vẫn chính xác nhưng một số nguyên khác phải được làm tròn.
+Reason: `long` has 64 signed bits, while the `double` significand provides roughly 53 bits of precision. Integers from `-(2^53)` to `2^53` are all represented exactly; **outside this range**, some integers remain exact while others must be rounded.
 
-Giá trị biên quan trọng:
+Key boundary values:
 
 ```text
-2^53     = 9007199254740992    (biểu diễn chính xác bằng double)
-2^53 + 1 = 9007199254740993    (không biểu diễn chính xác bằng double)
+2^53     = 9007199254740992    (represented exactly as double)
+2^53 + 1 = 9007199254740993    (not represented exactly as double)
 ```
 
-`LongStream.of(9_007_199_254_740_993L).asDoubleStream()` cho phần tử xấp xỉ `9.007199254740992E15`, bằng giá trị của `2^53`. Chuyển trở lại `long` không ra con số ban đầu.
+`LongStream.of(9_007_199_254_740_993L).asDoubleStream()` yields an element approximately equal to `9.007199254740992E15`, the value of `2^53`. Casting back to `long` does not yield the original number.
 
-Hệ quả thực tế:
-- **ID, số thứ tự, timestamp dạng epoch lớn, số đếm nguyên lớn**: không chuyển sang `double` rồi mong giữ đúng từng đơn vị.
-- **Tiền tính bằng đơn vị nhỏ nhất (cents, đồng...)**: nếu yêu cầu chính xác tuyệt đối, ưu tiên giữ `long` trong miền an toàn hoặc `BigDecimal` và kiểm tra tràn. Đừng dùng `asDoubleStream` chỉ để có thể tính toán số thực mà bỏ qua yêu cầu chính xác.
-- **Đo đạc, thống kê chấp nhận xấp xỉ**: `double` có thể phù hợp, nhưng cần hiểu chính sách sai số, dữ liệu ngoại lai và phép tổng.
+Practical consequences:
+- **IDs, sequence numbers, large epoch timestamps, large integer counters**: do not convert to `double` expecting unit-level fidelity.
+- **Money in minor units (cents, dong, etc.)**: if exactness is required, prefer keeping `long` within safe bounds or `BigDecimal` with overflow checks. Do not use `asDoubleStream` merely to perform floating-point arithmetic while ignoring exactness requirements.
+- **Measurements and statistics accepting approximation**: `double` can be appropriate, provided error tolerances, outliers, and summation behavior are understood.
 
-`asDoubleStream` chỉ là phép chuyển kiểu phần tử. Nó **không** cung cấp cơ chế tự động khôi phục chữ số bị làm tròn, cũng không làm cho phép cộng số thực trở thành phép cộng số nguyên chính xác.
+`asDoubleStream` is purely an element type conversion. It **does not** automatically restore rounded-off digits, nor does it turn floating-point addition into exact integer addition.
 
-## 5. Ví dụ Java 17+ đầy đủ: phương thức, kiểu kết quả và nguồn rỗng
+## 5. Complete Java 17+ Example: Methods, Result Types, and Empty Sources
 
-Tạo tệp `PrimitiveWideningDemo.java`:
+Create the file `PrimitiveWideningDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -146,14 +146,14 @@ public class PrimitiveWideningDemo {
 }
 ```
 
-Lệnh biên dịch/chạy:
+Compile/run commands:
 
 ```bash
 javac -encoding UTF-8 PrimitiveWideningDemo.java
 java PrimitiveWideningDemo
 ```
 
-Đầu ra đã kiểm chứng:
+Verified output:
 
 ```text
 int = [-2, 0, 3]
@@ -165,16 +165,16 @@ empty average = OptionalDouble.empty
 ordered = [2, 4]
 ```
 
-Giải thích:
+Explanation:
 
-- `toArray()` là terminal operation; mỗi biểu thức tạo **một Stream mới** từ mảng `numbers`.
-- `IntStream.asLongStream().toArray()` trả `long[]`, còn `IntStream.asDoubleStream().toArray()` trả `double[]`. Khi in, các phần tử double hiển thị dạng `-2.0`, `0.0`, `3.0`.
-- `average()` trả `OptionalDouble` vì Stream có thể rỗng. `OptionalDouble.empty` là kết quả hợp lệ, không phải lỗi.
-- `parallel()` không xóa thứ tự encounter order của nguồn có thứ tự trong kết quả `toArray()`; `filter` giữ các số chẵn 2 và 4. Không mặc định giả định mọi terminal operation song song đều in theo thứ tự: `forEach` không bảo đảm thứ tự, còn `forEachOrdered` được thiết kế cho yêu cầu thứ tự.
+- `toArray()` is a terminal operation; each expression creates **a new Stream** from the `numbers` array.
+- `IntStream.asLongStream().toArray()` returns `long[]`, whereas `IntStream.asDoubleStream().toArray()` returns `double[]`. When printed, double elements format as `-2.0`, `0.0`, `3.0`.
+- `average()` returns `OptionalDouble` because a Stream can be empty. `OptionalDouble.empty` is a valid result, not an error.
+- `parallel()` does not discard the encounter order of an ordered source in `toArray()`; `filter` retains the even numbers 2 and 4. Do not assume all parallel terminal operations print in order: `forEach` makes no ordering guarantee, whereas `forEachOrdered` is designed for ordering requirements.
 
-## 6. Ví dụ Java 17+ đầy đủ: mất độ chính xác và tràn số
+## 6. Complete Java 17+ Example: Precision Loss and Overflow
 
-Tạo tệp `PrecisionDemo.java`:
+Create the file `PrecisionDemo.java`:
 
 ```java
 import java.util.stream.IntStream;
@@ -232,26 +232,26 @@ double sum = 4.0E9
 long overflow sum = -9223372036854775808
 ```
 
-**Ba loại hiện tượng phải phân biệt:**
+**Three phenomena to distinguish:**
 
-1. **Widening `long → double` bị làm tròn**: `2^53 + 1` trở thành `2^53`. Không có ngoại lệ tự động cảnh báo vì đây là phép chuyển primitive hợp lệ.
-2. **Tổng `int` bị overflow**: cộng hai số `2_000_000_000` trả số âm `-294967296` theo phép tính `int`. Chuyển các phần tử thành `long` **trước khi tổng** trả `4000000000`.
-3. **Tổng `long` cũng có thể overflow**: `Long.MAX_VALUE + 1` cho `Long.MIN_VALUE` theo toán học modulo của kiểu nguyên. `asLongStream` không làm `long` có miền giá trị vô hạn.
+1. **Widening `long → double` rounding**: `2^53 + 1` becomes `2^53`. No exception is raised automatically because this is a valid primitive conversion.
+2. **`int` sum overflow**: adding two `2_000_000_000` values returns negative `-294967296` under `int` arithmetic. Converting elements to `long` **before summing** returns `4000000000`.
+3. **`long` sum can also overflow**: `Long.MAX_VALUE + 1` wraps to `Long.MIN_VALUE` under modular integer arithmetic. `asLongStream` does not give `long` an infinite range.
 
-`IntStream.asDoubleStream().sum()` cũng cho `4.0E9` trong ví dụ này vì các số và tổng này còn biểu diễn chính xác, nhưng đó không phải cơ sở để thay `long` bằng `double` cho mọi bài toán số nguyên.
+`IntStream.asDoubleStream().sum()` also gives `4.0E9` in this example because these inputs and sum are still exactly representable, but that is no basis for replacing `long` with `double` for general integer problems.
 
-## 7. Thứ tự chuyển kiểu và phép toán: “widen sau” không chữa overflow trước đó
+## 7. Order of Conversion and Operations: "Widen Later" Cannot Fix Prior Overflow
 
-Không chỉ cần chọn đúng kiểu đích, mà phải chuyển đúng **thời điểm**.
+You must choose not only the right target type, but also the right **timing** for conversion.
 
-Xét việc nhân `2_000_000_000` với `3`:
+Consider multiplying `2_000_000_000` by `3`:
 
 ```text
-Sai thứ tự: int * int → có thể overflow → asLongStream() giữ nguyên số đã sai.
-Đúng thứ tự: int → asLongStream() → long * long → nhận 6000000000 trong miền long.
+Wrong order: int * int → can overflow → asLongStream() preserves the wrong number.
+Right order: int → asLongStream() → long * long → yields 6000000000 within long range.
 ```
 
-Tạo tệp `ConversionOrderDemo.java`:
+Create the file `ConversionOrderDemo.java`:
 
 ```java
 import java.util.stream.IntStream;
@@ -292,29 +292,29 @@ widen before multiply = 6000000000
 mapToLong = 6000000000
 ```
 
-`map(x -> x * 3)` chạy trên `IntStream` nên phép nhân dùng `int`, tràn số trước khi `asLongStream` chạy. `mapToLong(x -> x * 3L)` khiến biểu thức nhân được đánh giá trong miền `long`; đây là cách trực tiếp khi cần vừa đổi kiểu vừa tính toán.
+`map(x -> x * 3)` runs on `IntStream`, so multiplication uses `int` and overflows before `asLongStream` runs. `mapToLong(x -> x * 3L)` evaluates the multiplication in the `long` domain; this is the direct approach when both type conversion and calculation are needed.
 
-Nguyên tắc tổng quát: **kiểu của biểu thức trong lambda quyết định phép tính**, không chỉ kiểu của stream ở phía sau. Cùng lý do, `(long) (a * b)` vẫn có thể tràn nếu `a` và `b` là `int`; `(long) a * b` mới mở rộng một toán hạng trước phép nhân.
+General rule: **the types in the expression inside the lambda determine the arithmetic**, not merely the downstream stream type. For the same reason, `(long) (a * b)` can still overflow if `a` and `b` are `int`; `(long) a * b` widens one operand before multiplication.
 
-Nếu phép tính còn có thể vượt `long`, hãy dùng `Math.multiplyExact`/`Math.addExact` để phát hiện tràn khi phù hợp, hoặc dùng `BigInteger`/`BigDecimal` tùy miền bài toán.
+If the calculation can also exceed `long`, use `Math.multiplyExact`/`Math.addExact` to detect overflow where appropriate, or use `BigInteger`/`BigDecimal` depending on the problem domain.
 
-## 8. Khi nào chọn `mapToLong`, `mapToDouble`, `boxed` hoặc `mapToObj`?
+## 8. When to Choose `mapToLong`, `mapToDouble`, `boxed`, or `mapToObj`?
 
-`asLongStream` và `asDoubleStream` chỉ đơn thuần đổi kiểu theo Java primitive widening. Các phương thức `mapTo*` linh hoạt hơn, vì callback có thể biến đổi từng giá trị:
+`asLongStream` and `asDoubleStream` simply perform standard Java primitive widening. The `mapTo*` methods are more flexible because the callback can transform each value:
 
-| Mục đích | Ví dụ |
+| Purpose | Example |
 | --- | --- |
-| Chỉ đổi `int → long` | `intStream.asLongStream()` |
-| Nhân từng số nguyên, tính trong miền `long` | `intStream.mapToLong(x -> x * 1000L)` |
-| Chỉ đổi `int → double` | `intStream.asDoubleStream()` |
-| Tính phân số từ `int` | `intStream.mapToDouble(x -> x / 4.0)` |
-| Chỉ đổi `long → double` | `longStream.asDoubleStream()`, có thể mất chính xác |
-| Chia đổi đơn vị với `long` | `longStream.mapToDouble(x -> x / 1000.0)`, cần cân nhắc sai số |
-| Đưa primitive vào API yêu cầu wrapper | `intStream.boxed()` / `longStream.boxed()` |
-| Tạo chuỗi hoặc object theo từng số | `intStream.mapToObj(String::valueOf)` |
-| Chuyển `Stream<Integer>` trở lại primitive | `streamOfInteger.mapToInt(Integer::intValue)`, chú ý phần tử null |
+| Only convert `int → long` | `intStream.asLongStream()` |
+| Multiply each integer in the `long` domain | `intStream.mapToLong(x -> x * 1000L)` |
+| Only convert `int → double` | `intStream.asDoubleStream()` |
+| Compute fractions from `int` | `intStream.mapToDouble(x -> x / 4.0)` |
+| Only convert `long → double` | `longStream.asDoubleStream()`, may lose precision |
+| Divide to change units on `long` | `longStream.mapToDouble(x -> x / 1000.0)`, mind rounding error |
+| Pass primitives into APIs requiring wrappers | `intStream.boxed()` / `longStream.boxed()` |
+| Create strings or objects per number | `intStream.mapToObj(String::valueOf)` |
+| Convert `Stream<Integer>` back to primitive | `streamOfInteger.mapToInt(Integer::intValue)`, watch for null elements |
 
-Ví dụ:
+Example:
 
 ```java
 double[] quarters = IntStream.of(10, 20)
@@ -326,20 +326,20 @@ List<Long> boxed = IntStream.of(5, 6)
         .asLongStream()
         .boxed()
         .toList();
-// [5, 6], kiểu List<Long> (Java 16+ Stream.toList)
+// [5, 6], type List<Long> (Java 16+ Stream.toList)
 ```
 
-Đây là **đoạn mã minh họa đặt trong phương thức** có import `java.util.List` và `java.util.stream.IntStream`. Dùng `boxed()` khi API cần wrapper/`Stream<T>`, nhưng nên giữ primitive stream trong đường xử lý số lớn nếu không cần tạo wrapper. `Stream.toList()` có từ Java 16; trên Java 8 có thể dùng `collect(Collectors.toList())` cho reference stream.
+These are **illustrative snippets inside a method** with imports `java.util.List` and `java.util.stream.IntStream`. Use `boxed()` when an API requires wrappers/`Stream<T>`, while keeping numeric pipelines primitive in heavy computation if wrappers are unneeded. `Stream.toList()` exists since Java 16; on Java 8, use `collect(Collectors.toList())` on reference streams.
 
-Cần phân biệt **ép kiểu để phục vụ API** và **biến đổi nghiệp vụ**. Chẳng hạn đổi đơn vị mét sang kilômét hoặc tiền từ cents sang đơn vị lớn hơn đòi hỏi quy tắc chia/làm tròn riêng. `asDoubleStream` không tự biết tỷ lệ hoặc độ chính xác mong muốn.
+Distinguish between **casting for API compatibility** and **business transformations**. For example, converting meters to kilometers or cents to major currency units requires explicit division and rounding rules. `asDoubleStream` has no built-in knowledge of desired scales or precision.
 
-## 9. Chuyển xuống kiểu hẹp: không có `asIntStream`, phải quyết định cách mất dữ liệu
+## 9. Narrowing Conversions: No `asIntStream`, Data Loss Must Be Decided Explicitly
 
-Chiều `long → int` hoặc `double → int/long` không phải widening và không có các phương thức `as...` tương ứng. Khi cần chuyển xuống, dùng `mapToInt`/`mapToLong` với callback và kiểm soát kết quả.
+Going from `long → int` or `double → int/long` is not widening and has no `as...` methods. When narrowing is required, use `mapToInt`/`mapToLong` with a callback and control the outcome.
 
-### 9.1. `long → int`: cast có thể thay đổi giá trị
+### 9.1. `long → int`: Casting Can Alter Values
 
-`(int) someLong` chỉ giữ 32 bit thấp của giá trị `long` (theo quy tắc narrowing), nên số nằm ngoài miền `int` có thể thành số âm hoặc giá trị khác:
+`(int) someLong` keeps only the low 32 bits of the `long` value (per narrowing rules), so numbers outside the `int` range can become negative or different values:
 
 ```java
 int wrapped = LongStream.of(2_147_483_648L)
@@ -349,7 +349,7 @@ int wrapped = LongStream.of(2_147_483_648L)
 // wrapped == -2147483648
 ```
 
-Nếu **không cho phép mất dữ liệu**, dùng `Math.toIntExact(long)` (có từ Java 8). Với giá trị vượt miền `int`, nó ném `ArithmeticException` và giúp phát hiện lỗi dữ liệu thay vì âm thầm làm sai.
+If **data loss is not permitted**, use `Math.toIntExact(long)` (available since Java 8). For values outside the `int` range, it throws `ArithmeticException`, catching data errors instead of silently corrupting values.
 
 ```java
 int exact = LongStream.of(123L)
@@ -359,19 +359,19 @@ int exact = LongStream.of(123L)
 // exact == 123
 ```
 
-### 9.2. `double → int/long`: bỏ phần lẻ và xử lý giá trị đặc biệt
+### 9.2. `double → int/long`: Truncating Fractions and Handling Special Values
 
-Với cast số thực sang số nguyên:
-- Số hữu hạn có phần lẻ: **cắt phần lẻ về phía 0**, ví dụ `3.9 → 3` và `-3.9 → -3`; đây không phải `Math.round`.
-- `Double.NaN`: cast sang `int` hoặc `long` cho `0`.
-- Giá trị vượt miền hoặc vô cực: kết quả cast bị giới hạn về giá trị cực trị của kiểu đích (ví dụ `double` dương quá lớn sang `int` cho `Integer.MAX_VALUE`).
-- Kiểu số nguyên đích không giữ được trạng thái NaN, vô cực hay phần thập phân; nên **kiểm tra `Double.isFinite`, khoảng giá trị và quy tắc làm tròn** nếu API yêu cầu chính xác, rồi mới chuyển.
+When casting floating-point values to integers:
+- Finite numbers with fractions: **truncated toward 0**, e.g., `3.9 → 3` and `-3.9 → -3`; this is not `Math.round`.
+- `Double.NaN`: casting to `int` or `long` produces `0`.
+- Out-of-range or infinite values: cast results saturate to the target type's extreme bounds (e.g., an overly large positive `double` cast to `int` yields `Integer.MAX_VALUE`).
+- Integer target types cannot preserve `NaN`, infinity, or fractional parts; **validate `Double.isFinite`, range bounds, and rounding policy** if the API requires accuracy before converting.
 
-Không thể “chữa” `long → double` mất chính xác bằng cách dùng `mapToLong(d -> (long) d)` sau đó: dữ liệu gốc đã được làm tròn trước.
+You cannot "repair" precision lost during `long → double` by calling `mapToLong(d -> (long) d)` afterward: the original data was already rounded earlier.
 
-### Ví dụ Java 17+ đầy đủ: cả widening, boxing và narrowing
+### Complete Java 17+ Example: Widening, Boxing, and Narrowing Together
 
-Tạo tệp `NarrowingDemo.java`:
+Create the file `NarrowingDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -424,17 +424,17 @@ boxed longs = [5, 6]
 map numeric = [2.5, 5.0]
 ```
 
-Đây là ví dụ **quan sát hành vi** của cast và ngoại lệ, không phải khuyến nghị âm thầm chuyển NaN hay số quá miền thành số nguyên. Trong hệ thống thực tế, đặt chính sách từ chối/kiểm tra dữ liệu trước bước `mapToInt`/`mapToLong`.
+This example is for **observing the behavior** of casts and exceptions, not a recommendation to silently turn `NaN` or out-of-range numbers into integers. In production systems, enforce validation/rejection policies before `mapToInt`/`mapToLong`.
 
-## 10. Hành vi của pipeline: rỗng, lazy, thứ tự và tái sử dụng
+## 10. Pipeline Behavior: Empty, Lazy, Ordering, and Reuse
 
-### 10.1. Chuyển kiểu không tự sinh thêm phần tử
+### 10.1. Type Conversion Never Manufactures Elements
 
-`IntStream.empty().asLongStream()` trả `LongStream` rỗng; `IntStream.empty().asDoubleStream()` và `LongStream.empty().asDoubleStream()` trả `DoubleStream` rỗng. Không xuất hiện số `0` hoặc `0.0` giả chỉ do chuyển kiểu.
+`IntStream.empty().asLongStream()` returns an empty `LongStream`; `IntStream.empty().asDoubleStream()` and `LongStream.empty().asDoubleStream()` return an empty `DoubleStream`. No spurious `0` or `0.0` appears solely from type conversion.
 
-Tuy nhiên terminal operation có quy tắc riêng:
+However, terminal operations have their own rules:
 
-| Pipeline rỗng | Terminal | Kết quả |
+| Empty pipeline | Terminal | Result |
 | --- | --- | --- |
 | `IntStream.empty().asLongStream()` | `sum()` | `0L` |
 | `IntStream.empty().asDoubleStream()` | `sum()` | `0.0` |
@@ -443,98 +443,98 @@ Tuy nhiên terminal operation có quy tắc riêng:
 | `IntStream.empty().asLongStream()` | `findFirst()` | `OptionalLong.empty()` |
 | `IntStream.empty().asLongStream()` | `count()` | `0L` |
 
-`OptionalDouble.empty()` và `OptionalLong.empty()` biểu diễn **không có phần tử**; gọi `getAsDouble()` hoặc `getAsLong()` trên Optional rỗng sẽ ném `NoSuchElementException`. Đừng nhầm “không có kết quả” với phép chuyển tự sinh giá trị 0.
+`OptionalDouble.empty()` and `OptionalLong.empty()` represent **no element**; calling `getAsDouble()` or `getAsLong()` on an empty Optional throws `NoSuchElementException`. Do not confuse "no result" with conversion fabricating a 0 value.
 
-### 10.2. Lazy và single-use
+### 10.2. Lazy and Single-Use
 
-Các `asLongStream`/`asDoubleStream` là intermediate operations. Chúng không lưu sẵn toàn bộ dữ liệu thành một collection và không chạy mapper nghiệp vụ tùy ý cho đến khi terminal operation cần dữ liệu. Đừng dựa vào tác động phụ của `peek` hoặc `map` để kết luận số lần phần tử được xử lý: tối ưu hóa của pipeline có thể bỏ qua callback không cần thiết hoặc dừng sớm nếu terminal dạng short-circuit.
+`asLongStream`/`asDoubleStream` are intermediate operations. They do not pre-collect all data into a collection and do not run arbitrary business mappers until a terminal operation demands elements. Do not rely on side effects in `peek` or `map` to infer how many times elements are processed: pipeline optimizations may skip unnecessary callbacks or stop early on short-circuiting terminals.
 
-Một `Stream` chỉ dùng cho một lần xử lý terminal:
+A `Stream` can only be used for a single terminal operation:
 
 ```java
 IntStream source = IntStream.of(1, 2, 3);
 long sum = source.asLongStream().sum(); // 6L
-// source.asDoubleStream().sum();       // Sai: source đã bị tiêu thụ.
+// source.asDoubleStream().sum();       // Invalid: source has already been consumed.
 ```
 
-Mỗi lần muốn phép tính mới từ nguồn có thể tái tạo (như `List` hoặc array), tạo Stream mới. Không tái sử dụng pipeline đã tiêu thụ hoặc đã đóng.
+Whenever you want another calculation from a reusable source (such as a `List` or array), create a new Stream. Never reuse a consumed or closed pipeline.
 
-### 10.3. Thứ tự và song song
+### 10.3. Ordering and Parallelism
 
-Các phép widening chuyển từng phần tử, không tự sắp xếp hoặc đảo phần tử. Khi nguồn có **encounter order**, pipeline như `IntStream.rangeClosed(1, 4).asLongStream().filter(...).toArray()` giữ thứ tự phần tử tương ứng. Với nguồn không có thứ tự xác định, không được suy luận thứ tự ổn định chỉ từ việc chuyển kiểu.
+Widening operations convert elements individually without sorting or reversing them. When the source has an **encounter order**, a pipeline like `IntStream.rangeClosed(1, 4).asLongStream().filter(...).toArray()` preserves the corresponding element order. For unordered sources, do not infer a stable order merely from type conversion.
 
-`parallel()` là chế độ thực thi, không phải quy tắc thay đổi giá trị. Nhưng tính toán floating-point không có tính kết hợp chính xác như phép cộng số nguyên trong miền an toàn; thứ tự gom nhóm tính tổng song song có thể ảnh hưởng chữ số làm tròn. Không dùng `parallel()` với kỳ vọng tăng tốc mặc định khi dữ liệu nhỏ; đo đạc và kiểm chứng yêu cầu chính xác nếu có.
+`parallel()` is an execution mode, not a value-altering rule. However, floating-point arithmetic is not strictly associative like safe-range integer addition; parallel summation grouping can affect rounded digits. Do not enable `parallel()` expecting automatic speedups on small datasets; benchmark and verify precision requirements where applicable.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-1. **Cho rằng widening luôn chính xác.** `int → long` và `int → double` giữ từng giá trị; `long → double` có thể làm tròn. Widening nghĩa là đổi sang kiểu có miền biểu diễn rộng hơn, **không hứa mọi giá trị nguồn vẫn nguyên vẹn**.
-2. **Dùng `IntStream.sum()` rồi mới ép `long`.** `long total = (long) intStream.sum();` vẫn có thể nhận giá trị `int` đã overflow. Chuyển từng phần tử bằng `asLongStream()` trước terminal.
-3. **Nhân trong `IntStream.map` rồi mới `asLongStream`.** Biểu thức `x * 3` thực thi ở miền `int`; nếu tràn thì chuyển `long` sau đó không giúp. Chuyển trước hoặc dùng `mapToLong(x -> x * 3L)`.
-4. **Dùng `asDoubleStream()` cho mã định danh `long`.** Những ID lớn hơn ngưỡng chính xác của `double` có thể bị gộp thành một giá trị. Giữ dạng `long`/`String` cho ID, không dùng phép tính dấu phẩy động để thay thế.
-5. **Dùng `double` như số tiền thập phân chính xác.** `double` là binary floating-point, không biểu diễn chính xác mọi số thập phân, có thể làm tròn. Khi đòi hỏi chính xác kế toán, chọn biểu diễn phù hợp như `BigDecimal`, số nguyên đơn vị nhỏ nhất, quy tắc làm tròn/miền giá trị rõ ràng.
-6. **Trộn lẫn boxing và widening.** `boxed()` trả reference stream như `Stream<Integer>`; `asLongStream()` trả primitive `LongStream`. Kiểu đầu ra quyết định những API tiếp theo có thể gọi.
-7. **Cho rằng `DoubleStream` có `asLongStream()`.** API không có chiều chuyển xuống tự động này; dùng `mapToLong` với chính sách xử lý phần thập phân, NaN, vô cực và phạm vi.
-8. **Cast `long` xuống `int` không kiểm tra.** Giá trị ngoài miền `int` có thể đổi dấu; dùng `Math.toIntExact` nếu cần kết quả nguyên chính xác và muốn phát hiện tràn.
-9. **Coi kết quả `sum() == 0` trên Stream rỗng là một phần tử thực.** Terminal `sum` trả giá trị trung hòa khi rỗng; dùng `count`/`Optional` nếu nghiệp vụ cần phân biệt “không có dữ liệu”.
-10. **Tính `average()` rồi gọi `getAsDouble()` không kiểm tra.** `average()` trả `OptionalDouble`, nguồn rỗng sẽ không có giá trị. Chọn xử lý `isPresent`/`orElse`/`orElseThrow` theo yêu cầu.
-11. **Giả định double sum giống phép cộng nguyên.** Kể cả khi từng số `int` chuyển chính xác, cộng nhiều số `double` có thể bị làm tròn và chịu khác biệt thứ tự tính toán. Yêu cầu tổng nguyên chính xác thì dùng miền nguyên đủ lớn hoặc số học độ chính xác tùy ý.
-12. **Dùng lại cùng primitive Stream sau terminal.** `sum`, `toArray`, `average` đều là terminal operation; tạo pipeline mới từ nguồn mỗi lần muốn tính thêm.
+1. **Assuming widening is always exact.** `int → long` and `int → double` preserve every value; `long → double` can round. Widening means converting to a type with a wider representation range, **not promising every source value remains bit-exact**.
+2. **Calling `IntStream.sum()` and only then casting to `long`.** `long total = (long) intStream.sum();` can still receive an overflowed `int` value. Widen elements with `asLongStream()` before the terminal operation.
+3. **Multiplying in `IntStream.map` before `asLongStream`.** The expression `x * 3` executes in `int` arithmetic; if it overflows, converting to `long` afterward does not help. Widen first or use `mapToLong(x -> x * 3L)`.
+4. **Using `asDoubleStream()` for `long` identifiers.** IDs above `double`'s exact integer threshold can collapse into the same value. Keep IDs as `long`/`String`, not floating-point approximations.
+5. **Treating `double` as exact decimal currency.** `double` is binary floating-point, cannot represent every decimal fraction exactly, and can round. When accounting precision is required, pick an appropriate representation like `BigDecimal` or integer minor units with explicit rounding/bounds rules.
+6. **Confusing boxing and widening.** `boxed()` returns a reference stream like `Stream<Integer>`; `asLongStream()` returns primitive `LongStream`. The output type determines which downstream APIs are available.
+7. **Assuming `DoubleStream` has `asLongStream()`.** There is no such automatic narrowing method in the API; use `mapToLong` with explicit policies for fractions, `NaN`, infinities, and bounds.
+8. **Unchecked narrowing cast from `long` to `int`.** Values outside the `int` range can flip sign; use `Math.toIntExact` if an exact integer result is required and overflow must be detected.
+9. **Treating `sum() == 0` on an empty Stream as a real element.** Terminal `sum` returns the additive identity when empty; use `count`/`Optional` if business logic must distinguish "no data".
+10. **Calling `average()` then `getAsDouble()` without checking.** `average()` returns `OptionalDouble`, which has no value for empty sources. Handle `isPresent`/`orElse`/`orElseThrow` per requirements.
+11. **Assuming double summation behaves like integer summation.** Even when each `int` converts cleanly, summing many `double` values can suffer rounding and summation-order sensitivity. If exact integer sums are required, use a sufficiently wide integer type or arbitrary-precision arithmetic.
+12. **Reusing the same primitive Stream after a terminal operation.** `sum`, `toArray`, and `average` are all terminal operations; create a new pipeline from the source for each additional calculation.
 
-## 12. Chọn cách chuyển kiểu trong thực tế
+## 12. Choosing Conversions in Practice
 
-| Tình huống | Gợi ý | Lý do |
+| Situation | Recommendation | Reason |
 | --- | --- | --- |
-| Cộng nhiều lượng `int`, tổng có thể vượt 2,1 tỷ | `intStream.asLongStream().sum()` | Widen trước khi cộng, giữ số nguyên chính xác trong miền `long` |
-| Đổi các giá trị `int` sang `double` để tính tỷ lệ | `asDoubleStream()` hoặc `mapToDouble` | Mỗi `int` chuyển chính xác; phép tính thực có thể làm tròn |
-| Chỉ tính trung bình các `int` | `intStream.average()` | API trả ngay `OptionalDouble`, không cần dựng DoubleStream |
-| Giữ mã ID `long` lớn | Duy trì `long` hoặc chuỗi | `long → double` không đảm bảo giữ mọi giá trị |
-| Nhân `int` với hệ số lớn, cần kết quả `long` | `mapToLong(x -> x * factorLong)` | Biểu thức tính trong miền `long` |
-| Gọi API yêu cầu `Stream<Long>` | `intStream.asLongStream().boxed()` | Widen primitive rồi boxing khi thực sự cần |
-| Chuyển `long` về `int` khi dữ liệu phải đúng nguyên vẹn | `longStream.mapToInt(Math::toIntExact)` | Báo lỗi nếu vượt miền `int` |
-| Chuyển `double` về số nguyên | Kiểm tra hữu hạn, phần thập phân, miền rồi `mapToLong/mapToInt` | Cast có thể cắt phần lẻ và bão hòa giá trị vượt miền |
-| Tổng giá trị vượt miền `long` hoặc tiền cần chính xác | `BigInteger`/`BigDecimal` sau khi chọn cấu trúc dữ liệu | Primitive stream không hỗ trợ số học chính xác vô hạn |
+| Summing many `int` quantities where total may exceed 2.1 billion | `intStream.asLongStream().sum()` | Widens before summing, keeping exact integers within `long` |
+| Converting `int` values to `double` to compute ratios | `asDoubleStream()` or `mapToDouble` | Each `int` converts exactly; floating-point arithmetic may round |
+| Only computing the average of `int` values | `intStream.average()` | Directly returns `OptionalDouble` without building a DoubleStream |
+| Preserving large `long` IDs | Keep `long` or String | `long → double` does not guarantee preserving every value |
+| Multiplying `int` by a large factor needing a `long` result | `mapToLong(x -> x * factorLong)` | Evaluates the expression in the `long` domain |
+| Calling an API requiring `Stream<Long>` | `intStream.asLongStream().boxed()` | Widens primitives first, then boxes only where actually needed |
+| Converting `long` to `int` when values must stay intact | `longStream.mapToInt(Math::toIntExact)` | Throws an error if outside the `int` range |
+| Converting `double` to integer | Validate finiteness, fraction, bounds, then `mapToLong/mapToInt` | Casting truncates fractions and saturates out-of-range values |
+| Sums exceeding `long` or money requiring exactness | `BigInteger`/`BigDecimal` after choosing data structure | Primitive streams do not support arbitrary-precision arithmetic |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** `IntStream.of(Integer.MAX_VALUE).asDoubleStream().findFirst()` có mất chữ số nguyên không?  
-**Đáp án:** Không. Mọi `int` đều được biểu diễn chính xác bằng `double`. Nhưng các phép tính `double` sau đó vẫn có thể làm tròn.
+**Question 1.** Does `IntStream.of(Integer.MAX_VALUE).asDoubleStream().findFirst()` lose any integer digits?  
+**Answer:** No. Every `int` is represented exactly by `double`. However, subsequent `double` operations can still round.
 
-**Câu 2.** `LongStream.of(9_007_199_254_740_993L).asDoubleStream()` có giữ đúng `2^53 + 1` không?  
-**Đáp án:** Không. Số này làm tròn thành giá trị biểu diễn được ở `2^53`. Không dùng kết quả chuyển kiểu để so sánh ID nguyên lớn.
+**Question 2.** Does `LongStream.of(9_007_199_254_740_993L).asDoubleStream()` preserve `2^53 + 1` exactly?  
+**Answer:** No. This number rounds to the representable value at `2^53`. Do not use the converted result to compare large integer IDs.
 
-**Câu 3.** Vì sao `IntStream.of(2_000_000_000, 2_000_000_000).sum()` không bằng `4_000_000_000`?  
-**Đáp án:** Terminal `sum` trên `IntStream` trả `int` và tràn miền. Dùng `asLongStream().sum()` trước phép cộng nếu tổng nằm trong miền `long`.
+**Question 3.** Why does `IntStream.of(2_000_000_000, 2_000_000_000).sum()` not equal `4_000_000_000`?  
+**Answer:** Terminal `sum` on `IntStream` returns `int` and overflows its range. Use `asLongStream().sum()` before summing if the total fits in `long`.
 
-**Câu 4.** `IntStream.of(2_000_000_000).map(x -> x * 3).asLongStream().sum()` có an toàn không?  
-**Đáp án:** Không. Phép nhân dùng `int` và đã tràn trước khi widening. Dùng `asLongStream().map(x -> x * 3L)` hoặc `mapToLong(x -> x * 3L)`.
+**Question 4.** Is `IntStream.of(2_000_000_000).map(x -> x * 3).asLongStream().sum()` safe?  
+**Answer:** No. Multiplication runs in `int` and already overflows before widening. Use `asLongStream().map(x -> x * 3L)` or `mapToLong(x -> x * 3L)`.
 
-**Câu 5.** `IntStream.empty().asDoubleStream().average()` trả giá trị gì?  
-**Đáp án:** `OptionalDouble.empty()`. Không có giá trị trung bình cho nguồn rỗng.
+**Question 5.** What does `IntStream.empty().asDoubleStream().average()` return?  
+**Answer:** `OptionalDouble.empty()`. There is no average value for an empty source.
 
-**Câu 6.** Có `DoubleStream.asLongStream()` không?  
-**Đáp án:** Không. Dùng `mapToLong` với quy tắc chuyển được kiểm soát; cast mặc định có thể bỏ phần thập phân hoặc mất thông tin.
+**Question 6.** Does `DoubleStream.asLongStream()` exist?  
+**Answer:** No. Use `mapToLong` with controlled conversion rules; default casting can drop fractional parts or lose information.
 
-**Câu 7.** `LongStream.of(2_147_483_648L).mapToInt(x -> (int) x)` tạo số nào, và có lựa chọn nào phát hiện lỗi?  
-**Đáp án:** `-2147483648` do narrowing. Dùng `mapToInt(Math::toIntExact)` để ném `ArithmeticException` nếu vượt miền.
+**Question 7.** What number does `LongStream.of(2_147_483_648L).mapToInt(x -> (int) x)` produce, and what option detects the error?  
+**Answer:** `-2147483648` due to narrowing. Use `mapToInt(Math::toIntExact)` to throw `ArithmeticException` if out of range.
 
-**Câu 8.** `IntStream.asLongStream()` có giống `IntStream.boxed()` không?  
-**Đáp án:** Không. Phương thức đầu trả `LongStream` primitive với phần tử `long`; phương thức sau trả `Stream<Integer>` chứa wrapper.
+**Question 8.** Is `IntStream.asLongStream()` the same as `IntStream.boxed()`?  
+**Answer:** No. The first returns a primitive `LongStream` with `long` elements; the second returns `Stream<Integer>` containing wrappers.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `IntStream.asLongStream()`: **`int → long` chính xác** cho từng phần tử.
-- `IntStream.asDoubleStream()`: **`int → double` chính xác** cho từng phần tử, nhưng phép tính trên `double` có thể làm tròn.
-- `LongStream.asDoubleStream()`: **`long → double` có thể mất độ chính xác**, đặc biệt với số nguyên vượt ngưỡng 53 bit độ chính xác.
-- **Đổi kiểu trước phép toán** nếu muốn phép toán diễn ra ở miền rộng hơn; đổi sau khi overflow không cứu được giá trị.
-- `mapToLong`/`mapToDouble` dùng khi cần ánh xạ có logic; `boxed` dùng khi cần đối tượng wrapper; `mapToInt`/`mapToLong` cho narrowing đòi hỏi chính sách an toàn.
-- Stream rỗng vẫn rỗng sau chuyển kiểu; terminal operations như `sum`/`average` có quy tắc kết quả riêng. Primitive stream là pipeline dùng một lần.
-- Với ID nguyên, số tiền và số lượng đòi hỏi chính xác, chọn kiểu dữ liệu theo miền và chính sách sai số, không dùng `double` chỉ vì nó chứa được giá trị lớn.
+- `IntStream.asLongStream()`: **exact `int → long`** for each element.
+- `IntStream.asDoubleStream()`: **exact `int → double`** for each element, though operations on `double` can round.
+- `LongStream.asDoubleStream()`: **`long → double` can lose precision**, especially for integers beyond 53 bits of precision.
+- **Convert types before operations** if you want operations to run in the wider domain; converting after overflow cannot rescue the value.
+- `mapToLong`/`mapToDouble` are for mappings with custom logic; `boxed` is for obtaining wrapper objects; `mapToInt`/`mapToLong` for narrowing require safety policies.
+- Empty streams remain empty after type conversion; terminal operations like `sum`/`average` follow their own result rules. Primitive streams are single-use pipelines.
+- For integer IDs, currency, and counts requiring exactness, pick types by range and error policy rather than using `double` simply because it can hold large magnitudes.
 
-### Tài liệu Java API chính thức còn áp dụng
+### Official Java API Documentation Still Applicable
 
 - [`IntStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html): `asLongStream`, `asDoubleStream`, `mapToLong`, `mapToDouble`, `boxed`, `sum`, `average`.
-- [`LongStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html): `asDoubleStream`, `mapToInt`, `mapToDouble` và các terminal operations.
+- [`LongStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html): `asDoubleStream`, `mapToInt`, `mapToDouble`, and terminal operations.
 - [`DoubleStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html): `mapToInt`, `mapToLong`, `sum`, `average`.
-- [Java Language Specification — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.2): chuyển `int → long/double`, `long → double` và quy tắc mất độ chính xác.
-- [Java Language Specification — Narrowing Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.3): chuyển `long → int` và `double → int/long`.
-- [`Math.toIntExact`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): chuyển `long` sang `int` và báo overflow.
+- [Java Language Specification — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.2): `int → long/double`, `long → double` conversions, and precision loss rules.
+- [Java Language Specification — Narrowing Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.3): `long → int` and `double → int/long` conversions.
+- [`Math.toIntExact`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): converts `long` to `int` and reports overflow.

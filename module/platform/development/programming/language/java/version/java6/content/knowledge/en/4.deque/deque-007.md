@@ -1,10 +1,10 @@
-# descendingIterator và duyệt theo hướng ngược
+# descendingIterator and Iterating in Reverse
 
-## 1. Duyệt ngược một deque để làm gì?
+## 1. Why Iterate Over a Deque in Reverse?
 
-Một hàng đợi hai đầu (deque) có thứ tự từ **First** đến **Last**. Đôi khi ta muốn quan sát các phần tử theo hướng ngược lại mà vẫn giữ nguyên nội dung và thứ tự của deque.
+A double-ended queue (deque) has an order from **First** to **Last**. Sometimes we want to observe its elements in the opposite direction while leaving the contents and order of the deque unchanged.
 
-Ví dụ, một deque ghi các bước đã thực hiện:
+For example, a deque recording steps already executed:
 
 ```text
 First                                      Last
@@ -12,31 +12,31 @@ First                                      Last
   v                                          v
 [ START ] ----- [ A ] ----- [ B ] ----- [ END ]
 
-Duyệt thông thường: START -> A -> B -> END
-Duyệt ngược:        END -> B -> A -> START
+Normal iteration:  START -> A -> B -> END
+Reverse iteration: END -> B -> A -> START
 ```
 
-`descendingIterator()` tạo một `Iterator<E>` để đi từ Last về First. Đây là hướng của **thứ tự hiện tại trong deque**, không nhất thiết là thứ tự ngược thời gian thêm phần tử.
+`descendingIterator()` creates an `Iterator<E>` that walks from Last back to First. This is the reverse of the **current order in the deque**, not necessarily the reverse of insertion chronological order.
 
-Phương thức hữu ích khi muốn:
+This method is useful when you want to:
 
-- Hiển thị một dãy bước từ cuối về đầu.
-- Tìm từ đầu sau mà không lấy các phần tử ra.
-- Kiểm tra trạng thái cuối dãy trước.
-- Tạo một danh sách kết quả theo hướng ngược.
+- Display a sequence of steps from the end back to the start.
+- Search from the back end without removing elements.
+- Check the trailing state first.
+- Build a result list in reverse direction.
 
-Điểm cần nhớ ngay từ đầu: **đổi hướng duyệt không phải đổi thứ tự lưu trữ**. Nếu chỉ gọi `hasNext()` và `next()`, mã không xóa phần tử khỏi deque. [Hướng duyệt của Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
+An essential point from the start: **changing traversal direction is not changing storage order**. If you only call `hasNext()` and `next()`, the code does not remove elements from the deque. [Deque Iteration Order](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
 
-Ví dụ trong bài dùng Java 17 trở lên và các API hiện vẫn áp dụng. Không cần cài một môi trường Java 6 để sử dụng cơ chế này.
+Examples in this article use Java 17 or later, and these APIs still apply. You do not need to install a Java 6 environment to use this mechanism.
 
-## 2. Iterator là trạng thái của một lượt duyệt
+## 2. An Iterator Holds the State of a Single Traversal
 
-Kết quả của `descendingIterator()` là một đối tượng `Iterator<E>`. Nó giữ trạng thái để biết vị trí tiếp theo của lượt duyệt.
+The result of `descendingIterator()` is an `Iterator<E>` object. It holds state tracking the next position in the traversal.
 
-Mẫu cơ bản:
+Basic pattern:
 
 ```java
-// Minh họa trong phương thức; steps là Deque<String>.
+// Illustration inside a method; steps is a Deque<String>.
 Iterator<String> it = steps.descendingIterator();
 while (it.hasNext()) {
     String step = it.next();
@@ -44,36 +44,36 @@ while (it.hasNext()) {
 }
 ```
 
-Hai phương thức có vai trò khác nhau:
+The two methods serve different roles:
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `hasNext()` | Còn phần tử tiếp theo trong lượt duyệt không? |
-| `next()` | Trả phần tử tiếp theo và tiến trạng thái iterator |
+| `hasNext()` | Is there a next element in this traversal? |
+| `next()` | Returns the next element and advances the iterator state |
 
-`hasNext()` không lấy phần tử kế tiếp ra cho người gọi. Nếu có dữ liệu nhưng vòng lặp không gọi `next()`, iterator không tiến qua dữ liệu đó.
+`hasNext()` does not return the next element to the caller. If data exists but the loop never calls `next()`, the iterator does not advance past that data.
 
-`next()` cũng không có nghĩa “lấy và xóa khỏi deque”. Nó chỉ tiến vị trí của lượt duyệt. Đây là khác biệt quan trọng so với `pollLast()`.
+Nor does `next()` mean "take and remove from the deque". It only advances the traversal position. This is an important difference from `pollLast()`.
 
-Khi iterator hết phần tử:
+When the iterator runs out of elements:
 
-- `hasNext()` trả `false`.
-- Gọi tiếp `next()` ném `NoSuchElementException`.
-- Iterator không tự quay về cuối để bắt đầu lại.
+- `hasNext()` returns `false`.
+- Calling `next()` again throws `NoSuchElementException`.
+- The iterator does not automatically reset to the back to start over.
 
-Muốn duyệt lại, tạo một iterator mới. Nó bắt đầu một lượt duyệt mới trên deque, theo chính sách của triển khai và trạng thái phù hợp tại thời điểm đó. [Hợp đồng Iterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html)
+To iterate again, create a new iterator. It begins a fresh traversal over the deque, following the implementation's policy and valid state at that time. [Iterator Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html)
 
-### Vì sao vẫn dùng next khi đang đi ngược?
+### Why Is It Still Called next When Going Backward?
 
-Tên `next()` nói về phần tử kế tiếp **trong lượt duyệt**, không nói rằng luôn đi từ First đến Last.
+The name `next()` refers to the next element **in the traversal**, not always moving from First to Last.
 
-Với iterator thông thường của deque, phần tử kế tiếp đi về phía Last. Với descending iterator, phần tử kế tiếp đi về phía First. Không cần một phương thức `previous()` để dùng hướng ngược này.
+With a deque's normal iterator, the next element moves toward Last. With a descending iterator, the next element moves toward First. There is no need for a `previous()` method to use this reverse direction.
 
-`descendingIterator()` không trả `ListIterator`; nó không cung cấp toàn bộ khả năng đi tới rồi đi lui tùy ý của một trình duyệt danh sách hai chiều.
+`descendingIterator()` does not return a `ListIterator`; it does not provide arbitrary bidirectional forward-and-backward movement over a list.
 
-## 3. Hướng ngược dựa trên thứ tự hiện tại, không phải lịch sử thao tác
+## 3. Reverse Direction Follows Current Order, Not Operation History
 
-Giả sử lần lượt thực hiện:
+Suppose we execute in turn:
 
 ```text
 addLast("A")    -> [ A ]
@@ -81,46 +81,46 @@ addLast("B")    -> [ A, B ]
 addFirst("X")   -> [ X, A, B ]
 ```
 
-Thứ tự thêm theo thời gian là A, B, X. Nhưng descending iterator sẽ duyệt B, A, X, bởi Last hiện là B và First hiện là X.
+The chronological insertion order is A, B, X. Yet the descending iterator visits B, A, X, because Last is currently B and First is currently X.
 
-Nếu muốn hiển thị “mới nhất trước”, chỉ dùng descending iterator là đủ khi quy ước của chương trình luôn thêm phần tử mới vào Last và không thay đổi ý nghĩa thứ tự ấy bằng các thao tác khác.
+If you want to display "newest first", using `descendingIterator` alone suffices only when the program's convention always appends new elements at Last and does not alter that ordering meaning with other operations.
 
-Trước khi chọn hướng duyệt, hãy hỏi: thứ tự của deque đang biểu diễn điều gì?
+Before choosing an iteration direction, ask: what does the deque's order represent?
 
-- Thứ tự tiếp nhận?
-- Thứ tự xử lý?
-- Thứ tự một thuật toán tự sắp xếp bằng các thao tác hai đầu?
-- Một dãy bước mà đầu sau là bước sau cùng?
+- Arrival order?
+- Processing order?
+- An order constructed by an algorithm using both ends?
+- A step sequence where the back end is the final step?
 
-Deque giữ vị trí tương đối do mã thao tác tạo ra. Nó không tự gắn hay so sánh thời gian phát sinh sự kiện.
+A deque maintains relative positions created by code operations. It does not automatically attach or compare event timestamps.
 
-## 4. Phân biệt duyệt ngược, lấy ngược và đảo dữ liệu
+## 4. Distinguishing Reverse Iteration, Reverse Removal, and Data Reversal
 
-Ba thao tác sau có thể in cùng thứ tự nhưng có tác động khác nhau:
+The following three approaches can print the same order yet have different effects:
 
-| Cách làm | Dữ liệu được quan sát theo hướng nào? | Có xóa phần tử? | Có đổi thứ tự của deque gốc? |
+| Approach | Direction data is observed | Removes elements? | Changes order of original deque? |
 | --- | --- | --- | --- |
-| `descendingIterator()` rồi `next()` | Last về First | Không, nếu không gọi xóa | Không |
-| Lặp `pollLast()` | Từ phần tử cuối đang còn lại | Có | Không đảo; nhưng dữ liệu bị lấy dần |
-| Tạo danh sách riêng theo hướng ngược | Theo thứ tự được thêm vào danh sách mới | Không tự xóa ở nguồn | Không tự đổi deque gốc |
+| `descendingIterator()` then `next()` | Last to First | No, unless remove is called | No |
+| Loop `pollLast()` | From the remaining back element | Yes | Does not reverse; data is drained |
+| Build a separate list in reverse order | In the order added to the new list | Does not auto-remove from source | Does not alter original deque |
 
-Ví dụ, đọc một lịch sử để hiển thị thường không nên xóa lịch sử. Ngược lại, một thuật toán hoàn tác có thể chủ động tiêu thụ các bước từ cuối.
+For example, reading a history for display generally should not delete the history. By contrast, an undo algorithm may intentionally consume steps from the end.
 
-Nếu thay descending iterator bằng một vòng lặp `pollLast()` chỉ vì cùng in END, B, A, START, chương trình sẽ làm rỗng deque. Kết quả hiển thị giống nhau không chứng minh tác dụng phụ giống nhau.
+If you replace a descending iterator with a `pollLast()` loop merely because both print `END, B, A, START`, the program will empty the deque. Identical displayed output does not prove identical side effects.
 
-Tên “descending” cũng không có nghĩa dữ liệu được sắp xếp giảm dần theo giá trị. Với deque chứa 10, 3, 8 từ First đến Last, descending iterator trả 8, 3, 10; nó không so sánh để tạo 10, 8, 3.
+The name "descending" also does not mean the data is sorted in descending order by value. For a deque holding 10, 3, 8 from First to Last, the descending iterator yields 8, 3, 10; it does not compare values to produce 10, 8, 3.
 
-## 5. Chương trình hoàn chỉnh
+## 5. Complete Program
 
-Ví dụ sau kiểm chứng năm điều:
+The following example verifies five points:
 
-1. Hướng thông thường khác hướng ngược.
-2. Duyệt không xóa dữ liệu.
-3. Iterator đã hết không tự khởi động lại.
-4. Có thể xóa qua chính iterator của `ArrayDeque` khi tuân thủ hợp đồng.
-5. Muốn có một danh sách kết quả riêng, phải chủ động tạo nó.
+1. Normal direction differs from reverse direction.
+2. Iterating does not delete data.
+3. An exhausted iterator does not restart automatically.
+4. Elements can be removed through `ArrayDeque`'s iterator itself when following the contract.
+5. To get a separate result list, you must create it explicitly.
 
-Lưu tệp `DescendingIteratorDemo.java`:
+Save the file as `DescendingIteratorDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -175,7 +175,7 @@ public class DescendingIteratorDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```shell
 javac --release 17 DescendingIteratorDemo.java
@@ -196,56 +196,56 @@ emptyHasNext=false
 emptyNext=NoSuchElementException
 ```
 
-### Vì sao có START trước A dù được thêm sau?
+### Why Is START Before A Even Though Added Later?
 
-Hai lời gọi `addLast` tạo A, B. `addFirst("START")` chèn vào đầu trước, rồi `addLast("END")` thêm vào đầu sau. Vì thế thứ tự hiện tại là START, A, B, END.
+Two `addLast` calls produce A, B. `addFirst("START")` inserts at the front, and `addLast("END")` adds at the back. Thus the current order is START, A, B, END.
 
-### Vì sao unchanged vẫn còn đủ bốn phần tử?
+### Why Does unchanged Still Have All Four Elements?
 
-Vòng lặp chỉ gọi `hasNext` và `next`, rồi ghép các chuỗi vào `StringJoiner`. Không có thao tác xóa deque. Việc iterator đã đi hết dữ liệu chỉ làm iterator hết phần tử, không làm deque rỗng.
+The loop only calls `hasNext` and `next`, then joins strings into `StringJoiner`. There is no removal operation on the deque. Exhausting the iterator only exhausts the traversal, not the deque.
 
-Tên `exhausted` trên stdout là nhãn minh họa; giá trị được in là kết quả `hasNext()`, nên `false` nghĩa iterator không còn phần tử.
+The name `exhausted` on stdout is an illustrative label; the printed value is the result of `hasNext()`, so `false` means the iterator has no elements left.
 
-### Vì sao sau remove chỉ mất B?
+### Why Was Only B Removed After remove?
 
-Iterator `filter` đi theo thứ tự END, B, A, START. Khi `next()` vừa trả B, mã gọi `filter.remove()`, xóa chính B khỏi deque.
+The `filter` iterator visits END, B, A, START. Right after `next()` returns B, the code calls `filter.remove()`, deleting B itself from the deque.
 
-“Xóa trong lúc duyệt ngược” không có nghĩa tự xóa Last hoặc First. Đối tượng bị xóa là phần tử mà iterator vừa trả về.
+"Removing during reverse iteration" does not mean deleting Last or First automatically. The target removed is the element the iterator just returned.
 
-### Vì sao snapshot không có LATE?
+### Why Doesn't snapshot Contain LATE?
 
-Danh sách `snapshot` được tạo và nạp xong trước khi thêm LATE vào deque. Danh sách riêng không tự nhận phần tử được thêm sau đó vào nguồn.
+The `snapshot` list was created and populated before LATE was added to the deque. A separate list does not automatically receive elements added later to the source.
 
-Đây là kết quả của thao tác sao chép chủ động trong ví dụ, không phải thuộc tính mặc định của descending iterator.
+This is the result of an explicit copy operation in the example, not a default property of a descending iterator.
 
-## 6. Xóa đúng cách trong lúc duyệt ngược
+## 6. Removing Properly During Reverse Iteration
 
-`Iterator.remove()` là thao tác tùy chọn trong hợp đồng `Iterator`; không nên giả định mọi iterator đều hỗ trợ nó. Iterator của `ArrayDeque` trong ví dụ có hỗ trợ.
+`Iterator.remove()` is an optional operation in the `Iterator` contract; do not assume every iterator supports it. The `ArrayDeque` iterator in the example does support it.
 
-Đối với cách sử dụng trong vòng lặp thông thường:
+For typical loop usage:
 
-- Phải có một lần `next()` thành công trước khi gọi `remove()`.
-- Mỗi lần `next()` chỉ cho phép một lần `remove()`.
-- Gọi `remove()` trước lần `next()` đầu tiên, hoặc gọi hai lần cho cùng một phần tử, vi phạm trạng thái sử dụng và có thể gây `IllegalStateException` ở iterator hỗ trợ xóa.
-- Một iterator không hỗ trợ thao tác xóa có thể ném `UnsupportedOperationException`.
+- There must be a successful `next()` call before calling `remove()`.
+- Each `next()` allows at most one `remove()`.
+- Calling `remove()` before the first `next()`, or calling it twice for the same element, violates the usage state and can throw `IllegalStateException` on iterators that support removal.
+- An iterator that does not support removal can throw `UnsupportedOperationException`.
 
-Ví dụ trong bài dùng chính `filter.remove()`. Không thay nó bằng `steps.remove(...)` ngay trong lượt duyệt rồi mong iterator tự điều chỉnh theo cách giống hệt.
+The example uses `filter.remove()` itself. Do not replace it with `steps.remove(...)` mid-traversal and expect the iterator to adjust identically.
 
-Việc xóa bằng giá trị còn có thể chọn một phần tử khác nếu deque chứa nhiều giá trị bằng nhau. Xóa qua iterator gắn với vị trí vừa được trả về trong lượt duyệt, nên thể hiện đúng ý định loại phần tử đang xét.
+Removing by value can also pick a different element if the deque contains multiple equal values. Removing through the iterator is tied to the exact position just returned during traversal, expressing the intent to drop the element under inspection.
 
-Nếu chỉ cần hiển thị hoặc tìm kiếm, không gọi `remove`. Cần nhìn rõ ranh giới giữa một lượt quan sát dữ liệu và một lượt lọc có thay đổi nguồn.
+If you only need to display or search, do not call `remove`. Keep a clear boundary between an observation pass and a mutating filter pass.
 
-## 7. Không sửa trực tiếp deque trong lúc iterator của ArrayDeque đang hoạt động
+## 7. Do Not Mutate the Deque Directly While an ArrayDeque Iterator Is Active
 
-`ArrayDeque` không tự an toàn khi nhiều luồng truy cập. Các iterator của nó có cơ chế phát hiện một số thay đổi không phù hợp trong khi duyệt, thường được gọi là **fail-fast**.
+`ArrayDeque` is not inherently safe for multi-threaded access. Its iterators have a mechanism to detect certain improper modifications during iteration, commonly called **fail-fast**.
 
-Điểm cần hiểu là cơ chế này chỉ cố gắng phát hiện lỗi sử dụng. Không được dựa vào việc chắc chắn có `ConcurrentModificationException` để đồng bộ chương trình hoặc chứng minh lượt đọc nhất quán. Không thấy ngoại lệ cũng không chứng minh việc thay đổi xen kẽ là hợp lệ. [Chính sách iterator của ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
+The key point is that this mechanism only makes a best-effort attempt to catch usage bugs. Never rely on `ConcurrentModificationException` being guaranteed for program synchronization or to prove a consistent read pass. Nor does the absence of an exception prove that interleaved mutation is valid. [ArrayDeque Iterator Policy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
-Ví dụ về ý tưởng cần tránh:
+Example of an idea to avoid:
 
 ```java
-// Minh họa cách dùng không hợp lệ với ArrayDeque; không dùng để kiểm thử
-// rằng một ngoại lệ nhất định luôn phải xuất hiện tại một dòng nhất định.
+// Illustrates invalid usage with ArrayDeque; do not use to test
+// that a specific exception must always occur on a specific line.
 Iterator<String> it = steps.descendingIterator();
 steps.addLast("NEW");
 while (it.hasNext()) {
@@ -253,122 +253,122 @@ while (it.hasNext()) {
 }
 ```
 
-Cách thiết kế phù hợp tùy mục tiêu:
+Proper design depends on your goal:
 
-- Hoàn tất thay đổi trước khi tạo iterator.
-- Nếu cần lọc ngay trong lượt duyệt và iterator hỗ trợ, dùng `iterator.remove()` đúng hợp đồng.
-- Nếu cần tách việc đọc khỏi thay đổi, thu kết quả cần thiết vào cấu trúc riêng rồi thực hiện thay đổi ở giai đoạn sau.
-- Nếu nhiều luồng cùng thao tác, chọn cơ chế đồng thời và yêu cầu nhất quán rõ ràng.
+- Finish modifications before creating the iterator.
+- If filtering during traversal and the iterator supports it, use `iterator.remove()` per its contract.
+- If separating reading from mutation, collect needed results into a separate structure and perform mutations in a later phase.
+- If multiple threads operate together, choose an appropriate concurrency mechanism and explicit consistency requirement.
 
-Một bản sao cũng phải được tạo trong điều kiện truy cập nguồn hợp lệ. Tạo bản sao từ `ArrayDeque` đang bị một luồng khác sửa mà không phối hợp không tự trở thành an toàn chỉ vì kết quả cuối là một `List`.
+A copy must also be created under valid access conditions on the source. Copying from an `ArrayDeque` being modified concurrently by another thread without coordination does not become safe merely because the final result is a `List`.
 
-## 8. Descending iterator không phải bản chụp bất biến
+## 8. A Descending Iterator Is Not an Immutable Snapshot
 
-Đừng hiểu việc tạo iterator như một thao tác đóng băng toàn bộ deque tại thời điểm gọi. Khả năng quan sát khi nguồn thay đổi phụ thuộc triển khai.
+Do not think of creating an iterator as freezing the entire deque at call time. What can be observed when the source changes depends on the implementation.
 
-Ví dụ, iterator của `ConcurrentLinkedDeque` có tính nhất quán yếu (weakly consistent). Nó được thiết kế cho môi trường đồng thời nhưng không phải một bản chụp nguyên tử của toàn bộ deque. Việc chọn lớp an toàn đa luồng không tự làm một lượt duyệt trở thành một giao dịch đọc. [Chính sách ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html)
+For example, `ConcurrentLinkedDeque`'s iterator is weakly consistent. It is designed for concurrent environments, yet it is not an atomic snapshot of the entire deque. Choosing a thread-safe class does not automatically make a traversal a read transaction. [ConcurrentLinkedDeque Policy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html)
 
-Nếu yêu cầu là “báo cáo phải thể hiện đúng cùng một thời điểm”, cần thiết kế cách chụp dữ liệu hoặc phối hợp truy cập phù hợp, thay vì chỉ đổi iterator thông thường thành descending iterator.
+If the requirement is "the report must reflect an exact single point in time", design an appropriate snapshot or coordinated access strategy rather than just switching a regular iterator to a descending iterator.
 
-### Bản sao trong ví dụ sao chép những gì?
+### What Does the Copy in the Example Actually Copy?
 
-`snapshot` là danh sách riêng, nên việc thêm LATE vào deque sau khi sao chép xong không thêm LATE vào danh sách.
+`snapshot` is a separate list, so adding LATE to the deque after copying does not add LATE to the list.
 
-Nhưng thao tác ấy chỉ sao chép các tham chiếu phần tử, không tự tạo bản sao sâu của từng đối tượng. Trong ví dụ, phần tử là `String`, một kiểu bất biến, nên dễ quan sát.
+However, that operation only copies element references; it does not deep-copy individual objects. In the example, elements are `String`, an immutable type, making it easy to observe.
 
-Nếu phần tử là đối tượng có trường có thể thay đổi, deque và danh sách có thể cùng tham chiếu tới đối tượng ấy. Sửa nội dung đối tượng vẫn có thể được nhìn thấy từ cả hai nơi. “Danh sách riêng” và “mọi đối tượng bên trong đều độc lập” là hai điều kiện khác nhau.
+If elements are objects with mutable fields, both the deque and the list can reference the same object. Mutating the object's contents can still be seen from both places. "Separate list" and "all inner objects are independent" are two distinct conditions.
 
-Danh sách `ArrayList` trong ví dụ cũng chưa phải danh sách bất biến: mã giữ tham chiếu tới nó vẫn có thể sửa nó. Tên biến `snapshot` diễn đạt mục đích sử dụng, không tạo thêm bảo đảm từ ngôn ngữ.
+The `ArrayList` in the example is also not an immutable list: code holding a reference to it can still modify it. The variable name `snapshot` expresses intended use; it does not add a language-level guarantee.
 
-## 9. Dùng forEachRemaining đúng phạm vi
+## 9. Using forEachRemaining Within Its Proper Scope
 
-Có thể xử lý các phần tử còn lại của một descending iterator bằng `forEachRemaining`. Ví dụ trong chương trình:
+You can process the remaining elements of a descending iterator with `forEachRemaining`. Example from the program:
 
 ```java
 steps.descendingIterator().forEachRemaining(snapshot::add);
 ```
 
-Hướng vẫn là Last về First vì iterator đã được tạo với hướng đó. `forEachRemaining` không tự chọn lại hướng.
+The direction remains Last to First because the iterator was created in that direction. `forEachRemaining` does not re-select the direction.
 
-Nếu iterator đã đi qua một số phần tử bằng `next()`, lời gọi này chỉ xử lý **phần còn lại**, không quay về đầu lượt duyệt. Nếu hàm xử lý ném ngoại lệ, không nên giả định toàn bộ phần còn lại đã được xử lý thành công.
+If the iterator has already advanced past some elements via `next()`, this call processes only **the remaining elements**, without rewinding to the start of the traversal. If the action throws an exception, do not assume all remaining elements were processed successfully.
 
-Để làm thay đổi nguồn bằng `iterator.remove()`, nên dùng vòng lặp `next`/`remove` rõ ràng như ví dụ lọc B. Không kết hợp một cách tùy tiện việc sửa deque gốc hoặc gọi xóa iterator bên trong hàm xử lý của `forEachRemaining`; phải tuân thủ đúng các giới hạn được hợp đồng iterator quy định.
+To mutate the source via `iterator.remove()`, use an explicit `next`/`remove` loop as in the example filtering B. Do not arbitrarily mix mutating the original deque or calling iterator removal inside `forEachRemaining`'s consumer; follow the restrictions defined by the iterator contract.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-### Tạo iterator mới trong mỗi vòng lặp
+### Creating a New Iterator on Every Loop Iteration
 
 ```java
-// Minh họa sai nếu mục đích là đi qua toàn bộ deque:
+// Incorrect illustration if the goal is to traverse the entire deque:
 while (steps.descendingIterator().hasNext()) {
     System.out.println(steps.descendingIterator().next());
 }
 ```
 
-Mỗi lần lại tạo một lượt duyệt mới từ Last. Với deque không rỗng và không bị thay đổi, mã cứ đọc phần tử cuối.
+Each call creates a brand-new traversal starting at Last. For a non-empty, unmodified deque, the code keeps reading the last element.
 
-Cần tạo iterator một lần trước vòng lặp, rồi tiến chính iterator đó.
+Create the iterator once before the loop, then advance that exact iterator.
 
-### Gọi next để kiểm tra rồi gọi next lần nữa để xử lý
+### Calling next to Check and Calling next Again to Process
 
-Lời gọi `next()` đã tiến iterator. Hai lần liên tiếp đọc hai vị trí khác nhau; phần tử đầu có thể bị bỏ qua và lần sau có thể vượt cuối.
+Calling `next()` already advances the iterator. Two consecutive calls read two different positions; the first element can be skipped and the later call can go past the end.
 
-Hãy lưu giá trị từ một lần `next()` vào biến và dùng biến đó.
+Save the value from a single `next()` call in a variable and use that variable.
 
-### Cho rằng đã duyệt hết thì deque rỗng
+### Assuming Finishing Iteration Empties the Deque
 
-Iterator hết phần tử chỉ có nghĩa lượt duyệt đã hoàn thành. Muốn xóa dữ liệu phải có thao tác thay đổi riêng.
+Exhausting an iterator only means the traversal finished. Removing data requires a separate mutating operation.
 
-### Dựa vào thứ tự thêm thay vì thứ tự hai đầu
+### Relying on Insertion Order Instead of Two-Ended Order
 
-Khi có `addFirst`, `push`, hoặc các thao tác thay đổi hai đầu, thứ tự thời gian và thứ tự trong deque có thể khác nhau. Hãy vẽ First đến Last trước khi dự đoán kết quả.
+When `addFirst`, `push`, or two-ended mutations are used, chronological order and order inside the deque can differ. Sketch First to Last before predicting output.
 
-### Dùng iterator đã hết để chạy một vòng nữa
+### Reusing an Exhausted Iterator for Another Pass
 
-Một iterator không có lệnh tự khởi động lại. Tạo một iterator mới cho lượt duyệt mới, trong điều kiện truy cập nguồn phù hợp.
+An iterator has no reset command. Create a new iterator for a new pass, under valid access conditions on the source.
 
-### Dùng fail-fast như một khóa đồng bộ
+### Treating Fail-Fast as a Synchronization Lock
 
-Ngoại lệ phát hiện thay đổi là công cụ hỗ trợ tìm lỗi, không thay thế cơ chế phối hợp giữa các luồng.
+Concurrent-modification detection exceptions are debugging aids, not replacements for coordination between threads.
 
-## 11. Thực hành dự đoán hướng duyệt và tác động
+## 11. Practice Predicting Traversal Direction and Side Effects
 
-### Bài 1: Không sắp xếp theo giá trị
+### Exercise 1: Not Sorted by Value
 
-Deque có các số 4, 1, 9 từ First đến Last. Descending iterator trả gì?
+A deque contains numbers 4, 1, 9 from First to Last. What does `descendingIterator` yield?
 
-Kết quả là 9, 1, 4. Nó không sắp xếp để tạo thứ tự giảm dần 9, 4, 1.
+The result is 9, 1, 4. It does not sort to produce descending numeric order 9, 4, 1.
 
-### Bài 2: Duyệt sau khi thêm ở cả hai đầu
+### Exercise 2: Iterating After Inserting at Both Ends
 
-Thực hiện `addLast("A")`, `addFirst("B")`, `addLast("C")`.
+Execute `addLast("A")`, `addFirst("B")`, `addLast("C")`.
 
-Thứ tự hiện tại là B, A, C. Hướng ngược trả C, A, B. Hãy so sánh với lịch sử thêm A, B, C để thấy chúng khác nhau.
+Current order is B, A, C. Reverse direction yields C, A, B. Compare with insertion history A, B, C to see why they differ.
 
-### Bài 3: Phân biệt đọc và lấy
+### Exercise 3: Distinguishing Reading from Removing
 
-Tạo hai deque có cùng dữ liệu A, B, C.
+Create two deques with the same data A, B, C.
 
-- Với deque thứ nhất, in bằng descending iterator.
-- Với deque thứ hai, in bằng cách lặp `pollLast()` đến khi rỗng.
+- On the first deque, print using a descending iterator.
+- On the second deque, print by looping `pollLast()` until empty.
 
-Thứ tự in có thể giống C, B, A. Sau đó kiểm tra nội dung: deque thứ nhất vẫn có dữ liệu, deque thứ hai đã rỗng.
+The printed order may be the same: C, B, A. Afterward inspect contents: the first deque still holds its data, while the second deque is empty.
 
-### Bài 4: Chọn đúng phần tử để xóa
+### Exercise 4: Picking the Right Element to Remove
 
-Deque có A, B, C, D. Duyệt ngược và gọi `iterator.remove()` ngay sau khi `next()` trả C.
+A deque holds A, B, C, D. Iterate in reverse and call `iterator.remove()` right after `next()` returns C.
 
-Deque còn A, B, D. Phần tử bị xóa là C, không phải D chỉ vì D nằm ở Last.
+The deque has A, B, D left. The removed element is C, not D just because D sits at Last.
 
-### Bài 5: Chọn bảo đảm cho báo cáo
+### Exercise 5: Choosing Guarantees for a Report
 
-Một báo cáo cần đọc lịch sử từ mới đến cũ trong khi nơi khác tiếp tục thêm dữ liệu.
+A report needs to read history from newest to oldest while another component continues adding data.
 
-Trước khi viết vòng lặp, hãy xác định:
+Before writing the loop, determine:
 
-1. Có thực sự cần một bản chụp tại cùng một thời điểm không?
-2. Triển khai deque cho phép thay đổi đồng thời theo chính sách nào?
-3. Nếu sao chép, giai đoạn đọc nguồn được bảo vệ như thế nào?
-4. Các phần tử bên trong có thể bị sửa sau khi được sao chép không?
+1. Do you truly need a point-in-time snapshot?
+2. Under what policy does the deque implementation allow concurrent modifications?
+3. If copying, how is the source-reading phase protected?
+4. Can inner elements be mutated after being copied?
 
-Đáp án không thể chỉ là “dùng descendingIterator”. Phương thức giải quyết **hướng duyệt**; yêu cầu về tính nhất quán, quyền thay đổi và thời điểm quan sát phải được thiết kế thêm.
+The answer cannot simply be "use descendingIterator". The method solves **traversal direction**; requirements for consistency, mutation permissions, and observation timing must be designed separately.

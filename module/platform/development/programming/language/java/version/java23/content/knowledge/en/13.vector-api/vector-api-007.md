@@ -1,18 +1,18 @@
-# Phép toán trên lane, so sánh và `VectorMask`
+# Lane-Wise Operations, Comparisons, and `VectorMask`
 
-> Cập nhật ngày 29-11-2026. Vector API vẫn là incubating API, chưa phải API Java SE ổn định. JDK 27 là bản GA mới nhất và mang Vector API ở lần incubator thứ 12 theo JEP 537. JDK 28 Early Access hiện vẫn đánh dấu module `jdk.incubator.vector` là incubating. Các ví dụ trong bài dùng API JDK 27; không cần `--enable-preview`, nhưng phải thêm module `jdk.incubator.vector` khi biên dịch và chạy.
+> Updated November 29, 2026. The Vector API remains an incubating API, not yet a stable Java SE API. JDK 27 is the latest GA release and carries the Vector API in its 12th incubator round under JEP 537. JDK 28 Early Access currently still marks the `jdk.incubator.vector` module as incubating. Examples in this article use the JDK 27 API; `--enable-preview` is not needed, but the `jdk.incubator.vector` module must be added when compiling and running.
 
-Vector API cho phép biểu diễn nhiều phép tính trên các phần tử cùng kiểu bằng một lệnh ở mức Java. Một vector gồm nhiều *lane*; mỗi lane chứa một giá trị primitive như `int`, `long`, `float` hoặc `double`. Với phần cứng và JIT phù hợp, một phép toán trên vector có thể được biên dịch thành lệnh SIMD (Single Instruction, Multiple Data), xử lý nhiều lane trong cùng một phép toán.
+The Vector API lets you express multiple calculations on elements of the same type with a single Java-level statement. A vector consists of multiple *lanes*; each lane holds a primitive value such as `int`, `long`, `float`, or `double`. With suitable hardware and JIT support, an operation on a vector can be compiled into a SIMD (Single Instruction, Multiple Data) instruction, processing multiple lanes in one operation.
 
-Chủ đề này tập trung vào ba thao tác thường đi cùng nhau: thực hiện phép toán theo từng lane, so sánh các lane để tạo điều kiện lựa chọn, và dùng `VectorMask` để kết hợp điều kiện hoặc giới hạn những lane được xử lý.
+This topic focuses on three operations that commonly go together: performing lane-wise operations, comparing lanes to build selection conditions, and using `VectorMask` to combine conditions or restrict which lanes are processed.
 
-## 1. Vector, lane và species
+## 1. Vector, lane, and species
 
-`Vector<E>` là kiểu cơ sở của API. Các lớp cụ thể như `IntVector`, `LongVector`, `FloatVector` và `DoubleVector` biểu diễn vector có lane thuộc kiểu primitive tương ứng. Tham số generic `E` là kiểu wrapper tương ứng; ví dụ `IntVector` có thể được xem là `Vector<Integer>`, nhưng giá trị bên trong lane vẫn là `int`, không phải các đối tượng `Integer` được boxing.
+`Vector<E>` is the base type of the API. Concrete classes such as `IntVector`, `LongVector`, `FloatVector`, and `DoubleVector` represent vectors whose lanes have the corresponding primitive type. The generic parameter `E` is the corresponding wrapper type; for example, `IntVector` can be viewed as `Vector<Integer>`, though the values inside the lanes remain `int`, not boxed `Integer` objects.
 
-Một vector có số lane cố định. Số lane phụ thuộc vào kiểu phần tử và kích thước vector. Cùng một kiểu phần tử có thể có nhiều kích thước vector khác nhau tùy phần cứng. Cặp kiểu phần tử và kích thước được biểu diễn bởi `VectorSpecies<E>`.
+A vector has a fixed number of lanes. The lane count depends on the element type and vector size. The same element type can have different vector sizes depending on hardware. The pair of element type and size is represented by `VectorSpecies<E>`.
 
-Với mã có khả năng chạy trên nhiều CPU, nên chọn species được runtime đề xuất:
+For code intended to run across multiple CPUs, choose the runtime-recommended species:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -22,32 +22,32 @@ class VectorSetup {
     static final VectorSpecies<Integer> SPECIES = IntVector.SPECIES_PREFERRED;
 
     static void printShape() {
-        System.out.println("Số lane: " + SPECIES.length());
-        System.out.println("Số bit: " + SPECIES.vectorBitSize());
+        System.out.println("Lane count: " + SPECIES.length());
+        System.out.println("Bit count: " + SPECIES.vectorBitSize());
     }
 }
 ```
 
-Không nên mặc định một vector luôn có 4, 8 hoặc 16 lane. `SPECIES_PREFERRED` cho phép mã thích nghi với kích thước phù hợp trên nền tảng đang chạy. Các vector tham gia cùng một phép toán theo lane phải có species tương thích; cách đơn giản nhất là tạo chúng từ cùng một species.
+Do not assume a vector always has 4, 8, or 16 lanes. `SPECIES_PREFERRED` lets code adapt to the appropriate size on the running platform. Vectors participating in the same lane-wise operation must have compatible species; the simplest way is to create them from the same species.
 
-## 2. Phép toán trên từng lane
+## 2. Lane-wise operations
 
-Phần lớn phép toán cơ bản của Vector API là *lane-wise*: toán tử primitive được áp dụng độc lập cho từng cặp lane có cùng chỉ số. Kết quả là một vector mới cùng species.
+Most basic Vector API operations are *lane-wise*: a primitive operator is applied independently to each pair of lanes at the same index. The result is a new vector of the same species.
 
 ```java
 import jdk.incubator.vector.IntVector;
 
 class LaneArithmetic {
     static IntVector calculate(IntVector left, IntVector right) {
-        // Với mỗi lane i: result[i] = (left[i] + right[i]) * 2
+        // For each lane i: result[i] = (left[i] + right[i]) * 2
         return left.add(right).mul(2);
     }
 }
 ```
 
-Nếu hai vector có các lane `[1, 2, 3, 4]` và `[10, 20, 30, 40]`, phép `add` tạo kết quả `[11, 22, 33, 44]`. Tiếp theo `mul(2)` tạo `[22, 44, 66, 88]`. Đây là phép toán theo lane; lane thứ `i` chỉ kết hợp với lane thứ `i` của vector còn lại.
+If two vectors have lanes `[1, 2, 3, 4]` and `[10, 20, 30, 40]`, `add` produces `[11, 22, 33, 44]`. Next, `mul(2)` produces `[22, 44, 66, 88]`. This is a lane-wise operation; lane `i` combines only with lane `i` of the other vector.
 
-Các phương thức có tên như `add`, `sub`, `mul`, `min` và `max` là cách viết dễ đọc cho những phép toán phổ biến. API cũng cung cấp phương thức tổng quát `lanewise(...)` cùng các toán tử trong `VectorOperators`, ví dụ:
+Named methods such as `add`, `sub`, `mul`, `min`, and `max` are readable shorthands for common operations. The API also provides the general `lanewise(...)` method along with operators in `VectorOperators`, for example:
 
 ```java
 import jdk.incubator.vector.VectorOperators;
@@ -56,11 +56,11 @@ IntVector sum1 = left.add(right);
 IntVector sum2 = left.lanewise(VectorOperators.ADD, right);
 ```
 
-Hai biểu thức trên mô tả cùng một phép cộng theo lane. Dùng phương thức có tên khi có sẵn để mã rõ ràng; dùng `lanewise` khi cần một operator token tổng quát hoặc khi thao tác không có phương thức tiện ích tương ứng.
+The two expressions above describe the same lane-wise addition. Use named methods when available for code clarity; use `lanewise` when a general operator token is needed or when an operation has no corresponding convenience method.
 
-## 3. So sánh lane tạo ra `VectorMask`
+## 3. Comparing lanes produces a `VectorMask`
 
-So sánh hai vector không tạo ra `Vector<Boolean>`. Thay vào đó, nó trả về một `VectorMask<E>`, trong đó mỗi lane là một bit điều kiện tương ứng với phép so sánh ở lane đó.
+Comparing two vectors does not produce a `Vector<Boolean>`. Instead, it returns a `VectorMask<E>`, in which each lane is a condition bit corresponding to the comparison in that lane.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -74,9 +74,9 @@ class LaneComparison {
 }
 ```
 
-`VectorOperators.GT` là toán tử lớn hơn (`>`). Với vector `[4, 12, 7, 20]` và `limit = 10`, mask kết quả tương ứng là `[false, true, false, true]`. Các toán tử so sánh thường dùng khác gồm `LT`, `LE`, `EQ`, `NE` và `GE`.
+`VectorOperators.GT` is the greater-than operator (`>`). Given vector `[4, 12, 7, 20]` and `limit = 10`, the resulting mask is `[false, true, false, true]`. Other common comparison operators include `LT`, `LE`, `EQ`, `NE`, and `GE`.
 
-Một số phép so sánh phổ biến còn có phương thức tiện ích như `lt(...)` và `eq(...)`. Phương thức `compare(...)` hữu ích khi muốn chọn toán tử thông qua `VectorOperators.Comparison` hoặc khi cần overload có mask.
+Some common comparisons also have convenience methods such as `lt(...)` and `eq(...)`. The `compare(...)` method is useful when choosing an operator via `VectorOperators.Comparison` or when a masked overload is needed.
 
 ```java
 VectorMask<Integer> greater = values.compare(VectorOperators.GT, 10);
@@ -84,13 +84,13 @@ VectorMask<Integer> equal = values.compare(VectorOperators.EQ, 10);
 VectorMask<Integer> less = values.lt(10);
 ```
 
-Các biến `greater`, `equal` và `less` là những mask riêng. Chúng có cùng số lane với vector nguồn và mỗi vị trí thể hiện kết quả kiểm tra của lane tương ứng.
+The variables `greater`, `equal`, and `less` are separate masks. They have the same lane count as the source vector, and each position reflects the test result for the corresponding lane.
 
-## 4. `VectorMask` là gì?
+## 4. What is `VectorMask`?
 
-`VectorMask<E>` là một chuỗi bất biến các giá trị boolean, tương thích với vector có cùng element type và shape. Một lane được gọi là *set* khi giá trị là `true`; lane *unset* có giá trị `false`.
+`VectorMask<E>` is an immutable sequence of boolean values compatible with vectors of the same element type and shape. A lane is called *set* when its value is `true`; an *unset* lane has the value `false`.
 
-Mask có thể được tạo từ phép so sánh, từ mảng boolean, từ các giá trị boolean tường minh hoặc từ một bit mask dạng `long`:
+A mask can be created from a comparison, from a boolean array, from explicit boolean values, or from a `long` bit mask:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -112,22 +112,22 @@ class MaskCreation {
 }
 ```
 
-Với `fromValues`, số boolean truyền vào phải bằng `SPECIES.length()`. Do số lane của `SPECIES_PREFERRED` phụ thuộc CPU, không nên viết cứng danh sách bốn hoặc tám boolean trong mã cần chạy đa nền tảng. Trong ứng dụng thực tế, thường nên tạo mask từ kết quả so sánh hoặc từ `SPECIES.indexInRange(...)`.
+With `fromValues`, the number of booleans passed must equal `SPECIES.length()`. Because the lane count of `SPECIES_PREFERRED` depends on the CPU, do not hard-code a list of four or eight booleans in cross-platform code. In real applications, masks should usually be created from comparison results or from `SPECIES.indexInRange(...)`.
 
-### Kết hợp điều kiện mask
+### Combining mask conditions
 
-`VectorMask` hỗ trợ các phép logic theo từng lane:
+`VectorMask` supports lane-wise logical operations:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `and(mask)` | Cả hai mask cùng set tại lane đó |
-| `or(mask)` | Ít nhất một mask set tại lane đó |
-| `xor(mask)` | Hai mask khác trạng thái tại lane đó |
-| `not()` | Đảo set thành unset và ngược lại |
-| `andNot(mask)` | `a & ~b` theo từng lane |
-| `eq(mask)` | Kiểm tra hai mask có cùng trạng thái ở từng lane |
+| `and(mask)` | Both masks are set at that lane |
+| `or(mask)` | At least one mask is set at that lane |
+| `xor(mask)` | The two masks have different states at that lane |
+| `not()` | Inverts set to unset and vice versa |
+| `andNot(mask)` | `a & ~b` lane by lane |
+| `eq(mask)` | Checks whether both masks have the same state at each lane |
 
-Ví dụ chọn các giá trị nằm trong khoảng từ 10 đến 100:
+Example selecting values within the range 10 to 100:
 
 ```java
 VectorMask<Integer> atLeastTen = values.compare(VectorOperators.GE, 10);
@@ -135,11 +135,11 @@ VectorMask<Integer> atMostHundred = values.compare(VectorOperators.LE, 100);
 VectorMask<Integer> inRange = atLeastTen.and(atMostHundred);
 ```
 
-Nếu `values` chứa `[4, 12, 70, 120]`, `inRange` có các lane `[false, true, true, false]`. Phép `and` kết hợp hai điều kiện tại cùng chỉ số lane, không ghép các lane khác vị trí.
+If `values` contains `[4, 12, 70, 120]`, `inRange` has lanes `[false, true, true, false]`. The `and` operation combines the two conditions at the same lane index, never pairing lanes at different positions.
 
-### Đọc trạng thái của mask
+### Reading mask state
 
-Sau khi có mask, có thể kiểm tra nhanh điều kiện mà không cần chuyển toàn bộ mask thành mảng:
+Once you have a mask, you can inspect conditions quickly without converting the entire mask into an array:
 
 ```java
 boolean hasMatch = inRange.anyTrue();
@@ -149,64 +149,64 @@ int firstMatch = inRange.firstTrue();
 int lastMatch = inRange.lastTrue();
 ```
 
-- `anyTrue()` trả về `true` nếu có ít nhất một lane được set.
-- `allTrue()` trả về `true` nếu mọi lane đều được set.
-- `trueCount()` đếm số lane được set.
-- `firstTrue()` trả về chỉ số lane đầu tiên được set; nếu không có lane nào, trả về `mask.length()`.
-- `lastTrue()` trả về chỉ số lane cuối cùng được set; nếu không có lane nào, trả về `-1`.
-- `laneIsSet(i)` kiểm tra riêng một lane.
+- `anyTrue()` returns `true` if at least one lane is set.
+- `allTrue()` returns `true` if every lane is set.
+- `trueCount()` counts the number of set lanes.
+- `firstTrue()` returns the index of the first set lane; if none are set, returns `mask.length()`.
+- `lastTrue()` returns the index of the last set lane; if none are set, returns `-1`.
+- `laneIsSet(i)` checks a single lane individually.
 
-Không nên so sánh mask bằng `==`. `VectorMask` là value-based class; nếu cần so sánh giá trị, dùng `equals(...)` hoặc các phép logic mask phù hợp.
+Do not compare masks with `==`. `VectorMask` is a value-based class; if value comparison is needed, use `equals(...)` or the appropriate mask logical operations.
 
-## 5. Dùng mask để chọn và thay thế lane bằng `blend`
+## 5. Using masks to select and replace lanes with `blend`
 
-`blend` chọn giá trị từ vector thứ hai hoặc một scalar tại các lane được set trong mask. Những lane unset giữ nguyên giá trị của vector nhận lời gọi.
+`blend` chooses values from a second vector or a scalar at lanes set in the mask. Unset lanes retain the values from the receiver vector.
 
 ```java
 IntVector values = ...;
 VectorMask<Integer> negative = values.compare(VectorOperators.LT, 0);
 
-// Lane âm được thay bằng 0; lane còn lại giữ nguyên.
+// Negative lanes are replaced with 0; remaining lanes stay unchanged.
 IntVector nonNegative = values.blend(0, negative);
 ```
 
-Với vector `[-5, 8, -2, 10]`, mask `negative` là `[true, false, true, false]` và kết quả `nonNegative` là `[0, 8, 0, 10]`.
+Given vector `[-5, 8, -2, 10]`, the `negative` mask is `[true, false, true, false]` and the result `nonNegative` is `[0, 8, 0, 10]`.
 
-Có thể chọn giữa hai vector theo cùng một mask:
+You can select between two vectors using the same mask:
 
 ```java
 IntVector selected = first.blend(second, condition);
 ```
 
-Tại lane set, kết quả lấy giá trị từ `second`; tại lane unset, kết quả giữ giá trị từ `first`. Đây là cách biểu diễn lựa chọn theo điều kiện mà không cần lặp từng lane trong Java.
+At a set lane, the result takes the value from `second`; at an unset lane, the result keeps the value from `first`. This expresses conditional selection without looping over lanes in Java.
 
-## 6. Masked operations và ý nghĩa của lane không được chọn
+## 6. Masked operations and the meaning of unselected lanes
 
-Nhiều phép toán vector có overload nhận `VectorMask` ở tham số cuối. Phép toán chỉ thực hiện tại các lane được set. Lane unset bị bỏ qua, giúp biểu diễn điều kiện mà vẫn giữ cách xử lý SIMD.
+Many vector operations have an overload accepting a `VectorMask` as the last parameter. The operation executes only at set lanes. Unset lanes are ignored, expressing conditionals while preserving SIMD execution.
 
-Hành vi của lane unset phụ thuộc loại thao tác:
+The behavior of unset lanes depends on the operation category:
 
-- Với phép toán số học hoặc logic masked như `add(other, mask)`, lane unset giữ giá trị ban đầu từ vector nhận lời gọi.
-- Với phép so sánh masked, lane tương ứng trong mask kết quả sẽ unset.
-- Với masked load từ mảng, lane unset không đọc bộ nhớ và được điền giá trị mặc định bằng 0.
-- Với masked store vào mảng, lane unset không ghi dữ liệu; vị trí đích được giữ nguyên.
+- For masked arithmetic or logical operations such as `add(other, mask)`, unset lanes keep their original value from the receiver vector.
+- For masked comparisons, the corresponding lane in the result mask is unset.
+- For masked loads from an array, unset lanes do not read memory and are filled with the default value 0.
+- For masked stores to an array, unset lanes do not write data; destination positions remain unchanged.
 
-Ví dụ chỉ cộng ở các lane được chọn:
+Example adding only at selected lanes:
 
 ```java
 IntVector result = left.add(right, condition);
 ```
 
-Tại lane được set, `result[i] = left[i] + right[i]`. Tại lane unset, `result[i]` giữ `left[i]`. Đây là khác biệt quan trọng khi so sánh masked arithmetic với `blend`: cả hai đều điều khiển lane, nhưng quy tắc kết quả ở lane không hoạt động được mô tả theo từng phương thức.
+At set lanes, `result[i] = left[i] + right[i]`. At unset lanes, `result[i]` keeps `left[i]`. This is an important distinction when comparing masked arithmetic with `blend`: both control lanes, but the result rule for inactive lanes is defined per method.
 
-## 7. Xử lý phần tử cuối mảng bằng `VectorMask`
+## 7. Handling trailing array elements with `VectorMask`
 
-Một mảng thường không có độ dài là bội số của số lane. Nếu vòng lặp luôn đọc đủ một vector ở mỗi bước, lần cuối có thể truy cập vượt giới hạn mảng. Có hai cách phổ biến để xử lý phần dư:
+An array often does not have a length divisible by the lane count. If a loop always reads a full vector per step, the final iteration may access beyond the array bounds. There are two common ways to handle the remainder:
 
-1. Dùng `SPECIES.loopBound(length)` để chạy các vector đầy đủ, sau đó xử lý phần đuôi bằng vòng lặp scalar.
-2. Dùng `SPECIES.indexInRange(offset, length)` để tạo mask cho lần lặp cuối, rồi masked load/store chỉ ở những lane có chỉ số hợp lệ.
+1. Use `SPECIES.loopBound(length)` to run full vectors, then handle the tail with a scalar loop.
+2. Use `SPECIES.indexInRange(offset, length)` to create a mask for the final iteration, then perform masked loads/stores only at lanes with valid indices.
 
-Ví dụ sau dùng cách thứ hai để thay mọi số âm bằng 0 và giới hạn số lớn hơn 100 về 100:
+The following example uses the second approach to replace negative numbers with 0 and cap numbers above 100 at 100:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -219,7 +219,7 @@ public class VectorMaskDemo {
 
     static void clamp(int[] source, int[] target) {
         if (source.length != target.length) {
-            throw new IllegalArgumentException("Hai mảng phải có cùng độ dài");
+            throw new IllegalArgumentException("Both arrays must have the same length");
         }
 
         for (int i = 0; i < source.length; i += SPECIES.length()) {
@@ -249,15 +249,15 @@ public class VectorMaskDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [0, 10, 100, 20, 0, 80, 100]
 ```
 
-`inRange` có các lane set khi `i + laneIndex` nhỏ hơn `source.length`. Ở lần lặp cuối, những lane vượt quá độ dài mảng là unset. Mask được truyền cho cả `fromArray` và `intoArray`, nên các vị trí ngoài mảng không bị đọc hoặc ghi. Hai phép so sánh cũng nhận `inRange` để các lane phần dư không tham gia điều kiện.
+`inRange` has lanes set where `i + laneIndex` is less than `source.length`. On the final iteration, lanes past the array length are unset. The mask is passed to both `fromArray` and `intoArray`, so out-of-bounds positions are neither read nor written. Both comparisons also accept `inRange` so trailing lanes do not participate in the condition.
 
-Nếu không muốn dùng masked load/store trong mọi vòng lặp, có thể dùng `loopBound` để chỉ chạy vector trên phần dữ liệu đầy đủ rồi xử lý phần đuôi bằng scalar:
+If you do not want masked loads/stores on every iteration, use `loopBound` to run vectors only over the full-vector prefix and then process the tail in scalar code:
 
 ```java
 int i = 0;
@@ -265,19 +265,19 @@ int upperBound = SPECIES.loopBound(source.length);
 
 for (; i < upperBound; i += SPECIES.length()) {
     IntVector values = IntVector.fromArray(SPECIES, source, i);
-    // Thực hiện phép toán trên một vector đầy đủ.
+    // Perform operations on a full vector.
 }
 
 for (; i < source.length; i++) {
-    // Xử lý các phần tử còn lại bằng Java scalar.
+    // Process remaining elements using scalar Java.
 }
 ```
 
-Không nên tự tính `upperBound` bằng phép bit mask dựa trên giả định số lane luôn là lũy thừa của hai. `loopBound` đã xử lý phép tính theo `VLENGTH` của species.
+Do not compute `upperBound` manually with a bit mask assuming the lane count is always a power of two. `loopBound` already computes this according to the species's `VLENGTH`.
 
-## 8. Kết hợp phép so sánh, mask và thống kê
+## 8. Combining comparisons, masks, and statistics
 
-Một mask không chỉ dùng để điều khiển phép toán. Có thể dùng `trueCount()` để đếm số phần tử thỏa điều kiện trong từng vector, sau đó cộng dồn kết quả:
+A mask is not used solely to control operations. You can use `trueCount()` to count how many elements satisfy a condition in each vector, then accumulate the total:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -309,29 +309,29 @@ class CountAboveThreshold {
 }
 ```
 
-Phần vector tạo một mask từ phép so sánh, rồi `trueCount()` đếm số lane đạt điều kiện. Phần đuôi scalar xử lý các phần tử không đủ tạo thành một vector đầy đủ. Cách làm này hữu ích khi cần đếm, phân loại hoặc kiểm tra nhanh dữ liệu theo điều kiện.
+The vector portion produces a mask from a comparison, and `trueCount()` counts matching lanes. The scalar tail handles elements insufficient to form a full vector. This technique is useful for counting, classifying, or quickly checking data against conditions.
 
-## 9. Những điều cần chú ý khi thiết kế phép toán lane-wise
+## 9. Things to watch when designing lane-wise operations
 
-- **Species phải tương thích:** các vector và mask dùng chung trong phép toán cần có element type, shape và số lane tương thích. Tạo chúng từ cùng một `VectorSpecies` giúp tránh sai khác.
-- **Mask không phải mảng boolean thông thường:** `VectorMask` được tối ưu cho thao tác theo lane. Chỉ chuyển sang `boolean[]` bằng `toArray()` khi thực sự cần xử lý scalar hoặc trao đổi với API khác.
-- **Không đọc/ghi phần đuôi tùy tiện:** dùng masked load/store hoặc `loopBound` cộng scalar tail để bảo vệ giới hạn mảng.
-- **Không dựa vào identity:** `Vector`, `VectorMask`, `VectorSpecies` và `VectorShuffle` là value-based. Dùng `equals` khi cần so sánh giá trị, tránh dùng `==` để kiểm tra hai vector có nội dung giống nhau.
-- **Không mặc định nhanh hơn scalar:** nếu CPU không có hỗ trợ SIMD phù hợp, runtime vẫn có thể chạy bằng triển khai scalar. Kích thước vector không phù hợp phần cứng cũng có thể làm mất lợi ích vector hóa.
-- **Đo trên workload thực tế:** dữ liệu nhỏ, chi phí khởi tạo, truy cập bộ nhớ hoặc thao tác không được JIT vector hóa có thể khiến bản vector chậm hơn vòng lặp scalar. Hãy benchmark sau warm-up và so sánh cả kết quả lẫn hiệu năng.
+- **Species must be compatible:** vectors and masks used together in an operation must have compatible element type, shape, and lane count. Creating them from the same `VectorSpecies` prevents mismatches.
+- **A mask is not an ordinary boolean array:** `VectorMask` is optimized for lane-wise operations. Convert to `boolean[]` with `toArray()` only when scalar processing or interoperating with another API is genuinely needed.
+- **Do not read/write the tail carelessly:** use masked load/store or `loopBound` plus a scalar tail to protect array bounds.
+- **Do not rely on identity:** `Vector`, `VectorMask`, `VectorSpecies`, and `VectorShuffle` are value-based. Use `equals` when comparing values, and avoid `==` to check whether two vectors have identical contents.
+- **Do not assume it is faster than scalar by default:** if the CPU lacks suitable SIMD support, the runtime may still run using a scalar implementation. Hardware-unfriendly vector widths can also negate vectorization benefits.
+- **Measure on real workloads:** small data, initialization overhead, memory accesses, or operations not vectorized by the JIT can make the vector version slower than a scalar loop. Benchmark after warm-up and compare both correctness and performance.
 
-Vector API hướng tới các phép toán lane-wise số học và logic. Các thao tác di chuyển dữ liệu giữa lane thuộc nhóm cross-lane, thường dùng `VectorShuffle`; chúng là chủ đề khác với so sánh và mask trong bài này.
+The Vector API targets arithmetic and logical lane-wise operations. Operations that move data across lanes belong to the cross-lane category, typically using `VectorShuffle`; those are a separate topic from comparisons and masks covered here.
 
-## 10. Bật module Vector API
+## 10. Enabling the Vector API module
 
-Vector API nằm trong module incubator `jdk.incubator.vector`. Đây không phải preview feature, do đó không dùng `--enable-preview`. Với chương trình classpath thông thường, thêm module ở cả bước biên dịch và chạy:
+The Vector API resides in the incubator module `jdk.incubator.vector`. This is not a preview feature, so do not use `--enable-preview`. For an ordinary classpath program, add the module at both compile time and runtime:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorMaskDemo.java
 java --add-modules jdk.incubator.vector VectorMaskDemo
 ```
 
-Với ứng dụng modular, khai báo dependency trong `module-info.java`:
+For a modular application, declare the dependency in `module-info.java`:
 
 ```java
 module com.example.vectorapp {
@@ -339,22 +339,22 @@ module com.example.vectorapp {
 }
 ```
 
-Compiler và runtime có thể phát thông báo rằng chương trình đang sử dụng module incubator. Đây là cảnh báo về trạng thái API, không phải lỗi biên dịch. Khi chuyển sang JDK khác, cần đọc lại Javadoc của đúng phiên bản đó vì API incubator có thể thay đổi.
+The compiler and runtime may emit a notice that the program is using an incubator module. This is a warning about the API's status, not a compilation error. When moving to another JDK, re-read the Javadoc for that exact version because incubator APIs can change.
 
-## 11. Trạng thái theo phiên bản Java
+## 11. Status across Java versions
 
-| JDK | JEP | Trạng thái Vector API |
+| JDK | JEP | Vector API status |
 | --- | --- | --- |
-| 23 | [JEP 469](https://openjdk.org/jeps/469) | Incubator lần 8 |
-| 24 | [JEP 489](https://openjdk.org/jeps/489) | Incubator lần 9 |
-| 25 | [JEP 508](https://openjdk.org/jeps/508) | Incubator lần 10 |
-| 26 | [JEP 529](https://openjdk.org/jeps/529) | Incubator lần 11 |
-| 27 | [JEP 537](https://openjdk.org/jeps/537) | Incubator lần 12; bản GA mới nhất tại ngày cập nhật |
-| 28 Early Access | — | Javadoc vẫn đánh dấu `jdk.incubator.vector` là incubating; chưa phải API ổn định |
+| 23 | [JEP 469](https://openjdk.org/jeps/469) | 8th Incubator |
+| 24 | [JEP 489](https://openjdk.org/jeps/489) | 9th Incubator |
+| 25 | [JEP 508](https://openjdk.org/jeps/508) | 10th Incubator |
+| 26 | [JEP 529](https://openjdk.org/jeps/529) | 11th Incubator |
+| 27 | [JEP 537](https://openjdk.org/jeps/537) | 12th Incubator; latest GA release at update date |
+| 28 Early Access | — | Javadoc still marks `jdk.incubator.vector` as incubating; not yet a stable API |
 
-Vector API bắt đầu được đưa vào JDK 16 dưới dạng incubator theo JEP 338. Trong giai đoạn Java 23 đến Java 27, API tiếp tục qua các vòng incubator như bảng trên. JDK 27 vẫn không đưa API lên trạng thái preview hay final; JEP 537 tiếp tục duy trì incubator lần thứ 12. Tài liệu JDK 28 Early Access cũng vẫn đánh dấu package này là incubating. Vì vậy, không nên xem Vector API là một phần ổn định của Java SE hoặc giả định mã biên dịch với một bản JDK sẽ giữ nguyên trên các bản sau.
+The Vector API was first introduced into JDK 16 as an incubator under JEP 338. From Java 23 through Java 27, the API continued through the incubator rounds shown above. JDK 27 still does not promote the API to preview or final status; JEP 537 maintains the twelfth incubator round. JDK 28 Early Access documentation also still marks this package as incubating. Therefore, do not treat the Vector API as a stable part of Java SE or assume code compiled against one JDK will remain unchanged in later releases.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 469 — Vector API (Eighth Incubator), JDK 23](https://openjdk.org/jeps/469)
 - [JEP 529 — Vector API (Eleventh Incubator), JDK 26](https://openjdk.org/jeps/529)

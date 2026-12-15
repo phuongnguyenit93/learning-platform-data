@@ -1,127 +1,127 @@
-# Chỉ định kho chia sẻ AppCDS bằng `-XX:SharedArchiveFile` trong Java
+# Specifying an AppCDS Shared Archive with `-XX:SharedArchiveFile` in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Class Data Sharing (CDS)** là khả năng của HotSpot JVM lưu metadata và dạng biểu diễn tối ưu của các class vào một **shared archive**; những JVM tương thích có thể ánh xạ (memory-map) dữ liệu này thay vì phải tải/biến đổi lại toàn bộ class như lần đầu. **Application Class Data Sharing (AppCDS)** mở rộng cơ chế tới các class của ứng dụng và thư viện, bên cạnh các class nền tảng.
+**Class Data Sharing (CDS)** is a HotSpot JVM capability that stores metadata and optimized representations of classes into a **shared archive**; compatible JVMs can memory-map this data instead of reloading and transforming all classes from scratch. **Application Class Data Sharing (AppCDS)** extends this mechanism to application and library classes in addition to platform classes.
 
-Khi cần chỉ rõ **archive nào sẽ được JVM sử dụng**, tùy chọn trọng tâm là:
+When specifying **which archive the JVM should use**, the central option is:
 
 ~~~text
--XX:SharedArchiveFile=<duong-dan-archive.jsa>
+-XX:SharedArchiveFile=<archive-path.jsa>
 ~~~
 
-Trong các JDK hiện hành, tùy chọn này vẫn được hỗ trợ. Nó không phải lệnh “bật/tạo tự động mọi kho”, mà là **chỉ định đường dẫn archive CDS để JVM nạp hoặc, trong chế độ dump phù hợp, đường dẫn archive cần tạo**. Cách diễn giải phụ thuộc vào chế độ JVM và loại archive.
+In current JDKs, this option remains supported. It is not a command that "automatically enables/creates every archive", but rather **specifies the CDS archive path for the JVM to load or, in an appropriate dump mode, the archive path to create**. Its interpretation depends on the JVM mode and archive type.
 
-Bài học tập trung vào vận hành AppCDS bằng `-XX:SharedArchiveFile` và chỉ dùng kiến thức còn áp dụng trong Java hiện đại. Các ví dụ chính theo **JDK 17+**; một số cải tiến ở JDK mới hơn được phân biệt rõ để tránh dùng sai option trên bản JDK cũ.
+This lesson focuses on operating AppCDS with `-XX:SharedArchiveFile` and uses only knowledge still applicable in modern Java. Primary examples target **JDK 17+**; certain enhancements in newer JDKs are clearly distinguished to avoid misusing options on older releases.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt **default archive**, **static archive** và **dynamic archive**.
-- Biết vị trí phải đặt `-XX:SharedArchiveFile` trong lệnh `java`.
-- Tạo một dynamic archive qua `-XX:ArchiveClassesAtExit` và **nạp lại nó** ở lần chạy sau.
-- Tạo một static archive khi có class list và classpath phù hợp.
-- Chỉ định **hai tầng archive** và phân biệt dấu `:` trên Linux/macOS với `;` trên Windows.
-- Hiểu `-Xshare:auto`, `-Xshare:on`, `-Xshare:off`, và cách xác minh archive thực sự được dùng.
-- Xử lý các lỗi archive không tương thích, JAR/classpath thay đổi, quyền truy cập, nguy cơ bảo mật và đo hiệu năng.
+- Distinguish **default archive**, **static archive**, and **dynamic archive**.
+- Know where `-XX:SharedArchiveFile` must be placed in the `java` command.
+- Create a dynamic archive via `-XX:ArchiveClassesAtExit` and **reload it** in a subsequent run.
+- Create a static archive given a suitable class list and classpath.
+- Specify **two archive layers** and distinguish `:` on Linux/macOS from `;` on Windows.
+- Understand `-Xshare:auto`, `-Xshare:on`, `-Xshare:off`, and how to verify an archive is actually used.
+- Handle incompatible archive errors, JAR/classpath changes, access permissions, security risks, and performance measurement.
 
-## 1. CDS, AppCDS và archive `.jsa`
+## 1. CDS, AppCDS, and `.jsa` Archives
 
-**CDS** cho phép một số dữ liệu class được JVM chuẩn bị sẵn, sau đó lưu trong tệp archive. Khi JVM tương thích khởi động, dữ liệu trong archive có thể được ánh xạ vào bộ nhớ, giảm một phần chi phí class loading và cho phép chia sẻ những trang bộ nhớ phù hợp giữa các tiến trình JVM.
+**CDS** allows certain class data to be pre-processed by the JVM and saved in an archive file. When a compatible JVM starts, data in the archive can be mapped into memory, reducing part of class loading overhead and enabling sharing of eligible memory pages across JVM processes.
 
-**AppCDS** mở rộng phạm vi ngoài các class nền tảng để gồm các class của ứng dụng/thư viện mà JVM có thể lưu vào archive.
+**AppCDS** expands scope beyond platform classes to include application and library classes that the JVM can store in an archive.
 
-Trong nhiều bản phân phối JDK hiện đại, một **default CDS archive** đã được đi kèm và cơ chế CDS hoạt động mặc định khi điều kiện cho phép. Vì vậy không cần tạo archive riêng chỉ để dùng CDS cho các class JDK thông dụng.
+In many modern JDK distributions, a **default CDS archive** is bundled and CDS operates automatically when conditions allow. Therefore, there is no need to create a custom archive solely to get CDS for common JDK classes.
 
-Tệp `.jsa` là **quy ước đặt tên thường gặp** cho shared archive, không phải JAR. Nó không thể thay thế `app.jar`, không chứa nguồn Java theo cách một JAR thông thường chứa bytecode, và không thể được chạy bằng `java -jar app.jsa`.
+The `.jsa` extension is a **common naming convention** for a shared archive, not a JAR. It cannot replace `app.jar`, does not hold Java code the way a normal JAR holds bytecode, and cannot be executed via `java -jar app.jsa`.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| JAR của ứng dụng | Phân phối class và tài nguyên mà ứng dụng sử dụng | `app.jar` |
-| Default CDS archive | Kho chia sẻ chứa các class nền tảng do JDK cung cấp | `classes.jsa` trong bản phân phối JDK |
-| Static CDS archive | Kho được tạo trước, thường từ một class list xác định | `app-static.jsa` |
-| Dynamic CDS archive | Kho được tạo từ class thực tế được load khi chạy, dùng trên base archive | `app-dynamic.jsa` |
-| `-XX:SharedArchiveFile` | Chọn archive khi JVM khởi động hoặc đường dẫn dump ở chế độ tương ứng | `-XX:SharedArchiveFile=app-dynamic.jsa` |
-| `-XX:ArchiveClassesAtExit` | Chỉ định đường dẫn **tạo dynamic archive khi ứng dụng thoát** | `-XX:ArchiveClassesAtExit=app-dynamic.jsa` |
+| Application JAR | Distributes classes and resources used by the application | `app.jar` |
+| Default CDS archive | Shared archive containing platform classes provided by the JDK | `classes.jsa` inside the JDK distribution |
+| Static CDS archive | Pre-built archive, usually from a defined class list | `app-static.jsa` |
+| Dynamic CDS archive | Archive created from classes actually loaded at runtime, layered on a base archive | `app-dynamic.jsa` |
+| `-XX:SharedArchiveFile` | Selects the archive at JVM startup or sets the dump output path in dump mode | `-XX:SharedArchiveFile=app-dynamic.jsa` |
+| `-XX:ArchiveClassesAtExit` | Specifies the path to **create a dynamic archive when the application exits** | `-XX:ArchiveClassesAtExit=app-dynamic.jsa` |
 
-Đừng nhầm `SharedArchiveFile` với `ArchiveClassesAtExit`: **tùy chọn thứ nhất chủ yếu chọn kho sử dụng; tùy chọn thứ hai tạo kho động sau một lần chạy**.
+Do not confuse `SharedArchiveFile` with `ArchiveClassesAtExit`: **the first primarily selects an archive to use; the second creates a dynamic archive after a run**.
 
-Các archive chứa dữ liệu **phụ thuộc JDK build, JVM và môi trường tương thích**, không phải một định dạng lưu trữ Java trung lập có thể dùng cho mọi JDK.
+Archives contain data **bound to a compatible JDK build, JVM, and environment**, not a neutral Java storage format usable across all JDKs.
 
-## 2. Cú pháp cốt lõi của `-XX:SharedArchiveFile`
+## 2. Core Syntax of `-XX:SharedArchiveFile`
 
-Khi chỉ một archive cần được nạp:
+When only one archive needs to be loaded:
 
 ~~~bash
 java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Chú ý:
+Note:
 
-1. `-XX:SharedArchiveFile=...` là **VM option**, đặt **trước tên main class** hoặc trước `-jar`.
-2. `app-dynamic.jsa` là đường dẫn archive đã được **tạo hợp lệ** trước đó.
-3. `-cp app.jar` là **classpath chứa mã chạy**, không phải đường dẫn archive.
-4. `ArchiveDemo` là tên class chứa `main(String[])`.
-5. Chỉ ghi `-XX:SharedArchiveFile=...` không tự chứng minh JVM đã dùng archive, không bảo đảm mọi class nằm trong archive, và không tạo class list.
+1. `-XX:SharedArchiveFile=...` is a **VM option**, placed **before the main class name** or before `-jar`.
+2. `app-dynamic.jsa` is the path to an archive that was **validly created** beforehand.
+3. `-cp app.jar` is the **classpath containing runnable code**, not the archive path.
+4. `ArchiveDemo` is the class name containing `main(String[])`.
+5. Merely passing `-XX:SharedArchiveFile=...` does not prove the JVM used the archive, guarantee all classes are inside it, or generate a class list.
 
-Ví dụ khi chạy JAR có Main-Class trong manifest:
+Example when running a JAR with `Main-Class` in its manifest:
 
 ~~~bash
 java -XX:SharedArchiveFile=/opt/cds/app.jsa -jar /opt/app/app.jar
 ~~~
 
-Lệnh trên minh họa cách **nạp** archive tại đường dẫn cố định. Để thành công, archive phải tương thích với JDK, JAR, classpath và các điều kiện có liên quan khi tạo archive.
+This command illustrates **loading** an archive at a fixed path. To succeed, the archive must be compatible with the JDK, JAR, classpath, and relevant conditions present when the archive was created.
 
-### 2.1. Dùng đường dẫn tuyệt đối để tránh nhầm working directory
+### 2.1. Use Absolute Paths to Avoid Working Directory Confusion
 
 ~~~bash
 java -XX:SharedArchiveFile=/srv/myapp/cds/app.jsa -cp /srv/myapp/app.jar ArchiveDemo
 ~~~
 
-Đường dẫn tương đối như `app-dynamic.jsa` được hiểu dựa trên **current working directory của tiến trình Java**. Trong IDE, terminal, service manager và container, thư mục này có thể khác nhau.
+Relative paths like `app-dynamic.jsa` are resolved against the **Java process's current working directory**. Across IDEs, terminals, service managers, and containers, this directory may differ.
 
-Nếu có dấu cách trong đường dẫn, đặt dấu nháy thích hợp cho shell. Với PowerShell:
+If the path contains spaces, use proper shell quoting. In PowerShell:
 
 ~~~powershell
 java "-XX:SharedArchiveFile=C:\ProgramData\My App\app.jsa" -cp "C:\Apps\My App\app.jar" ArchiveDemo
 ~~~
 
-Đừng thêm dấu nháy vào **giá trị đường dẫn lưu trong bản thân archive**; shell xử lý việc nhóm một đối số, còn JVM nhận chuỗi option và đường dẫn.
+Do not embed quote marks inside the **path value stored in the archive itself**; the shell handles grouping a single argument, while the JVM receives the option string and path.
 
-### 2.2. Không đưa option ra sau main class
+### 2.2. Do Not Place the Option After the Main Class
 
 ~~~bash
-# ĐÚNG: JVM thấy option
+# CORRECT: the JVM sees the option
 java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 
-# SAI VỀ VỊ TRÍ: đối số này đi vào main(String[] args)
+# WRONG PLACEMENT: this argument goes into main(String[] args)
 java -cp app.jar ArchiveDemo -XX:SharedArchiveFile=app-dynamic.jsa
 ~~~
 
-Ở lệnh thứ hai, `-XX:SharedArchiveFile` **không được JVM xử lý như một VM option**. Nó chỉ là đối số ứng dụng, nếu `main` không tự xử lý thì có thể bị bỏ qua một cách âm thầm.
+In the second command, `-XX:SharedArchiveFile` is **not processed by the JVM as a VM option**. It is merely an application argument, which may be silently ignored if `main` does not handle it.
 
-## 3. AppCDS hiện đại có hai phương án tạo archive
+## 3. Modern AppCDS Has Two Archive Creation Approaches
 
-Trên JDK 17+, hai quy trình phổ biến là:
+On JDK 17+, two common workflows are:
 
-**A. Dynamic archive — phù hợp khi bắt đầu với ứng dụng cụ thể.**
+**A. Dynamic archive — suitable when starting with a specific application.**
 
-1. Chạy ứng dụng một lần với `-XX:ArchiveClassesAtExit=...`.
-2. JVM ghi dynamic archive khi ứng dụng kết thúc bình thường, nếu điều kiện dump hợp lệ.
-3. Ở lần khởi động sau, truyền `-XX:SharedArchiveFile=...` để nạp archive.
-4. Kiểm tra log xem archive có được nạp và class nào đến từ vùng chia sẻ.
+1. Run the application once with `-XX:ArchiveClassesAtExit=...`.
+2. The JVM writes the dynamic archive when the application exits normally, provided dump conditions are valid.
+3. On subsequent launches, pass `-XX:SharedArchiveFile=...` to load the archive.
+4. Inspect logs to confirm the archive loaded and which classes came from shared regions.
 
-**B. Static archive — phù hợp khi muốn tạo từ một class list.**
+**B. Static archive — suitable when building from a class list.**
 
-1. Chạy ứng dụng để thu class list bằng `-XX:DumpLoadedClassList=...`.
-2. Dùng `-Xshare:dump`, `-XX:SharedClassListFile=...` và `-XX:SharedArchiveFile=...` tạo archive.
-3. Nạp archive trong quá trình chạy thật, sử dụng classpath tương thích.
-4. Kiểm tra log và đo startup/footprint.
+1. Run the application to collect a class list using `-XX:DumpLoadedClassList=...`.
+2. Use `-Xshare:dump`, `-XX:SharedClassListFile=...`, and `-XX:SharedArchiveFile=...` to build the archive.
+3. Load the archive during real runs using a compatible classpath.
+4. Inspect logs and measure startup/footprint.
 
-Lựa chọn dynamic thường giúp quy trình đơn giản hơn vì không cần thao tác tạo class list riêng. Static archive hữu ích khi quy trình build/deployment cần kiểm soát class list và việc dump, nhưng phải chú ý những hạn chế cụ thể của JDK.
+The dynamic approach usually simplifies the workflow because no separate class list step is required. Static archives are useful when build/deployment pipelines require control over the class list and dumping, though specific JDK restrictions must be observed.
 
-## 4. Ví dụ ứng dụng Java 17+ dùng trong cả hai quy trình
+## 4. Java 17+ Example Application Used in Both Workflows
 
-Lưu chương trình sau thành **ArchiveDemo.java**:
+Save the following program as **ArchiveDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -149,7 +149,7 @@ public class ArchiveDemo {
 }
 ~~~
 
-Chương trình dùng API chuẩn và không phụ thuộc thời gian hiện tại hay charset mặc định. Biên dịch thành tệp class và đóng gói thành JAR:
+The program uses standard APIs without depending on current time or default charset. Compile to class files and package into a JAR:
 
 ~~~bash
 mkdir classes
@@ -158,7 +158,7 @@ jar --create --file app.jar -C classes .
 java -cp app.jar ArchiveDemo
 ~~~
 
-Đầu ra ứng dụng khi dùng Java 17+:
+Application output on Java 17+:
 
 ~~~text
 AppCDS demo: sum=15
@@ -166,392 +166,392 @@ Java 17+ supported: true
 Service ready
 ~~~
 
-Các file `ArchiveDemo.class` và `ArchiveDemo$Service.class` được đưa vào JAR bởi `jar -C classes .`. Việc đóng gói class ứng dụng thành JAR tạo điều kiện dễ kiểm soát **classpath** cho quá trình dump và runtime; với AppCDS trên JDK 17, không nên dùng một thư mục class chưa đóng gói làm mục tiêu chính cho luồng static archive.
+Both `ArchiveDemo.class` and `ArchiveDemo$Service.class` are packaged into the JAR by `jar -C classes .`. Packaging application classes into a JAR makes it easy to control the **classpath** for dump and runtime; with AppCDS on JDK 17, avoid using an unpackaged class directory as the primary target for the static archive flow.
 
-Mã này không tự truy vấn trạng thái CDS (Java SE không có một phương thức `System.out.println(isAppCdsEnabled())` phổ thông). Để xác nhận archive đang được dùng, cần **đọc log của JVM** chứ không nhìn riêng ba dòng stdout.
+This code does not query CDS status directly (Java SE has no universal `System.out.println(isAppCdsEnabled())` method). To confirm the archive is in use, **read the JVM logs** rather than relying solely on the three stdout lines.
 
-**Phân biệt kiểm thử:** Đây là ví dụ Java chuẩn có đầu ra xác định theo code. Các lệnh tạo/nạp archive là lệnh quản trị JVM; khả năng dùng chúng và nội dung log phụ thuộc JDK/VM và môi trường. Không giả định một terminal bất kỳ có archive đã tạo sẵn.
+**Testing distinction:** This is a standard Java example with deterministic code output. Archive creation/loading commands are JVM administration commands; their availability and log content depend on the JDK/VM and environment. Do not assume any given terminal already has a pre-built archive.
 
-## 5. Quy trình 1: tạo và nạp dynamic archive bằng `SharedArchiveFile`
+## 5. Workflow 1: Creating and Loading a Dynamic Archive with `SharedArchiveFile`
 
-### Bước 1 — chạy một lần để tạo archive
+### Step 1 — Run Once to Create the Archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Trong lần chạy này:
+During this run:
 
-- Ứng dụng vẫn thực thi phương thức `main` như bình thường.
-- JVM theo dõi những class phù hợp đã được nạp và khi kết thúc sẽ cố tạo `app-dynamic.jsa`.
-- Dynamic archive **dựa trên một base archive**. Nếu không chỉ định base riêng, JDK thường dùng **default CDS archive** đi kèm làm tầng nền.
-- Phải có quyền ghi vào vị trí archive và đủ không gian lưu trữ.
-- Việc tệp được tạo thành công còn phụ thuộc quá trình kết thúc và các điều kiện hỗ trợ của JDK; không nên chỉ dựa vào exit code của ứng dụng để tuyên bố tệp đã hoàn thành.
+- The application executes `main` as normal.
+- The JVM tracks eligible loaded classes and attempts to write `app-dynamic.jsa` upon exit.
+- A dynamic archive **relies on a base archive**. If no custom base is specified, the JDK typically uses its bundled **default CDS archive** as the base layer.
+- Write permissions to the archive location and sufficient disk space are required.
+- Successful file creation also depends on exit handling and JDK support conditions; do not rely solely on the application's exit code to declare the file complete.
 
-Lệnh `ArchiveClassesAtExit` là **lệnh tạo archive động**, không phải lệnh khai báo một đường dẫn sẽ dùng trong mọi lần chạy tiếp theo. Sau khi hoàn thành, cần cấu hình đường dẫn khi start thực tế.
+`ArchiveClassesAtExit` is a **dynamic archive creation command**, not a directive declaring a path to reuse across all subsequent runs. After completion, configure the runtime path at actual startup.
 
-### Bước 2 — chạy tiếp bằng archive đã tạo
+### Step 2 — Subsequent Run Using the Created Archive
 
 ~~~bash
 java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Đây là trọng tâm bài: `-XX:SharedArchiveFile` yêu cầu JVM dùng **archive được chỉ định**, thay vì chỉ dùng archive mặc định khi có thể.
+This is the heart of the lesson: `-XX:SharedArchiveFile` asks the JVM to use the **specified archive**, rather than only using the default archive when possible.
 
-### Bước 3 — xem log CDS
+### Step 3 — Inspect CDS Logs
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Để xem nguồn nạp từng class:
+To inspect the loading source of each class:
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Log có thể có thông tin liên quan đến các lớp đến từ **shared objects file**. Không đưa một bản log đầy đủ vào tài liệu như thể nó cố định: địa chỉ vùng nhớ, đường dẫn, số lượng class, format dòng và thứ tự nạp có thể đổi theo phiên bản JDK, hệ điều hành và tập class ứng dụng dùng.
+Logs may include details about classes coming from **shared objects file**. Do not treat a full log snippet in documentation as fixed: memory addresses, paths, class counts, line formats, and loading order can vary by JDK version, OS, and application class set.
 
-**Cách đọc:** chỉ khi log xác nhận archive được mở và các class phù hợp được load từ shared archive, bạn mới có bằng chứng AppCDS đang thực sự được sử dụng. **Một tệp `.jsa` tồn tại** hoặc **chương trình in đúng stdout** chưa đủ.
+**How to read it:** only when logs confirm the archive opened and target classes loaded from the shared archive do you have evidence AppCDS is actually in use. **A `.jsa` file existing** or **the program printing expected stdout** is not enough.
 
-### Khi dynamic dump tạo một kho nhỏ
+### When a Dynamic Dump Produces a Small Archive
 
-Dynamic archive thường chỉ cần chứa các class **không nằm trong base archive**, giúp giảm trùng lặp dữ liệu. Một chương trình rất nhỏ có thể tải nhiều class chuẩn đã có trong base và chỉ tạo ít dữ liệu mới; dung lượng archive hay số class được thêm không nhất thiết tỷ lệ với kích thước mã nguồn.
+Dynamic archives typically only need to store classes **not already in the base archive**, reducing duplication. A tiny program may load mostly standard classes already in the base and add little new data; archive size or added class count does not necessarily scale with source code size.
 
-Nếu ứng dụng dùng reflection, framework hoặc plugin chỉ kích hoạt class ở những nhánh ít gặp, cần **chạy một kịch bản đại diện** trong lần dump. Archive không thể giúp giảm chi phí cho những class chưa từng được phát hiện và lưu đủ điều kiện trong lần tạo đó.
+If an application uses reflection, frameworks, or plugins that trigger classes only in rare branches, **run a representative scenario** during the dump run. An archive cannot reduce costs for classes never discovered and validly stored during creation.
 
-## 6. Quy trình 2: tạo static archive bằng `-Xshare:dump`
+## 6. Workflow 2: Creating a Static Archive with `-Xshare:dump`
 
-Static archive kết hợp với `-XX:SharedArchiveFile` bằng các bước rõ ràng.
+Static archives work with `-XX:SharedArchiveFile` through explicit steps.
 
-### Bước 1 — ghi lại danh sách class đã tải
+### Step 1 — Record the List of Loaded Classes
 
 ~~~bash
 java -Xshare:off -XX:DumpLoadedClassList=app.classlist -cp app.jar ArchiveDemo
 ~~~
 
-Trong quy trình này, `app.classlist` là **file văn bản chứa class list** do JVM tạo; nó **không phải** một archive `.jsa`.
+In this workflow, `app.classlist` is a **text file containing the class list** generated by the JVM; it is **not** a `.jsa` archive.
 
-Lưu ý khi tạo static archive theo hướng dẫn JDK 17: classpath cung cấp cho quá trình dump nên gồm **JAR**. Không dựa vào một thư mục chứa class đã biên dịch như `classes/` để minh họa workflow này.
+Note when creating a static archive per JDK 17 guidance: the classpath supplied to the dump process should consist of **JARs**. Do not rely on a directory of compiled classes such as `classes/` to demonstrate this workflow.
 
-### Bước 2 — tạo shared archive tĩnh
+### Step 2 — Create the Static Shared Archive
 
 ~~~bash
 java -Xshare:dump -XX:SharedArchiveFile=app-static.jsa -XX:SharedClassListFile=app.classlist -cp app.jar
 ~~~
 
-Ở đây:
+Here:
 
-- `-Xshare:dump` chuyển JVM sang **chế độ tạo static archive**, không chạy `ArchiveDemo.main`.
-- `-XX:SharedClassListFile` chỉ ra **class list**.
-- `-XX:SharedArchiveFile=app-static.jsa` chỉ ra **archive được ghi ra**.
-- `-cp app.jar` giúp JVM định vị các class ứng dụng trong quá trình dump.
+- `-Xshare:dump` switches the JVM into **static archive creation mode**, without running `ArchiveDemo.main`.
+- `-XX:SharedClassListFile` points to the **class list**.
+- `-XX:SharedArchiveFile=app-static.jsa` specifies the **output archive to write**.
+- `-cp app.jar` helps the JVM locate application classes during dumping.
 
-Đây là lý do câu “`SharedArchiveFile` chỉ dùng để nạp archive” **chưa đầy đủ**: trong chế độ `-Xshare:dump`, chính tùy chọn này xác định **đích ghi archive tĩnh**.
+This is why the statement "`SharedArchiveFile` is only for loading archives" is **incomplete**: in `-Xshare:dump` mode, this same option specifies the **write destination for the static archive**.
 
-### Bước 3 — nạp static archive ở runtime
+### Step 3 — Load the Static Archive at Runtime
 
 ~~~bash
 java -XX:SharedArchiveFile=app-static.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Để quan sát class loading:
+To observe class loading:
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app-static.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Đường dẫn `app.jar` lúc tạo archive và lúc chạy nên tương ứng với nhau về nội dung/classpath theo điều kiện của JDK. Đừng thay JAR rồi giữ lại archive cũ như thể nó tự phản ánh mã mới.
+The `app.jar` at archive creation and at runtime must align in contents/classpath under JDK rules. Do not replace the JAR while keeping the old archive as if it automatically reflects new code.
 
-### Vì sao phải tạo class list?
+### Why Create a Class List?
 
-Static dump cần biết tập class muốn lưu. Việc thu thập `DumpLoadedClassList` trong một lần chạy thực tế giúp bao gồm những class ứng dụng và thư viện được tải bởi kịch bản đó; nhưng **không chứng minh** tất cả class của mọi tính năng đã được lưu. Nếu hành vi khởi động của ứng dụng thay đổi, tập class đã tải có thể khác.
+A static dump needs to know which classes to store. Collecting `DumpLoadedClassList` in a real run captures application and library classes loaded by that scenario; however, it **does not prove** all classes of all features were stored. If application startup behavior changes, the loaded class set may differ.
 
-Với ứng dụng phức tạp, classpath và cách nạp class (class loaders, modules, agents, instrumentation) có thể ảnh hưởng khả năng chia sẻ; cần kiểm tra hướng dẫn theo đúng JDK và thử với ứng dụng thật.
+For complex applications, the classpath and class loading mechanics (class loaders, modules, agents, instrumentation) can affect shareability; consult the guide for your specific JDK and test with the real application.
 
-## 7. Dùng một hoặc hai archive: static base và dynamic top
+## 7. Using One or Two Archives: Static Base and Dynamic Top
 
-Trong JDK 17+ có mô hình **tối đa hai tầng archive**: một static archive làm **base**, và một dynamic archive bổ sung bên trên.
+JDK 17+ supports a model of **up to two archive layers**: a static archive as **base**, and a dynamic archive layered on top.
 
-Dạng tổng quát trên **Linux/macOS**:
+General form on **Linux/macOS**:
 
 ~~~bash
 java -XX:SharedArchiveFile=base.jsa:app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Trên **Windows**, dấu phân cách giữa hai archive là **dấu chấm phẩy** `;`, không phải dấu hai chấm:
+On **Windows**, the separator between two archives is a **semicolon** `;`, not a colon:
 
 ~~~powershell
 java "-XX:SharedArchiveFile=base.jsa;app-dynamic.jsa" -cp app.jar ArchiveDemo
 ~~~
 
-Đây là sự khác biệt dễ gây nhầm khi chuyển startup command giữa các hệ điều hành. Ví dụ `C:\cds\base.jsa;C:\cds\app-dynamic.jsa` chứa dấu `:` của ổ đĩa Windows nhưng **dấu phân cách giữa hai archive vẫn là `;`**.
+This difference easily causes confusion when porting startup commands across operating systems. For example, `C:\cds\base.jsa;C:\cds\app-dynamic.jsa` contains `:` in Windows drive letters, yet **the separator between the two archives remains `;`**.
 
-### 7.1. Thứ tự các tầng quan trọng
+### 7.1. Layer Order Matters
 
-- **Base** thường là static archive, chứa các class nền.
-- **Top** là dynamic archive, chứa những class bổ sung.
-- Dynamic archive được tạo dựa trên **một base cụ thể**, nên không thể tùy tiện thay base bằng archive khác mà vẫn mong tương thích.
+- **Base** is typically a static archive holding foundational classes.
+- **Top** is a dynamic archive holding additional classes.
+- A dynamic archive is built against **a specific base**, so you cannot arbitrarily swap the base with another archive and expect compatibility.
 
-Quy trình ví dụ:
+Example workflow:
 
 ~~~bash
 java -XX:SharedArchiveFile=base.jsa -XX:ArchiveClassesAtExit=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Sau đó chạy trên Linux/macOS:
+Then run on Linux/macOS:
 
 ~~~bash
 java -XX:SharedArchiveFile=base.jsa:app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 java "-XX:SharedArchiveFile=base.jsa;app-dynamic.jsa" -cp app.jar ArchiveDemo
 ~~~
 
-Giả định `base.jsa` là một **base archive hợp lệ đã được chuẩn bị**, không phải tên tệp có sẵn mặc định. Bài ví dụ ở mục 5 không cần chuẩn bị base riêng, bởi nó dùng **default CDS archive**.
+This assumes `base.jsa` is a **valid pre-built base archive**, not a filename present by default. The example in section 5 needed no separate base because it used the **default CDS archive**.
 
-### 7.2. Vì sao có thể nêu chỉ dynamic archive?
+### 7.2. Why Can You Often Specify Only the Dynamic Archive?
 
-Dynamic archive có thể ghi lại thông tin về base archive dùng khi tạo. Do đó, với một dynamic archive hợp lệ đã tạo trên base thích hợp, trong nhiều trường hợp chỉ cần:
+A dynamic archive can record information about the base archive used during creation. Therefore, with a valid dynamic archive built on an appropriate base, in many cases you only need:
 
 ~~~bash
 java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-JVM đọc metadata của archive để tìm base tương ứng. Nếu dynamic archive đã tạo từ **default CDS archive** của JDK, runtime phù hợp có thể tự dùng default base theo đường dẫn của chính JDK đó.
+The JVM reads the archive metadata to locate the corresponding base. If the dynamic archive was built against the JDK's **default CDS archive**, a matching runtime can automatically use that JDK's default base path.
 
-Không suy ra rằng bạn có thể di chuyển dynamic archive sang bất cứ máy/JDK nào và mọi base tự được tìm thấy. Nếu dùng **custom base**, đường dẫn và tính tương thích của base vẫn là một yêu cầu vận hành.
+Do not assume you can move a dynamic archive to any machine/JDK and every base will be found automatically. When using a **custom base**, base path and compatibility remain operational requirements.
 
-## 8. `-Xshare:auto`, `-Xshare:on` và `-Xshare:off`
+## 8. `-Xshare:auto`, `-Xshare:on`, and `-Xshare:off`
 
-`-XX:SharedArchiveFile` **chọn archive**; `-Xshare` điều khiển **chính sách sử dụng CDS**.
+`-XX:SharedArchiveFile` **selects the archive**; `-Xshare` controls the **CDS usage policy**.
 
-| Tùy chọn | Ý nghĩa | Dùng khi nào |
+| Option | Meaning | When to Use |
 | --- | --- | --- |
-| `-Xshare:auto` | Thử dùng CDS khi môi trường cho phép | Hành vi mặc định/phù hợp với đa số ứng dụng khi không yêu cầu cưỡng chế |
-| `-Xshare:on` | Yêu cầu CDS bắt buộc; JVM có thể thoát với lỗi nếu không thể dùng | **Kiểm thử/diagnostics**, không nên ép trong production |
-| `-Xshare:off` | Không dùng CDS | Đo baseline, loại trừ vấn đề CDS khi debug |
-| Không truyền `-Xshare` | Thường dựa trên hành vi mặc định của JVM hiện hành | Đa số lần chạy production |
+| `-Xshare:auto` | Attempts to use CDS when the environment allows | Default/appropriate behavior for most applications when enforcement is not desired |
+| `-Xshare:on` | Requires CDS unconditionally; JVM can exit with an error if unusable | **Testing/diagnostics**, should not be forced in production |
+| `-Xshare:off` | Does not use CDS | Baseline measurement, ruling out CDS issues while debugging |
+| Omit `-Xshare` | Usually relies on the current JVM's default behavior | Most production runs |
 
-Oracle cảnh báo `-Xshare:on` **chỉ dành cho kiểm thử**: archive có thể không nạp được vì thay đổi tham số VM hoặc JDK; với chế độ cưỡng chế, JVM có thể **dừng ngay khi khởi động**. Không dùng `-Xshare:on` như một cách tăng tốc mặc định trong sản xuất.
+Oracle warns that `-Xshare:on` is **for testing only**: an archive may fail to load due to VM parameter or JDK changes; in enforced mode, the JVM can **terminate right at startup**. Do not use `-Xshare:on` as a default speedup setting in production.
 
-Ví dụ đo baseline không dùng CDS:
+Example baseline without CDS:
 
 ~~~bash
 java -Xshare:off -cp app.jar ArchiveDemo
 ~~~
 
-Ví dụ chế độ dùng CDS khi phù hợp:
+Example using CDS when suitable:
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Ví dụ **chỉ dùng cho QA** để phát hiện cấu hình không thể chia sẻ:
+Example **for QA only** to detect unshareable configurations:
 
 ~~~bash
 java -Xshare:on -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Nếu archive không tồn tại/không tương thích, `-Xshare:on` giúp làm rõ lỗi bằng **kết quả khởi chạy thất bại**; không dự đoán chính xác câu chữ thông báo lỗi hoặc exit code trên mọi JDK. Với `-Xshare:auto`, tùy loại lỗi và chính sách runtime JVM có thể chạy mà không dùng archive; **luôn đối chiếu log và trạng thái thật**, đừng mặc định chắc chắn có fallback cho mọi tình huống sai cấu hình.
+If the archive is missing or incompatible, `-Xshare:on` makes the error obvious through a **failed startup**; do not predict exact error wording or exit codes across all JDKs. With `-Xshare:auto`, depending on error type and runtime policy, the JVM may run without the archive; **always check actual logs and status** rather than assuming fallback occurs for every misconfiguration.
 
-## 9. Xác minh archive có thực sự được dùng
+## 9. Verifying That the Archive Is Actually Used
 
-Đừng xác nhận thành công chỉ dựa trên việc:
+Do not confirm success solely based on:
 
-- Tệp `app-dynamic.jsa` tồn tại.
-- Lệnh `java` in ra đúng dòng `AppCDS demo: sum=15`.
-- Flag `-XX:SharedArchiveFile` có xuất hiện trong startup script.
-- Log chỉ nói CDS được bật trong cấu hình mà không cho thấy archive được nạp phù hợp.
+- `app-dynamic.jsa` existing on disk.
+- `java` printing `AppCDS demo: sum=15` correctly.
+- The `-XX:SharedArchiveFile` flag appearing in the startup script.
+- Logs merely stating CDS is enabled in config without showing the archive loaded properly.
 
-**Bằng chứng tốt hơn** là log JVM về CDS và class loading.
+**Better evidence** is JVM logging for CDS and class loading.
 
-### 9.1. Logging ở mức tổng quan
+### 9.1. High-Level CDS Logging
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-`-Xlog:cds=info` dùng **Unified JVM Logging**. Tùy JDK, log cho biết archive file, vùng dữ liệu và hoạt động mapping hoặc nguyên nhân từ chối.
+`-Xlog:cds=info` uses **JVM Unified Logging**. Depending on the JDK, logs indicate the archive file, data regions, and mapping activity or rejection reasons.
 
-### 9.2. Logging class loading
+### 9.2. Class Loading Logging
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Các bản JDK có thể in những dòng class loading chứa dạng:
+JDK versions can print class loading lines containing forms like:
 
 ~~~text
 [class,load] ... source: shared objects file
 ~~~
 
-Đây là **mẫu nhận diện**, không phải stdout đầy đủ có định dạng tuyệt đối. Không phải mọi class được load đều phải hiện là đến từ shared archive, vì chỉ một số class đủ điều kiện hoặc được lưu trong lần dump.
+This is an **identification pattern**, not strictly formatted full stdout. Not every loaded class must show as coming from the shared archive, because only eligible classes stored during the dump are included.
 
-### 9.3. Đối chiếu với cùng ứng dụng khi tắt CDS
+### 9.3. Comparing Against the Same Application with CDS Disabled
 
 ~~~bash
 java -Xshare:off -Xlog:class+load=info -cp app.jar ArchiveDemo
 ~~~
 
-Khi tắt CDS, các class không được nạp từ shared archive, dù chức năng nghiệp vụ và kết quả của `main` vẫn phải đúng. Việc so hai lần chạy giúp tách **tác động CDS** khỏi **đầu ra chức năng**.
+When CDS is off, classes do not load from the shared archive, even though business logic and `main` output must still match. Comparing both runs isolates **CDS effects** from **functional output**.
 
-Khi log quá nhiều, lọc theo class ứng dụng hoặc tag `cds`; đừng gửi toàn bộ log class load vào telemetry production mặc định vì nó tăng I/O và kích thước log.
+When logs are noisy, filter by application class or `cds` tag; do not stream full class-load logs into default production telemetry because it increases I/O and log volume.
 
-## 10. Điều kiện tương thích bắt buộc lưu ý
+## 10. Mandatory Compatibility Conditions to Keep in Mind
 
-Archive CDS không phải một bộ đệm có thể sử dụng xuyên mọi môi trường. Điều kiện tạo/nạp có thể chịu ảnh hưởng của:
+A CDS archive is not a cache usable across arbitrary environments. Creation/loading conditions can be affected by:
 
-| Yếu tố | Tác động | Cách vận hành |
+| Factor | Impact | Operational Practice |
 | --- | --- | --- |
-| **JDK build/runtime** | Archive có thể không được chấp nhận khi đổi JDK build | Xem archive như artifact gắn với runtime cụ thể; tạo lại khi nâng JDK |
-| **Kiến trúc và JVM** | Dữ liệu chia sẻ phụ thuộc implementation/nền tảng | Không copy tùy ý giữa OS/CPU/JVM khác nhau |
-| **Classpath/JAR** | Classpath lúc dump và lúc chạy phải tương thích | Duy trì classpath ổn định, tái tạo archive sau khi nâng JAR |
-| **JAR đã thay đổi** | Các class đã lưu có thể không khớp | Cập nhật archive cùng phiên bản ứng dụng |
-| **Module/classpath options** | Một số option vô hiệu CDS hoặc hạn chế class được lưu | Đọc ràng buộc của JDK mục tiêu |
-| **Base archive** | Dynamic top phụ thuộc base đã dùng khi tạo | Phát hành base/top nhất quán |
-| **Quyền tệp/thư mục** | JVM phải đọc archive ở runtime, ghi được ở dump | Thiết lập ownership và permission hợp lý |
-| **Ảnh container** | Path, JDK/JAR hoặc filesystem có thể đổi giữa các image | Tạo archive trong image/build phù hợp, kiểm tra đường dẫn sau deploy |
+| **JDK build/runtime** | Archive may be rejected when changing JDK builds | Treat archive as bound to a specific runtime; rebuild on JDK upgrades |
+| **Architecture and JVM** | Shared data depends on implementation/platform | Do not copy arbitrarily across different OS/CPU/JVMs |
+| **Classpath/JAR** | Classpath at dump and runtime must be compatible | Keep classpath stable; regenerate archive after JAR updates |
+| **Modified JAR** | Stored classes may no longer match | Update the archive alongside the application version |
+| **Module/classpath options** | Some options disable CDS or limit shareable classes | Read constraints for the target JDK |
+| **Base archive** | Dynamic top depends on the base used during creation | Release base/top consistently |
+| **File/dir permissions** | JVM must read archive at runtime, write at dump | Configure sensible ownership and permissions |
+| **Container images** | Paths, JDK/JAR, or filesystem may change across images | Build archive in matching image/build and check paths after deploy |
 
-Đặc biệt, hướng dẫn `java` của JDK 17 nêu một số hạn chế:
+Specifically, the JDK 17 `java` guide lists several restrictions:
 
-- **Không** dùng classpath/module path chứa thư mục **không rỗng** theo cách không được CDS hỗ trợ trong quy trình được mô tả.
-- Khi tạo static archive cho ứng dụng, classpath nên dùng **JAR**.
-- Classpath runtime phải bằng hoặc có tiền tố là classpath lúc dump theo các quy tắc của JDK.
-- JAR trong classpath hoặc module path bị thay đổi sau dump có thể khiến archive không được nạp.
-- Một số option như `--upgrade-module-path`, `--patch-module`, `--limit-modules` làm CDS không hoạt động trong những trường hợp được JDK 17 mô tả.
+- **Do not** use a classpath/module path containing **non-empty directories** in ways unsupported by CDS in the documented workflow.
+- When building a static archive for an application, the classpath should use **JARs**.
+- The runtime classpath must equal or have as a prefix the dump-time classpath per JDK rules.
+- Modifying a JAR on the classpath or module path after dumping can prevent the archive from loading.
+- Options such as `--upgrade-module-path`, `--patch-module`, and `--limit-modules` disable CDS in cases documented by JDK 17.
 
-**Không biến các hạn chế JDK 17 thành khẳng định bất biến cho mọi JDK tương lai**: các phiên bản mới có thể điều chỉnh quy tắc. Luôn dùng tài liệu đúng **JDK thực tế** để quyết định flag, classpath và khả năng nạp archive.
+**Do not turn JDK 17 restrictions into immutable claims for all future JDKs**: newer releases can adjust rules. Always consult documentation for the **actual JDK** to decide flags, classpaths, and archive loading behavior.
 
-### Tránh classpath wildcard thay đổi ngoài ý muốn
+### Avoid Unintended Classpath Wildcard Variations
 
 ~~~bash
 java -cp "lib/*" ArchiveDemo
 ~~~
 
-Wildcard có thể được launcher mở rộng thành tập JAR theo thứ tự không cố định. Nếu quá trình dump và runtime nhìn thấy bộ JAR hoặc thứ tự khác nhau, archive có thể bị từ chối hoặc không mang lợi ích như mong đợi.
+Wildcards may be expanded by the launcher into a JAR list in an unspecified order. If dump time and runtime observe different JAR sets or orders, the archive may be rejected or fail to provide expected benefits.
 
-Để AppCDS đáng tin trong sản xuất, nên cố định **artifact JAR/classpath** theo phiên bản phát hành và đồng bộ với archive.
+To keep AppCDS reliable in production, pin **JAR/classpath artifacts** per release version and synchronize them with the archive.
 
-## 11. Tình huống container và triển khai nhiều tiến trình
+## 11. Container and Multi-Process Deployment Scenarios
 
-AppCDS có ích khi một hệ thống khởi động nhiều JVM cùng phiên bản ứng dụng, hoặc khi muốn tối ưu startup của dịch vụ Java. Vài nguyên tắc thực tế:
+AppCDS is useful when a system launches multiple JVMs running the same application version, or when optimizing startup of a Java service. Practical guidelines:
 
-1. **Tạo archive ở giai đoạn build hoặc chuẩn bị rollout** với JDK và JAR giống môi trường chạy.
-2. Đặt archive ở một đường dẫn **chỉ đọc** đối với tiến trình ứng dụng production nếu không cần tạo trong runtime.
-3. Đảm bảo nhiều instance cùng nhìn thấy archive phù hợp với runtime của chúng.
-4. Giữ startup command tường minh, ví dụ:
+1. **Create the archive during build or rollout preparation** using the same JDK and JARs as the runtime environment.
+2. Place the archive at a **read-only** path for production application processes if runtime generation is unnecessary.
+3. Ensure multiple instances see an archive compatible with their runtime.
+4. Keep the startup command explicit, for example:
    ~~~bash
    java -XX:SharedArchiveFile=/opt/app/cds/app.jsa -cp /opt/app/app.jar ArchiveDemo
    ~~~
-5. Khi nâng JDK hoặc JAR, phát hành archive mới cùng version, tránh sửa nội dung file archive đang được dùng.
-6. Đo startup và bộ nhớ trước/sau; không xem “có archive” là bảo đảm cải thiện mọi workload.
+5. When upgrading the JDK or JAR, release a new versioned archive; avoid modifying an archive file currently in use.
+6. Measure startup and memory before/after; do not treat "having an archive" as a guarantee for every workload.
 
-Khi dùng container image, một shared archive gắn với **JDK build cụ thể** trong image. Nếu deployment chuyển sang một JDK update khác nhưng vẫn mount archive cũ từ volume dùng chung, JVM có thể không nạp được. Hãy version hóa archive theo JDK/ứng dụng hoặc tạo lại như một phần quy trình phát hành.
+When using container images, a shared archive is tied to the **specific JDK build** inside the image. If a deployment switches to another JDK update while still mounting an old archive from a shared volume, the JVM may fail to load it. Version archives alongside the JDK/application or regenerate them as part of the release pipeline.
 
-**Tạo dynamic archive ở cuối đời container** bằng `ArchiveClassesAtExit` có thể khó hữu ích khi filesystem container ephemeral, tiến trình bị kill đột ngột hoặc không có quyền ghi. Với deployment ổn định, ưu tiên chuẩn bị archive theo quy trình kiểm soát thay vì kỳ vọng mọi pod mới tự có archive từ lần chạy đầu.
+**Creating a dynamic archive at container shutdown** with `ArchiveClassesAtExit` can be impractical when container filesystems are ephemeral, processes are killed abruptly, or write permissions are absent. For stable deployments, prefer preparing archives via controlled pipelines rather than expecting every new pod to generate its own archive on first exit.
 
-## 12. Cách đo hiệu năng đúng
+## 12. How to Measure Performance Properly
 
-AppCDS được thiết kế để cải thiện **startup time** và có thể giảm **footprint** chia sẻ giữa các JVM. Nhưng mức lợi ích thực tế phụ thuộc ứng dụng, kích thước classpath, số lượng class tải, OS page cache, bộ nhớ, JDK và phương án đóng gói.
+AppCDS is designed to improve **startup time** and can reduce shared **footprint** across JVMs. Actual gains depend on the application, classpath size, number of loaded classes, OS page cache, memory, JDK, and packaging method.
 
-Một phép đo tối thiểu:
+A minimal measurement setup:
 
-| Trường hợp | Lệnh | Mục đích |
+| Case | Command | Purpose |
 | --- | --- | --- |
-| Không CDS | `java -Xshare:off -cp app.jar ArchiveDemo` | Baseline |
-| CDS mặc định | `java -Xshare:auto -cp app.jar ArchiveDemo` | Hiệu quả archive JDK có sẵn |
-| AppCDS cụ thể | `java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo` | Hiệu quả archive ứng dụng |
-| AppCDS + log | `java -Xlog:cds=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo` | Xác nhận tải archive, không dùng làm phép đo chính |
+| No CDS | `java -Xshare:off -cp app.jar ArchiveDemo` | Baseline |
+| Default CDS | `java -Xshare:auto -cp app.jar ArchiveDemo` | Effect of built-in JDK archive |
+| Custom AppCDS | `java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo` | Effect of application archive |
+| AppCDS + logs | `java -Xlog:cds=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveDemo` | Confirm archive loading; do not use for main timing |
 
-Nên:
+Best practices:
 
-- Chạy nhiều lần, phân biệt **cold filesystem cache** với **warm cache**, giữ cùng JDK/JVM options.
-- Đo thời điểm tiến trình đạt mốc **application ready** nếu mục tiêu là startup service, không chỉ đo thời gian chạy một hàm `main`.
-- Với bộ nhớ, chú ý RSS/PSS và **trang được chia sẻ giữa tiến trình**, không chỉ một số `heap used`.
-- Không bật log `class+load=info` khi benchmark chính, vì ghi log có overhead.
-- Dùng cùng dữ liệu, cùng đường dẫn JAR và cùng điều kiện I/O cho các nhóm.
-- Kiểm tra archive thực sự được nạp trước khi diễn giải khác biệt benchmark.
+- Run multiple iterations, distinguishing **cold filesystem cache** from **warm cache**, keeping JDK/JVM options identical.
+- Measure until the process reaches **application ready** if optimizing service startup, not just a trivial `main` runtime.
+- For memory, inspect RSS/PSS and **pages shared across processes**, not just `heap used`.
+- Disable `class+load=info` logging during primary benchmarks, because logging adds overhead.
+- Keep data, JAR paths, and I/O conditions identical across groups.
+- Verify the archive actually loaded before interpreting benchmark differences.
 
-Một archive có thể chiếm thêm dung lượng đĩa và tạo thêm chi phí build/deploy; hiệu năng không phải lúc nào cũng tăng rõ. Giữ quyết định sử dụng AppCDS dựa trên số đo của **ứng dụng thật**, không dựa vào ví dụ toy.
+An archive consumes extra disk space and adds build/deploy cost; performance gains are not always significant. Base AppCDS adoption decisions on measurements of the **real application**, not toy examples.
 
-## 13. Xử lý lỗi và câu hỏi thường gặp
+## 13. Troubleshooting and Frequently Asked Questions
 
-### Lỗi: không tìm thấy archive
+### Error: Archive Not Found
 
-Nguyên nhân: đường dẫn tương đối bị hiểu theo working directory khác; file chưa được tạo; mount/volume không tồn tại.
+Cause: relative path resolved against a different working directory; file not yet created; mount/volume missing.
 
-Cách xử lý: xác nhận file ở đúng nơi, đủ quyền đọc, thư mục chạy thực tế; dùng đường dẫn tuyệt đối khi cần. **Không** tự tạo một file rỗng có đuôi `.jsa` để “chữa” lỗi.
+Resolution: verify the file is in the expected place with read permissions and check the actual working directory; use absolute paths when needed. **Do not** create an empty `.jsa` file to "fix" the error.
 
-### Lỗi: archive tạo bằng JDK khác
+### Error: Archive Created by a Different JDK
 
-Nguyên nhân: archive chứa dữ liệu gắn với build của JVM. Dùng archive đã tạo bởi một JDK khác, kể cả khi chỉ đổi bản update, có thể khiến nạp thất bại.
+Cause: the archive contains data tied to a JVM build. Using an archive created by another JDK, even just a different update release, can cause loading to fail.
 
-Cách xử lý: tạo lại archive trên JDK/ứng dụng hiện được triển khai; không sửa byte của archive hoặc đổi tên để che lỗi.
+Resolution: rebuild the archive on the currently deployed JDK/application; do not patch archive bytes or rename files to mask the mismatch.
 
-### Lỗi: JAR/classpath thay đổi
+### Error: JAR/Classpath Changed
 
-Nguyên nhân: đường dẫn classpath, các JAR hoặc nội dung của JAR khác thời điểm dump; các ràng buộc của CDS không còn thỏa.
+Cause: classpath entries, JARs, or JAR contents differ from dump time; CDS constraints are no longer met.
 
-Cách xử lý: xây archive như artifact của đúng phiên bản ứng dụng và kiểm chứng startup command thống nhất. Không áp dụng lại archive cũ một cách vô điều kiện.
+Resolution: build the archive as an artifact of the exact application version and verify a consistent startup command. Do not reuse old archives unconditionally.
 
-### Lỗi: không tìm được base cho dynamic archive
+### Error: Base for Dynamic Archive Not Found
 
-Nguyên nhân: dynamic archive tham chiếu base không còn tương thích hoặc không thể truy cập.
+Cause: the dynamic archive references a base that is no longer compatible or accessible.
 
-Cách xử lý: tái tạo dynamic archive từ base hợp lệ, kiểm soát di chuyển/đổi đường dẫn base; với custom base, có thể chỉ định đồng thời cả hai archive đúng dấu phân cách hệ điều hành.
+Resolution: recreate the dynamic archive from a valid base and control base path moves/renames; with a custom base, both archives can be specified together using the OS separator.
 
-### Lỗi: `-Xshare:on` làm ứng dụng không khởi động
+### Error: `-Xshare:on` Prevents Application Startup
 
-Đây có thể là **hành vi có chủ ý của chế độ cưỡng chế** khi không sử dụng được CDS. Đừng xử lý bằng cách chuyển mọi dịch vụ production sang `-Xshare:on`; nên dùng `-Xshare:auto` hoặc chính sách mặc định theo tài liệu JVM và log để chẩn đoán.
+This can be **intentional behavior of strict mode** when CDS cannot be used. Do not resolve this by moving every production service to `-Xshare:on`; use `-Xshare:auto` or default JVM policy and logs to diagnose.
 
-### Lỗi: archive có rồi nhưng không thấy hiệu năng tốt hơn
+### Error: Archive Exists but Performance Does Not Improve
 
-Có thể chỉ lưu các class ít ảnh hưởng startup; ứng dụng nặng về network, database, JIT hoặc initialization khác; điều kiện warm/cold cache chưa được kiểm soát; hoặc archive không thực sự được nạp.
+Possible causes: only classes with little startup impact were stored; application is network-, database-, JIT-, or initialization-bound; warm/cold cache conditions were uncontrolled; or the archive was not actually loaded.
 
-Cách xử lý: xem log, kiểm tra kịch bản tạo class list/dynamic dump, đo lại startup với workload đại diện và baseline rõ ràng.
+Resolution: inspect logs, check the classlist/dynamic dump scenario, and re-measure startup with a representative workload and clear baseline.
 
-### Lỗi: class của ứng dụng không xuất hiện trong log shared archive
+### Error: Application Classes Do Not Appear in Shared Archive Logs
 
-Không phải mọi class đều được lưu/chia sẻ. Có thể class chưa được load lúc dump, nằm ở classpath không được hỗ trợ, hoặc có ràng buộc class loader/agent. Xem `-Xlog:class+load=info` và thông tin CDS theo JDK, không kết luận archive hoàn toàn không hoạt động chỉ từ một class chưa được chia sẻ.
+Not all classes are saved/shared. A class might not have been loaded at dump time, might sit on an unsupported classpath entry, or might face class loader/agent constraints. Inspect `-Xlog:class+load=info` and JDK CDS details rather than concluding the archive is completely broken from a single unshared class.
 
-## 14. Bảo mật archive và độ tin cậy
+## 14. Archive Security and Trustworthiness
 
-Shared archive là artifact được JVM đọc ở giai đoạn quan trọng của quá trình khởi động. Không được coi nó là bộ nhớ đệm vô hại và cho phép người dùng không đáng tin chỉnh sửa.
+A shared archive is an artifact read by the JVM at a critical phase of startup. Do not treat it as a harmless cache that untrusted users are allowed to modify.
 
-- Chỉ nhận archive từ **nguồn build/deploy đáng tin cậy**.
-- Thiết lập quyền đọc/ghi phù hợp; tiến trình service thường không cần có quyền **ghi sửa archive đã phát hành**.
-- Kiểm tra checksum/chữ ký tại tầng phát hành khi có yêu cầu supply-chain security.
-- Không dựa vào `-XX:+VerifySharedSpaces` như cơ chế bảo mật mật mã: tùy chọn này thực hiện kiểm tra toàn vẹn kiểu **CRC32**, hữu ích cho phát hiện hỏng dữ liệu tình cờ, không chứng minh người tạo archive đáng tin.
-- Nếu archive không hợp lệ, không cố ép JVM sử dụng để “giữ hiệu năng”; ưu tiên tính đúng đắn, khả năng khởi động và vận hành ổn định.
+- Accept archives only from **trusted build/deploy sources**.
+- Set proper read/write permissions; service processes usually do not need **write/modify access to released archives**.
+- Verify checksums/signatures at release time when supply-chain security is required.
+- Do not rely on `-XX:+VerifySharedSpaces` as a cryptographic security mechanism: it performs **CRC32** integrity checks useful for catching accidental corruption, not proving who built the archive.
+- If an archive is invalid, do not force the JVM to use it to "preserve performance"; prioritize correctness, startability, and operational stability.
 
-Khi archive được dùng chung giữa nhiều JVM, đừng thay thế tệp đang hoạt động một cách tùy tiện. Phát hành archive mới với tên/đường dẫn version hóa và chuyển startup script trong một lần triển khai có kiểm soát.
+When an archive is shared across multiple JVMs, do not overwrite an active file arbitrarily. Release a new archive with a versioned name/path and switch startup scripts in a controlled deployment.
 
-## 15. Tính năng ở JDK mới hơn: không nhầm với hướng dẫn Java 17
+## 15. Features in Newer JDKs: Do Not Confuse with Java 17 Guidance
 
-Cơ chế `-XX:SharedArchiveFile` vẫn có trong tài liệu `java` của **JDK 25**. Các JDK mới cũng có tiện ích mới liên quan tới cache/tối ưu khởi động:
+`-XX:SharedArchiveFile` remains documented in the **JDK 25** `java` manual. Newer JDKs also add conveniences around startup caching/optimization:
 
-- Trên JDK có hỗ trợ `-XX:+AutoCreateSharedArchive`, có thể dùng cùng `-XX:SharedArchiveFile=...` để tạo/nạp dynamic archive tự động theo điều kiện tương ứng. **Không đưa flag này vào ví dụ JDK 17**, bởi nó không phải option được tài liệu Java 17 mô tả cho workflow chuẩn.
-- JDK mới có các cơ chế **AOT cache** riêng, với khả năng và mục tiêu khác nhau. Cần chọn theo tài liệu **đúng phiên bản JDK**; không suy đoán rằng mọi archive CDS và AOT cache đều có định dạng hoặc cờ khởi động giống nhau.
+- On JDKs supporting `-XX:+AutoCreateSharedArchive`, it can be paired with `-XX:SharedArchiveFile=...` to automatically create/load a dynamic archive under corresponding conditions. **Do not include this flag in JDK 17 examples**, as it is not part of the standard Java 17 documented workflow.
+- Newer JDKs have dedicated **AOT cache** mechanisms with different capabilities and goals. Choose according to documentation for the **exact JDK version**; do not assume all CDS archives and AOT caches share the same format or startup flags.
 
-Một ví dụ theo tài liệu JDK 25 (chỉ dùng nếu JDK hiện tại hỗ trợ):
+Example from JDK 25 docs (use only if supported by the current JDK):
 
 ~~~bash
 java -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=app-auto.jsa -cp app.jar ArchiveDemo
 ~~~
 
-Theo mô tả của JDK 25, nếu archive phù hợp đã có thì JVM dùng nó; nếu chưa có, JVM có thể tạo khi ứng dụng thoát; khi JDK build đổi, chính sách tái tạo còn có điều kiện về phiên bản archive trước đó. Không đem lời mô tả này áp đặt cho JDK 17.
+Per JDK 25 documentation, if a suitable archive already exists, the JVM uses it; if not, the JVM can create one at application exit; if the JDK build changes, regeneration rules also apply regarding prior archive versions. Do not project this behavior onto JDK 17.
 
-**Kết luận cho bài Java 10:** lựa chọn ổn định, hiện hành và có ví dụ rõ ràng trên Java 17+ vẫn là **`-XX:SharedArchiveFile` để nạp archive được tạo trước**, kết hợp dynamic dump (`ArchiveClassesAtExit`) hoặc static dump (`-Xshare:dump`) theo nhu cầu.
+**Takeaway for the Java 10 lesson:** the stable, current, and clearly demonstrable option on Java 17+ remains **`-XX:SharedArchiveFile` to load a pre-built archive**, paired with dynamic dump (`ArchiveClassesAtExit`) or static dump (`-Xshare:dump`) as needed.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1 — xác định đúng option
+### Exercise 1 — Identify the Correct Option
 
-Chọn lệnh nạp một dynamic archive đã tạo hợp lệ:
+Choose the command that loads a validly created dynamic archive:
 
 ~~~bash
 # A
@@ -564,39 +564,39 @@ java -XX:SharedArchiveFile=app.jsa -cp app.jar ArchiveDemo
 java -cp app.jar ArchiveDemo -XX:SharedArchiveFile=app.jsa
 ~~~
 
-**Đáp án: B.** A là chế độ **tạo** archive khi thoát, C đặt option sau main class nên chỉ là đối số của ứng dụng.
+**Answer: B.** A is the mode to **create** an archive at exit, and C places the option after the main class so it becomes only an application argument.
 
-### Bài 2 — static dump cần gì?
+### Exercise 2 — What Does Static Dump Need?
 
 ~~~bash
 java -Xshare:dump -XX:SharedClassListFile=app.classlist -XX:SharedArchiveFile=app-static.jsa -cp app.jar
 ~~~
 
-Hỏi: `app.classlist` và `app-static.jsa` khác nhau thế nào?
+Question: How do `app.classlist` and `app-static.jsa` differ?
 
-**Đáp án:** `app.classlist` là **danh sách class làm đầu vào**, còn `app-static.jsa` là **archive được JVM tạo** ở chế độ `-Xshare:dump`.
+**Answer:** `app.classlist` is the **input class list**, whereas `app-static.jsa` is the **archive generated by the JVM** in `-Xshare:dump` mode.
 
-### Bài 3 — Windows dùng dấu nào?
+### Exercise 3 — Which Separator Does Windows Use?
 
-Cần nạp base `base.jsa` và dynamic `top.jsa` trên Windows PowerShell.
+You need to load base `base.jsa` and dynamic `top.jsa` in Windows PowerShell.
 
-**Đáp án:**
+**Answer:**
 
 ~~~powershell
 java "-XX:SharedArchiveFile=base.jsa;top.jsa" -cp app.jar ArchiveDemo
 ~~~
 
-Dấu `;` phân cách hai archive. Trên Linux/macOS, dùng `base.jsa:top.jsa`.
+A semicolon `;` separates the two archives. On Linux/macOS, use `base.jsa:top.jsa`.
 
-### Bài 4 — thiếu archive khi `-Xshare:on`
+### Exercise 4 — Missing Archive with `-Xshare:on`
 
-Một service chạy với `-Xshare:on` và archive bị thay bởi bản không tương thích. Có thể chỉ trông chờ JVM tự bỏ qua archive và luôn khởi động không?
+A service runs with `-Xshare:on` and the archive is replaced with an incompatible one. Can you expect the JVM to always skip the archive and start up anyway?
 
-**Đáp án:** Không. `-Xshare:on` yêu cầu CDS; nếu không thể sử dụng, JVM có thể báo lỗi và dừng. Dùng để kiểm thử/diagnostics, không phải chế độ cưỡng chế an toàn cho production.
+**Answer:** No. `-Xshare:on` requires CDS; if it cannot be used, the JVM can report an error and exit. Use it for testing/diagnostics, not as a safe enforcement mode in production.
 
-### Bài 5 — kiểm tra thành công
+### Exercise 5 — Verifying Success
 
-Một lệnh in đúng:
+A command prints:
 
 ~~~text
 AppCDS demo: sum=15
@@ -604,41 +604,41 @@ Java 17+ supported: true
 Service ready
 ~~~
 
-Có đủ bằng chứng rằng AppCDS được bật và một class ứng dụng đã được dùng từ archive không?
+Is this sufficient proof that AppCDS is enabled and an application class was loaded from the archive?
 
-**Đáp án:** Không. Đây là stdout chức năng; phải kiểm tra **CDS logging** và class-loading log hoặc phép đo phù hợp. Ứng dụng có thể in y như vậy khi CDS bị tắt.
+**Answer:** No. That is functional stdout; you must inspect **CDS logging** and class-loading logs or appropriate measurements. An application prints the exact same output when CDS is disabled.
 
-### Bài 6 — đổi JDK hoặc JAR
+### Exercise 6 — Changing JDK or JAR
 
-Archive được dump khi build image chứa JDK A và `app.jar` phiên bản X. Sau deploy, image chạy JDK B và `app.jar` phiên bản Y nhưng vẫn dùng archive cũ. Điều gì cần làm?
+An archive is dumped during image build with JDK A and `app.jar` version X. After deployment, the image runs JDK B and `app.jar` version Y while keeping the old archive. What must be done?
 
-**Đáp án:** Xem archive là **artifact phụ thuộc JDK và ứng dụng**, tạo/kiểm chứng lại cho image mới. Không bảo đảm dữ liệu class cũ còn hợp lệ dù hai JDK cùng feature version.
+**Answer:** Treat the archive as an **artifact bound to the JDK and application**, and regenerate/re-verify it for the new image. Old class data is not guaranteed valid even if both JDKs share the same feature version.
 
-### Bài 7 — tập class chưa được load
+### Exercise 7 — Classes Not Yet Loaded
 
-Trong lần dynamic dump, một màn hình quản trị chỉ mở sau khi người dùng đăng nhập, nên các class của màn hình đó chưa được tải. Có thể khẳng định toàn bộ class màn hình quản trị đã nằm trong `app-dynamic.jsa` không?
+During a dynamic dump run, an admin screen only opens after login, so its classes were not loaded. Can you claim all admin screen classes are already in `app-dynamic.jsa`?
 
-**Đáp án:** Không. Dynamic dump dựa trên class đã load và đủ điều kiện trong lần chạy tạo archive. Muốn mở rộng tập class, cần kịch bản tải class đại diện hoặc một cách chuẩn bị archive được hỗ trợ.
+**Answer:** No. Dynamic dumping is based on classes loaded and eligible during the archive-creation run. To expand class coverage, you need a representative class-loading scenario or another supported archive preparation approach.
 
-## 17. Ghi nhớ nhanh và nguồn tài liệu chuẩn
+## 17. Quick Recap and Standard References
 
-- **`-XX:SharedArchiveFile=<path>`** chọn đường dẫn CDS archive; trong chế độ static dump còn chỉ định **đích ghi**.
-- **Dynamic**: lần chuẩn bị dùng `-XX:ArchiveClassesAtExit=...`, lần chạy sau dùng `-XX:SharedArchiveFile=...`.
-- **Static**: `DumpLoadedClassList` → `-Xshare:dump` với `SharedClassListFile` và `SharedArchiveFile` → chạy với `SharedArchiveFile`.
-- Nếu có hai tầng: **base static + top dynamic**. Dùng `:` trên Linux/macOS, `;` trên Windows.
-- **`-Xshare:auto`** cho phép dùng CDS khi phù hợp; **`-Xshare:on`** dành cho kiểm thử cưỡng chế; **`-Xshare:off`** cho baseline/debug.
-- Xác minh bằng `-Xlog:cds=info` và `-Xlog:class+load=info` thay vì chỉ nhìn sự tồn tại của file.
-- Archive gắn với **JDK build, JAR/classpath và môi trường tương thích**; thay chúng cần kiểm chứng hoặc tạo lại.
-- Tính năng mới như `AutoCreateSharedArchive` phải được dùng theo **JDK thực tế**, không tự thêm vào lệnh Java 17.
-- AppCDS là **tối ưu vận hành**, không phải cơ chế bảo mật, không thay thế JAR và không cam kết startup nhanh hơn trong mọi ứng dụng.
+- **`-XX:SharedArchiveFile=<path>`** selects the CDS archive path; in static dump mode it also specifies the **write destination**.
+- **Dynamic**: prepare with `-XX:ArchiveClassesAtExit=...`, run afterward with `-XX:SharedArchiveFile=...`.
+- **Static**: `DumpLoadedClassList` → `-Xshare:dump` with `SharedClassListFile` and `SharedArchiveFile` → run with `SharedArchiveFile`.
+- When using two layers: **static base + dynamic top**. Use `:` on Linux/macOS, `;` on Windows.
+- **`-Xshare:auto`** allows CDS when suitable; **`-Xshare:on`** is for strict testing; **`-Xshare:off`** is for baseline/debugging.
+- Verify using `-Xlog:cds=info` and `-Xlog:class+load=info` instead of merely checking file existence.
+- Archives are tied to a **compatible JDK build, JAR/classpath, and environment**; changing them requires verification or regeneration.
+- Newer features like `AutoCreateSharedArchive` must be used according to the **actual JDK**, not added blindly to Java 17 commands.
+- AppCDS is an **operational optimization**, not a security mechanism, not a JAR replacement, and not a promise of faster startup in every application.
 
-Nguồn chính thức và đang được duy trì:
+Official and actively maintained sources:
 
-1. [Java SE 17 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#application-class-data-sharing): cú pháp `SharedArchiveFile`, static/dynamic dump, classpath, logging.
-2. [Java SE 17 — Class Data Sharing](https://docs.oracle.com/en/java/javase/17/vm/class-data-sharing.html): mục tiêu CDS, các chế độ `-Xshare`.
-3. [Java SE 25 — The java Command, AppCDS/AutoCreateSharedArchive](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): API/option còn tồn tại, cải tiến theo phiên bản JDK mới.
-4. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): nền tảng AppCDS.
-5. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): nền tảng dynamic archive.
-6. [dev.java — Java launcher, Dynamic CDS archive](https://dev.java/learn/jvm/tools/core/java/): hướng dẫn workflow từ trang học Java chính thức.
+1. [Java SE 17 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#application-class-data-sharing): `SharedArchiveFile` syntax, static/dynamic dump, classpath, logging.
+2. [Java SE 17 — Class Data Sharing](https://docs.oracle.com/en/java/javase/17/vm/class-data-sharing.html): CDS goals and `-Xshare` modes.
+3. [Java SE 25 — The java Command, AppCDS/AutoCreateSharedArchive](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): enduring APIs/options and improvements across newer JDKs.
+4. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): foundation of AppCDS.
+5. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): foundation of dynamic archives.
+6. [dev.java — Java launcher, Dynamic CDS archive](https://dev.java/learn/jvm/tools/core/java/): workflow guidance from the official Java learning site.
 
-**Kết luận:** `-XX:SharedArchiveFile` là cách chỉ định **đúng kho AppCDS/CDS JVM sẽ dùng**. Để vận hành thành công, không chỉ cung cấp tên file: cần **tạo archive đúng phương pháp, giữ JDK/JAR/classpath tương thích, đặt option trước main class, kiểm tra log khi chạy và kiểm soát vòng đời archive khi triển khai**.
+**Conclusion:** `-XX:SharedArchiveFile` is how you specify **the exact AppCDS/CDS archive the JVM will use**. To operate it successfully, providing a filename alone is not enough: you must **create the archive properly, keep the JDK/JAR/classpath compatible, place the option before the main class, verify logs at runtime, and manage the archive lifecycle across deployments**.

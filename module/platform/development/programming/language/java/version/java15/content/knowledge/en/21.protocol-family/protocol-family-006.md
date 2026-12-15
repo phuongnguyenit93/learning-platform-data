@@ -1,46 +1,46 @@
-# UnsupportedOperationException khi nền tảng không hỗ trợ protocol family (Java 15+)
+# UnsupportedOperationException When the Platform Does Not Support a Protocol Family (Java 15+)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi tạo socket/channel trong Java NIO, lập trình viên có thể chủ động chọn **họ giao thức** (*protocol family*). Ví dụ, `StandardProtocolFamily.INET` đại diện IPv4, `INET6` đại diện IPv6. Tuy nhiên, việc một enum hay overload API tồn tại trong JDK **không bảo đảm hệ điều hành, cấu hình mạng hoặc loại channel đang sử dụng hỗ trợ họ giao thức đó**.
+When creating sockets/channels in Java NIO, developers can explicitly select a **protocol family**. For example, `StandardProtocolFamily.INET` represents IPv4, and `INET6` represents IPv6. However, the mere existence of an enum constant or API overload in the JDK **does not guarantee the operating system, network configuration, or channel kind in use supports that protocol family**.
 
-Trong trường hợp được quy định bởi hợp đồng, lời gọi như:
+In cases specified by the contract, a call such as:
 
 ```java
 DatagramChannel.open(StandardProtocolFamily.INET6);
 ```
 
-có thể ném **`UnsupportedOperationException`** nếu IPv6 không được hỗ trợ/không được bật trên nền tảng. Đây là một **exception runtime** mang ý nghĩa *khả năng được yêu cầu không được cung cấp*, không phải kết quả kết nối mạng thất bại tạm thời.
+can throw **`UnsupportedOperationException`** if IPv6 is not supported or enabled on the platform. This is a **runtime exception** meaning *the requested capability is not provided*, not a transient network connection failure.
 
-Bài học thuộc nhóm **Protocol family** trong Java 15 và làm rõ:
+This lesson belongs to the **Protocol family** group in Java 15 and clarifies:
 
-1. Khái niệm `ProtocolFamily`, `StandardProtocolFamily.INET`, `INET6`, `UNIX` và phạm vi các API NIO.
-2. Khi nào `DatagramChannel.open(ProtocolFamily)` ném `UnsupportedOperationException`; vì sao `UNIX` không áp dụng cho datagram channel dù socket Unix-domain có thể tồn tại cho stream channel.
-3. Cách phân biệt `UnsupportedOperationException`, `IOException`, `UnsupportedAddressTypeException` và lỗi socket option.
-4. Cách xử lý tính năng tùy chọn một cách **có kiểm soát**, chỉ fallback IPv4 khi yêu cầu nghiệp vụ thật sự cho phép.
-5. Cách kiểm thử có tính di động: không hardcode kết quả “IPv6 luôn có” hoặc “IPv6 luôn lỗi”.
-6. Một ví dụ Java hoàn chỉnh, chạy trên **JDK 17+**, sử dụng public API và có stdout ổn định trong môi trường cho phép UDP loopback.
+1. The concepts of `ProtocolFamily`, `StandardProtocolFamily.INET`, `INET6`, `UNIX`, and the scope of NIO APIs.
+2. When `DatagramChannel.open(ProtocolFamily)` throws `UnsupportedOperationException`; why `UNIX` does not apply to datagram channels even when Unix-domain sockets exist for stream channels.
+3. How to distinguish `UnsupportedOperationException`, `IOException`, `UnsupportedAddressTypeException`, and socket option errors.
+4. How to handle optional features in a **controlled way**, falling back to IPv4 only when business requirements genuinely allow it.
+5. How to write portable tests: do not hardcode “IPv6 is always present” or “IPv6 always errors”.
+6. A complete Java example, runnable on **JDK 17+**, using public APIs and producing stable stdout in environments permitting UDP loopback.
 
-**Phạm vi kiến thức hiện hành:** `DatagramChannel.open(ProtocolFamily)` là API từ Java 7; `SocketChannel.open(ProtocolFamily)` và `ServerSocketChannel.open(ProtocolFamily)` có từ **Java 15**. `StandardProtocolFamily.UNIX` được bổ sung từ **Java 16**, và được dùng trong ví dụ JDK 17+ để tạo một ca không hỗ trợ rõ ràng. Những quy tắc được mô tả vẫn có hiệu lực trên các JDK hiện đại, không dựa vào API nội bộ/legacy.
+**Current knowledge scope:** `DatagramChannel.open(ProtocolFamily)` is a Java 7 API; `SocketChannel.open(ProtocolFamily)` and `ServerSocketChannel.open(ProtocolFamily)` were introduced in **Java 15**. `StandardProtocolFamily.UNIX` was added in **Java 16** and is used in the JDK 17+ example to produce a clear unsupported case. The described rules remain valid on modern JDKs and do not rely on internal/legacy APIs.
 
-## 1. ProtocolFamily là gì?
+## 1. What Is ProtocolFamily?
 
-`java.net.ProtocolFamily` là interface mô tả một họ giao thức. Java cung cấp enum chuẩn `java.net.StandardProtocolFamily`:
+`java.net.ProtocolFamily` is an interface describing a protocol family. Java provides the standard enum `java.net.StandardProtocolFamily`:
 
-| Giá trị | Ý nghĩa | Phạm vi thực tế |
+| Value | Meaning | Practical scope |
 | --- | --- | --- |
-| `INET` | Internet Protocol Version 4 (IPv4) | Datagram UDP IPv4; socket TCP IPv4 |
-| `INET6` | Internet Protocol Version 6 (IPv6) | Datagram UDP IPv6; socket TCP IPv6 khi nền tảng hỗ trợ |
-| `UNIX` | Unix-domain / local interprocess communication | Socket **stream** qua `SocketChannel`/`ServerSocketChannel` từ Java 16 nếu nền tảng hỗ trợ; **không** được `DatagramChannel` hỗ trợ |
+| `INET` | Internet Protocol Version 4 (IPv4) | UDP IPv4 datagrams; TCP IPv4 sockets |
+| `INET6` | Internet Protocol Version 6 (IPv6) | UDP IPv6 datagrams; TCP IPv6 sockets when supported by platform |
+| `UNIX` | Unix-domain / local interprocess communication | **Stream** sockets via `SocketChannel`/`ServerSocketChannel` since Java 16 if supported by platform; **not** supported by `DatagramChannel` |
 
-**Hai câu hỏi phải tách riêng:**
+**Two questions must be kept separate:**
 
-- **API/class có chấp nhận loại family này không?** Chẳng hạn `DatagramChannel` chỉ hỗ trợ datagram Internet protocol; Unix-domain sockets **không được hỗ trợ** bởi `DatagramChannel`.
-- **Nền tảng hiện tại có hỗ trợ family mà API cho phép không?** Một môi trường có thể không có IPv6, bị cấu hình tắt IPv6, hoặc provider không mở được channel tương ứng.
+- **Does the API/class accept this family type?** For example, `DatagramChannel` only supports Internet protocol datagrams; Unix-domain sockets **are not supported** by `DatagramChannel`.
+- **Does the current platform support the family permitted by the API?** An environment may lack IPv6, have IPv6 disabled by configuration, or the provider may be unable to open the corresponding channel.
 
-Ngay cả khi đã mở channel được, kết nối tới một endpoint cụ thể còn tùy routing, bind address, firewall và trạng thái mạng. **Có thể mở family không đồng nghĩa có thể truyền dữ liệu tới mọi địa chỉ trong family ấy.**
+Even after successfully opening the channel, connecting to a specific endpoint still depends on routing, bind address, firewall, and network state. **Being able to open a family does not mean being able to transfer data to every address in that family.**
 
-### 1.1. Các overload liên quan
+### 1.1. Related Overloads
 
 ```java
 DatagramChannel.open();
@@ -48,65 +48,65 @@ DatagramChannel.open(StandardProtocolFamily.INET);
 DatagramChannel.open(StandardProtocolFamily.INET6);
 ```
 
-- `open()` chọn protocol family phụ thuộc nền tảng/cấu hình; tài liệu nói **không xác định trước family** của socket được mở.
-- `open(INET)` chủ động yêu cầu IPv4.
-- `open(INET6)` chủ động yêu cầu IPv6 và có thể ném `UnsupportedOperationException` nếu family này không khả dụng.
+- `open()` chooses a protocol family dependent on platform/configuration; the documentation states the opened socket's family is **unspecified**.
+- `open(INET)` explicitly requests IPv4.
+- `open(INET6)` explicitly requests IPv6 and may throw `UnsupportedOperationException` if this family is unavailable.
 
-Với UDP multicast, nên **chọn family phù hợp với loại địa chỉ của multicast group**. Không dùng một family “bất kỳ mở được” rồi kỳ vọng nó join được mọi nhóm IPv4/IPv6.
+For UDP multicast, you should **choose the family matching the address type of the multicast group**. Do not open “whichever family works” and expect it to join any IPv4/IPv6 group.
 
-Trong Java 15, các lựa chọn family cho stream channel cũng được mở rộng:
+In Java 15, family selection for stream channels was also expanded:
 
 ```java
 SocketChannel.open(StandardProtocolFamily.INET);
 ServerSocketChannel.open(StandardProtocolFamily.INET6);
 ```
 
-Các lệnh trên cũng có thể ném `UnsupportedOperationException` nếu family được yêu cầu không được hỗ trợ. Không nhầm chúng với UDP: `SocketChannel` là channel **stream-oriented** (thường dùng cho TCP/Unix-domain), còn `DatagramChannel` là **datagram-oriented**.
+Those calls can also throw `UnsupportedOperationException` if the requested family is unsupported. Do not confuse them with UDP: `SocketChannel` is **stream-oriented** (typically TCP/Unix-domain), while `DatagramChannel` is **datagram-oriented**.
 
-## 2. Chính xác khi nào UnsupportedOperationException xuất hiện?
+## 2. Exactly When Does UnsupportedOperationException Appear?
 
-Tài liệu chính thức của `DatagramChannel.open(ProtocolFamily)` ghi rõ:
+The official documentation for `DatagramChannel.open(ProtocolFamily)` explicitly states:
 
-- Ném **`UnsupportedOperationException`** nếu *specified protocol family is not supported*.
-- Ví dụ do tài liệu đưa ra là `StandardProtocolFamily.INET6` nhưng IPv6 không được bật trên nền tảng.
-- Có thể ném **`IOException`** khi phát sinh lỗi I/O độc lập với khái niệm family hỗ trợ.
+- Throws **`UnsupportedOperationException`** if *the specified protocol family is not supported*.
+- The example given in the documentation is `StandardProtocolFamily.INET6` when IPv6 is not enabled on the platform.
+- May throw **`IOException`** when an I/O error occurs independent of family support.
 
-`UnsupportedOperationException` kế thừa `RuntimeException`, do đó là **unchecked exception**. Dù chữ ký phương thức chỉ khai báo `throws IOException`, bạn vẫn phải xử lý trường hợp không hỗ trợ nếu yêu cầu khả năng đa nền tảng.
+`UnsupportedOperationException` extends `RuntimeException`, so it is an **unchecked exception**. Even though the method signature only declares `throws IOException`, you still must handle the unsupported case if cross-platform capability is required.
 
-Ví dụ:
+Example:
 
 ```java
 try (DatagramChannel channel =
         DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // Ở đây chỉ biết mở được channel IPv6.
-    // Còn phải bind/connect/send/receive theo yêu cầu thật.
+    // Here we only know an IPv6 channel was opened.
+    // You still must bind/connect/send/receive per real requirements.
 } catch (UnsupportedOperationException unsupportedIpv6) {
-    // Môi trường/provider không hỗ trợ family IPv6 được yêu cầu.
+    // Environment/provider does not support the requested IPv6 family.
 }
 ```
 
-Đoạn này là **mã minh họa trong phương thức có khai báo `throws IOException` hoặc bắt IOException riêng**. Trong nhánh catch không thể tự kết luận lỗi DNS, remote server không chạy, hay người dùng đã tắt firewall.
+This is an **illustrative snippet inside a method declaring `throws IOException` or catching IOException separately**. Inside the catch block, you cannot conclude it was a DNS failure, a down remote server, or that the user disabled a firewall.
 
-### 2.1. Không phải mọi exception liên quan đến network đều là unsupported family
+### 2.1. Not Every Network-Related Exception Means Unsupported Family
 
-| Exception | Thường xuất hiện ở đâu | Ý nghĩa cần phân biệt |
+| Exception | Where it typically occurs | Meaning to distinguish |
 | --- | --- | --- |
-| `UnsupportedOperationException` | `open(family)` với family không hỗ trợ, hoặc `setOption` với socket option không hỗ trợ | Yêu cầu khả năng mà channel/provider không cung cấp |
-| `IOException` | `open`, `bind`, `connect`, `send`, `receive` | Lỗi I/O/hệ điều hành/tài nguyên hoặc mạng; **không mặc định** là family không được hỗ trợ |
-| `UnsupportedAddressTypeException` | `bind/connect/send` với kiểu `SocketAddress` không được channel chấp nhận | Sai **kiểu địa chỉ endpoint**, không phải nhất thiết lỗi family ở lúc tạo channel |
-| `UnresolvedAddressException` | `connect/send` với địa chỉ Inet chưa được resolve phù hợp | Địa chỉ đích chưa có địa chỉ IP cụ thể |
-| `IllegalArgumentException` | Ví dụ giá trị socket option không hợp lệ | Tham số sai, không phải tính năng family thiếu |
-| `ClosedChannelException` | Gọi I/O lên channel đã đóng | Vòng đời tài nguyên sai |
-| `SecurityException` | Một thao tác bị từ chối bởi cơ chế kiểm soát phù hợp nếu áp dụng | Vấn đề quyền; không tương đương unsupported family |
+| `UnsupportedOperationException` | `open(family)` with unsupported family, or `setOption` with unsupported socket option | Requests a capability not provided by the channel/provider |
+| `IOException` | `open`, `bind`, `connect`, `send`, `receive` | I/O, OS, resource, or network error; **not by default** an unsupported family |
+| `UnsupportedAddressTypeException` | `bind/connect/send` with a `SocketAddress` type not accepted by the channel | Wrong **endpoint address type**, not necessarily a family error at channel creation |
+| `UnresolvedAddressException` | `connect/send` with an Inet address not properly resolved | Target address does not yet have a concrete IP address |
+| `IllegalArgumentException` | E.g., invalid socket option value | Bad argument, not a missing family feature |
+| `ClosedChannelException` | Performing I/O on a closed channel | Incorrect resource lifecycle |
+| `SecurityException` | Operation denied by applicable access-control mechanism | Permission issue; not equivalent to unsupported family |
 
-Không dựa vào thông báo exception (*message*) như `"IPv6 not available"` hoặc tên lớp implementation để quyết định logic. Thông báo có thể khác giữa provider/JDK/OS. Sử dụng **loại exception**, thông tin family đã yêu cầu và ngữ cảnh thao tác.
+Do not rely on exception messages such as `"IPv6 not available"` or implementation class names to drive logic. Messages can vary across providers/JDKs/OSes. Use the **exception type**, the requested family, and operation context.
 
-### 2.2. Vì sao không catch IOException rồi tự động chuyển IPv4?
+### 2.2. Why Not Catch IOException and Automatically Switch to IPv4?
 
-Ví dụ sai:
+Bad example:
 
 ```java
-// Mã minh họa anti-pattern, không nên dùng làm fallback chung.
+// Illustrative anti-pattern; do not use as a general fallback.
 try {
     return DatagramChannel.open(StandardProtocolFamily.INET6);
 } catch (Exception anyProblem) {
@@ -114,90 +114,90 @@ try {
 }
 ```
 
-Lỗi:
+Flaws:
 
-- `IOException` có thể là cạn tài nguyên, lỗi hệ điều hành, lỗi cấu hình hoặc sự cố khác; fallback có thể **che giấu lỗi thực**.
-- Chuyển từ IPv6 sang IPv4 thay đổi semantics địa chỉ và chính sách bảo mật. Nếu đích chỉ có IPv6 hoặc là nhóm multicast IPv6, fallback IPv4 không đáp ứng mục tiêu.
-- Catch `Exception` quá rộng có thể bắt cả lỗi tham số/programming bug rồi giả vờ đó là “nền tảng không hỗ trợ”.
+- `IOException` could be resource exhaustion, an OS error, misconfiguration, or another failure; falling back can **hide the real error**.
+- Switching from IPv6 to IPv4 alters address semantics and security policies. If the destination is IPv6-only or an IPv6 multicast group, an IPv4 fallback cannot meet the goal.
+- Catching `Exception` too broadly can swallow argument errors or programming bugs and pretend it was “platform not supported”.
 
-Cách đúng là **chỉ bắt trường hợp không hỗ trợ mà bạn muốn xử lý**, chỉ chuyển sang phương án khác khi **nghiệp vụ cho phép**, và để các lỗi I/O bất ngờ được xử lý/ghi nhận đúng.
+The right approach is to **catch only the unsupported case you intend to handle**, switch alternatives only when **business requirements permit**, and let unexpected I/O errors be handled/logged properly.
 
-## 3. Trường hợp chắc chắn không phù hợp: UNIX với DatagramChannel
+## 3. Guaranteed Incompatibility: UNIX with DatagramChannel
 
-Từ **Java 16**, `StandardProtocolFamily.UNIX` mô tả Unix-domain socket để giao tiếp nội bộ giữa tiến trình, không qua IP. Tuy nhiên, API note của `DatagramChannel.open(ProtocolFamily)` nói rõ **Unix domain sockets are not supported**.
+Starting in **Java 16**, `StandardProtocolFamily.UNIX` describes Unix-domain sockets for internal interprocess communication, without IP. However, the API note of `DatagramChannel.open(ProtocolFamily)` explicitly states **Unix domain sockets are not supported**.
 
-Vì vậy, với JDK 17+ và provider NIO chuẩn:
+Therefore, with JDK 17+ and the standard NIO provider:
 
 ```java
 try (DatagramChannel unused =
         DatagramChannel.open(StandardProtocolFamily.UNIX)) {
-    // Không phải cách tạo Unix-domain datagram.
+    // Not a way to create Unix-domain datagrams.
 } catch (UnsupportedOperationException expected) {
-    System.out.println("DatagramChannel khong ho tro UNIX");
+    System.out.println("DatagramChannel does not support UNIX");
 }
 ```
 
-Đây là một **negative test tốt**, vì không cần cố tắt IPv6 của OS để tạo lỗi. Nó kiểm tra **family không phù hợp với loại channel**, chứ không chứng minh hệ điều hành không hỗ trợ mọi loại Unix-domain socket.
+This is a **good negative test**, because it does not require disabling OS IPv6 to trigger the error. It tests a **family incompatible with the channel kind**, rather than proving the OS does not support any kind of Unix-domain socket.
 
-### 3.1. UNIX có thể dùng cho stream socket, không phải DatagramChannel
+### 3.1. UNIX Can Be Used for Stream Sockets, Not DatagramChannel
 
-Khi môi trường hỗ trợ và sử dụng Java 16+, các API:
+When the environment supports it and Java 16+ is used, the APIs:
 
 ```java
 SocketChannel.open(StandardProtocolFamily.UNIX);
 ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 ```
 
-có thể mở **Unix-domain stream channel**. Kết quả còn phụ thuộc vào hỗ trợ của hệ điều hành/provider, nên cần xử lý `UnsupportedOperationException` khi không được hỗ trợ.
+can open **Unix-domain stream channels**. The result still depends on OS/provider support, so handle `UnsupportedOperationException` when unsupported.
 
-Một class hoặc enum constant `UNIX` xuất hiện trong JDK **không có nghĩa mọi loại socket đều dùng được nó**. Không được “chữa” lỗi `DatagramChannel.open(UNIX)` bằng cách chuyển sang `DatagramChannel.open(INET)`: đó là chuyển từ **local IPC** sang mạng IP, làm thay đổi mô hình địa chỉ, quyền và truyền thông.
+A class or `UNIX` enum constant existing in the JDK **does not mean every socket kind can use it**. Do not “fix” a `DatagramChannel.open(UNIX)` error by switching to `DatagramChannel.open(INET)`: that switches from **local IPC** to IP networking, changing the addressing, permission, and communication model.
 
-Cũng đừng cho rằng `SocketChannel.socket()` trên Unix-domain channel luôn trả một `java.net.Socket` kiểu IP; API này có điều kiện và có thể ném `UnsupportedOperationException` khi channel không phải Internet protocol socket. Hãy dùng chính `SocketChannel` khi đã chọn UNIX.
+Also do not assume `SocketChannel.socket()` on a Unix-domain channel always returns an IP-style `java.net.Socket`; this API is conditional and can throw `UnsupportedOperationException` when the channel is not an Internet protocol socket. Use `SocketChannel` directly when choosing `UNIX`.
 
-**Chú ý phiên bản Java:** `UNIX` là điểm bổ sung của **Java 16**, không có trong StandardProtocolFamily của Java 15. Bài minh họa dùng `javac --release 17` nên hợp lệ; muốn biên dịch phần UDP thuần cho Java 15, chỉ dùng các family/API có ở release 15.
+**Java version note:** `UNIX` was added in **Java 16** and is not in Java 15's `StandardProtocolFamily`. The demo uses `javac --release 17` and is valid; to compile pure UDP code for Java 15, use only families/APIs present in release 15.
 
-## 4. Khả năng hỗ trợ là thuộc tính của môi trường chạy, không phải của mã nguồn
+## 4. Support Is a Runtime Property, Not a Source-Code Property
 
-Một ứng dụng có thể:
+An application can:
 
-- Biên dịch trên JDK có `StandardProtocolFamily.INET6`.
-- Chạy trên máy có IPv6 hỗ trợ đầy đủ; `DatagramChannel.open(INET6)` thành công.
-- Chạy ở container hoặc cấu hình OS/provider không hỗ trợ IPv6; cùng lời gọi có thể ném `UnsupportedOperationException`.
+- Compile on a JDK that has `StandardProtocolFamily.INET6`.
+- Run on a machine with full IPv6 support; `DatagramChannel.open(INET6)` succeeds.
+- Run in a container or OS/provider configuration without IPv6 support; the same call can throw `UnsupportedOperationException`.
 
-**Biên dịch thành công không chứng minh hỗ trợ lúc chạy.** Sự tồn tại của enum `INET6` cũng không phải một “feature flag” báo IPv6 bật.
+**Successful compilation does not prove runtime support.** The existence of the `INET6` enum constant is also not a “feature flag” indicating IPv6 is enabled.
 
-Tương tự, điều kiện:
+Likewise, checking:
 
 ```java
 InetAddress address = InetAddress.getByName("::1");
 ```
 
-không phải phép thử đầy đủ cho việc socket IPv6 có thể **bind/communicate** theo yêu cầu. Chuyển chuỗi địa chỉ thành một object có thể làm được trong khi network stack/container vẫn không cho phép thao tác socket đó.
+is not a sufficient test of whether an IPv6 socket can **bind/communicate** as needed. Parsing an address string into an object may succeed while the network stack/container still forbids the socket operation.
 
-Cần kiểm thử đúng thao tác mà ứng dụng yêu cầu:
+You must test the exact operation your application needs:
 
-- **Chỉ cần biết mở được channel?** Thử `DatagramChannel.open(INET6)`.
-- **Cần listen trên IPv6 loopback?** Thử bind đến `::1` bằng channel phù hợp.
-- **Cần truy cập đích IPv6 từ xa?** Kiểm tra DNS/địa chỉ, route, firewall, send/receive hoặc giao thức ứng dụng.
-- **Cần IPv6 multicast?** Kiểm tra family, địa chỉ nhóm, interface, quyền join group và hỗ trợ multicast thực tế.
+- **Only need to know if a channel can be opened?** Try `DatagramChannel.open(INET6)`.
+- **Need to listen on IPv6 loopback?** Try binding to `::1` with the appropriate channel.
+- **Need to reach a remote IPv6 destination?** Verify DNS/address, route, firewall, send/receive, or application protocol.
+- **Need IPv6 multicast?** Verify family, group address, interface, permission to join the group, and actual multicast support.
 
-Đừng gộp tất cả thành một boolean “IPv6 supported” duy nhất nếu ứng dụng cần nhiều khả năng khác nhau.
+Do not collapse all of these into a single “IPv6 supported” boolean if the application relies on multiple distinct capabilities.
 
-## 5. Thiết kế fallback IPv6 → IPv4 an toàn
+## 5. Designing a Safe IPv6 → IPv4 Fallback
 
-Fallback chỉ hợp lý nếu **yêu cầu chấp nhận cả IPv6 và IPv4**. Ví dụ dịch vụ có cả A/AAAA record, cho phép truyền UDP qua cả hai; ứng dụng chọn cách khả dụng theo chính sách. Ngược lại, một multicast group IPv6 hoặc endpoint chỉ có AAAA record **không thể chuyển sang IPv4** chỉ vì channel IPv6 không mở được.
+Fallback only makes sense if **requirements accept both IPv6 and IPv4**. For instance, a service has both A/AAAA records and allows UDP over either; the application chooses what is available per policy. Conversely, an IPv6 multicast group or an AAAA-only endpoint **cannot switch to IPv4** merely because opening an IPv6 channel failed.
 
-Một phương án đơn giản:
+A straightforward approach:
 
-1. Xác định family mong muốn và family thay thế **được phép bởi nghiệp vụ** trước khi mở.
-2. Gọi `DatagramChannel.open(preferred)`.
-3. Nếu `UnsupportedOperationException` và policy có cho phép fallback: thử `DatagramChannel.open(alternative)`.
-4. Nếu `IOException`, để lỗi được xử lý như I/O failure; **không coi nó là bằng chứng family không được hỗ trợ**.
-5. Ghi nhớ family đã chọn theo nhánh của chính code (vì `DatagramChannel` không cung cấp một phương thức public đơn giản `getProtocolFamily()` để bạn giả định dùng).
-6. Sử dụng địa chỉ đích và multicast group **tương thích với family được chọn**; không dùng IPv6-only address với channel IPv4.
-7. Đóng những channel đã mở bằng `try-with-resources`.
+1. Determine the preferred family and the alternative family **permitted by business rules** before opening.
+2. Call `DatagramChannel.open(preferred)`.
+3. On `UnsupportedOperationException`, if policy permits fallback: try `DatagramChannel.open(alternative)`.
+4. On `IOException`, let it be handled as an I/O failure; **do not treat it as proof the family is unsupported**.
+5. Record the chosen family in your own code branch (since `DatagramChannel` does not expose a simple public `getProtocolFamily()` method for you to assume).
+6. Use destination addresses and multicast groups **compatible with the chosen family**; do not use an IPv6-only address with an IPv4 channel.
+7. Close opened channels with `try-with-resources`.
 
-Để thể hiện chính sách rõ ràng, một helper có thể trả cả channel và family đã được chọn:
+To make the policy explicit, a helper can return both the channel and the selected family:
 
 ```java
 private static final class OpenedUdp implements AutoCloseable {
@@ -215,26 +215,26 @@ private static final class OpenedUdp implements AutoCloseable {
 }
 ```
 
-Đây là **trích đoạn class lồng**, cần imports và context; chương trình hoàn chỉnh phía dưới sử dụng nó trong một class có thể biên dịch trực tiếp.
+This is a **nested class excerpt**, requiring imports and context; the complete program below uses it inside a directly compilable class.
 
-### 5.1. Cẩn thận không hạ cấp giao thức một cách im lặng
+### 5.1. Be Careful Not to Silently Downgrade the Protocol
 
-Không phải mọi fallback đều là tương đương:
+Not all fallbacks are equivalent:
 
-| Mục tiêu gốc | Fallback IPv4 có hợp lệ? | Lý do |
+| Original goal | Is IPv4 fallback valid? | Reason |
 | --- | --- | --- |
-| Dịch vụ UDP có endpoint IPv4 **và** IPv6 được phép | Có thể | Cần chọn đúng địa chỉ IPv4 và bảo toàn policy |
-| IPv6 multicast group cố định | Không | Group IPv6 không phải group IPv4 |
-| Endpoint chỉ hỗ trợ IPv6 | Không | Không có đích IPv4 tương đương |
-| Unix-domain IPC qua filesystem path | Không | IP/UDP khác hoàn toàn local socket semantics |
-| Hệ thống yêu cầu bind `::1` | Không | Loopback IPv4 `127.0.0.1` không thay thế trực tiếp `::1` |
-| Hệ thống có quy tắc mã hóa/xác thực theo từng transport | Tùy chính sách | Không được fallback làm thay đổi điều kiện bảo mật |
+| UDP service with permitted IPv4 **and** IPv6 endpoints | Possibly | Must pick a matching IPv4 address and preserve policy |
+| Fixed IPv6 multicast group | No | An IPv6 group is not an IPv4 group |
+| Endpoint supporting IPv6 only | No | No equivalent IPv4 destination exists |
+| Unix-domain IPC via filesystem path | No | IP/UDP has completely different semantics from local sockets |
+| System requiring bind to `::1` | No | IPv4 loopback `127.0.0.1` does not directly substitute for `::1` |
+| System with per-transport encryption/auth rules | Policy-dependent | Fallback must not alter security conditions |
 
-**Một thông điệp “unsupported family” tốt hơn một fallback âm thầm trái policy.**
+**An “unsupported family” message is better than a silent fallback that violates policy.**
 
-## 6. Phân biệt chọn protocol family và socket option
+## 6. Distinguishing Protocol Family Selection from Socket Options
 
-Ngoài `open(family)`, các network channel có phương thức:
+Besides `open(family)`, network channels provide methods:
 
 ```java
 channel.supportedOptions();
@@ -242,20 +242,20 @@ channel.setOption(StandardSocketOptions.SO_RCVBUF, 64 * 1024);
 channel.getOption(StandardSocketOptions.SO_RCVBUF);
 ```
 
-Những lời gọi trên là **mã minh họa**, giả định `channel` là một đối tượng `NetworkChannel` phù hợp và đã được mở.
+These calls are **illustrative code**, assuming `channel` is an appropriate opened `NetworkChannel`.
 
-Theo Java API, `setOption`/`getOption` cũng có thể ném **`UnsupportedOperationException`** khi option đó không được channel hỗ trợ. Vì vậy trong log phải xác định **thao tác nào ném lỗi**:
+Per the Java API, `setOption`/`getOption` can also throw **`UnsupportedOperationException`** when an option is not supported by the channel. Therefore, logs must identify **which operation threw the error**:
 
-- `DatagramChannel.open(INET6)` không hỗ trợ: vấn đề family.
-- `channel.setOption(option, value)` không hỗ trợ: vấn đề option.
-- `channel.bind(address)` sai loại địa chỉ: có thể là `UnsupportedAddressTypeException`.
-- `channel.setOption(option, invalidValue)`: có thể là `IllegalArgumentException`.
+- `DatagramChannel.open(INET6)` unsupported: family issue.
+- `channel.setOption(option, value)` unsupported: option issue.
+- `channel.bind(address)` wrong address kind: may be `UnsupportedAddressTypeException`.
+- `channel.setOption(option, invalidValue)`: may be `IllegalArgumentException`.
 
-Không dùng một catch `UnsupportedOperationException` bao quanh toàn bộ quá trình khởi tạo rồi kết luận tất cả đều do IPv6 bị tắt. Ghi rõ pha `OPEN_FAMILY`, `SET_OPTION`, `BIND`, `CONNECT` trong xử lý lỗi/telemetry.
+Do not wrap the entire initialization process in a single `UnsupportedOperationException` catch and conclude all failures mean IPv6 is disabled. Record clear phases `OPEN_FAMILY`, `SET_OPTION`, `BIND`, `CONNECT` in error handling/telemetry.
 
-### 6.1. Feature detection qua supportedOptions
+### 6.1. Feature Detection via supportedOptions
 
-`supportedOptions()` công bố tập `SocketOption<?>` được channel hỗ trợ. Ví dụ:
+`supportedOptions()` advertises the set of `SocketOption<?>` supported by the channel. Example:
 
 ```java
 try (DatagramChannel channel =
@@ -268,25 +268,25 @@ try (DatagramChannel channel =
 }
 ```
 
-Điều này không có nghĩa `supportedOptions()` là API liệt kê tất cả *protocol family* của máy. Nó liệt kê **socket option của channel đã mở**. Không giả lập “IPv6 supported” từ việc `SO_RCVBUF` có mặt.
+This does not mean `supportedOptions()` is an API listing all *protocol families* of the machine. It lists the **socket options of the already opened channel**. Do not fake “IPv6 supported” just because `SO_RCVBUF` is present.
 
-Giá trị buffer do OS quản lý có thể khác mức yêu cầu; đừng viết test đòi kết quả chính xác 64 KiB sau khi `setOption`. Kiểm tra invariants và mức phù hợp với use case.
+OS-managed buffer sizes may differ from the requested value; do not write tests expecting exactly 64 KiB after `setOption`. Check invariants and suitability for the use case.
 
-## 7. Ví dụ Java hoàn chỉnh: phát hiện và xử lý unsupported family
+## 7. Complete Java Example: Detecting and Handling Unsupported Families
 
-Chương trình dưới đây sử dụng các public API đang được hỗ trợ:
+The program below uses currently supported public APIs:
 
-- Mở hai `DatagramChannel` **IPv4** trên loopback `127.0.0.1` để kiểm tra gửi/nhận.
-- Kiểm tra các socket option tiêu chuẩn của UDP qua `supportedOptions`.
-- Cố mở `DatagramChannel.open(UNIX)` để tạo nhánh `UnsupportedOperationException` **không phụ thuộc vào việc IPv6 hiện đang bật hay tắt**.
-- Thử ưu tiên `INET6` nhưng nếu family không được hỗ trợ thì chọn `INET` **theo policy đã cho phép fallback**, ghi nhớ family đã chọn.
-- Chứng minh policy không bao giờ chuyển `UNIX` sang IP một cách âm thầm.
+- Opens two **IPv4** `DatagramChannel`s on loopback `127.0.0.1` to test sending/receiving.
+- Checks standard UDP socket options via `supportedOptions`.
+- Attempts to open `DatagramChannel.open(UNIX)` to trigger the `UnsupportedOperationException` branch **independently of whether IPv6 is currently enabled or disabled**.
+- Prefers `INET6`, falling back to `INET` **per an explicit fallback-permitted policy** if unsupported, tracking the chosen family.
+- Demonstrates that the policy never silently substitutes IP for `UNIX`.
 
-**Giới hạn kiểm thử:** Chương trình cần môi trường cho phép UDP IPv4 loopback. Nếu sandbox/CI chặn tạo network socket, nó có thể thất bại do quyền hoặc I/O; điều đó khác với việc family không được hỗ trợ. Ở môi trường bình thường có loopback, cả chín dòng PASS đều ổn định.
+**Testing caveat:** The program requires an environment allowing UDP IPv4 loopback. If a sandbox/CI blocks network socket creation, it may fail due to permissions or I/O; that is different from the family being unsupported. In normal environments with loopback, all nine PASS lines are deterministic.
 
-### 7.1. Tệp nguồn đầy đủ
+### 7.1. Complete Source File
 
-Lưu tệp **`ProtocolFamilySupportDemo.java`** bằng UTF-8:
+Save the file **`ProtocolFamilySupportDemo.java`** as UTF-8:
 
 ```java
 import java.io.IOException;
@@ -410,16 +410,16 @@ public final class ProtocolFamilySupportDemo {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
-Với **JDK 17 hoặc mới hơn**:
+With **JDK 17 or newer**:
 
 ```bash
 javac --release 17 -encoding UTF-8 ProtocolFamilySupportDemo.java
 java ProtocolFamilySupportDemo
 ```
 
-**Stdout chính xác trong môi trường cho phép UDP IPv4 loopback:**
+**Exact stdout in an environment permitting UDP IPv4 loopback:**
 
 ```text
 unconnectedByDefault=PASS
@@ -433,178 +433,178 @@ explicitInetChoice=PASS
 noSilentUnixFallback=PASS
 ```
 
-Chương trình **không in** `"IPv6 supported"` hoặc `"IPv6 unsupported"` dưới dạng một expected value cố định vì thông tin đó phụ thuộc nền tảng. Nó chỉ xác nhận rằng đường chọn IPv6 hoặc IPv4 theo policy đưa đến một channel đã mở, và **family đã chọn được theo dõi rõ ràng**.
+The program **does not print** `"IPv6 supported"` or `"IPv6 unsupported"` as a fixed expected value because that information depends on the platform. It only verifies that selecting IPv6 or IPv4 per policy leads to an open channel, and **the chosen family is tracked explicitly**.
 
-### 7.3. Giải thích 9 kết quả
+### 7.3. Explaining the 9 Results
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `unconnectedByDefault=PASS` | `DatagramChannel.open(INET)` tạo channel UDP ban đầu chưa connect |
-| `inetUdpExchange=PASS` | Hai channel IPv4 trao đổi một datagram `PING` qua loopback và giải mã đúng `ByteBuffer` sau `flip()` |
-| `standardReceiveOption=PASS` | `SO_RCVBUF` được công bố qua public `supportedOptions` của IP datagram channel |
-| `receiveBufferPositive=PASS` | `getOption(SO_RCVBUF)` trả kích thước dương, không hardcode giá trị cụ thể |
-| `unixDatagramRejected=PASS` | `DatagramChannel.open(UNIX)` bị từ chối bằng `UnsupportedOperationException` đúng hợp đồng của loại channel |
-| `negotiatedFamilyKnown=PASS` | Helper giữ một trong hai family được chính sách cho phép là `INET6` hoặc `INET` |
-| `preferredChannelOpen=PASS` | Sau nhánh chọn family, channel được trả về đang mở |
-| `explicitInetChoice=PASS` | Khi không yêu cầu IPv6, helper chọn IPv4 trực tiếp |
-| `noSilentUnixFallback=PASS` | Yêu cầu Unix-domain datagram không bị tự động đổi sang giao thức IP |
+| `unconnectedByDefault=PASS` | `DatagramChannel.open(INET)` creates a UDP channel that starts unconnected |
+| `inetUdpExchange=PASS` | Two IPv4 channels exchange a `PING` datagram over loopback and properly decode the `ByteBuffer` after `flip()` |
+| `standardReceiveOption=PASS` | `SO_RCVBUF` is advertised via the IP datagram channel's public `supportedOptions` |
+| `receiveBufferPositive=PASS` | `getOption(SO_RCVBUF)` returns a positive size without hardcoding a specific value |
+| `unixDatagramRejected=PASS` | `DatagramChannel.open(UNIX)` is rejected with `UnsupportedOperationException` per the channel kind's contract |
+| `negotiatedFamilyKnown=PASS` | The helper retains one of the two policy-permitted families: `INET6` or `INET` |
+| `preferredChannelOpen=PASS` | After the family selection branch, the returned channel is open |
+| `explicitInetChoice=PASS` | When IPv6 is not requested, the helper selects IPv4 directly |
+| `noSilentUnixFallback=PASS` | A Unix-domain datagram requirement is not automatically substituted with IP |
 
-Ví dụ này **không kiểm tra tốc độ, chất lượng route IPv6 hoặc khả năng multicast**. Nếu ứng dụng yêu cầu các tính năng đó, hãy bổ sung integration test ở đúng môi trường.
+This example **does not test speed, IPv6 route quality, or multicast capability**. If your application requires those features, add integration tests in the appropriate environment.
 
-## 8. Tại sao không dùng open() mặc định để thay fallback?
+## 8. Why Not Use Default open() Instead of Fallback?
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ```java
-// Không đáng tin để thay yêu cầu "phải có IPv4".
+// Unreliable as a substitute for "must have IPv4".
 DatagramChannel channel = DatagramChannel.open();
 ```
 
-Tài liệu `DatagramChannel.open()` nói family của socket mới là **platform/configuration dependent and unspecified**. Do đó:
+The `DatagramChannel.open()` documentation says the new socket's family is **platform/configuration dependent and unspecified**. Hence:
 
-- Không bảo đảm luôn là `INET` hay `INET6` đúng như bạn mong muốn.
-- Với **multicast**, nên mở channel theo family tương ứng của nhóm multicast.
-- Nếu một module khác trong code giả định IPv4, hãy chọn `open(StandardProtocolFamily.INET)` và làm việc với `Inet4Address`/địa chỉ IPv4 phù hợp.
-- Nếu ứng dụng cần cả hai family, thiết kế chọn family và địa chỉ đi kèm, không suy luận từ implementation hay system property.
+- It is not guaranteed to be `INET` or `INET6` as you expect.
+- For **multicast**, open the channel with the family matching the multicast group.
+- If another module in your code assumes IPv4, pick `open(StandardProtocolFamily.INET)` and work with `Inet4Address`/appropriate IPv4 addresses.
+- If the application needs both families, explicitly design family and address selection rather than inferring from implementation details or system properties.
 
-Điều này cũng cho thấy **API công khai** phù hợp hơn cách soi `sun.nio.ch.*` để đoán OS đã chọn family nào. Hãy nắm quyền lựa chọn từ chính lời gọi khởi tạo và giữ thông tin trong cấu trúc ứng dụng.
+This also shows why **public APIs** are better than inspecting `sun.nio.ch.*` to guess which family the OS picked. Take ownership of the choice right at creation time and keep that state in your application structures.
 
-## 9. IPv6 multicast và fallback có thể gây lỗi logic
+## 9. IPv6 Multicast and Fallback Can Cause Logic Bugs
 
-Với UDP multicast, họ giao thức của channel phải tương thích với nhóm địa chỉ được join. Ví dụ:
+With UDP multicast, the channel's protocol family must be compatible with the joined address group. For example:
 
-- Multicast IPv4 dùng group thuộc dải IPv4 multicast và interface tương ứng.
-- Multicast IPv6 dùng group thuộc IPv6 multicast và interface hỗ trợ IPv6.
-- `DatagramChannel.open(INET6)` chưa đủ chứng minh máy có thể join group: còn cần interface, route, multicast capability và quyền tương ứng.
+- IPv4 multicast uses a group in the IPv4 multicast range and a matching interface.
+- IPv6 multicast uses an IPv6 multicast group and an IPv6-capable interface.
+- `DatagramChannel.open(INET6)` is not enough to prove the machine can join a group: interface, route, multicast capability, and permissions are also required.
 
-Đừng làm thế này:
+Do not do this:
 
 ```java
-// Anti-pattern: giả định chấp nhận thay UDP IPv6 multicast bằng IPv4.
+// Anti-pattern: assuming IPv6 UDP multicast can be replaced by IPv4.
 try {
     channel = DatagramChannel.open(StandardProtocolFamily.INET6);
 } catch (UnsupportedOperationException ex) {
     channel = DatagramChannel.open(StandardProtocolFamily.INET);
 }
-// Sau đó vẫn cố join một IPv6 multicast group: không đúng.
+// Then still trying to join an IPv6 multicast group: incorrect.
 ```
 
-Trích đoạn trên thiếu khai báo biến `channel` và chỉ minh họa lỗi logic. Trong code thật, nếu protocol **bắt buộc IPv6 multicast**, hãy trả lỗi cấu hình/không hỗ trợ với thông báo rõ ràng; **không fallback** thành một channel vốn không thể tham gia nhóm đó.
+The snippet above omits the `channel` variable declaration and merely illustrates a logic error. In real code, if the protocol **mandates IPv6 multicast**, return a configuration/unsupported error with a clear message; **do not fall back** to a channel incapable of joining that group.
 
-## 10. Không nhầm IPv6 không hỗ trợ với IPv6 không truy cập được
+## 10. Do Not Confuse Unsupported IPv6 with Unreachable IPv6
 
-Một test probe `open(INET6)` có thể thành công, nhưng thao tác tiếp theo vẫn thất bại:
+A probe test `open(INET6)` might succeed while subsequent operations still fail:
 
-- `bind` đến địa chỉ không được gán cho máy có thể gây lỗi I/O.
-- `connect/send` tới remote có thể lỗi route, firewall hoặc address type.
-- `receive` có thể không nhận được datagram vì UDP không bảo đảm giao hàng.
-- Với non-blocking channel, `receive` có thể trả `null` khi chưa có packet.
-- Group multicast có thể không join được vì interface/OS không hỗ trợ multicast.
+- `bind` to an address not assigned to the machine can cause an I/O error.
+- `connect/send` to a remote endpoint can fail due to routing, firewall, or address type.
+- `receive` may receive no datagrams because UDP does not guarantee delivery.
+- With a non-blocking channel, `receive` can return `null` when no packet is ready.
+- A multicast group may fail to join because the interface/OS does not support multicast.
 
-Đó là các **bước khác nhau**, không tự động trở thành `UnsupportedOperationException` khi tạo family. Nếu mở được channel rồi lại bắt mọi lỗi mạng bằng nhánh “fallback IPv4 vì IPv6 unsupported”, hệ thống có nguy cơ che mất nguyên nhân thật.
+These are **different steps**, and do not automatically become `UnsupportedOperationException` at family creation. If opening the channel succeeds and then every network error is caught by a “fall back to IPv4 because IPv6 is unsupported” branch, the system risks masking the real cause.
 
-Một thiết kế tốt nên phân loại các pha:
+A good design should classify the phases:
 
 ```text
 SELECT_FAMILY
     |
     v
-OPEN_CHANNEL           <- UnsupportedOperationException: family không hỗ trợ
+OPEN_CHANNEL           <- UnsupportedOperationException: family unsupported
     |
     v
-CONFIGURE_OPTIONS      <- UnsupportedOperationException: option không hỗ trợ
+CONFIGURE_OPTIONS      <- UnsupportedOperationException: option unsupported
     |
     v
 BIND/CONNECT           <- IOException / UnsupportedAddressTypeException / ...
     |
     v
-SEND/RECEIVE           <- IOException / thời gian chờ / packet loss / ...
+SEND/RECEIVE           <- IOException / timeout / packet loss / ...
     |
     v
-VALIDATE_APPLICATION   <- kiểm tra payload, peer, retry, authentication
+VALIDATE_APPLICATION   <- verify payload, peer, retry, authentication
 ```
 
-Những gì API có thể phân biệt được thì log/telemetry cũng nên phân biệt để QA và vận hành xác định đúng lớp lỗi.
+Whatever the API can distinguish, logging and telemetry should distinguish too so QA and operations can pinpoint the right failure layer.
 
-## 11. Test đa môi trường như thế nào?
+## 11. How to Test Across Multiple Environments
 
-Các trường hợp nên có trong CI/integration test:
+Cases that should exist in CI/integration tests:
 
-| Môi trường/đầu vào | Điều kiểm tra | Kỳ vọng |
+| Environment / input | What to check | Expectation |
 | --- | --- | --- |
-| Máy có IPv4 loopback | `DatagramChannel.open(INET)`, bind và trao đổi UDP | Thành công nếu môi trường cho phép |
-| Nền tảng có IPv6 | `open(INET6)`, bind/route tới IPv6 endpoint phù hợp | Thành công khi khả năng thực sự hiện diện |
-| Nền tảng không bật IPv6 | `open(INET6)` | Xử lý `UnsupportedOperationException` theo API và policy |
-| `DatagramChannel.open(UNIX)` trên JDK 17+ | Family không phù hợp loại channel | `UnsupportedOperationException` |
-| `SocketChannel.open(UNIX)` trên JDK 17+ | Stream Unix-domain socket | Có thể thành công nếu được hỗ trợ; không coi là UDP |
-| `setOption` với option không hỗ trợ | Phân biệt lỗi option và family | `UnsupportedOperationException` đúng pha |
-| `bind/connect/send` với địa chỉ sai loại | Kiểm tra address/family mismatch | Không nhầm với lỗi mở family |
-| Không đủ tài nguyên OS hoặc quyền mạng | Có thể lỗi `IOException` hoặc lỗi quyền | Không fallback âm thầm, ghi đúng lỗi |
-| Cấu hình bắt buộc IPv6 | `INET6` không được hỗ trợ | Fail fast, không chuyển sang `INET` |
-| Cấu hình cho phép dual stack và có endpoint IPv4 | `INET6` không hỗ trợ | Cho phép fallback nếu policy và địa chỉ phù hợp |
+| Machine with IPv4 loopback | `DatagramChannel.open(INET)`, bind, and UDP exchange | Succeeds if environment permits |
+| Platform with IPv6 | `open(INET6)`, bind/route to compatible IPv6 endpoint | Succeeds when capability is actually present |
+| Platform with IPv6 disabled | `open(INET6)` | Handle `UnsupportedOperationException` per API and policy |
+| `DatagramChannel.open(UNIX)` on JDK 17+ | Family incompatible with channel kind | `UnsupportedOperationException` |
+| `SocketChannel.open(UNIX)` on JDK 17+ | Stream Unix-domain socket | May succeed if supported; do not treat as UDP |
+| `setOption` with unsupported option | Separate option error from family error | `UnsupportedOperationException` at the right phase |
+| `bind/connect/send` with wrong address type | Check address/family mismatch | Do not confuse with family opening error |
+| Insufficient OS resources or network permissions | May fail with `IOException` or permission error | Do not silently fall back; log actual error |
+| Config requiring IPv6 | `INET6` unsupported | Fail fast; do not switch to `INET` |
+| Config allowing dual-stack with IPv4 endpoint | `INET6` unsupported | Allow fallback if policy and address fit |
 
-**Không ép CI phải tạo một máy thiếu IPv6 bằng cách can thiệp system property hoặc thay đổi cấu hình hệ thống tùy tiện**. Có thể viết unit test cho helper chọn family bằng cách tách phần mở channel ra một interface/factory và giả lập nhánh `UnsupportedOperationException`, rồi dùng integration test trên môi trường thực để xác minh khả năng network.
+**Do not force CI to simulate a machine lacking IPv6 by tampering with system properties or arbitrarily altering system configuration**. You can write unit tests for the family-selection helper by extracting channel opening into an interface/factory and simulating the `UnsupportedOperationException` branch, then use integration tests in real environments to verify network capability.
 
-Test không nên phụ thuộc thông báo exception hoặc tên lớp provider. Chỉ kiểm tra kiểu lỗi, yêu cầu family và các hành vi public mà Java cam kết.
+Tests should not depend on exception message strings or provider class names. Only assert exception types, family requirements, and public behaviors guaranteed by Java.
 
-## 12. Những sai lầm phổ biến
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao không đúng | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Thấy `INET6` trong enum nên nghĩ IPv6 luôn hoạt động | Compile-time khác runtime capability | Thử `open(INET6)`, rồi kiểm tra bind/route cần thiết |
-| Bắt `IOException` và ghi “IPv6 not supported” | Có thể là I/O, tài nguyên hoặc OS lỗi | Phân biệt `IOException` và `UnsupportedOperationException` |
-| Catch `Exception` rồi fallback IPv4 | Che lỗi và thay đổi semantics | Bắt chính xác lỗi, chỉ fallback khi policy cho phép |
-| Dùng `DatagramChannel.open()` khi bắt buộc IPv4 | Family mặc định không được quy định | Dùng `open(INET)` |
-| Dùng `DatagramChannel.open(UNIX)` để tạo local datagram | DatagramChannel không hỗ trợ UNIX | Chọn API/giao thức phù hợp, không giả vờ IP tương đương |
-| Nghĩ `SocketChannel.open(UNIX)` có từ Java 15 | Enum `UNIX` chỉ từ Java 16 | Ghi rõ mức Java yêu cầu |
-| Nghĩ unsupported option = unsupported family | Cùng exception nhưng xảy ra ở pha khác | Kiểm tra operation phát sinh lỗi |
-| Gọi `setOption` mà không xem supportedOptions | Option có thể không được hỗ trợ | Dùng `supportedOptions()`, xử lý lỗi thích hợp |
-| Dùng IPv4 fallback cho IPv6-only endpoint | Không thể liên lạc đúng đích | Fail fast hoặc thay protocol endpoint theo policy |
-| Tìm cách bật family bằng reflection vào JDK internals | Không ổn định, không được API hỗ trợ | Dùng public API và cấu hình môi trường mạng đúng |
-| Quên đóng channel sau probe | Rò socket/file descriptor | `try-with-resources` |
-| Chỉ thử `open(INET6)` rồi tuyên bố IPv6 multicast hoạt động | Chưa kiểm tra interface/group/route | Thêm integration test thực |
-| Hardcode “IPv6 unavailable” làm stdout trên mọi OS | Máy khác có thể mở IPv6 được | Viết test chấp nhận hai khả năng, log feature outcome riêng |
-| Cho rằng UOE ở `SocketChannel.socket()` nghĩa là UNIX stream channel không mở được | Method `socket()` không áp dụng cho mọi loại channel | Sử dụng channel API, phân biệt thao tác public |
+| Seeing `INET6` in the enum and assuming IPv6 always works | Compile-time differs from runtime capability | Try `open(INET6)`, then check required bind/route |
+| Catching `IOException` and logging “IPv6 not supported” | May be I/O, resource, or OS failure | Distinguish `IOException` and `UnsupportedOperationException` |
+| Catching `Exception` and falling back to IPv4 | Hides bugs and alters semantics | Catch exact error; fall back only when policy permits |
+| Using `DatagramChannel.open()` when IPv4 is mandatory | Default family is unspecified | Use `open(INET)` |
+| Using `DatagramChannel.open(UNIX)` to create local datagrams | DatagramChannel does not support UNIX | Pick an appropriate API/protocol; do not pretend IP is equivalent |
+| Thinking `SocketChannel.open(UNIX)` existed in Java 15 | `UNIX` enum constant started in Java 16 | Document the required Java level accurately |
+| Thinking unsupported option = unsupported family | Same exception, different phase | Inspect which operation raised the error |
+| Calling `setOption` without checking supportedOptions | Option might not be supported | Use `supportedOptions()`, handle errors properly |
+| Using IPv4 fallback for an IPv6-only endpoint | Cannot reach the right target | Fail fast or change protocol endpoint per policy |
+| Trying to enable a family via reflection into JDK internals | Unstable and unsupported by the API | Use public APIs and proper network environment config |
+| Forgetting to close channel after probe | Leaks sockets/file descriptors | `try-with-resources` |
+| Only testing `open(INET6)` then declaring IPv6 multicast works | Interface/group/route have not been checked | Add real integration tests |
+| Hardcoding “IPv6 unavailable” as stdout on every OS | Other machines may open IPv6 fine | Write tests accepting both outcomes; log feature outcome separately |
+| Assuming UOE from `SocketChannel.socket()` means UNIX stream channels cannot open | `socket()` does not apply to all channel kinds | Use channel APIs and distinguish public operations |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Tại sao `DatagramChannel.open(StandardProtocolFamily.INET6)` có thể ném `UnsupportedOperationException` dù code compile thành công?
+**Exercise 1.** Why can `DatagramChannel.open(StandardProtocolFamily.INET6)` throw `UnsupportedOperationException` even though the code compiles cleanly?
 
-**Đáp án:** Sự hiện diện của enum và API không bảo đảm runtime/provider/OS hỗ trợ IPv6; `open(family)` được tài liệu quy định ném exception khi family không được hỗ trợ.
+**Answer:** The presence of the enum and API does not guarantee runtime/provider/OS support for IPv6; `open(family)` is documented to throw the exception when the family is unsupported.
 
-**Bài 2.** `DatagramChannel.open(UNIX)` lỗi trên JDK 17. Có phải điều đó chứng minh OS không hỗ trợ **bất kỳ** Unix-domain socket nào?
+**Exercise 2.** `DatagramChannel.open(UNIX)` fails on JDK 17. Does that prove the OS does not support **any** Unix-domain sockets?
 
-**Đáp án:** Không. `DatagramChannel` không hỗ trợ Unix-domain datagram theo contract, nhưng `SocketChannel`/`ServerSocketChannel` có thể hỗ trợ UNIX stream sockets nếu platform cho phép.
+**Answer:** No. `DatagramChannel` does not support Unix-domain datagrams per contract, whereas `SocketChannel`/`ServerSocketChannel` can support UNIX stream sockets if the platform permits.
 
-**Bài 3.** Khi `open(INET6)` ném `IOException`, có thể mặc định catch và gọi `open(INET)` như một cách sửa không?
+**Exercise 3.** When `open(INET6)` throws `IOException`, can you catch it by default and call `open(INET)` as a fix?
 
-**Đáp án:** Không. `IOException` có thể là lỗi tài nguyên/hệ điều hành. Fallback chỉ nên do policy cho phép và phải phân biệt lỗi thực; `UnsupportedOperationException` mới là tín hiệu rõ cho thiếu family tại `open`.
+**Answer:** No. `IOException` may be a resource/OS error. Fallback should only be permitted by policy and must distinguish real errors; `UnsupportedOperationException` is the clear signal for an unsupported family at `open`.
 
-**Bài 4.** Một ứng dụng phải join multicast group IPv6. Máy không hỗ trợ `INET6`. Có được dùng `INET` thay không?
+**Exercise 4.** An application must join an IPv6 multicast group. The machine does not support `INET6`. Can `INET` be used instead?
 
-**Đáp án:** Không. Multicast group IPv6 không tương thích với IPv4. Phải báo không hỗ trợ hoặc thay thiết kế yêu cầu mạng.
+**Answer:** No. An IPv6 multicast group is incompatible with IPv4. You must report unsupported or redesign the network requirement.
 
-**Bài 5.** `channel.setOption(...)` ném `UnsupportedOperationException`. Có thể kết luận IPv6 không được hỗ trợ không?
+**Exercise 5.** `channel.setOption(...)` throws `UnsupportedOperationException`. Can you conclude IPv6 is not supported?
 
-**Đáp án:** Không. Đây có thể là option không được channel hỗ trợ. Kiểm tra `supportedOptions()` và pha thao tác; không gộp lỗi option thành lỗi family.
+**Answer:** No. That may simply be an option unsupported by the channel. Check `supportedOptions()` and the operation phase; do not conflate option errors with family errors.
 
-**Bài 6.** Vì sao cần giữ giá trị `chosenFamily` trong helper fallback thay vì chỉ trả về `DatagramChannel`?
+**Exercise 6.** Why keep `chosenFamily` in the fallback helper instead of returning only the `DatagramChannel`?
 
-**Đáp án:** Để ứng dụng biết chính sách đã chọn IPv4 hay IPv6, tạo địa chỉ đích và cấu hình multicast phù hợp, đồng thời không suy đoán implementation bên trong channel.
+**Answer:** So the application knows whether the policy chose IPv4 or IPv6, constructs compatible target addresses and multicast settings, and avoids guessing the channel's internal implementation.
 
-**Bài 7.** `DatagramChannel.open(INET6)` thành công nhưng `send` không tới được một remote IPv6. Điều này có mâu thuẫn không?
+**Exercise 7.** `DatagramChannel.open(INET6)` succeeds, yet `send` cannot reach a remote IPv6 peer. Is this contradictory?
 
-**Đáp án:** Không. Mở channel và khả năng kết nối/route tới remote cụ thể là hai tầng điều kiện khác nhau. Xử lý lỗi của từng thao tác.
+**Answer:** No. Opening a channel and having connectivity/routing to a specific remote peer are two separate capability layers. Handle errors from each operation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`UnsupportedOperationException` tại `open(ProtocolFamily)` là dấu hiệu family được yêu cầu không được channel/provider/nền tảng hỗ trợ**, không phải mọi lỗi network. Với `DatagramChannel`, `INET6` có thể không khả dụng trên một hệ thống; `UNIX` **không được hỗ trợ cho datagram** dù có hỗ trợ Unix-domain **stream** sockets từ Java 16. Hãy chọn family tường minh, kiểm tra đúng thao tác, chỉ fallback khi semantics và policy cho phép, và giữ riêng xử lý `IOException`, lỗi địa chỉ, lỗi socket option. Những nguyên tắc này tiếp tục áp dụng trên các JDK hiện đại.
+**`UnsupportedOperationException` at `open(ProtocolFamily)` signals that the requested family is not supported by the channel/provider/platform**, rather than every network error. For `DatagramChannel`, `INET6` may be unavailable on a given system; `UNIX` **is not supported for datagrams** even though Unix-domain **stream** sockets are supported starting in Java 16. Choose families explicitly, test the right operations, fall back only when semantics and policy allow, and keep handling separate for `IOException`, address errors, and socket option errors. These principles continue to apply on modern JDKs.
 
-### Tài liệu Java chính thức đang áp dụng
+### Current Official Java Documentation
 
-- [Java SE 17 — DatagramChannel.open(ProtocolFamily), UnsupportedOperationException và Unix-domain note](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html)
+- [Java SE 17 — DatagramChannel.open(ProtocolFamily), UnsupportedOperationException, and Unix-domain note](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html)
 - [Java SE 17 — StandardProtocolFamily: INET, INET6, UNIX](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardProtocolFamily.html)
 - [Java SE 17 — SocketChannel.open(ProtocolFamily)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [Java SE 17 — ServerSocketChannel.open(ProtocolFamily)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ServerSocketChannel.html)
-- [Java SE 17 — NetworkChannel.supportedOptions và setOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/NetworkChannel.html)
+- [Java SE 17 — NetworkChannel.supportedOptions and setOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/NetworkChannel.html)
 - [OpenJDK JEP 380 — Unix-Domain Socket Channels (Java 16)](https://openjdk.org/jeps/380)

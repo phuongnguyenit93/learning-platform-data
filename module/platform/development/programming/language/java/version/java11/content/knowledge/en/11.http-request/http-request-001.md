@@ -1,8 +1,8 @@
-# `HttpRequest.Builder` và quy trình tạo yêu cầu HTTP trong Java 11+
+# `HttpRequest.Builder` and the HTTP Request Creation Workflow in Java 11+
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and Objective
 
-Từ **Java 11**, Java cung cấp HTTP Client API chuẩn trong module `java.net.http` (JEP 321). Thành phần **`HttpRequest.Builder`** dùng để cấu hình một yêu cầu HTTP trước khi đóng gói thành đối tượng `HttpRequest`:
+Since **Java 11**, Java has provided a standard HTTP Client API in the `java.net.http` module (JEP 321). The **`HttpRequest.Builder`** component is used to configure an HTTP request before packaging it into an `HttpRequest` object:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -11,27 +11,27 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Đoạn trên **chỉ tạo yêu cầu**, chưa kết nối tới máy chủ. Để gửi đi, sử dụng **`HttpClient.send(...)`** hoặc **`HttpClient.sendAsync(...)`** sau đó.
+The snippet above **only creates the request**; it does not connect to the server yet. To send it, use **`HttpClient.send(...)`** or **`HttpClient.sendAsync(...)`** afterward.
 
-Phân biệt ba trách nhiệm:
+Distinguish three responsibilities:
 
-- **`HttpRequest.Builder`:** đối tượng **có thể thay đổi** để đặt URI, method, headers, body, timeout và một số lựa chọn khác. Các phương thức cấu hình trả về chính builder, nên có thể *method chaining*.
-- **`HttpRequest`:** yêu cầu đã `build()`, **bất biến** về cấu hình. Có thể dùng làm đầu vào cho những lần gửi thích hợp.
-- **`HttpClient`:** bộ máy thực thi kết nối, gửi yêu cầu, nhận phản hồi và chia sẻ tài nguyên. Nó có **`HttpClient.Builder` riêng**, không phải cùng loại với `HttpRequest.Builder`.
+- **`HttpRequest.Builder`:** a **mutable** object for setting the URI, method, headers, body, timeout, and several other options. Configuration methods return the builder itself, enabling *method chaining*.
+- **`HttpRequest`:** the built request, which is **immutable** in configuration. It can be used as input for appropriate send calls.
+- **`HttpClient`:** the execution engine that connects, sends requests, receives responses, and shares resources. It has **its own `HttpClient.Builder`**, which is not the same type as `HttpRequest.Builder`.
 
-`HttpRequest.Builder` là API được hỗ trợ trong các JDK hiện đại, không phải API legacy. Bài này trình bày những phương thức **sẵn có từ Java 11** và còn áp dụng hiện nay.
+`HttpRequest.Builder` is a supported API in modern JDKs, not a legacy API. This lesson covers the methods **available since Java 11** that remain applicable today.
 
-## 2. Quy trình tạo một yêu cầu: từ URI đến `build()`
+## 2. Request Creation Workflow: From URI to `build()`
 
-Một luồng làm việc điển hình:
+A typical workflow:
 
-1. **Chuẩn bị URI:** địa chỉ mục tiêu hợp lệ, thường dùng `https://...`.
-2. **Tạo builder:** `HttpRequest.newBuilder(uri)` hoặc `HttpRequest.newBuilder().uri(uri)`.
-3. **Cấu hình:** đặt HTTP method, request headers, request body nếu có, request timeout và các lựa chọn tùy nhu cầu.
-4. **Gọi `build()`:** chốt cấu hình thành một `HttpRequest` mới.
-5. **Gửi khi cần:** truyền `HttpRequest` cho `HttpClient.send` hoặc `sendAsync` và xử lý `HttpResponse`.
+1. **Prepare the URI:** a valid target address, usually using `https://...`.
+2. **Create the builder:** `HttpRequest.newBuilder(uri)` or `HttpRequest.newBuilder().uri(uri)`.
+3. **Configure:** set the HTTP method, request headers, request body if any, request timeout, and options as needed.
+4. **Call `build()`:** finalize the configuration into a new `HttpRequest`.
+5. **Send when needed:** pass the `HttpRequest` to `HttpClient.send` or `sendAsync` and handle the `HttpResponse`.
 
-Ví dụ GET:
+GET example:
 
 ```java
 import java.net.URI;
@@ -46,7 +46,7 @@ HttpRequest get = HttpRequest.newBuilder()
         .build();
 ```
 
-Đây là **đoạn minh họa** đặt trong phương thức/class có các import đã chỉ định, không phải một tệp Java độc lập. `GET()` có thể bỏ vì **GET là method mặc định** khi chưa chỉ định phương thức khác:
+This is an **illustrative snippet** placed inside a method/class with the indicated imports, not a standalone Java file. `GET()` can be omitted because **GET is the default method** when no other method is specified:
 
 ```java
 HttpRequest alsoGet = HttpRequest.newBuilder(
@@ -54,26 +54,26 @@ HttpRequest alsoGet = HttpRequest.newBuilder(
         .build();
 ```
 
-Để kiểm tra không gửi nhầm dữ liệu: `get.method()` trả `"GET"`, `get.uri()` là URI đã đặt; request chưa được gửi chỉ vì `build()` đã chạy.
+To verify you are not sending the wrong data: `get.method()` returns `"GET"`, `get.uri()` is the configured URI; the request has not been sent merely because `build()` ran.
 
-## 3. Các phương thức của `HttpRequest.Builder` cần biết
+## 3. Essential Methods of `HttpRequest.Builder`
 
-| Nhóm | Phương thức Java 11 | Tác dụng |
+| Group | Java 11 Method | Effect |
 | --- | --- | --- |
-| Điểm đích | `uri(URI)` | Đặt hoặc thay địa chỉ của yêu cầu |
-| Header | `header(name, value)` | **Thêm** một giá trị header, không xóa các giá trị cùng tên có sẵn |
-| Header | `headers(name1, value1, name2, value2, ...)` | Thêm nhiều cặp tên–giá trị; số đối số phải chẵn |
-| Header | `setHeader(name, value)` | **Thay thế toàn bộ giá trị cũ** của header cùng tên bằng giá trị mới |
-| Method | `GET()`, `DELETE()` | Đặt GET hoặc DELETE; các cách gọi này không cung cấp request body |
-| Method và body | `POST(BodyPublisher)`, `PUT(BodyPublisher)` | Đặt POST/PUT và body publisher |
-| Method tùy chỉnh | `method(String, BodyPublisher)` | Đặt method và body publisher, ví dụ một method được ứng dụng/giao thức cho phép |
-| Thời gian | `timeout(Duration)` | Đặt timeout dành cho yêu cầu |
-| Giao thức | `version(HttpClient.Version)` | Đặt **phiên bản HTTP mong muốn**, không bảo đảm phiên bản thực tế |
-| Trước khi gửi body | `expectContinue(boolean)` | Yêu cầu xử lý cơ chế `100 Continue` trước khi gửi body nếu phù hợp |
-| Kết thúc cấu hình | `build()` | Trả về **một `HttpRequest` mới**, không thực hiện kết nối |
-| Tạo bản sao | `copy()` | Tạo **builder mới** có trạng thái cấu hình giống builder hiện tại, có thể sửa độc lập |
+| Destination | `uri(URI)` | Sets or replaces the target URI of the request |
+| Header | `header(name, value)` | **Adds** a header value without removing existing values of the same name |
+| Header | `headers(name1, value1, name2, value2, ...)` | Adds multiple name-value pairs; the number of arguments must be even |
+| Header | `setHeader(name, value)` | **Replaces all previous values** of the header with the same name with the new value |
+| Method | `GET()`, `DELETE()` | Sets GET or DELETE; these calls do not provide a request body |
+| Method and body | `POST(BodyPublisher)`, `PUT(BodyPublisher)` | Sets POST/PUT and the body publisher |
+| Custom method | `method(String, BodyPublisher)` | Sets the method and body publisher, e.g., a method permitted by the application/protocol |
+| Timing | `timeout(Duration)` | Sets the timeout for the request |
+| Protocol | `version(HttpClient.Version)` | Sets the **preferred HTTP version**, without guaranteeing the actual version |
+| Before sending body | `expectContinue(boolean)` | Requests handling of the `100 Continue` mechanism before sending the body when appropriate |
+| Finalizing configuration | `build()` | Returns **a new `HttpRequest`**, without performing a connection |
+| Copying | `copy()` | Creates a **new builder** with the same configuration state as the current builder, which can be modified independently |
 
-Một chuỗi cấu hình thường có dạng:
+A configuration chain typically looks like this:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder()
@@ -84,11 +84,11 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-**Không nhất thiết phải gọi mọi phương thức.** Lựa chọn URI, headers, method, body phụ thuộc hợp đồng HTTP API. Những giá trị mặc định hoặc tùy chọn khác của `HttpClient` có thể áp dụng khi builder không thiết lập.
+**It is not necessary to call every method.** Choosing the URI, headers, method, and body depends on the HTTP API contract. Defaults or other options on `HttpClient` may apply when the builder does not set them.
 
-## 4. HTTP method và request body
+## 4. HTTP Methods and Request Bodies
 
-### 4.1. GET: phương thức mặc định
+### 4.1. GET: The Default Method
 
 ```java
 HttpRequest get = HttpRequest.newBuilder(
@@ -97,11 +97,11 @@ HttpRequest get = HttpRequest.newBuilder(
         .build();
 ```
 
-Theo cấu hình mặc định, GET không có body publisher. Trong chương trình minh họa ở mục 6, `get.bodyPublisher().isPresent()` cho kết quả `false`.
+By default configuration, GET has no body publisher. In the demonstration program in Section 6, `get.bodyPublisher().isPresent()` evaluates to `false`.
 
-### 4.2. POST/PUT: thêm `BodyPublisher`
+### 4.2. POST/PUT: Adding a `BodyPublisher`
 
-Đối với một API nhận JSON:
+For an API that accepts JSON:
 
 ```java
 HttpRequest post = HttpRequest.newBuilder(
@@ -112,15 +112,15 @@ HttpRequest post = HttpRequest.newBuilder(
         .build();
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `POST(...)` vừa chọn method `POST`, vừa gắn **`HttpRequest.BodyPublisher`** có nhiệm vụ phát các byte của request body khi gửi.
-- `BodyPublishers.ofString(text, UTF_8)` chuyển chuỗi thành byte UTF-8; bản overload chỉ nhận `String` cũng mặc định UTF-8 từ Java 11.
-- `Content-Type` mô tả kiểu dữ liệu gửi cho server; **đừng mặc định rằng `ofString` sẽ tự đặt `Content-Type: application/json`**. Đặt header theo contract của API.
-- `Accept: application/json`, nếu có, thể hiện kiểu nội dung phản hồi client mong muốn; nó **không thay thế** `Content-Type` mô tả body gửi đi.
-- Byte body gửi thực tế chỉ xuất hiện khi `HttpClient` bắt đầu gửi yêu cầu; tạo `BodyPublisher` và gọi `build()` không đồng nghĩa đã gửi.
+- `POST(...)` both selects the `POST` method and attaches an **`HttpRequest.BodyPublisher`** responsible for emitting the request body bytes when sending.
+- `BodyPublishers.ofString(text, UTF_8)` converts the string into UTF-8 bytes; the overload taking only `String` also defaults to UTF-8 since Java 11.
+- `Content-Type` describes the data type sent to the server; **do not assume `ofString` automatically sets `Content-Type: application/json`**. Set the header according to the API contract.
+- `Accept: application/json`, if present, indicates the response content type the client wants; it **does not replace** `Content-Type`, which describes the outgoing body.
+- The actual outgoing body bytes are only produced when `HttpClient` begins sending the request; creating a `BodyPublisher` and calling `build()` does not mean it has been sent.
 
-Một PUT tương tự:
+A similar PUT:
 
 ```java
 HttpRequest put = HttpRequest.newBuilder(
@@ -130,7 +130,7 @@ HttpRequest put = HttpRequest.newBuilder(
         .build();
 ```
 
-### 4.3. DELETE và method tùy chỉnh
+### 4.3. DELETE and Custom Methods
 
 ```java
 HttpRequest delete = HttpRequest.newBuilder(
@@ -138,30 +138,30 @@ HttpRequest delete = HttpRequest.newBuilder(
         .DELETE()
         .build();
 
-// Minh họa khi giao thức yêu cầu method khác và KHÔNG có body:
+// Illustrates when the protocol requires another method and NO body:
 HttpRequest custom = HttpRequest.newBuilder(
         URI.create("https://example.com/api/items"))
         .method("PATCH", HttpRequest.BodyPublishers.noBody())
         .build();
 ```
 
-Đoạn ví dụ `PATCH` **không có nghĩa server nào cũng hỗ trợ PATCH**, cũng không có nghĩa PATCH thường nên không có body. Muốn gửi JSON bằng PATCH theo API của bạn, chọn body publisher phù hợp (chẳng hạn `ofString(json, UTF_8)`). Một số method bị implementation hạn chế; không được giả định mọi chuỗi là method HTTP hợp lệ.
+The `PATCH` snippet **does not mean every server supports PATCH**, nor does it mean PATCH should normally have no body. To send JSON with PATCH according to your API, choose an appropriate body publisher (such as `ofString(json, UTF_8)`). Some methods are restricted by the implementation; do not assume every string is a valid HTTP method.
 
-### 4.4. Các BodyPublisher thường dùng
+### 4.4. Commonly Used BodyPublishers
 
-| Cách tạo | Khi nào dùng |
+| Creation Method | When to Use |
 | --- | --- |
-| `BodyPublishers.noBody()` | Không gửi request body, thường đi với `method(...)` |
-| `BodyPublishers.ofString(text, UTF_8)` | Body là văn bản, JSON hoặc XML đã xác định charset |
-| `BodyPublishers.ofByteArray(bytes)` | Đã có body nhị phân trong `byte[]` |
-| `BodyPublishers.ofFile(path)` | Muốn gửi nội dung một file; cần xử lý ngoại lệ/file access theo API |
-| `BodyPublishers.ofInputStream(supplier)` | Muốn tạo stream khi cần gửi; supplier cần cung cấp stream phù hợp ở mỗi lần thử gửi lại |
+| `BodyPublishers.noBody()` | Sends no request body, often paired with `method(...)` |
+| `BodyPublishers.ofString(text, UTF_8)` | Body is text, JSON, or XML with a specified charset |
+| `BodyPublishers.ofByteArray(bytes)` | Binary body is already in a `byte[]` |
+| `BodyPublishers.ofFile(path)` | Wants to send the contents of a file; handle exceptions/file access per the API |
+| `BodyPublishers.ofInputStream(supplier)` | Wants to create a stream when sending; the supplier must provide a suitable stream on each retry attempt |
 
-**Cảnh báo về gửi lại:** đối tượng `HttpRequest` có thể được dùng để gửi nhiều lần, nhưng **body publisher phải hỗ trợ phát lại dữ liệu** cho mỗi lần subscribe nếu có retry/redirect. Nguồn đọc một lần hoặc dữ liệu đang thay đổi có thể khiến gửi lại không thành công hay không tạo cùng body. Kiểm tra khả năng tái sử dụng của nguồn dữ liệu, không chỉ tính bất biến của request.
+**Warning on resending:** an `HttpRequest` object can be used to send multiple times, but **the body publisher must support replaying data** for each subscription if retries/redirects occur. A one-shot source or mutating data can cause resending to fail or produce a different body. Check the reusability of the data source, not just the immutability of the request.
 
-## 5. Header: `header`, `headers` và `setHeader`
+## 5. Headers: `header`, `headers`, and `setHeader`
 
-Ba phương thức này dễ bị nhầm:
+These three methods are easily confused:
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -170,10 +170,10 @@ HttpRequest req = HttpRequest.newBuilder(
         .header("X-Trace", "second")
         .build();
 
-// req.headers().allValues("X-Trace") là ["first", "second"].
+// req.headers().allValues("X-Trace") is ["first", "second"].
 ```
 
-Mỗi lần gọi `header(...)` **thêm một giá trị**, do đó một header có thể có nhiều giá trị.
+Each call to `header(...)` **appends a value**, so a header can have multiple values.
 
 ```java
 HttpRequest req2 = HttpRequest.newBuilder(
@@ -183,12 +183,12 @@ HttpRequest req2 = HttpRequest.newBuilder(
         .setHeader("X-Trace", "final")
         .build();
 
-// req2.headers().allValues("X-Trace") là ["final"].
+// req2.headers().allValues("X-Trace") is ["final"].
 ```
 
-`setHeader(...)` **xóa các giá trị cùng tên trước đó trên builder** và thay bằng giá trị mới. Việc tra tên header không phân biệt chữ hoa–chữ thường theo quy tắc HTTP; có thể tra `allValues("x-trace")` dù lúc ghi là `"X-Trace"`.
+`setHeader(...)` **removes previous values of the same name on the builder** and replaces them with the new value. Header name lookup is case-insensitive according to HTTP rules; you can look up `allValues("x-trace")` even if it was written as `"X-Trace"`.
 
-Thêm nhiều cặp cùng lúc:
+Adding multiple pairs at once:
 
 ```java
 HttpRequest req3 = HttpRequest.newBuilder(
@@ -198,15 +198,15 @@ HttpRequest req3 = HttpRequest.newBuilder(
         .build();
 ```
 
-`headers(String... headers)` yêu cầu dãy tham số **tên, giá trị, tên, giá trị...**. Truyền số chuỗi lẻ gây `IllegalArgumentException`.
+`headers(String... headers)` requires a parameter sequence of **name, value, name, value...**. Passing an odd number of strings throws `IllegalArgumentException`.
 
-**Không phải header nào cũng được đặt thủ công.** Tên hoặc giá trị không hợp lệ, hoặc header do client tự quản lý (điển hình `Content-Length`), có thể bị từ chối bằng `IllegalArgumentException`. Authentication, cookie, redirect cũng có các chính sách cấu hình phía `HttpClient`; đừng nhét trực tiếp mọi loại thông tin vào request header rồi kỳ vọng client chấp nhận hoặc xử lý đúng.
+**Not every header can be set manually.** Invalid names or values, or headers managed by the client itself (typically `Content-Length`), may be rejected with `IllegalArgumentException`. Authentication, cookies, and redirects also have configuration policies on `HttpClient`; do not cram every kind of information directly into request headers and expect the client to accept or handle it properly.
 
-## 6. Ví dụ Java 11 hoàn chỉnh, không cần kết nối Internet
+## 6. Complete Java 11 Example, No Internet Connection Needed
 
-Ví dụ này xây GET, rồi tái sử dụng builder thành POST và dùng `copy()` để tạo PUT. Chỉ **kiểm tra metadata request** nên đầu ra ổn định và không phụ thuộc máy chủ.
+This example builds a GET, then reuses the builder for a POST and uses `copy()` to create a PUT. It only **inspects request metadata**, so the output is deterministic and does not depend on a server.
 
-Tạo tệp **`RequestBuilderDemo.java`**:
+Create file **`RequestBuilderDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -273,14 +273,14 @@ public class RequestBuilderDemo {
 }
 ```
 
-Biên dịch, chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 -encoding UTF-8 RequestBuilderDemo.java
 java RequestBuilderDemo
 ```
 
-**Đầu ra chính xác đã kiểm chứng:**
+**Exact verified output:**
 
 ```text
 GET method: GET
@@ -298,23 +298,23 @@ missing URI: IllegalStateException
 zero timeout: IllegalArgumentException
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-1. Builder ban đầu đã có URI, timeout 8 giây, các headers; chưa gọi method nên `build()` tạo **GET** không có body publisher.
-2. `header("X-Trace", ...)` gọi hai lần nên GET giữ `[first, second]`; tra `"x-trace"` bằng chữ thường vẫn ra hai giá trị.
-3. Khi gọi `setHeader("X-Trace", "final")` trên builder **sau khi đã build GET**, rồi đặt POST, request POST mới chỉ còn `[final]`. Request GET trước đó vẫn giữ `GET [first, second]` vì **HttpRequest đã build là bất biến**.
-4. JSON `{"id":7}` có **8 byte UTF-8** trong ví dụ ASCII. `bodyPublisher().orElseThrow().contentLength()` trả về `8`; việc biết độ dài body không đồng nghĩa đã gửi body.
-5. `copy()` tạo bản sao cấu hình hiện tại; đổi URI và method sang PUT trên bản sao không đổi builder gốc. Vì vậy builder gốc vẫn tạo được POST với URI `/api/items`.
-6. `HttpRequest.newBuilder().build()` thiếu URI nên ném `IllegalStateException`.
-7. `timeout(Duration.ZERO)` không hợp lệ và ném `IllegalArgumentException`; request timeout phải **dương**.
+1. The initial builder had a URI, an 8-second timeout, and headers; no method was called, so `build()` created a **GET** without a body publisher.
+2. `header("X-Trace", ...)` was called twice, so GET kept `[first, second]`; looking up `"x-trace"` in lowercase still yields both values.
+3. Calling `setHeader("X-Trace", "final")` on the builder **after building GET**, then setting POST, results in the new POST request having only `[final]`. The earlier GET request still keeps `GET [first, second]` because **a built `HttpRequest` is immutable**.
+4. The JSON `{"id":7}` has **8 UTF-8 bytes** in this ASCII example. `bodyPublisher().orElseThrow().contentLength()` returns `8`; knowing the body length does not mean the body has been sent.
+5. `copy()` creates a copy of the current configuration; changing the URI and method to PUT on the copy does not alter the original builder. Thus the original builder still builds a POST with URI `/api/items`.
+6. `HttpRequest.newBuilder().build()` lacks a URI and therefore throws `IllegalStateException`.
+7. `timeout(Duration.ZERO)` is invalid and throws `IllegalArgumentException`; a request timeout must be **positive**.
 
-Không có bất kỳ HTTP network request nào được gửi trong chương trình này. Tất cả thông tin hiển thị đều đến từ các đối tượng `HttpRequest` được xây dựng trong bộ nhớ.
+No HTTP network request is sent in this program. All displayed information comes from `HttpRequest` objects constructed in memory.
 
-## 7. Tính chất quan trọng của Builder và Request
+## 7. Important Properties of Builder and Request
 
-### 7.1. Builder có trạng thái và không thread-safe
+### 7.1. Builder Is Stateful and Not Thread-Safe
 
-Các phương thức như `header`, `setHeader`, `uri`, `POST`, `timeout` **thay đổi chính builder** và trả về chính đối tượng đó. Vì vậy:
+Methods such as `header`, `setHeader`, `uri`, `POST`, and `timeout` **mutate the builder itself** and return that same object. Therefore:
 
 ```java
 HttpRequest.Builder builder = HttpRequest.newBuilder(
@@ -326,29 +326,29 @@ builder.setHeader("X-App", "another");
 HttpRequest second = builder.build();
 ```
 
-`first` vẫn có header `X-App: demo`; `second` có `X-App: another`.
+`first` still has header `X-App: demo`; `second` has `X-App: another`.
 
-**Đừng chia sẻ một builder đang bị nhiều thread sửa cùng lúc**: `HttpRequest.Builder` không được đồng bộ hóa. Tạo builder riêng cho mỗi yêu cầu, hoặc dùng `copy()` rồi sửa bản sao khi muốn tạo nhiều request tương tự.
+**Do not share a builder being mutated concurrently by multiple threads**: `HttpRequest.Builder` is not synchronized. Create a separate builder for each request, or use `copy()` and mutate the copy when creating multiple similar requests.
 
-### 7.2. `build()` không đóng builder
+### 7.2. `build()` Does Not Close the Builder
 
-`build()` trả một `HttpRequest` mới mỗi lần, nhưng **không biến builder thành đối tượng bất biến** và không tự gửi request. Sau `build()` bạn vẫn có thể cấu hình tiếp builder rồi xây request khác. Nếu cần một request độc lập từ cấu hình hiện tại, `copy()` giúp tách những thay đổi cho request tiếp theo.
+`build()` returns a new `HttpRequest` each time, but **does not make the builder immutable** and does not send the request itself. After `build()`, you can continue configuring the builder and build another request. If you need an independent request from the current configuration, `copy()` helps isolate changes for the next request.
 
-### 7.3. `URI` và dữ liệu query
+### 7.3. `URI` and Query Data
 
-`URI.create(...)` nhận chuỗi URI hợp lệ, ví dụ:
+`URI.create(...)` accepts a valid URI string, for example:
 
 ```java
 URI uri = URI.create("https://example.com/search?q=java%2011");
 ```
 
-Khoảng trắng trong query đã được percent-encode thành `%20`. Khi tham số chứa dữ liệu người dùng, **không ghép thẳng** chuỗi chưa encode vào URI. Cần encode **từng thành phần** query bằng công cụ thích hợp; `URLEncoder` được thiết kế theo quy tắc form encoding và không nên dùng bừa lên toàn bộ URL vì có thể làm hỏng `://`, `/` hoặc `?`.
+The space in the query has been percent-encoded as `%20`. When parameters contain user data, **do not concatenate** unencoded strings directly into the URI. Encode **each query component** with an appropriate tool; `URLEncoder` is designed for form-encoding rules and should not be used indiscriminately on an entire URL because it can corrupt `://`, `/`, or `?`.
 
-Builder chỉ chấp nhận URI có scheme phù hợp với HTTP client (thông thường `http`, `https`); scheme không hỗ trợ gây `IllegalArgumentException`. URI cú pháp sai có thể bị `URI.create` từ chối trước khi tới builder. Ưu tiên `https` khi truyền dữ liệu nhạy cảm và kiểm tra điểm đích do người dùng cung cấp để tránh gửi request đến host không mong muốn.
+The builder only accepts URIs with a scheme supported by the HTTP client (typically `http`, `https`); unsupported schemes throw `IllegalArgumentException`. Malformed URIs may be rejected by `URI.create` before reaching the builder. Prefer `https` when transmitting sensitive data and validate user-supplied destinations to avoid sending requests to unintended hosts.
 
-## 8. Timeout, HTTP version và `Expect: 100-continue`
+## 8. Timeout, HTTP Version, and `Expect: 100-continue`
 
-### 8.1. Timeout cho yêu cầu
+### 8.1. Request Timeout
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -357,11 +357,11 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-`timeout(Duration)` là **timeout theo request**, không phải cùng khái niệm với `HttpClient.Builder.connectTimeout(Duration)` vốn áp dụng cho việc thiết lập kết nối. Theo Javadoc, khi phản hồi không đến trong thời gian đã định, `send` có thể ném `HttpTimeoutException`, còn `sendAsync` hoàn thành thất bại với ngoại lệ liên quan. Khi không đặt timeout cho request, API không áp giới hạn thời gian hữu hạn từ tùy chọn này; trong ứng dụng thực tế nên chọn timeout hợp lý.
+`timeout(Duration)` is a **per-request timeout**, not the same concept as `HttpClient.Builder.connectTimeout(Duration)` which applies to connection establishment. According to the Javadoc, when a response does not arrive within the specified duration, `send` may throw `HttpTimeoutException`, while `sendAsync` completes exceptionally with the related exception. When no timeout is set on the request, the API imposes no finite time limit from this option; in real applications, choose a reasonable timeout.
 
-`Duration.ZERO` hoặc khoảng âm bị từ chối bằng `IllegalArgumentException`.
+`Duration.ZERO` or a negative duration is rejected with `IllegalArgumentException`.
 
-### 8.2. HTTP version chỉ là giá trị mong muốn
+### 8.2. HTTP Version Is Only a Preferred Value
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -370,7 +370,7 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là **phiên bản giao thức mong muốn**, không bảo đảm sẽ dùng HTTP/2: còn tùy server, TLS/ALPN, môi trường kết nối và cấu hình client. Nếu không đặt `version` ở request, lựa chọn mặc định của `HttpClient` được dùng. Sau khi gửi, hãy kiểm tra `HttpResponse.version()` để biết phiên bản thật sự.
+This is the **preferred protocol version**, with no guarantee that HTTP/2 will be used: it depends on the server, TLS/ALPN, network environment, and client configuration. If `version` is not set on the request, the `HttpClient`'s default selection is used. After sending, check `HttpResponse.version()` to see the actual version used.
 
 ### 8.3. `expectContinue(true)`
 
@@ -382,11 +382,11 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Tùy chọn này thể hiện mong muốn server phản hồi sơ bộ (chẳng hạn `100 Continue` hoặc mã lỗi) trước khi client bắt đầu phát body. Nó **không xác nhận server luôn trả 100**, không thay thế xử lý response và không cần bật cho mọi POST. Mặc định là `false`.
+This option expresses the desire for the server to send a preliminary response (such as `100 Continue` or an error code) before the client begins transmitting the body. It **does not guarantee the server will always return 100**, does not replace response handling, and does not need to be enabled for every POST. The default is `false`.
 
-## 9. Sau khi `build()`: gửi request bằng `HttpClient`
+## 9. After `build()`: Sending the Request with `HttpClient`
 
-`HttpRequest.Builder` **không gửi dữ liệu**. Khi có request đã cấu hình, sử dụng `HttpClient`:
+`HttpRequest.Builder` **does not send data**. Once a request is configured, use `HttpClient`:
 
 ```java
 import java.net.http.HttpClient;
@@ -396,8 +396,8 @@ import java.nio.charset.StandardCharsets;
 
 HttpClient client = HttpClient.newHttpClient();
 
-// Giả sử biến request là HttpRequest đã được build,
-// và endpoint thực sự có thể truy cập.
+// Assume the request variable is an already-built HttpRequest,
+// and the endpoint is actually reachable.
 HttpResponse<String> response = client.send(
         request,
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -406,9 +406,9 @@ System.out.println(response.statusCode());
 System.out.println(response.body());
 ```
 
-**Đây là đoạn minh họa, không phải chương trình độc lập**: cần khai báo `request`, đặt trong phương thức có xử lý `IOException` và `InterruptedException`, và cần server thật để nhận response. Không có một mã HTTP hay body phản hồi cố định nào được giả định.
+**This is an illustrative snippet, not a standalone program**: `request` must be declared, placed inside a method handling `IOException` and `InterruptedException`, and a real server is required to receive a response. No fixed HTTP status code or response body is assumed.
 
-Gửi bất đồng bộ:
+Asynchronous sending:
 
 ```java
 java.util.concurrent.CompletableFuture<HttpResponse<String>> future =
@@ -416,56 +416,56 @@ java.util.concurrent.CompletableFuture<HttpResponse<String>> future =
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-`sendAsync` trả về `CompletableFuture`; cần xử lý hoàn tất thành công hoặc thất bại một cách tường minh, ví dụ `whenComplete(...)` hoặc `handle(...)`. Không giả định thứ tự thời gian của callback hay nội dung phản hồi khi chưa thực hiện request.
+`sendAsync` returns a `CompletableFuture`; both successful and failed completions must be handled explicitly, for example via `whenComplete(...)` or `handle(...)`. Do not assume callback timing order or response content before executing the request.
 
-Khác nhau:
+Differences:
 
-| Giai đoạn | API | Có thực hiện network? |
+| Stage | API | Performs Network I/O? |
 | --- | --- | --- |
-| Tạo và cấu hình | `HttpRequest.newBuilder(...).header(...).POST(...)` | Không |
-| Đóng gói | `builder.build()` | Không |
-| Gửi đồng bộ | `client.send(request, BodyHandler)` | Có, khi thực thi |
-| Gửi bất đồng bộ | `client.sendAsync(request, BodyHandler)` | Có, theo cơ chế bất đồng bộ |
+| Create and configure | `HttpRequest.newBuilder(...).header(...).POST(...)` | No |
+| Package | `builder.build()` | No |
+| Synchronous send | `client.send(request, BodyHandler)` | Yes, when executed |
+| Asynchronous send | `client.sendAsync(request, BodyHandler)` | Yes, asynchronously |
 
-`HttpClient` nên được tái sử dụng hợp lý để tận dụng kết nối và tài nguyên. Đừng tạo client mới cho từng phần tử của một vòng lặp chỉ vì mỗi request có builder riêng.
+`HttpClient` should be reused appropriately to leverage connections and resources. Do not create a new client for every iteration of a loop just because each request has its own builder.
 
-## 10. Lỗi thường gặp, kiểm tra và khắc phục
+## 10. Common Errors, Verification, and Fixes
 
-| Hiện tượng / hiểu sai | Nguyên nhân | Cách khắc phục |
+| Symptom / Misconception | Cause | How to Fix |
 | --- | --- | --- |
-| `build()` ném `IllegalStateException` | Builder chưa có URI | Dùng `newBuilder(uri)` hoặc `uri(uri)` trước `build` |
-| `URI.create(...)` ném lỗi | URI không đúng cú pháp, ví dụ chứa khoảng trắng chưa encode | Tạo URI hợp lệ; encode riêng thành phần query/path theo mục đích |
-| `uri(...)` từ chối scheme | Không phải scheme HTTP được hỗ trợ | Dùng `http://` hoặc `https://` hợp lệ |
-| `header(...)` gây `IllegalArgumentException` | Tên/giá trị không hợp lệ hoặc header bị hạn chế | Chỉ truyền header đúng chuẩn, không cố ghi `Content-Length` thủ công |
-| Dự kiến header cũ bị ghi đè nhưng vẫn thấy hai giá trị | Dùng `header` nhiều lần | Dùng `setHeader` để thay toàn bộ giá trị cũ |
-| Dự kiến thêm header mới nhưng giá trị cũ biến mất | Dùng `setHeader` thay vì `header` | Chọn đúng phương thức theo số giá trị cần có |
-| `headers(...)` báo lỗi | Số chuỗi không chẵn hoặc tên/giá trị sai | Truyền theo cặp `name, value` |
-| `timeout(Duration.ZERO)` báo lỗi | Request timeout phải dương | Dùng `Duration.ofSeconds(...)` với giá trị dương |
-| Gọi `build()` nhưng không thấy server nhận request | `build` không gửi HTTP | Gọi `client.send`/`sendAsync` trên request đã xây |
-| POST có nội dung JSON nhưng server báo sai format | Chưa đặt `Content-Type` hoặc JSON không hợp lệ | Đặt header đúng contract và tạo body hợp lệ bằng serializer thích hợp |
-| Chỉ định `HTTP_2` nhưng phản hồi là `HTTP_1_1` | `version` là ưu tiên, không bảo đảm | Kiểm tra `response.version()` và điều kiện hỗ trợ của server |
-| Đổi builder rồi thấy request cũ khác với request mới | Builder mutable, request đã build immutable | Tạo builder mới hoặc `copy()` cho cấu hình độc lập |
-| Nhiều thread tạo request lẫn cấu hình của nhau | Chia sẻ builder mà không đồng bộ hóa | Mỗi thread/request có builder riêng; không ghi chung đồng thời |
-| Retry body từ stream thất bại | `BodyPublisher` không thể tái phát nguồn dữ liệu | Dùng publisher có khả năng tái tạo dữ liệu ở mỗi lần gửi |
-| Thông tin bí mật xuất hiện trong log | In nguyên URI, Authorization hoặc cookie | Che/redact thông tin nhạy cảm; không log toàn bộ body/header trong production |
+| `build()` throws `IllegalStateException` | Builder has no URI yet | Use `newBuilder(uri)` or `uri(uri)` before `build` |
+| `URI.create(...)` throws an error | Malformed URI, e.g., contains unencoded spaces | Construct a valid URI; encode query/path components individually as needed |
+| `uri(...)` rejects scheme | Not a supported HTTP scheme | Use a valid `http://` or `https://` URI |
+| `header(...)` causes `IllegalArgumentException` | Invalid name/value or restricted header | Pass only valid standard headers; do not try to set `Content-Length` manually |
+| Expected old header to be overwritten, but see two values | Used `header` multiple times | Use `setHeader` to replace all previous values |
+| Expected to append a new header value, but old value disappeared | Used `setHeader` instead of `header` | Choose the right method based on the desired number of values |
+| `headers(...)` reports an error | Odd number of strings or invalid name/value | Pass `name, value` pairs |
+| `timeout(Duration.ZERO)` reports an error | Request timeout must be positive | Use `Duration.ofSeconds(...)` with a positive value |
+| Called `build()`, but server does not receive request | `build` does not send HTTP | Call `client.send`/`sendAsync` on the built request |
+| POST has JSON content, but server reports wrong format | Missing `Content-Type` or invalid JSON | Set header per contract and generate valid body using an appropriate serializer |
+| Specified `HTTP_2`, but response is `HTTP_1_1` | `version` is a preference, not a guarantee | Check `response.version()` and server support conditions |
+| Modified builder and noticed old request differs from new request | Builder is mutable, built request is immutable | Create a new builder or `copy()` for an independent configuration |
+| Multiple threads create requests mixing up each other's configurations | Shared builder without synchronization | Give each thread/request its own builder; do not write concurrently |
+| Retrying body from stream fails | `BodyPublisher` cannot replay the data source | Use a publisher capable of recreating data on each send |
+| Secrets appear in logs | Printing raw URI, Authorization, or cookies | Mask/redact sensitive info; do not log full bodies/headers in production |
 
-Về lỗi gửi: `HttpRequest` được tạo hợp lệ **không bảo đảm** request thành công qua mạng. Kết nối bị từ chối, DNS, timeout, TLS, HTTP status lỗi, body/charset và chính sách retry đều là phần của quy trình gửi/nhận — phải xử lý riêng. Phân biệt **lỗi cấu hình request** với **lỗi truyền tải/response**.
+Regarding send errors: a validly constructed `HttpRequest` **does not guarantee** the request will succeed over the network. Connection refused, DNS, timeout, TLS, HTTP error statuses, body/charset issues, and retry policies are all part of the send/receive process and must be handled separately. Distinguish **request configuration errors** from **transport/response errors**.
 
-## 11. Best practices khi sử dụng trong dự án
+## 11. Best Practices for Projects
 
-1. **Xây request sát nơi có dữ liệu đầu vào:** lấy base URI tin cậy, tạo đường dẫn/query đã encode, xác định method và body từ contract API.
-2. **Tách lớp chịu trách nhiệm:** hàm tạo `HttpRequest` không nhất thiết phải gọi network; lớp dùng `HttpClient` chịu trách nhiệm gửi, xử lý timeout, status và phản hồi. Điều này giúp unit test bằng cách kiểm tra `method()`, `uri()` và `headers()` mà không cần Internet.
-3. **Chọn headers có mục đích:** `Accept` mô tả response mong muốn; `Content-Type` mô tả body bạn gửi. Đừng đặt `Content-Length` thủ công khi publisher/client tự quản lý.
-4. **Ưu tiên HTTPS** và kiểm tra URI đầu vào; ứng dụng server gọi URL tùy ý do người dùng cung cấp cần có chính sách chống SSRF và danh sách đích được phép khi phù hợp.
-5. **Không chia sẻ builder mutable giữa các thread.** Tái sử dụng `HttpClient` khác với tái sử dụng `HttpRequest.Builder`.
-6. **Kiểm soát timeout và nguồn body.** Request có thể được gửi lại trong một số quy trình; với body file/stream, cần bảo đảm dữ liệu còn đọc được và không bị thay đổi ngoài ý muốn.
-7. **Không in token và dữ liệu nhạy cảm:** nếu cần debug request, log có chọn lọc method, endpoint đã loại bỏ query nhạy cảm, thời gian và status; không log nguyên `Authorization`, cookie hoặc payload.
-8. **Dùng Java 11+ API hiện hành:** phương thức `newBuilder`, `uri`, `header`, `setHeader`, `GET`, `POST`, `PUT`, `DELETE`, `method`, `timeout`, `version`, `expectContinue`, `copy` và `build` đều được hỗ trợ. Các API mới bổ sung ở những JDK về sau không cần thiết cho bài học này.
+1. **Build requests close to input data:** start with a trusted base URI, build encoded paths/queries, and determine method and body from the API contract.
+2. **Separate layers of responsibility:** the function building `HttpRequest` does not need to make network calls; the layer using `HttpClient` handles sending, timeouts, statuses, and responses. This enables unit testing by inspecting `method()`, `uri()`, and `headers()` without Internet access.
+3. **Choose headers purposefully:** `Accept` describes the desired response; `Content-Type` describes the body you send. Do not manually set `Content-Length` when the publisher/client manages it.
+4. **Prefer HTTPS** and validate input URIs; server applications fetching arbitrary user-supplied URLs need anti-SSRF policies and destination allowlists where appropriate.
+5. **Do not share a mutable builder across threads.** Reusing `HttpClient` is different from reusing `HttpRequest.Builder`.
+6. **Control timeouts and body sources.** A request may be resent in some workflows; for file/stream bodies, ensure the data remains readable and is not unexpectedly modified.
+7. **Do not log tokens or sensitive data:** if request debugging is needed, selectively log the method, endpoint stripped of sensitive query params, duration, and status; do not log raw `Authorization`, cookies, or payloads.
+8. **Use current Java 11+ APIs:** `newBuilder`, `uri`, `header`, `setHeader`, `GET`, `POST`, `PUT`, `DELETE`, `method`, `timeout`, `version`, `expectContinue`, `copy`, and `build` are all supported. Newer APIs added in later JDKs are not required for this lesson.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Cần gửi GET tới `https://example.com/api/items`, nhận JSON, timeout 10 giây. Hãy mô tả chuỗi gọi.  
-**Đáp án:**
+**Exercise 1.** You need to send a GET to `https://example.com/api/items`, accept JSON, with a 10-second timeout. Describe the call chain.  
+**Answer:**
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -476,30 +476,30 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Đoạn này giả định đã import `HttpRequest`, `URI` và `Duration`.
+This snippet assumes `HttpRequest`, `URI`, and `Duration` are imported.
 
-**Bài 2.** `builder.header("X-Key", "a").header("X-Key", "b")` khác gì `builder.setHeader("X-Key", "b")`?  
-**Đáp án:** hai lệnh `header` tạo hai giá trị `a` và `b` cho cùng tên; `setHeader` thay các giá trị cũ thành một giá trị `b`.
+**Exercise 2.** How does `builder.header("X-Key", "a").header("X-Key", "b")` differ from `builder.setHeader("X-Key", "b")`?  
+**Answer:** the two `header` calls add two values `a` and `b` for the same name; `setHeader` replaces previous values with a single value `b`.
 
-**Bài 3.** Lệnh `HttpRequest.newBuilder().build()` có gửi request không và lỗi gì?  
-**Đáp án:** không gửi; thiếu URI nên `build` ném `IllegalStateException`.
+**Exercise 3.** Does `HttpRequest.newBuilder().build()` send a request, and what error does it produce?  
+**Answer:** it does not send; missing a URI causes `build` to throw `IllegalStateException`.
 
-**Bài 4.** Tạo GET từ builder, sau đó sửa builder thành POST: GET có thay đổi không?  
-**Đáp án:** không. `HttpRequest` đã build là bất biến; builder vẫn có thể sửa cho request kế tiếp.
+**Exercise 4.** Build a GET from a builder, then modify the builder to POST: does the GET change?  
+**Answer:** no. A built `HttpRequest` is immutable; the builder can still be modified for the next request.
 
-**Bài 5.** Tạo POST body JSON nhưng quên `Content-Type`. `BodyPublishers.ofString(json)` có tự khai báo JSON không?  
-**Đáp án:** không. Nó biến String thành byte (mặc định UTF-8), còn header nội dung cần đặt đúng hợp đồng API.
+**Exercise 5.** Create a POST with a JSON body but forget `Content-Type`. Does `BodyPublishers.ofString(json)` automatically declare JSON?  
+**Answer:** no. It converts the String into bytes (UTF-8 by default), while the content header must be set according to the API contract.
 
-**Bài 6.** `builder.version(HTTP_2)` có bảo đảm request dùng HTTP/2 không?  
-**Đáp án:** không. Đây là phiên bản mong muốn; xem `HttpResponse.version()` để biết thực tế sau khi gửi.
+**Exercise 6.** Does `builder.version(HTTP_2)` guarantee the request uses HTTP/2?  
+**Answer:** no. It is a preferred version; check `HttpResponse.version()` to see what was actually used after sending.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **`HttpRequest.Builder`** là đối tượng cấu hình mutable; **`HttpRequest` sau `build()` bất biến**.
-- Quy trình đúng: **URI → headers/method/body/timeout → `build()` → `HttpClient.send` hoặc `sendAsync`**.
-- **GET mặc định**, POST/PUT cần `BodyPublisher` phù hợp; `header` **thêm** giá trị, `setHeader` **thay** các giá trị cũ cùng tên.
-- `build()` **không gửi network**, chỉ tạo request mới. `copy()` cho phép tách các biến thể builder độc lập.
-- `timeout` phải dương, `version` chỉ là đề xuất giao thức, `expectContinue` là lựa chọn theo yêu cầu giao tiếp.
-- Kiểm tra URI và header hợp lệ, dùng HTTPS, đặt charset và `Content-Type` có chủ đích, quản lý retry và bí mật đúng cách.
+- **`HttpRequest.Builder`** is a mutable configuration object; **`HttpRequest` after `build()` is immutable**.
+- Proper workflow: **URI → headers/method/body/timeout → `build()` → `HttpClient.send` or `sendAsync`**.
+- **GET is the default**, POST/PUT require an appropriate `BodyPublisher`; `header` **appends** values, `setHeader` **replaces** previous values of the same name.
+- `build()` **performs no network I/O**, it only creates a new request. `copy()` allows branching independent builder variants.
+- `timeout` must be positive, `version` is only a protocol preference, and `expectContinue` is an option based on communication requirements.
+- Validate URIs and headers, use HTTPS, set charsets and `Content-Type` deliberately, and handle retries and secrets properly.
 
-**Tài liệu chính thức còn áp dụng:** [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321); [Java 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [Java hiện hành — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
+**Official Documentation Still Applicable:** [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321); [Java 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [Current Java — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).

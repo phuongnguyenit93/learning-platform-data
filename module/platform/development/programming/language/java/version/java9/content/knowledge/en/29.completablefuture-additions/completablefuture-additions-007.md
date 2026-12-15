@@ -1,22 +1,22 @@
-# Ảnh hưởng của các phương thức trả lại cùng CompletableFuture
+# Effects of Methods That Return the Same CompletableFuture
 
-Trong Java 9, một số phương thức của **CompletableFuture** thực hiện thao tác trên chính future hiện tại và trả về lại cùng một đối tượng. Các phương thức đáng chú ý là **completeAsync()**, **orTimeout()** và **completeOnTimeout()**.
+In Java 9, several methods on **CompletableFuture** operate on the current future itself and return that very same object. The notable methods are **completeAsync()**, **orTimeout()**, and **completeOnTimeout()**.
 
-Điểm quan trọng nằm ở danh tính đối tượng: giá trị trả về không phải một future độc lập đại diện cho kết quả của một bước mới. Nó là cùng instance với future ban đầu. Vì vậy, mọi biến tham chiếu đến instance đó đều quan sát cùng trạng thái hoàn thành, cùng kết quả hoặc cùng lỗi.
+The key point lies in object identity: the return value is not an independent future representing the result of a new step. It is the same instance as the initial future. Consequently, every variable referencing that instance observes the same completion state, the same result, or the same error.
 
-Điều này khác với các phương thức nối pipeline như thenApply() hay handle(), vốn tạo một future phụ thuộc mới.
+This differs from pipeline chaining methods such as thenApply() or handle(), which create a new dependent future.
 
-## 1. Nhận biết phương thức trả lại cùng future
+## 1. Identifying Methods That Return the Same Future
 
-Ba phương thức Java 9 cần nhớ:
+Three Java 9 methods to remember:
 
-| Phương thức | Tác dụng lên future hiện tại | Giá trị trả về |
+| Method | Effect on the current future | Return value |
 |---|---|---|
-| completeAsync(Supplier) | Yêu cầu hoàn thành future bằng kết quả Supplier được tính bất đồng bộ | Chính future hiện tại |
-| orTimeout(timeout, unit) | Nếu chưa hoàn thành trước thời hạn, hoàn thành future hiện tại với TimeoutException | Chính future hiện tại |
-| completeOnTimeout(value, timeout, unit) | Nếu chưa hoàn thành trước thời hạn, hoàn thành future hiện tại bình thường bằng giá trị dự phòng | Chính future hiện tại |
+| completeAsync(Supplier) | Requests completing the future with the result of an asynchronously evaluated Supplier | The current future itself |
+| orTimeout(timeout, unit) | If not completed before the deadline, completes the current future with TimeoutException | The current future itself |
+| completeOnTimeout(value, timeout, unit) | If not completed before the deadline, completes the current future normally with a fallback value | The current future itself |
 
-Cả ba phương thức trả về kiểu CompletableFuture<T> và trả lại tham chiếu this. Có thể kiểm chứng bằng toán tử ==:
+All three methods return type CompletableFuture<T> and return the `this` reference. You can verify this with the `==` operator:
 
 ~~~java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -27,26 +27,26 @@ CompletableFuture<String> returned =
 System.out.println(returned == future);
 ~~~
 
-Kết quả là true. Điều đó cho biết returned và future là hai biến tham chiếu đến cùng một đối tượng.
+The result is true. That shows `returned` and `future` are two variables referencing the same object.
 
-## 2. completeAsync(): hoàn thành chính future bằng Supplier
+## 2. completeAsync(): Completing the Same Future with a Supplier
 
-completeAsync() yêu cầu CompletableFuture lấy kết quả từ một Supplier và dùng kết quả đó để hoàn thành future hiện tại.
+completeAsync() asks CompletableFuture to obtain a result from a Supplier and use that result to complete the current future.
 
-Có hai overload:
+There are two overloads:
 
 ~~~java
 future.completeAsync(supplier);
 future.completeAsync(supplier, executor);
 ~~~
 
-- Overload thứ nhất dùng executor mặc định của CompletableFuture.
-- Overload thứ hai dùng Executor do ứng dụng cung cấp.
-- Supplier trả về giá trị dùng để hoàn thành future.
-- Nếu Supplier ném ngoại lệ, future được hoàn thành theo hướng exceptional.
-- Phương thức trả lại chính future ban đầu, không tạo một future kết quả riêng.
+- The first overload uses CompletableFuture's default executor.
+- The second overload uses the Executor provided by the application.
+- The Supplier returns the value used to complete the future.
+- If the Supplier throws an exception, the future is completed exceptionally.
+- The method returns the original future itself; it does not create a separate result future.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -58,20 +58,20 @@ System.out.println(returned == future);
 System.out.println(future.join());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 loaded
 ~~~
 
-completeAsync() không phải là phép biến đổi tạo ra một stage mới như thenApply(). Nó yêu cầu hoàn thành chính future đang được gọi. Nếu future đã được hoàn thành trước đó, lần hoàn thành tiếp theo không thay thế kết quả đã được thiết lập bằng các thao tác hoàn thành thông thường.
+completeAsync() is not a transformation that creates a new stage like thenApply(). It requests completing the very future on which it is called. If the future has already been completed beforehand, a subsequent completion does not replace the established result via normal completion operations.
 
-Khi cần kiểm soát nơi chạy Supplier, truyền Executor rõ ràng. Executor quyết định cách thực thi tác vụ; không nên giả định Supplier luôn chạy trên một thread cụ thể.
+When you need control over where the Supplier runs, pass an explicit Executor. The Executor determines how the task executes; do not assume the Supplier always runs on a specific thread.
 
-## 3. orTimeout(): đặt thời hạn cho chính future
+## 3. orTimeout(): Setting a Deadline on the Same Future
 
-orTimeout(long timeout, TimeUnit unit) đặt thời hạn hoàn thành cho future hiện tại.
+orTimeout(long timeout, TimeUnit unit) sets a completion deadline on the current future.
 
 ~~~java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -80,19 +80,19 @@ CompletableFuture<String> returned =
         future.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Nếu future chưa hoàn thành khi hết thời hạn, chính future đó được hoàn thành exceptionally với TimeoutException.
+If the future has not completed when the deadline expires, that same future is completed exceptionally with TimeoutException.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Phương thức trả về chính future được gọi.
-- TimeoutException trở thành nguyên nhân của trạng thái hoàn thành exceptional.
-- Nếu future đã hoàn thành trước thời hạn, timeout không thay đổi kết quả đã có.
-- Các dependent stage gắn với future này sẽ nhận kết quả hoặc lỗi tương ứng khi future hoàn thành.
-- Timeout không tạo ra một bản sao độc lập của future.
+- The method returns the future on which it was called.
+- TimeoutException becomes the cause of the exceptional completion state.
+- If the future has already completed before the deadline, the timeout does not alter the existing result.
+- Dependent stages attached to this future will receive the corresponding result or error when the future completes.
+- The timeout does not create an independent copy of the future.
 
-Khi lấy kết quả bằng join(), lỗi thường được bọc trong CompletionException và có thể đọc nguyên nhân bằng getCause(). Khi dùng get(), lỗi được biểu diễn qua ExecutionException.
+When retrieving the result with join(), the error is typically wrapped in CompletionException and the cause can be read with getCause(). When using get(), the error is represented via ExecutionException.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> request = new CompletableFuture<>();
@@ -106,17 +106,17 @@ try {
 }
 ~~~
 
-Nếu request không được hoàn thành trong một giây, kết quả in ra là:
+If `request` is not completed within one second, the printed output is:
 
 ~~~text
 TimeoutException
 ~~~
 
-## 4. completeOnTimeout(): dùng giá trị dự phòng trên chính future
+## 4. completeOnTimeout(): Using a Fallback Value on the Same Future
 
-completeOnTimeout(T value, long timeout, TimeUnit unit) cũng đặt thời hạn, nhưng cách xử lý khi hết hạn khác orTimeout().
+completeOnTimeout(T value, long timeout, TimeUnit unit) also sets a deadline, but its behavior upon expiration differs from orTimeout().
 
-Nếu future chưa hoàn thành trước thời hạn, phương thức hoàn thành chính future đó bình thường bằng giá trị dự phòng được truyền vào.
+If the future has not completed before the deadline, the method completes that same future normally with the passed fallback value.
 
 ~~~java
 CompletableFuture<String> request = new CompletableFuture<>();
@@ -128,27 +128,27 @@ System.out.println(returned == request);
 System.out.println(request.join());
 ~~~
 
-Nếu không có kết quả thật trước thời hạn, kết quả là:
+If no real result arrives before the deadline, the output is:
 
 ~~~text
 true
 default response
 ~~~
 
-Nếu request đã hoàn thành trước thời hạn, giá trị dự phòng không ghi đè kết quả thật. Vì vậy, completeOnTimeout() phù hợp khi ứng dụng chấp nhận một giá trị mặc định nếu công việc chậm hơn thời gian cho phép.
+If `request` completes before the deadline, the fallback value does not overwrite the real result. Therefore, completeOnTimeout() is appropriate when the application accepts a default value if the work takes longer than allowed.
 
-So sánh hai phương thức timeout:
+Comparing the two timeout methods:
 
-| Tình huống | orTimeout() | completeOnTimeout() |
+| Scenario | orTimeout() | completeOnTimeout() |
 |---|---|---|
-| Future hoàn thành trước thời hạn | Giữ kết quả hiện có | Giữ kết quả hiện có |
-| Future chưa hoàn thành khi hết hạn | Hoàn thành exceptionally bằng TimeoutException | Hoàn thành bình thường bằng giá trị dự phòng |
-| Instance bị tác động | Future hiện tại | Future hiện tại |
-| Kiểu trả về | CompletableFuture<T> | CompletableFuture<T> |
+| Future completes before deadline | Preserves existing result | Preserves existing result |
+| Future incomplete at expiration | Completes exceptionally with TimeoutException | Completes normally with fallback value |
+| Affected instance | Current future | Current future |
+| Return type | CompletableFuture<T> | CompletableFuture<T> |
 
-## 5. Ảnh hưởng đến các biến cùng tham chiếu và dependent stage
+## 5. Effects on Aliased Variables and Dependent Stages
 
-Vì phương thức trả về cùng instance, mọi biến tham chiếu đến future đó đều nhìn thấy trạng thái hoàn thành giống nhau.
+Because the method returns the same instance, every variable referencing that future sees the same completion state.
 
 ~~~java
 CompletableFuture<String> original = new CompletableFuture<>();
@@ -157,9 +157,9 @@ CompletableFuture<String> alias = original.orTimeout(1, TimeUnit.SECONDS);
 System.out.println(alias == original);
 ~~~
 
-Nếu timeout xảy ra, cả original và alias đều quan sát cùng một future đã hoàn thành exceptionally. Không có một bản sao nào được tạo ra để chỉ timeout ở alias.
+If a timeout occurs, both `original` and `alias` observe the same exceptionally completed future. No copy is created so that only `alias` would time out.
 
-Các dependent stage được tạo trước hoặc sau đó cũng phụ thuộc vào kết quả hoàn thành của future gốc:
+Dependent stages created before or after also depend on the completion outcome of the source future:
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -168,22 +168,22 @@ CompletableFuture<Integer> length = source.thenApply(String::length);
 source.completeOnTimeout("fallback", 1, TimeUnit.SECONDS);
 ~~~
 
-Nếu timeout hoàn thành source bằng fallback, stage length sẽ nhận chuỗi fallback và tính độ dài tương ứng.
+If the timeout completes `source` with the fallback, the `length` stage receives the fallback string and computes the corresponding length.
 
-Tuy nhiên, dependent stage là một đối tượng CompletableFuture khác. Việc source hoàn thành sẽ kích hoạt stage phụ thuộc; nó không biến stage đó thành cùng instance với source.
+However, the dependent stage is a different CompletableFuture object. Completing `source` triggers the dependent stage; it does not turn that stage into the same instance as `source`.
 
-## 6. Phân biệt phương thức trả lại this và phương thức tạo future mới
+## 6. Distinguishing Methods That Return `this` from Methods That Create a New Future
 
-Không phải mọi phương thức trả về CompletableFuture đều trả lại future ban đầu.
+Not every method returning CompletableFuture returns the original future.
 
-| Nhóm | Ví dụ | Quan hệ đối tượng |
+| Group | Examples | Object relationship |
 |---|---|---|
-| Trả lại chính future | completeAsync(), orTimeout(), completeOnTimeout() | Cùng instance |
-| Tạo dependent future | thenApply(), thenCompose(), thenCombine(), handle(), whenComplete(), exceptionally() | Future mới phụ thuộc vào future trước |
-| Tạo bản sao future | copy() | Future mới nhận kết quả hoặc lỗi từ future nguồn |
-| Trả về CompletionStage giới hạn | minimalCompletionStage() | View CompletionStage riêng, không phải cùng CompletableFuture |
+| Returns the same future | completeAsync(), orTimeout(), completeOnTimeout() | Same instance |
+| Creates a dependent future | thenApply(), thenCompose(), thenCombine(), handle(), whenComplete(), exceptionally() | New future depending on the previous future |
+| Creates a copy future | copy() | New future receiving result or error from the source future |
+| Returns a restricted CompletionStage | minimalCompletionStage() | Separate CompletionStage view, not the same CompletableFuture |
 
-Ví dụ với thenApply():
+Example with thenApply():
 
 ~~~java
 CompletableFuture<String> source =
@@ -197,7 +197,7 @@ System.out.println(dependent.join());
 System.out.println(source.join());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 false
@@ -205,13 +205,13 @@ false
 Java
 ~~~
 
-thenApply() tạo một future phụ thuộc chứa giá trị đã biến đổi. Source vẫn giữ kết quả Java; dependent giữ kết quả 4.
+thenApply() creates a dependent future holding the transformed value. `source` still holds the result `Java`; `dependent` holds the result `4`.
 
-Ngược lại, orTimeout() tác động lên chính future mà nó được gọi. Sự khác nhau này quan trọng khi một future được chia sẻ cho nhiều thành phần trong ứng dụng.
+By contrast, orTimeout() acts on the exact future it is called on. This difference matters when a future is shared across multiple components in an application.
 
-## 7. Chọn vị trí đặt timeout trong pipeline
+## 7. Choosing Where to Place Timeouts in a Pipeline
 
-Vị trí gọi orTimeout() quyết định future nào bị giới hạn thời gian.
+Where orTimeout() is called determines which future is time-bounded.
 
 ~~~java
 CompletableFuture<String> source = loadData();
@@ -221,9 +221,9 @@ CompletableFuture<Integer> derived =
         source.thenApply(String::length);
 ~~~
 
-Ở đây timeout được đặt trên source. Nếu source timeout, derived cũng hoàn thành exceptionally vì nó phụ thuộc vào source.
+Here the timeout is placed on `source`. If `source` times out, `derived` also completes exceptionally because it depends on `source`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 CompletableFuture<String> source = loadData();
@@ -233,9 +233,9 @@ CompletableFuture<Integer> derived =
               .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Ở đây timeout được đặt trên derived. Source không bị áp dụng timeout trực tiếp; chỉ stage đã biến đổi bị giới hạn thời gian.
+Here the timeout is placed on `derived`. `source` does not have a timeout applied directly; only the transformed stage is time-bounded.
 
-Nếu muốn đặt timeout riêng cho một nhánh mà không làm thay đổi future dùng chung, có thể tạo bản sao trước:
+If you want to apply a separate timeout to one branch without mutating a shared future, create a copy first:
 
 ~~~java
 CompletableFuture<String> shared = loadData();
@@ -244,33 +244,33 @@ CompletableFuture<String> branch =
         shared.copy().orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-copy() tạo một CompletableFuture khác. Timeout áp dụng trên branch, còn shared giữ chính sách hoàn thành riêng. Khi shared hoàn thành, kết quả hoặc lỗi của nó được truyền sang bản sao nếu bản sao chưa hoàn thành trước đó.
+copy() creates a different CompletableFuture. The timeout applies to `branch`, while `shared` keeps its own completion policy. When `shared` completes, its result or error is propagated to the copy if the copy has not completed earlier.
 
-## 8. Cạnh tranh hoàn thành và các lưu ý quan trọng
+## 8. Completion Races and Important Caveats
 
-Một future có thể nhận yêu cầu hoàn thành từ nhiều nguồn:
+A future can receive completion requests from multiple sources:
 
-- Supplier của completeAsync().
-- Kết quả thật từ complete(value).
-- Lỗi từ completeExceptionally(exception).
-- Timeout từ orTimeout().
-- Giá trị dự phòng từ completeOnTimeout().
-- Hủy bằng cancel().
+- The Supplier of completeAsync().
+- A real result from complete(value).
+- An error from completeExceptionally(exception).
+- A timeout from orTimeout().
+- A fallback value from completeOnTimeout().
+- Cancellation via cancel().
 
-Các thao tác hoàn thành thông thường cạnh tranh để thiết lập kết quả. Một khi future đã hoàn thành, các lần hoàn thành thông thường sau đó không thay thế kết quả hiện có. Vì vậy, nếu kết quả thật đến gần thời điểm timeout, thao tác nào hoàn thành thành công trước sẽ quyết định trạng thái của future.
+Normal completion operations compete to set the result. Once a future has completed, subsequent normal completions do not replace the existing result. Therefore, if a real result arrives near the timeout instant, whichever operation completes successfully first determines the future's state.
 
-Một số lưu ý:
+Some caveats:
 
-- **Timeout là tác động lên đối tượng:** nếu future được chia sẻ, mọi thành phần dùng cùng instance đều chịu kết quả timeout.
-- **Không giả định timeout chính xác tuyệt đối theo thời gian thực:** việc thực thi tác vụ timeout còn phụ thuộc bộ lập lịch và tải của runtime.
-- **Không gọi join() tùy tiện trên thread cần phản hồi nhanh:** join() chặn thread hiện tại cho đến khi future hoàn thành.
-- **Supplier có thể thất bại:** ngoại lệ phát sinh trong Supplier của completeAsync() làm future hoàn thành exceptional.
-- **Không nhầm cancel() với timeout:** cancel() hoàn thành future theo trạng thái hủy, còn orTimeout() dùng TimeoutException.
-- **Cẩn trọng với obtrudeValue() và obtrudeException():** đây là các phương thức ép đặt kết quả trên future hiện tại và trả về void. Chúng có thể thay đổi kết quả quan sát qua get()/join() sau khi future đã hoàn thành, nhưng không tính toán lại các dependent stage đã chạy.
+- **Timeout acts on the object:** if the future is shared, every component using the same instance experiences the timeout outcome.
+- **Do not assume exact real-time timeout precision:** execution of the timeout task also depends on the scheduler and runtime load.
+- **Do not call join() indiscriminately on threads needing fast responsiveness:** join() blocks the current thread until the future completes.
+- **Suppliers can fail:** an exception thrown in the Supplier of completeAsync() completes the future exceptionally.
+- **Do not confuse cancel() with timeout:** cancel() completes the future in the cancelled state, whereas orTimeout() uses TimeoutException.
+- **Be cautious with obtrudeValue() and obtrudeException():** these methods forcibly set the result on the current future and return void. They can alter the result observed via get()/join() after the future has already completed, but do not recompute already executed dependent stages.
 
-## 9. Ví dụ hoàn chỉnh: kiểm tra danh tính và tác động của từng phương thức
+## 9. Complete Example: Checking Identity and Effects of Each Method
 
-Lưu chương trình dưới tên **SameFutureMethodsDemo.java**. Ví dụ dùng các API Java 9 và có thể biên dịch với Java 9 trở lên.
+Save the program as **SameFutureMethodsDemo.java**. The example uses Java 9 APIs and can be compiled with Java 9 or later.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -318,14 +318,14 @@ public class SameFutureMethodsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 9 SameFutureMethodsDemo.java
 java SameFutureMethodsDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 completeAsync same instance: true
@@ -339,16 +339,16 @@ dependent value: 4
 source value remains: Java
 ~~~
 
-Kết quả cho thấy ba phương thức completeAsync(), orTimeout() và completeOnTimeout() trả về đúng instance được gọi. thenApply() tạo một future phụ thuộc khác, còn future nguồn vẫn giữ kết quả ban đầu.
+The output shows that the three methods completeAsync(), orTimeout(), and completeOnTimeout() return the exact instance they were called on. thenApply() creates another dependent future, while the source future preserves its initial result.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- completeAsync(), orTimeout() và completeOnTimeout() có từ Java 9 và trả lại chính CompletableFuture hiện tại.
-- Gán giá trị trả về của các phương thức này vào biến khác không tạo bản sao; hai biến cùng tham chiếu một đối tượng.
-- completeAsync() yêu cầu Supplier hoàn thành future hiện tại bằng kết quả hoặc ngoại lệ của Supplier.
-- orTimeout() hoàn thành future hiện tại exceptionally bằng TimeoutException nếu thời hạn đến trước khi có kết quả.
-- completeOnTimeout() hoàn thành future hiện tại bình thường bằng giá trị dự phòng nếu thời hạn đến trước kết quả.
-- Các dependent stage nhận kết quả hoặc lỗi từ future nguồn nhưng là những future riêng.
-- Vị trí đặt timeout trong pipeline quyết định stage nào bị giới hạn thời gian.
-- Dùng copy() nếu cần một future riêng để áp dụng chính sách timeout độc lập.
-- Các thao tác hoàn thành có thể cạnh tranh; kết quả hoàn thành thành công đầu tiên thường quyết định trạng thái future.
+- completeAsync(), orTimeout(), and completeOnTimeout() were introduced in Java 9 and return the same current CompletableFuture.
+- Assigning the return value of these methods to another variable does not create a copy; both variables reference the same object.
+- completeAsync() asks a Supplier to complete the current future with the Supplier's result or exception.
+- orTimeout() completes the current future exceptionally with TimeoutException if the deadline arrives before a result.
+- completeOnTimeout() completes the current future normally with a fallback value if the deadline arrives before a result.
+- Dependent stages receive the result or error from the source future, yet are distinct futures.
+- Where a timeout is placed in a pipeline determines which stage is time-bounded.
+- Use copy() if you need a separate future to apply an independent timeout policy.
+- Completion operations can race; the first successful completion usually determines the future's state.

@@ -1,10 +1,10 @@
-# Files.find với Path và BasicFileAttributes trong Java
+# Files.find with Path and BasicFileAttributes in Java
 
-> **Module:** Java 8 — **Tệp và I/O**. Bài học tập trung vào `Files.find` của NIO.2: cách tìm file đệ quy theo **đường dẫn** và **metadata** một cách hiệu quả, khai báo `maxDepth`, xử lý `Stream<Path>` và I/O exceptions, phân biệt symbolic links, rồi lựa chọn đúng giữa `find`, `walk`, `list` và `walkFileTree`. Những API được trình bày có từ Java 8 và **vẫn được dùng trên Java hiện hành**.
+> **Module:** Java 8 — **Files and I/O**. This lesson focuses on NIO.2's `Files.find`: how to search files recursively by **path** and **metadata** efficiently, specify `maxDepth`, handle `Stream<Path>` and I/O exceptions, distinguish symbolic links, and choose properly among `find`, `walk`, `list`, and `walkFileTree`. The APIs presented have existed since Java 8 and **remain used on current Java**.
 
-## 1. Tình huống thực tế: tìm file dựa trên tên và thuộc tính
+## 1. Practical Scenario: Finding Files Based on Name and Attributes
 
-Giả sử ứng dụng cần tìm tất cả file `.txt` lớn hơn một số byte nhất định trong cây thư mục:
+Suppose an application needs to find all `.txt` files larger than a certain number of bytes in a directory tree:
 
 ~~~text
 project/
@@ -18,12 +18,12 @@ project/
     └── icon.bin           (4 bytes)
 ~~~
 
-Có hai loại điều kiện khác nhau:
+There are two distinct kinds of conditions:
 
-1. **Điều kiện trên `Path`:** tên file, đuôi mở rộng, parent, relative path hoặc cấu trúc thư mục.
-2. **Điều kiện trên `BasicFileAttributes`:** loại tệp (regular file, directory, symlink), kích thước theo byte, thời điểm chỉnh sửa và metadata cơ bản khác.
+1. **Conditions on `Path`:** filename, extension, parent, relative path, or directory structure.
+2. **Conditions on `BasicFileAttributes`:** file type (regular file, directory, symlink), size in bytes, modification time, and other basic metadata.
 
-`Files.find` kết hợp cả hai trong một `BiPredicate<Path, BasicFileAttributes>`:
+`Files.find` combines both in a `BiPredicate<Path, BasicFileAttributes>`:
 
 ~~~java
 Path root = Paths.get("project");
@@ -37,30 +37,30 @@ try (Stream<Path> matches = Files.find(root, 3,
 }
 ~~~
 
-Đây là **đoạn minh họa**: nó giả định thư mục `project` tồn tại và cần import `Path`, `Paths`, `Files`, `Stream`. Nếu không có thư mục thực trên máy, đoạn code sẽ ném lỗi I/O; chương trình runnable ở cuối bài sẽ tự tạo và dọn cây thư mục mẫu.
+This is an **illustrative snippet**: it assumes the `project` directory exists and requires importing `Path`, `Paths`, `Files`, `Stream`. Without an actual directory on disk, the snippet throws an I/O error; the runnable program at the end of the lesson creates and cleans up its own sample tree.
 
-Với cây dữ liệu trên và `maxDepth=3`, `docs/alpha.txt` và `docs/sub/deep.txt` đạt điều kiện. `root.txt` bị loại vì chỉ 4 bytes; `beta.log` bị loại vì không có hậu tố `.txt`.
+With the tree above and `maxDepth=3`, `docs/alpha.txt` and `docs/sub/deep.txt` meet the condition. `root.txt` is excluded because it is only 4 bytes; `beta.log` is excluded because it lacks the `.txt` suffix.
 
-### 1.1. Vì sao không chỉ dùng Files.list?
+### 1.1. Why Not Just Use Files.list?
 
-`Files.list(dir)` liệt kê **một cấp** các entry trực tiếp của directory. Nếu muốn tìm sâu trong các thư mục con, cần đi sâu hơn bằng `Files.find`, `Files.walk` hoặc `walkFileTree`.
+`Files.list(dir)` lists **one level** of direct directory entries. To search deeper inside subdirectories, you need to descend using `Files.find`, `Files.walk`, or `walkFileTree`.
 
-### 1.2. Vì sao không gọi Files.size cho mỗi path?
+### 1.2. Why Not Call Files.size for Each Path?
 
-Một cách khác là duyệt mọi path rồi gọi `Files.isRegularFile` và `Files.size`:
+Another approach is walking all paths and calling `Files.isRegularFile` and `Files.size`:
 
 ~~~java
-// Chỉ là một cách tương đương về mục tiêu, không nhất thiết tối ưu:
+// Equivalent in goal, not necessarily optimal:
 try (Stream<Path> paths = Files.walk(root, 3)) {
-    // Lọc Path rồi gọi thêm các hàm đọc metadata.
+    // Filter Path then call additional metadata-reading methods.
 }
 ~~~
 
-`Files.walk` đã cần đọc `BasicFileAttributes` khi đi qua entries. `Files.find` đưa attributes đó trực tiếp vào matcher, nên **có thể tránh những lần đọc attributes dư thừa**, như Javadoc nêu. Tuy nhiên “có thể hiệu quả hơn” **không có nghĩa nhanh hơn trong mọi workload**; cần đo trong hệ thống thực.
+`Files.walk` already needs to read `BasicFileAttributes` while walking entries. `Files.find` passes those attributes directly into the matcher, so it **can avoid redundant attribute reads**, as the Javadoc notes. However, "may be more efficient" **does not mean faster in every workload**; measure in the actual system.
 
-## 2. Chữ ký chính xác của Files.find
+## 2. Exact Signature of Files.find
 
-Java 8 công bố method:
+Java 8 introduced the method:
 
 ~~~java
 public static Stream<Path> find(
@@ -71,7 +71,7 @@ public static Stream<Path> find(
         throws IOException
 ~~~
 
-Package và import thông dụng:
+Common package and imports:
 
 ~~~java
 import java.io.IOException;
@@ -85,19 +85,19 @@ import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 ~~~
 
-Giải thích từng tham số:
+Explanation of each parameter:
 
-| Tham số | Kiểu | Vai trò |
+| Parameter | Type | Role |
 | --- | --- | --- |
-| `start` | `Path` | File hoặc thư mục bắt đầu tìm kiếm; bản thân start cũng thuộc tập được duyệt |
-| `maxDepth` | `int` | Độ sâu **tối đa** tính từ `start`; 0 nghĩa chỉ kiểm tra start |
-| `matcher` | `BiPredicate<Path,BasicFileAttributes>` | Nhận mỗi path và attrs, trả true nếu muốn đưa path đó vào stream |
-| `options` | `FileVisitOption...` | Tùy chọn duyệt cây; thường bỏ trống hoặc `FOLLOW_LINKS` |
-| Giá trị trả | `Stream<Path>` | Luồng path được lọc, **duyệt lazy**, phải đóng |
+| `start` | `Path` | Starting file or directory for the search; `start` itself is also visited |
+| `maxDepth` | `int` | **Maximum** depth from `start`; 0 means inspect only `start` |
+| `matcher` | `BiPredicate<Path,BasicFileAttributes>` | Receives each `path` and `attrs`, returning `true` to include that `path` in the stream |
+| `options` | `FileVisitOption...` | Tree traversal options; usually omitted or `FOLLOW_LINKS` |
+| Return value | `Stream<Path>` | Stream of matched paths, **lazily traversed**, must be closed |
 
-**Chỉ có overload `find(start,maxDepth,matcher,options...)`**, không có overload `Files.find(start,matcher)` chuẩn. Nếu muốn duyệt hết toàn bộ độ sâu, có thể truyền `Integer.MAX_VALUE` với ý thức về rủi ro tài nguyên.
+**There is only the `find(start,maxDepth,matcher,options...)` overload**, with no standard `Files.find(start,matcher)` overload. If you want to traverse all depths, you can pass `Integer.MAX_VALUE` while keeping resource risks in mind.
 
-### 2.1. Một matcher đơn giản
+### 2.1. A Simple Matcher
 
 ~~~java
 BiPredicate<Path, BasicFileAttributes> onlyRegularFiles =
@@ -109,31 +109,31 @@ try (Stream<Path> found = Files.find(
 }
 ~~~
 
-Đây là **đoạn minh họa** cần directory thực. `BiPredicate` có hai tham số, khác `Predicate<Path>` của `Stream.filter`. Dù chưa dùng `path` trong predicate, tên tham số vẫn thể hiện cặp dữ liệu được truyền.
+This is an **illustrative snippet** requiring an actual directory. `BiPredicate` takes two parameters, unlike `Stream.filter`'s `Predicate<Path>`. Even when `path` is unused in the predicate, the parameter names indicate the data pair passed in.
 
-### 2.2. Trả true không có nghĩa dừng tìm kiếm
+### 2.2. Returning true Does Not Stop Searching
 
-`matcher` chỉ quyết định **entry hiện tại có được phát vào stream không**. `false` đối với một directory **không mặc nhiên cắt bỏ nhánh con** của directory đó.
+`matcher` only decides **whether the current entry is emitted into the stream**. Returning `false` for a directory **does not automatically prune its child branch**.
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 10,
         (path, attrs) -> attrs.isRegularFile())) {
-    // Directory không được phát ra vì matcher trả false,
-    // nhưng các directory được phép duyệt vẫn có thể được mở,
-    // và file con vẫn có thể được xét.
+    // Directories are not emitted because matcher returns false,
+    // but reachable directories can still be opened,
+    // and child files can still be evaluated.
 }
 ~~~
 
-Điều này khác `walkFileTree`, nơi `preVisitDirectory` có thể trả `SKIP_SUBTREE` để chủ động không đi vào một nhánh.
+This differs from `walkFileTree`, where `preVisitDirectory` can return `SKIP_SUBTREE` to actively skip entering a branch.
 
-### 2.3. Path và attributes là dữ liệu của cùng entry
+### 2.3. Path and Attributes Belong to the Same Entry
 
-Với mỗi file/directory mà traversal xét, matcher nhận:
+For each file/directory inspected by traversal, the matcher receives:
 
-- Một `Path` được tạo khi đi từ `start` tới entry đó.
-- `BasicFileAttributes` được traversal lấy để mô tả entry đó theo semantics của tùy chọn follow links.
+- A `Path` constructed by walking from `start` to that entry.
+- `BasicFileAttributes` fetched by traversal to describe that entry according to the follow-links semantics.
 
-Matcher có thể kết hợp:
+A matcher can combine checks:
 
 ~~~java
 (path, attrs) -> attrs.isRegularFile()
@@ -141,11 +141,11 @@ Matcher có thể kết hợp:
         && path.getFileName().toString().endsWith(".csv")
 ~~~
 
-Không cần gọi lại `Files.readAttributes(path, BasicFileAttributes.class)` bên trong matcher chỉ để có cùng nhóm metadata — làm vậy có thể gây một I/O query nữa và tạo khoảng cách thời gian giữa hai lần quan sát.
+There is no need to call `Files.readAttributes(path, BasicFileAttributes.class)` again inside the matcher just to get the same metadata group—doing so can cause an extra I/O query and introduce a time gap between two observations.
 
-## 3. maxDepth: mức 0, 1, 2 và sâu hơn
+## 3. maxDepth: Levels 0, 1, 2, and Deeper
 
-`maxDepth` **không** đếm số file; nó đếm khoảng cách theo mức thư mục từ `start`.
+`maxDepth` does **not** count files; it counts directory-level distance from `start`.
 
 ~~~text
 project/                     depth 0
@@ -159,65 +159,65 @@ project/                     depth 0
     └── icon.bin             depth 2
 ~~~
 
-Ví dụ:
+Examples:
 
-| `maxDepth` | Entry nào được xét? | Các file `.txt` thường thấy |
+| `maxDepth` | Which entries are checked? | `.txt` files typically seen |
 | --- | --- | --- |
-| 0 | Chỉ `project/` (start) | Không có, vì start là directory |
-| 1 | Start và entry con trực tiếp | `root.txt` |
-| 2 | Thêm entry ở cấp 2 | `root.txt`, `docs/alpha.txt` |
-| 3 | Thêm entry cấp 3 | `root.txt`, `docs/alpha.txt`, `docs/sub/deep.txt` |
+| 0 | Only `project/` (`start`) | None, since `start` is a directory |
+| 1 | `start` and direct child entries | `root.txt` |
+| 2 | Adds level-2 entries | `root.txt`, `docs/alpha.txt` |
+| 3 | Adds level-3 entries | `root.txt`, `docs/alpha.txt`, `docs/sub/deep.txt` |
 
-Nếu `start` trỏ tới **một regular file**, traversal vẫn xét chính file đó ở depth 0. Vì thế `Files.find(file,0,(p,a)->a.isRegularFile())` có thể trả stream chứa một Path.
+If `start` points to **a regular file**, traversal still checks that file at depth 0. Hence `Files.find(file,0,(p,a)->a.isRegularFile())` can return a stream containing one `Path`.
 
-### 3.1. Giá trị âm
+### 3.1. Negative Values
 
 ~~~java
-// PHẢN VÍ DỤ:
+// COUNTEREXAMPLE:
 Files.find(root, -1, (path, attrs) -> true);
 ~~~
 
-`maxDepth < 0` là tham số không hợp lệ và gây `IllegalArgumentException`. Đừng dùng số âm để mang nghĩa “không giới hạn”. Nếu thật sự cần duyệt toàn bộ, dùng `Integer.MAX_VALUE` hoặc giới hạn có chủ đích theo nhu cầu.
+`maxDepth < 0` is an invalid argument and causes `IllegalArgumentException`. Do not use negative numbers to mean "unlimited". If you truly need full traversal, use `Integer.MAX_VALUE` or an intentional bound matching your needs.
 
-### 3.2. Không tự suy độ sâu từ số dấu phân cách
+### 3.2. Do Not Infer Depth from Separator Counts
 
-`Path` có khả năng xử lý separator theo filesystem provider; không nên tự đếm ký tự `'/'` trong path. Để kiểm tra relative path:
+`Path` handles separators according to the filesystem provider; do not count `'/'` characters in a path string. To inspect a relative path:
 
 ~~~java
 Path relative = root.relativize(path);
 int nameCount = relative.getNameCount();
 ~~~
 
-Đây là đoạn minh họa với `root` và `path` tương thích. Lưu ý số lượng name components của start itself/các path rỗng có khác biệt biểu diễn giữa provider; **`maxDepth` của Files.find là nguồn hợp đồng chính**, không cần tự tính lại trong matcher.
+This is an illustrative snippet with compatible `root` and `path`. Note that name-component counts for `start` itself or empty paths can vary in representation across providers; **`maxDepth` of `Files.find` is the primary contract**, and you do not need to recompute it inside the matcher.
 
-### 3.3. Giới hạn độ sâu còn là giới hạn nguồn lực
+### 3.3. Depth Limits Are Also Resource Limits
 
-Duyệt `Integer.MAX_VALUE` có thể đi rất sâu qua hàng triệu entries, mount lớn hoặc symbolic links (nếu follow). Đặt giới hạn phù hợp khi:
+Traversing with `Integer.MAX_VALUE` can descend deeply through millions of entries, large mounts, or symbolic links (if followed). Set an appropriate limit when:
 
-- Chỉ kiểm tra folder nhập liệu.
-- Chỉ tìm trong cấu trúc project có độ sâu đã biết.
-- Không tin tưởng đầy đủ vào cây thư mục user chọn.
-- Muốn tránh đọc cả ổ đĩa khi một relative path sai.
+- Inspecting only an input folder.
+- Searching only within a project structure of known depth.
+- Not fully trusting the user-selected directory tree.
+- Avoiding scanning an entire drive when a relative path is wrong.
 
-Tuy nhiên `maxDepth` **không tự giới hạn số entry trong mỗi cấp**. Một directory cấp 1 có một triệu files vẫn có thể khiến traversal tốn I/O lớn.
+However, `maxDepth` **does not limit the number of entries within each level**. A depth-1 directory containing one million files can still make traversal I/O-heavy.
 
-## 4. BasicFileAttributes: dùng metadata đúng chỗ
+## 4. BasicFileAttributes: Using Metadata in the Right Place
 
-`BasicFileAttributes` trong `java.nio.file.attribute` cung cấp các thuộc tính cơ bản chung cho nhiều file systems. Các method nổi bật:
+`BasicFileAttributes` in `java.nio.file.attribute` provides basic attributes common across many filesystems. Notable methods:
 
-| Method | Kiểu | Ý nghĩa/điều cần biết |
+| Method | Type | Meaning / what to know |
 | --- | --- | --- |
-| `isRegularFile()` | `boolean` | File thường; hay dùng để loại directories |
-| `isDirectory()` | `boolean` | Entry thuộc loại directory |
-| `isSymbolicLink()` | `boolean` | Entry được nhìn nhận là symbolic link theo chế độ duyệt |
-| `isOther()` | `boolean` | Không thuộc regular/directory/symlink |
-| `size()` | `long` | Kích thước **byte**, không phải số ký tự |
-| `lastModifiedTime()` | `FileTime` | Mốc chỉnh sửa cuối; độ chính xác phụ thuộc file system |
-| `lastAccessTime()` | `FileTime` | Mốc truy cập cuối, có thể không được hỗ trợ/chính xác như kỳ vọng |
-| `creationTime()` | `FileTime` | Mốc tạo, có thể là default khi file system không lưu |
-| `fileKey()` | `Object` | Khóa nhận dạng file tùy provider, **có thể null** |
+| `isRegularFile()` | `boolean` | Regular file; often used to exclude directories |
+| `isDirectory()` | `boolean` | Entry is a directory |
+| `isSymbolicLink()` | `boolean` | Entry is observed as a symbolic link under the traversal mode |
+| `isOther()` | `boolean` | Not regular/directory/symlink |
+| `size()` | `long` | Size in **bytes**, not character count |
+| `lastModifiedTime()` | `FileTime` | Last modification timestamp; precision depends on filesystem |
+| `lastAccessTime()` | `FileTime` | Last access timestamp, may not be supported/accurate as expected |
+| `creationTime()` | `FileTime` | Creation timestamp, may be a default if filesystem does not store it |
+| `fileKey()` | `Object` | Provider-specific file identifier key, **may be null** |
 
-### 4.1. isRegularFile trước khi đọc size
+### 4.1. isRegularFile Before Reading size
 
 ~~~java
 (path, attrs) ->
@@ -225,17 +225,17 @@ Tuy nhiên `maxDepth` **không tự giới hạn số entry trong mỗi cấp**.
         && attrs.size() >= 5_000_000L
 ~~~
 
-Đây là **lambda minh họa**. Số `5_000_000L` là **5 triệu byte**, không phải 5 MiB. Nếu muốn 5 MiB, dùng `5L * 1024 * 1024`.
+This is an **illustrative lambda**. The number `5_000_000L` is **5 million bytes**, not 5 MiB. If you want 5 MiB, use `5L * 1024 * 1024`.
 
-`attrs.size()` với directory hoặc loại file đặc biệt có semantics phụ thuộc file system. Vì vậy, kiểm tra `attrs.isRegularFile()` trước bằng `&&` thường hợp lý khi business muốn tìm **file thường**.
+`attrs.size()` for directories or special file types has filesystem-dependent semantics. Therefore, checking `attrs.isRegularFile()` first with `&&` is usually sensible when business logic seeks **regular files**.
 
-### 4.2. byte khác character count
+### 4.2. Bytes Differ from Character Count
 
-Một file UTF-8 chứa 1.000 ký tự tiếng Việt không nhất thiết có size=1.000. `size()` trả byte-level metadata, không mở file để đếm ký tự. Nếu bài toán cần số dòng, số ký tự hoặc phân tích nội dung, phải đọc file **sau khi đã chọn path** và với cơ chế streaming/charset phù hợp.
+A UTF-8 file containing 1,000 Vietnamese characters does not necessarily have `size=1,000`. `size()` returns byte-level metadata without opening the file to count characters. If the problem requires line count, character count, or content analysis, read the file **after selecting the path** using proper streaming and charset handling.
 
 ### 4.3. lastModifiedTime
 
-Ví dụ chỉ chọn file chỉnh sửa sau một mốc:
+Example selecting only files modified after a cutoff:
 
 ~~~java
 Instant cutoff = Instant.parse("2024-01-01T00:00:00Z");
@@ -245,38 +245,38 @@ BiPredicate<Path, BasicFileAttributes> recentRegular =
                 && attrs.lastModifiedTime().toInstant().isAfter(cutoff);
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.time.Instant` và khai báo trong method/class. `FileTime` không phải local date/time mang timezone người dùng; so sánh qua `Instant` giúp tránh gán nghĩa timezone tùy tiện.
+This is an **illustrative snippet**, requiring `import java.time.Instant` and placed in a method/class. `FileTime` is not a local date/time carrying a user timezone; comparing via `Instant` avoids assigning arbitrary timezone meaning.
 
-**Hạn chế:** file system có thể chỉ lưu time với một độ phân giải nhất định, hoặc dùng default khi một loại timestamp không được hỗ trợ. Không biến metadata filesystem thành chứng cứ thời gian có độ chính xác pháp lý tuyệt đối.
+**Limitation:** filesystems may store timestamps only at a certain resolution, or return a default when a timestamp type is unsupported. Do not turn filesystem metadata into absolute forensic time evidence.
 
-### 4.4. creationTime và lastAccessTime có thể không như mong đợi
+### 4.4. creationTime and lastAccessTime May Not Behave as Expected
 
-- Một số file system không lưu chính xác creation time và dùng default.
-- Access time có thể bị cấu hình không cập nhật thường xuyên để giảm I/O.
-- Copy/move file có thể làm thay đổi metadata tùy provider và option.
+- Some filesystems do not accurately store creation time and return defaults.
+- Access time may be configured not to update frequently to reduce I/O.
+- Copying/moving files can alter metadata depending on provider and options.
 
-Khi nghiệp vụ cần “thời điểm upload” hay “đã xem lần cuối”, nguồn tin cậy thường là record ứng dụng/database, không nhất thiết là `attrs.creationTime()` hoặc `attrs.lastAccessTime()`.
+When business logic needs "upload time" or "last viewed", the authoritative source is usually an application/database record rather than `attrs.creationTime()` or `attrs.lastAccessTime()`.
 
-### 4.5. fileKey có thể null và không phải business ID
+### 4.5. fileKey Can Be null and Is Not a Business ID
 
-`fileKey()` có thể được dùng bởi file tree traversal trong một số cơ chế phát hiện cycle, nhưng kiểu là `Object` provider-specific. Không serialize `fileKey().toString()` làm primary key cho database, không dựa vào nó ổn định xuyên restart/copy hoặc mọi OS.
+`fileKey()` can be used by file-tree traversal in certain cycle-detection mechanisms, but its type is a provider-specific `Object`. Do not serialize `fileKey().toString()` as a database primary key, and do not rely on it being stable across restarts, copies, or all OSes.
 
 ~~~java
 Object key = attrs.fileKey();
 if (key != null) {
-    // Chỉ dùng theo hợp đồng file system cụ thể nếu cần.
+    // Use only per specific filesystem contract if needed.
 }
 ~~~
 
-### 4.6. Attributes là một quan sát, không phải khóa file
+### 4.6. Attributes Are an Observation, Not a File Lock
 
-`BasicFileAttributes` đã được lấy tại một thời điểm trong quá trình đi qua file. **Không có giao dịch giữ nguyên file giữa lúc matcher đọc metadata và lúc caller mở file sau đó.** File có thể bị rename/delete/sửa size; đây là vấn đề TOCTOU (*time of check to time of use*).
+`BasicFileAttributes` was captured at a point in time while walking the file. **There is no transaction holding the file unchanged between when the matcher inspects metadata and when the caller opens the file later.** The file can be renamed, deleted, or resized; this is the TOCTOU (*time of check to time of use*) problem.
 
-Nếu đúng đắn hoặc bảo mật yêu cầu file không bị thay giữa check và dùng, cần thiết kế file handle, resource ownership, atomic move, locking hoặc cơ chế dành riêng cho file provider; `Files.find` không tự đóng băng cây thư mục.
+If correctness or security requires the file not to change between check and use, design around file handles, resource ownership, atomic moves, locking, or provider-specific mechanisms; `Files.find` does not freeze the directory tree.
 
-## 5. BiPredicate<Path,BasicFileAttributes>: kết hợp điều kiện
+## 5. BiPredicate<Path,BasicFileAttributes>: Combining Conditions
 
-### 5.1. Chỉ các file có đuôi .txt
+### 5.1. Only Files with Extension `.txt`
 
 ~~~java
 BiPredicate<Path, BasicFileAttributes> txt =
@@ -286,9 +286,9 @@ BiPredicate<Path, BasicFileAttributes> txt =
                 && path.getFileName().toString().endsWith(".txt");
 ~~~
 
-Đây là **đoạn minh họa**, đã dùng attrs kiểm tra loại tệp và Path lấy tên. `getFileName()` có thể cần xử lý null nếu code thao tác với special root paths; thêm check phù hợp giúp predicate bền hơn.
+This is an **illustrative snippet**, using `attrs` to check file type and `Path` to get the name. `getFileName()` may need null handling when working with special root paths; adding a suitable check makes the predicate more resilient.
 
-### 5.2. Tên file không phân biệt chữ hoa/chữ thường theo policy ứng dụng
+### 5.2. Case-Insensitive Filenames per Application Policy
 
 ~~~java
 BiPredicate<Path, BasicFileAttributes> txtIgnoreCase =
@@ -299,9 +299,9 @@ BiPredicate<Path, BasicFileAttributes> txtIgnoreCase =
                         .toLowerCase(Locale.ROOT).endsWith(".txt");
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.util.Locale`. Không dựa vào locale máy để case-fold tên file. Tuy nhiên, **semantics case sensitivity thực tế của file system** khác giữa môi trường; việc hạ chữ chỉ là policy lọc của ứng dụng, không chứng minh hai file names có cùng identity.
+This is an **illustrative snippet** requiring `import java.util.Locale`. Do not rely on the machine locale to case-fold filenames. However, **actual filesystem case-sensitivity semantics** differ across environments; lowercasing is strictly an application filtering policy and does not prove two filenames have the same identity.
 
-### 5.3. Theo tên và kích thước
+### 5.3. By Name and Size
 
 ~~~java
 BiPredicate<Path, BasicFileAttributes> largeLog =
@@ -311,9 +311,9 @@ BiPredicate<Path, BasicFileAttributes> largeLog =
                 && path.getFileName().toString().endsWith(".log");
 ~~~
 
-`10L * 1024 * 1024` biểu diễn 10 MiB theo bytes. Điều kiện `>` khác `>=`; phải chọn theo yêu cầu thật. Code không đọc nội dung log.
+`10L * 1024 * 1024` represents 10 MiB in bytes. `>` differs from `>=`; pick according to real requirements. The code does not read log contents.
 
-### 5.4. Theo thư mục tương đối
+### 5.4. By Relative Directory
 
 ~~~java
 BiPredicate<Path, BasicFileAttributes> insideReports =
@@ -321,11 +321,11 @@ BiPredicate<Path, BasicFileAttributes> insideReports =
                 && root.relativize(path).startsWith("reports");
 ~~~
 
-Đây là **đoạn minh họa**, `root` là Path start đã xác định; các Path phải cùng filesystem provider/kiểu absolute tương thích. `startsWith("reports")` so sánh **name component**, không phải một phép substring trên path string.
+This is an **illustrative snippet** where `root` is a defined starting `Path`; the `Path` objects must share a compatible filesystem provider and absolute/relative form. `startsWith("reports")` compares **name components**, not a substring on a path string.
 
-Tuy nhiên, predicate này **không prune** những directories khác: nó vẫn có thể duyệt các nhánh không bắt đầu bằng `reports` rồi loại file của nhánh đó khỏi kết quả. Nếu muốn thật sự tránh đi vào các nhánh khác, bắt đầu trực tiếp từ `root.resolve("reports")` khi được phép, hoặc dùng `walkFileTree` với `SKIP_SUBTREE`.
+However, this predicate **does not prune** other directories: it may still traverse branches not starting with `reports` and then exclude their files from the result. To genuinely avoid entering other branches, start directly from `root.resolve("reports")` when permitted, or use `walkFileTree` with `SKIP_SUBTREE`.
 
-### 5.5. Theo suffix và file age
+### 5.5. By Suffix and File Age
 
 ~~~java
 Instant nowCutoff = Instant.parse("2025-01-01T00:00:00Z");
@@ -338,26 +338,26 @@ BiPredicate<Path, BasicFileAttributes> archiveCandidate =
                 && path.getFileName().toString().endsWith(".log");
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình xóa file. Nếu sau khi tìm thấy bạn định xóa/di chuyển, cần một policy **revalidate** và xử lý race. Đừng chỉ dựa vào một metadata check để xóa file có thể đang bị ghi.
+This is an **illustrative snippet**, not a file-deletion program. If after finding matches you plan to delete or move them, you need a policy to **revalidate** and handle races. Do not delete files that may still be open for writing based solely on one metadata check.
 
-### 5.6. Matcher nên ngắn, thuần và ít tác dụng phụ
+### 5.6. Matchers Should Be Short, Pure, and Side-Effect-Free
 
-Tránh:
+Avoid:
 
 ~~~java
 (path, attrs) -> {
-    Files.delete(path); // PHẢN VÍ DỤ: không xóa file trong predicate.
+    Files.delete(path); // COUNTEREXAMPLE: do not delete files inside a predicate.
     return true;
 }
 ~~~
 
-Đoạn trên là **phản ví dụ không độc lập** vì `Files.delete` ném checked `IOException` mà lambda `BiPredicate.test` không khai báo; cũng không nên biến traversal thành thao tác sửa cây ngay trong matcher.
+The snippet above is a **non-standalone counterexample** because `Files.delete` throws checked `IOException` which `BiPredicate.test` does not declare; nor should traversal be turned into tree modification directly inside the matcher.
 
-**Lý do thiết kế:** predicate có nhiệm vụ **quyết định file có được xuất hiện trong stream hay không**, không phải thực hiện side effect phức tạp. Mutation trong lúc traversal khiến danh sách đang duyệt thay đổi, tăng TOCTOU và làm lỗi xử lý khó suy luận. Nếu cần thao tác file, hãy thu thập danh sách với giới hạn rõ ràng, sau đó xử lý và revalidate theo một workflow riêng.
+**Design rationale:** the predicate's job is to **decide whether a file appears in the stream**, not to execute complex side effects. Mutating during traversal changes the tree being walked, increases TOCTOU risks, and makes error handling hard to reason about. If file operations are needed, collect the list with clear bounds, then process and revalidate in a separate workflow.
 
-## 6. Duyệt lazy và nghĩa vụ đóng Stream
+## 6. Lazy Traversal and Stream Closing Obligation
 
-`Files.find` trả `Stream<Path>` **lazily populated**: file tree được đi qua khi bạn consume stream, không phải toàn bộ danh sách path đã được xây sẵn lúc gọi `Files.find`.
+`Files.find` returns a **lazily populated** `Stream<Path>`: the file tree is walked as you consume the stream, rather than building the entire path list upfront when calling `Files.find`.
 
 ~~~java
 try (Stream<Path> found = Files.find(
@@ -367,9 +367,9 @@ try (Stream<Path> found = Files.find(
 }
 ~~~
 
-Đây là đoạn Java 8 minh họa. Vì traversal có thể giữ **một hoặc nhiều directory đang mở**, stream **phải được đóng**, kể cả khi terminal operation ném exception.
+This is an illustrative Java 8 snippet. Because traversal may hold **one or more open directories**, the stream **must be closed**, even if a terminal operation throws an exception.
 
-### 6.1. try-with-resources là mẫu mặc định
+### 6.1. try-with-resources Is the Default Pattern
 
 ~~~java
 try (Stream<Path> paths = Files.find(root, 5, matcher)) {
@@ -377,25 +377,25 @@ try (Stream<Path> paths = Files.find(root, 5, matcher)) {
 }
 ~~~
 
-Đây là đoạn minh họa trong một method có `root`, `matcher` và `processPath`; không phải source độc lập. Khi ra khỏi `try`, `close()` được gọi dù normal return hay exception.
+This is an illustrative snippet inside a method with `root`, `matcher`, and `processPath`; not standalone source. When exiting `try`, `close()` is called on both normal return and exception.
 
-**Đừng trả một Stream<Path> từ bên trong try-with-resources** nếu caller còn cần consume: stream đã bị đóng tại thời điểm method trả. Nếu API muốn trả lazy stream cho caller, phải **chuyển trách nhiệm đóng stream** một cách minh bạch; trong nhiều ứng dụng đơn giản hơn là trả `List<Path>` có giới hạn hoặc nhận callback xử lý bên trong method.
+**Do not return a `Stream<Path>` from inside try-with-resources** if the caller still needs to consume it: the stream is already closed when the method returns. If an API wants to return a lazy stream to a caller, it must **transfer closing responsibility** transparently; in many applications it is simpler to return a bounded `List<Path>` or accept a processing callback inside the method.
 
-### 6.2. Short-circuit không tự đóng stream
+### 6.2. Short-Circuiting Does Not Auto-Close the Stream
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 10,
         (path, attrs) -> attrs.isRegularFile())) {
     Optional<Path> one = found.findFirst();
-    // Dù chỉ lấy một, vẫn đóng stream nhờ try-with-resources.
+    // Even when taking only one, still close the stream via try-with-resources.
 }
 ~~~
 
-Đây là đoạn minh họa cần `java.util.Optional`. Các terminal ops `findFirst()`, `anyMatch()`, `limit(n)` không tự thay thế việc gọi `close`. Chúng có thể dừng sớm một phần traversal, nhưng vẫn cần release resources.
+This is an illustrative snippet requiring `java.util.Optional`. Terminal operations `findFirst()`, `anyMatch()`, and `limit(n)` do not replace calling `close`. They may stop part of the traversal early, but resources still need to be released.
 
-### 6.3. Không giả định thứ tự file names
+### 6.3. Do Not Assume Filename Order
 
-Files traversal theo cơ chế walk depth-first, nhưng **thứ tự giữa các siblings không được bảo đảm phù hợp cho một danh sách nghiệp vụ nhất quán**. Trên nhiều OS/filesystem, order có thể khác. Để có output deterministic, sort sau khi chuyển sang relative form.
+File traversal follows a depth-first walk, yet **order among siblings is not guaranteed to suit a consistent business listing**. Across OSes/filesystems, order may vary. For deterministic output, convert to relative form and sort.
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 3, matcher)) {
@@ -403,22 +403,22 @@ try (Stream<Path> found = Files.find(root, 3, matcher)) {
 }
 ~~~
 
-Đây là đoạn minh họa, cần import `Collectors`. `sorted()` có thể buộc materialize nhiều entries; với thư mục khổng lồ phải cân nhắc memory. Cũng đừng dựa vào `findFirst()` chọn đúng một file “đầu tiên theo alphabet”, trừ khi đã thiết lập thứ tự mà business thực sự yêu cầu và chi phí phù hợp.
+This is an illustrative snippet requiring `import Collectors`. `sorted()` can force materializing many entries; for huge directories, consider memory cost. Also do not rely on `findFirst()` to pick the "alphabetically first" file unless you have established the exact order business logic requires and its cost is acceptable.
 
-### 6.4. Stream một lần
+### 6.4. Single-Use Streams
 
-Một `Stream` không được thiết kế để chạy nhiều terminal operations trên cùng instance:
+A `Stream` is not designed to run multiple terminal operations on the same instance:
 
 ~~~java
-// PHẢN VÍ DỤ:
+// COUNTEREXAMPLE:
 Stream<Path> stream = Files.find(root, 5, matcher);
 long count = stream.count();
-// stream.forEach(...); // Không được reuse stream đã consumed.
+// stream.forEach(...); // Cannot reuse a consumed stream.
 ~~~
 
-Nếu muốn dùng tập kết quả nhiều lần, collect trong try-with-resources rồi sử dụng `List<Path>` sau đó; nhớ rằng paths có thể trở nên stale trong thời gian chờ xử lý.
+If you want to use the results multiple times, collect inside try-with-resources and use the `List<Path>` afterward; keep in mind paths can go stale while waiting to be processed.
 
-### 6.5. Không mặc định parallel() sẽ tăng tốc
+### 6.5. Do Not Assume `parallel()` Speeds Up Traversal
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 8, matcher)) {
@@ -426,34 +426,34 @@ try (Stream<Path> found = Files.find(root, 8, matcher)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần method `processPath`. Traversal phụ thuộc directory I/O và file tree, không giống một mảng in-memory có thể chia đều tự do. `parallel()` không bảo đảm tốt hơn, và action phải thread-safe. Nếu tác vụ cần concurrency có giới hạn, có thể tách giai đoạn tìm path với giai đoạn xử lý trên executor riêng, đi kèm backpressure.
+This is an **illustrative snippet** requiring `processPath`. Traversal depends on directory I/O and the file tree, unlike an in-memory array that splits evenly. `parallel()` is not guaranteed to be better, and the action must be thread-safe. If tasks need bounded concurrency, separate path discovery from processing on a dedicated executor with backpressure.
 
-## 7. IOException khi mở và UncheckedIOException khi đang duyệt
+## 7. `IOException` on Open and `UncheckedIOException` During Traversal
 
-`Files.find` khai báo `throws IOException` cho những lỗi xảy ra **khi mở/kiểm tra start**. Nhưng traversal là lazy, nên lỗi truy cập directory xảy ra **sau khi method đã trả stream** sẽ được gói trong `UncheckedIOException` và phát ra khi consume.
+`Files.find` declares `throws IOException` for errors occurring **when opening/checking `start`**. Because traversal is lazy, directory-access errors occurring **after the method returns the stream** are wrapped in `UncheckedIOException` and thrown during consumption.
 
-### 7.1. Mẫu xử lý hai đường
+### 7.1. Two-Path Handling Pattern
 
 ~~~java
 try (Stream<Path> found = Files.find(
         root, 5, (path, attrs) -> attrs.isRegularFile())) {
     found.forEach(System.out::println);
 } catch (UncheckedIOException ex) {
-    // Lỗi I/O xảy ra trong quá trình duyệt lazy.
+    // I/O error occurred during lazy traversal.
     IOException cause = ex.getCause();
     System.err.println("Traversal failed: " + cause.getMessage());
 } catch (IOException ex) {
-    // Lỗi I/O khi bắt đầu tìm kiếm hoặc lúc đóng stream.
+    // I/O error when starting search or closing stream.
     System.err.println("Cannot start search: " + ex.getMessage());
 }
 ~~~
 
-Đây là **đoạn minh họa**. Vị trí exception còn phụ thuộc trình tự acquire/consume/close; mẫu phân biệt checked và unchecked giúp tránh bỏ sót lỗi lazy.
+This is an **illustrative snippet**. Where an exception surfaces also depends on acquisition/consumption/close order; separating checked and unchecked catches helps avoid missing lazy errors.
 
-### 7.2. Không bắt IOException rồi giả định mọi lỗi traversal đã được xử lý
+### 7.2. Do Not Catch `IOException` and Assume All Traversal Errors Are Covered
 
 ~~~java
-// PHẢN VÍ DỤ: chỉ catch checked IOException chưa bao quát lỗi lazy.
+// COUNTEREXAMPLE: catching only checked IOException misses lazy errors.
 try (Stream<Path> found = Files.find(root, 100, matcher)) {
     found.forEach(System.out::println);
 } catch (IOException ex) {
@@ -461,85 +461,85 @@ try (Stream<Path> found = Files.find(root, 100, matcher)) {
 }
 ~~~
 
-`log` là method minh họa. Một `UncheckedIOException` trong terminal operation có thể đi qua catch này. Ứng dụng cần policy xử lý, báo cáo hoặc fail phù hợp.
+`log` is an illustrative method. An `UncheckedIOException` in a terminal operation bypasses this catch. The application needs an appropriate handling, reporting, or failure policy.
 
-### 7.3. Một thư mục không đọc được có thể làm dừng stream
+### 7.3. An Unreadable Directory Can Stop the Stream
 
-Đừng coi `Files.find` là bộ crawler “bỏ qua mọi entry bị lỗi rồi cứ tiếp tục”. Tùy lúc phát sinh IOException, stream operation có thể ném `UncheckedIOException` và traversal bị dừng. Nếu cần **xử lý lỗi từng path/nhánh rồi tiếp tục**, `Files.walkFileTree` với `SimpleFileVisitor.visitFileFailed` và `postVisitDirectory` thường có quyền điều khiển tốt hơn.
+Do not treat `Files.find` as a crawler that "skips every failing entry and keeps going". Depending on when an `IOException` occurs, the stream operation may throw `UncheckedIOException` and halt traversal. If you need **per-path/per-branch error handling and continuation**, `Files.walkFileTree` with `SimpleFileVisitor.visitFileFailed` and `postVisitDirectory` usually provides better control.
 
-### 7.4. Một file biến mất trong lúc duyệt
+### 7.4. A File Disappearing Mid-Traversal
 
-Nếu file bị delete/rename giữa lúc directory trả entry và lúc lấy attrs, traversal có thể gặp I/O error. Không kết luận “cây có file” từ result matcher rồi đảm bảo lần mở file tiếp theo chắc thành công. Với dữ liệu thay đổi đồng thời, mỗi thao tác phải chịu được trường hợp file không còn tồn tại.
+If a file is deleted/renamed between when a directory yields the entry and when `attrs` is fetched, traversal can encounter an I/O error. Do not conclude "the tree has the file" from a matcher result and assume the next open will succeed. With concurrently changing data, every operation must tolerate the file no longer existing.
 
-### 7.5. maxDepth âm và matcher null
+### 7.5. Negative `maxDepth` and Null `matcher`
 
-- `maxDepth < 0` là input không hợp lệ (IllegalArgumentException).
-- `start`, `matcher` hoặc options không hợp lệ có thể gây những runtime exceptions tương ứng.
-- Đừng biến exceptions do programmer error thành danh sách rỗng nếu app cần phát hiện sai cấu hình.
+- `maxDepth < 0` is invalid input (`IllegalArgumentException`).
+- Invalid `start`, `matcher`, or `options` can throw corresponding runtime exceptions.
+- Do not turn programmer-error exceptions into an empty list if the app needs to detect misconfiguration.
 
-Cần validate đầu vào public API trước khi khởi tạo traversal lớn.
+Validate public API inputs before starting a large traversal.
 
-## 8. Symbolic links và FOLLOW_LINKS
+## 8. Symbolic Links and `FOLLOW_LINKS`
 
-Mặc định, `Files.find` và `Files.walk` **không tự động đi theo symbolic links**. Đó là một lựa chọn an toàn hơn cho traversal thông thường.
+By default, `Files.find` and `Files.walk` **do not automatically follow symbolic links**. This is a safer default for ordinary traversal.
 
-### 8.1. Không follow links
+### 8.1. Not Following Links
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 8,
         (path, attrs) -> attrs.isRegularFile())) {
-    // Theo mặc định, symlink không được duyệt theo target.
+    // By default, symlinks are not traversed to their targets.
 }
 ~~~
 
-Khi không follow, `BasicFileAttributes` của symbolic link thường xác định nó là symlink thay vì regular file của target. Vì thế, predicate `attrs.isRegularFile()` **không mặc nhiên nhận những symlink trỏ tới file thường**.
+When not following, a symbolic link's `BasicFileAttributes` generally identifies it as a symlink rather than the target's regular file. Therefore, the predicate `attrs.isRegularFile()` **does not match symlinks pointing to regular files by default**.
 
-### 8.2. Có chủ đích follow links
+### 8.2. Intentionally Following Links
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 8,
         (path, attrs) -> attrs.isRegularFile(),
         FileVisitOption.FOLLOW_LINKS)) {
-    // Có thể tìm cả nội dung được truy cập qua symlink target.
+    // Can also find contents reachable through symlink targets.
 }
 ~~~
 
-Nếu tùy chọn `FOLLOW_LINKS` hiện diện, traversal đi theo symlinks tới target theo hợp đồng. **Rủi ro:** một link có thể dẫn tới thư mục ngoài phạm vi tưởng tượng ban đầu, dẫn đến trùng lặp dữ liệu, cây lớn hoặc vòng lặp.
+When `FOLLOW_LINKS` is present, traversal follows symlinks to targets per contract. **Risk:** a link can lead to a directory outside the originally intended scope, causing duplicate data, huge trees, or loops.
 
-### 8.3. Detect cycle
+### 8.3. Cycle Detection
 
-Khi follow links, Java cố phát hiện một directory trỏ về ancestor của nó bằng file keys hoặc so sánh cùng file; khi có cycle, lỗi được mô tả bằng `FileSystemLoopException`. Trong `Files.find` lazy traversal, lỗi có thể đến bên ngoài dạng `UncheckedIOException` với `getCause()` là `FileSystemLoopException`.
+When following links, Java attempts to detect a directory pointing back to an ancestor using file keys or same-file comparisons; when a cycle occurs, the error is represented by `FileSystemLoopException`. In `Files.find` lazy traversal, the error may surface externally as an `UncheckedIOException` whose `getCause()` is `FileSystemLoopException`.
 
-Không tự nuốt lỗi cycle rồi vô hạn retry. Cần chính sách path traversal rõ ràng.
+Do not swallow cycle errors and retry indefinitely. You need an explicit path-traversal policy.
 
-### 8.4. LinkOption.NOFOLLOW_LINKS không phải FileVisitOption
+### 8.4. `LinkOption.NOFOLLOW_LINKS` Is Not a `FileVisitOption`
 
-Đây là lỗi compile-time rất phổ biến:
+This is a very common compile-time mistake:
 
 ~~~java
-// SAI KIỂU: find nhận FileVisitOption, không phải LinkOption.
+// WRONG TYPE: find accepts FileVisitOption, not LinkOption.
 // Files.find(root, 5, matcher, LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-`LinkOption.NOFOLLOW_LINKS` dùng trong những API như `Files.readAttributes`. `Files.find` dùng `FileVisitOption`; **không truyền FOLLOW_LINKS** là cách mặc định không follow.
+`LinkOption.NOFOLLOW_LINKS` is used in APIs like `Files.readAttributes`. `Files.find` uses `FileVisitOption`; **omitting `FOLLOW_LINKS`** is the default way not to follow.
 
-### 8.5. Không giả định follow là an toàn với path không tin cậy
+### 8.5. Do Not Assume Following Links Is Safe with Untrusted Paths
 
-Nếu user có thể tạo/sửa symbolic links, một đường dẫn đang kiểm tra có thể bị đổi target giữa check và open. Với hệ thống bảo mật cao, cần cân nhắc provider support, permissions, restricted roots, atomic file handles hoặc API chuyên biệt. `Files.find` không tự cung cấp sandbox ngăn directory traversal attacks.
+If a user can create/modify symbolic links, a checked path can have its target changed between check and open. In high-security systems, consider provider support, permissions, restricted roots, atomic file handles, or specialized APIs. `Files.find` does not provide a sandbox preventing directory traversal attacks.
 
-## 9. Files.find khác Files.walk, Files.list và walkFileTree thế nào?
+## 9. How Does `Files.find` Differ from `Files.walk`, `Files.list`, and `walkFileTree`?
 
-| Công cụ | Độ sâu | Có attributes trong callback? | Dạng trả | Khi nào nên chọn |
+| Tool | Depth | Attributes in callback? | Return form | When to choose |
 | --- | --- | --- | --- | --- |
-| `Files.list(dir)` | Một cấp con trực tiếp | Không truyền sẵn `BasicFileAttributes` | `Stream<Path>` | Liệt kê nhanh immediate entries |
-| `Files.walk(root, depth)` | Đệ quy tới depth | Không trả attrs trong stream; cần đọc lại nếu filter theo metadata | `Stream<Path>` | Xử lý/path pipeline tổng quát |
-| `Files.find(root,depth,matcher)` | Đệ quy tới depth | **Có**, trong `BiPredicate` | `Stream<Path>` chỉ matches | Tìm theo type, size, time, name |
-| `Files.walkFileTree(root,visitor)` | Đệ quy, có maxDepth/options overload | **Có**, trong `visitFile`/`preVisitDirectory` | Điều khiển visitor | Cần prune, xử lý lỗi từng entry, xóa/copy traversal |
-| `Files.newDirectoryStream(dir)` | Một cấp | Không sẵn `BasicFileAttributes` | `DirectoryStream<Path>` | Directory listing với resource quản lý rõ, provider-specific hiệu quả |
+| `Files.list(dir)` | One direct child level | Does not pass `BasicFileAttributes` | `Stream<Path>` | Quickly listing immediate entries |
+| `Files.walk(root, depth)` | Recursive up to `depth` | Stream does not emit `attrs`; must re-read if filtering on metadata | `Stream<Path>` | General path processing/pipelines |
+| `Files.find(root,depth,matcher)` | Recursive up to `depth` | **Yes**, in `BiPredicate` | `Stream<Path>` of matches only | Searching by type, size, time, name |
+| `Files.walkFileTree(root,visitor)` | Recursive, has `maxDepth`/`options` overload | **Yes**, in `visitFile`/`preVisitDirectory` | Visitor control | Pruning, per-entry error handling, recursive delete/copy |
+| `Files.newDirectoryStream(dir)` | One level | No preloaded `BasicFileAttributes` | `DirectoryStream<Path>` | Directory listing with explicit resource management, provider efficiency |
 
-### 9.1. Dùng find khi điều kiện dựa vào metadata
+### 9.1. Use `find` When Conditions Depend on Metadata
 
-Ví dụ lọc file lớn hơn 1 MiB bằng attrs:
+Example filtering files larger than 1 MiB using `attrs`:
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 10,
@@ -549,9 +549,9 @@ try (Stream<Path> found = Files.find(root, 10,
 }
 ~~~
 
-Đây là đoạn minh họa. `find` nhận attrs ở matcher, có thể giúp giảm I/O metadata so với `walk(...).filter(p -> Files.size(p)...)` nếu logic cần cùng thông tin.
+This is an illustrative snippet. `find` receives `attrs` in the matcher, which can reduce metadata I/O compared to `walk(...).filter(p -> Files.size(p)...)` when logic needs the same information.
 
-### 9.2. Dùng walk nếu chỉ cần đi qua Path hoặc áp dụng stream transforms
+### 9.2. Use `walk` If You Only Need to Walk Paths or Apply Stream Transforms
 
 ~~~java
 try (Stream<Path> paths = Files.walk(root, 3)) {
@@ -559,9 +559,9 @@ try (Stream<Path> paths = Files.walk(root, 3)) {
 }
 ~~~
 
-`walk` phát ra các paths khi duyệt mà không cần matcher. Lưu ý nếu muốn file-only, vẫn phải lọc; nếu filter bằng `Files.isRegularFile` có thể tạo các lần kiểm tra attributes khác.
+`walk` emits paths as it traverses without a matcher. Note that if you want files only, you must still filter; filtering with `Files.isRegularFile` may trigger extra attribute checks.
 
-### 9.3. Dùng list nếu không cần recursion
+### 9.3. Use `list` If Recursion Is Not Needed
 
 ~~~java
 try (Stream<Path> children = Files.list(root)) {
@@ -569,11 +569,11 @@ try (Stream<Path> children = Files.list(root)) {
 }
 ~~~
 
-`list` chỉ phát entry trực tiếp của root, không tự đi vào thư mục con. Nó cũng trả resource-backed stream và phải đóng.
+`list` emits only direct entries of `root`, without descending into subdirectories. It also returns a resource-backed stream and must be closed.
 
-### 9.4. Dùng walkFileTree khi cần cắt nhánh
+### 9.4. Use `walkFileTree` When Pruning Is Needed
 
-Ví dụ muốn tránh vào thư mục tên `.git`:
+Example skipping directories named `.git`:
 
 ~~~java
 Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
@@ -590,36 +590,36 @@ Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
     @Override
     public FileVisitResult visitFile(Path file,
             BasicFileAttributes attrs) throws IOException {
-        // Xử lý file theo nghiệp vụ.
+        // Process file per business logic.
         return FileVisitResult.CONTINUE;
     }
 });
 ~~~
 
-Đây là **đoạn minh họa trong method có `root`**, cần import `SimpleFileVisitor`, `FileVisitResult`, `IOException`. `SKIP_SUBTREE` giúp tránh descending vào nhánh không cần, khác matcher false của `Files.find`.
+This is an **illustrative snippet inside a method with `root`**, requiring imports `SimpleFileVisitor`, `FileVisitResult`, `IOException`. `SKIP_SUBTREE` avoids descending into unneeded branches, unlike `Files.find`'s matcher returning `false`.
 
-### 9.5. Dùng walkFileTree khi cần xử lý lỗi có chọn lọc
+### 9.5. Use `walkFileTree` for Selective Error Handling
 
 ~~~java
 @Override
 public FileVisitResult visitFileFailed(Path file, IOException ex) {
-    // Ghi nhận lỗi file, quyết định vẫn tiếp tục.
+    // Log file error, decide to continue anyway.
     return FileVisitResult.CONTINUE;
 }
 ~~~
 
-Đây là **đoạn method cần đặt trong FileVisitor**. Nó hữu ích trong utility scan lớn cho phép báo cáo những entries không đọc được mà không dừng toàn bộ công việc, nếu policy bảo mật/nghiệp vụ cho phép.
+This is a **method snippet to place inside a `FileVisitor`**. It is useful in large scan utilities that report unreadable entries without halting the entire job, if security/business policy allows.
 
-### 9.6. Không có “API nào mới hơn là tự động tốt hơn”
+### 9.6. Newer API Does Not Automatically Mean Better
 
-`Files.find` có từ Java 8 và vẫn hữu ích. `walkFileTree` được giới thiệu trước và vẫn rất phù hợp khi cần prune/error callbacks. `Files.list` vẫn là lựa chọn đúng cho một cấp. Chọn theo **loại traversal và mức điều khiển cần có**, không theo sự mới/cũ.
+`Files.find` has existed since Java 8 and remains useful. `walkFileTree` was introduced earlier and remains well suited when pruning or error callbacks are needed. `Files.list` remains the right choice for a single level. Choose based on **traversal type and required level of control**, not API age.
 
-## 10. Hiệu năng và tài nguyên khi tìm file
+## 10. Performance and Resources When Searching Files
 
-### 10.1. Tránh đọc attrs hai lần nếu không cần
+### 10.1. Avoid Reading `attrs` Twice Unnecessarily
 
 ~~~java
-// find đã cung cấp attrs:
+// find already provides attrs:
 try (Stream<Path> found = Files.find(root, 6,
         (path, attrs) -> attrs.isRegularFile()
                 && attrs.size() >= 1000)) {
@@ -627,15 +627,15 @@ try (Stream<Path> found = Files.find(root, 6,
 }
 ~~~
 
-`BasicFileAttributes` được cung cấp sẵn, không cần ngay lập tức gọi `Files.size(path)` chỉ để lặp lại cùng phép xét. Tuy nhiên, nếu ứng dụng cần trạng thái mới nhất ở thời điểm xử lý, nó có thể phải **đọc lại** và xử lý TOCTOU; lúc đó lần I/O bổ sung là yêu cầu correctness, không phải thừa.
+`BasicFileAttributes` is already supplied; there is no need to immediately call `Files.size(path)` just to repeat the same check. However, if the application needs the latest state at processing time, it may have to **re-read** and handle TOCTOU; in that case the extra I/O is a correctness requirement, not redundant.
 
-### 10.2. Sử dụng maxDepth có chủ đích
+### 10.2. Use `maxDepth` Intentionally
 
-`Files.find(root, Integer.MAX_VALUE, ...)` phù hợp khi thực sự cần scan toàn cây, nhưng với root do user truyền có thể rất tốn thời gian hoặc truy cập filesystem không mong đợi. Giới hạn độ sâu và thư mục gốc theo nghiệp vụ.
+`Files.find(root, Integer.MAX_VALUE, ...)` is appropriate when you truly need to scan the whole tree, but on user-supplied roots it can be very time-consuming or access unintended filesystem areas. Bound depth and root directory per business requirements.
 
-### 10.3. Filter kết quả không giống filter phần cây cần duyệt
+### 10.3. Filtering Results Is Not Filtering Which Subtrees Are Visited
 
-Predicate chỉ lọc phát ra stream, không tránh chi phí đi vào directories. Một matcher:
+The predicate only filters stream emissions; it does not avoid the cost of entering directories. A matcher:
 
 ~~~java
 (path, attrs) ->
@@ -643,13 +643,13 @@ Predicate chỉ lọc phát ra stream, không tránh chi phí đi vào directori
         && path.toString().contains("reports")
 ~~~
 
-không làm traversal bỏ qua thư mục `tmp`. Khi cần prune, dùng `walkFileTree` hoặc bắt đầu tìm từ subdirectory phù hợp.
+does not cause traversal to skip a `tmp` directory. When pruning is needed, use `walkFileTree` or start the search from a narrower subdirectory.
 
-### 10.4. File system là I/O, không phải array in-memory
+### 10.4. The Filesystem Is I/O, Not an In-Memory Array
 
-Ngay cả với stream lazy, traversal phải mở thư mục và đọc metadata. Trên disk mạng, mount, container hoặc hàng triệu files, chi phí có thể lớn. Không gọi `Files.find` trực tiếp trên UI/event-loop thread nếu việc chờ I/O có thể gây trễ nghiêm trọng. Cân nhắc worker pool và cancellation/timeout theo kiến trúc ứng dụng.
+Even with a lazy stream, traversal must open directories and read metadata. On network disks, mounts, containers, or millions of files, the cost can be substantial. Do not invoke `Files.find` directly on a UI/event-loop thread if waiting on I/O can cause severe latency. Consider worker pools and cancellation/timeouts per application architecture.
 
-### 10.5. sorted() và collect() có chi phí bộ nhớ
+### 10.5. `sorted()` and `collect()` Have Memory Costs
 
 ~~~java
 try (Stream<Path> found = Files.find(root, 10, matcher)) {
@@ -658,19 +658,19 @@ try (Stream<Path> found = Files.find(root, 10, matcher)) {
 }
 ~~~
 
-Nếu 10 triệu matches, `collect` giữ một danh sách rất lớn. Cần thiết kế output streaming, phân trang ở tầng business hoặc giới hạn kết quả — nhưng giới hạn stream không làm biến `Files.find` thành một indexed search engine.
+If there are 10 million matches, `collect` holds a huge list. Design streaming output, business-layer pagination, or result caps—while keeping in mind that limiting a stream does not turn `Files.find` into an indexed search engine.
 
-### 10.6. Không nhất thiết parallel hóa traversal
+### 10.6. Do Not Necessarily Parallelize Traversal
 
-`parallel()` có thể làm complex processing chạy trên nhiều workers nhưng filesystem traversal bản thân có đặc thù I/O và không bảo đảm scale tốt. Điều khiển rõ giới hạn concurrency, tránh mở quá nhiều files đồng thời.
+`parallel()` can run complex processing across multiple workers, yet filesystem traversal itself has I/O characteristics and is not guaranteed to scale well. Explicitly regulate concurrency limits to avoid opening too many files simultaneously.
 
-### 10.7. Không dùng một lần đo để khẳng định find nhanh hơn walk
+### 10.7. Do Not Claim `find` Is Faster Than `walk` from a Single Measurement
 
-Javadoc nói find **may be more efficient** khi tránh đọc lại BasicFileAttributes. Hiệu năng thật chịu ảnh hưởng OS cache, filesystem provider, device I/O, số file, predicate, tỷ lệ matches. Benchmark với directory fixture thực tế trước khi tối ưu.
+The Javadoc states `find` **may be more efficient** by avoiding redundant `BasicFileAttributes` reads. Real performance is affected by OS caching, filesystem provider, device I/O, file count, predicate cost, and match ratio. Benchmark with a realistic directory fixture before optimizing.
 
-## 11. Thiết kế API service trả kết quả từ Files.find
+## 11. Designing Service APIs Returning Results from `Files.find`
 
-### 11.1. Trả về List<Path> nếu số match có giới hạn
+### 11.1. Return `List<Path>` If Match Count Is Bounded
 
 ~~~java
 public static List<Path> findText(Path root, int depth)
@@ -683,40 +683,40 @@ public static List<Path> findText(Path root, int depth)
 }
 ~~~
 
-Đây là **method minh họa** cần import các class phù hợp. Bên trong method, stream được đóng trước khi trả list. Caller không phải tự giải phóng directory handles, nhưng nếu kết quả rất lớn thì list có thể tốn memory và paths có thể stale sau đó.
+This is an **illustrative method** requiring appropriate class imports. Inside the method, the stream is closed before returning the list. The caller does not have to release directory handles, though if results are huge the list can use significant memory and paths can become stale afterward.
 
-### 11.2. Nếu cần streaming ra API, xác định ownership
+### 11.2. If Streaming Across an API, Define Ownership
 
-Một phương thức trả `Stream<Path>` từ `Files.find` đặt trách nhiệm **đóng stream** lên caller. Nên ghi trong Javadoc của service, hoặc cung cấp helper nhận callback/function để đóng nội bộ. Không để stream tài nguyên sống qua nhiều request rồi hy vọng GC dọn kịp.
+A method returning `Stream<Path>` from `Files.find` places **stream-closing responsibility** on the caller. Document this in the service Javadoc, or provide a helper taking a callback/function so it closes internally. Do not let resource-backed streams live across requests hoping GC cleans them up in time.
 
-### 11.3. Không coi path là một file mở
+### 11.3. Do Not Treat a `Path` as an Open File
 
-`Path` chỉ mô tả vị trí theo một filesystem provider, không phải `FileChannel` hoặc handle cố định. Khi bạn gọi `Files.readAllBytes(path)` sau khi search, dữ liệu có thể đã thay và có thể ném lỗi. Nếu hệ thống xử lý dữ liệu không đáng tin, cần kiểm tra lại và thiết kế ranh giới an toàn.
+`Path` only describes a location under a filesystem provider, not a `FileChannel` or pinned handle. When you call `Files.readAllBytes(path)` after searching, data may already have changed and can throw an error. If the system handles untrusted data, recheck and design safe boundaries.
 
-### 11.4. Với API xóa hoặc archive file, phải thận trọng hơn
+### 11.4. Be Even More Careful with APIs That Delete or Archive Files
 
-Predicate dựa vào `lastModifiedTime` và size có thể là bước chọn ứng viên. Nhưng trước khi xóa, ứng dụng phải xác định:
+A predicate based on `lastModifiedTime` and size can select candidates. Before deleting, however, the application must verify:
 
-- Không còn process khác ghi file.
-- Có policy về symlink, permissions và root boundary.
-- Có revalidation hoặc atomic rename-to-quarantine khi phù hợp.
-- Có log/audit và recovery khi xóa thất bại.
-- Không cho phép đường dẫn do người dùng kiểm soát thoát khỏi vùng được phép.
+- No other process is still writing the file.
+- Policies cover symlinks, permissions, and root boundaries.
+- Revalidation or atomic rename-to-quarantine is applied where appropriate.
+- Logging/auditing and recovery exist when deletion fails.
+- User-controlled paths cannot escape the allowed area.
 
-`Files.find` không cung cấp transaction và không tự thay thế quy trình đó.
+`Files.find` does not provide transactions and does not replace that workflow.
 
-## 12. Ví dụ Java 8 hoàn chỉnh: tự tạo cây, tìm theo depth và attrs
+## 12. Complete Java 8 Example: Building a Tree, Searching by Depth and Attributes
 
-Ví dụ này tránh phụ thuộc đường dẫn có sẵn trên máy bằng cách:
+This example avoids depending on pre-existing machine paths by:
 
-1. Tạo **một thư mục tạm** và các thư mục con.
-2. Ghi năm file với **nội dung byte xác định**.
-3. Tìm theo `maxDepth`, suffix `.txt`, `attrs.size()`, loại file.
-4. Chuyển các paths thành đường dẫn tương đối và **sort** để stdout ổn định trên các file systems.
-5. Dùng `try-with-resources` trong helper `search`.
-6. Dọn toàn bộ cây thư mục tạm trong `finally` bằng `walkFileTree`.
+1. Creating **a temporary directory** and subdirectories.
+2. Writing five files with **fixed byte contents**.
+3. Searching by `maxDepth`, `.txt` suffix, `attrs.size()`, and file type.
+4. Converting paths to relative paths and **sorting** so stdout is deterministic across filesystems.
+5. Using `try-with-resources` in the `search` helper.
+6. Cleaning up the entire temporary directory tree in `finally` with `walkFileTree`.
 
-Lưu thành **FilesFindDemo.java**:
+Save as **FilesFindDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -807,16 +807,16 @@ public final class FilesFindDemo {
 }
 ~~~
 
-Biên dịch bằng một JDK có `--release 8` (JDK 9+):
+Compile with a JDK that supports `--release 8` (JDK 9+):
 
 ~~~bash
 javac --release 8 FilesFindDemo.java
 java FilesFindDemo
 ~~~
 
-Nếu đang dùng chính JDK 8, có thể biên dịch bằng `javac FilesFindDemo.java` trên JDK 8. Tất cả API trong source đều tương thích Java 8. Các JDK hiện đại đôi khi in **compiler warning** về target/source cũ, nhưng không làm thay đổi chương trình nếu việc biên dịch thành công.
+If using JDK 8 itself, compile with `javac FilesFindDemo.java` on JDK 8. All APIs in the source are Java 8 compatible. Modern JDKs sometimes print a **compiler warning** about older source/target versions, which does not alter the program if compilation succeeds.
 
-**Stdout thực tế đã được chạy xác minh:**
+**Actual verified stdout:**
 
 ~~~text
 depth0 directories = 1
@@ -828,308 +828,308 @@ depth3 files = 5
 depth3 directories = 4
 ~~~
 
-### 12.1. Tại sao depth 0 có một directory?
+### 12.1. Why Does Depth 0 Have One Directory?
 
-`root` cũng là entry được duyệt; ở depth 0, matcher `a.isDirectory()` nhận start directory và trả true. `search(...).size()` là 1. Không có nghĩa stream bao gồm contents của directory đó.
+`root` is also a visited entry; at depth 0, the matcher `a.isDirectory()` receives the start directory and returns `true`. `search(...).size()` is 1. It does not mean the stream includes the contents of that directory.
 
-### 12.2. Depth 1, 2 và 3 cho kết quả khác nhau
+### 12.2. Depths 1, 2, and 3 Yield Different Results
 
-- Depth 1 chỉ thấy `root.txt` trong các file `.txt`.
-- Depth 2 có thêm `docs/alpha.txt`.
-- Depth 3 có thêm `docs/sub/deep.txt`.
-- `beta.log` và `icon.bin` không khớp suffix `.txt`.
+- Depth 1 sees only `root.txt` among `.txt` files.
+- Depth 2 adds `docs/alpha.txt`.
+- Depth 3 adds `docs/sub/deep.txt`.
+- `beta.log` and `icon.bin` do not match the `.txt` suffix.
 
-### 12.3. Bộ lọc kích thước
+### 12.3. Size Filter
 
-Ở depth 2, các regular files đạt ít nhất 5 bytes là:
+At depth 2, the regular files of at least 5 bytes are:
 
 - `docs/alpha.txt`: 5 bytes.
 - `docs/beta.log`: 9 bytes.
 
-`root.txt` và `images/icon.bin` chỉ có 4 bytes; `deep.txt` ở depth 3 nên chưa được xét.
+`root.txt` and `images/icon.bin` are only 4 bytes; `deep.txt` is at depth 3 so it is not evaluated.
 
-### 12.4. Vì sao có năm files và bốn directories?
+### 12.4. Why Are There Five Files and Four Directories?
 
-Trong toàn cây thử nghiệm:
+In the entire test tree:
 
-- Có **5 regular files**: `root.txt`, `alpha.txt`, `beta.log`, `deep.txt`, `icon.bin`.
-- Có **4 directories**: `root`, `docs`, `docs/sub` và `images`.
+- There are **5 regular files**: `root.txt`, `alpha.txt`, `beta.log`, `deep.txt`, `icon.bin`.
+- There are **4 directories**: `root`, `docs`, `docs/sub`, and `images`.
 
-Các dòng `depth3 files` và `depth3 directories` xác minh `BasicFileAttributes.isRegularFile` / `isDirectory`, không dựa vào tên extension.
+The `depth3 files` and `depth3 directories` lines verify `BasicFileAttributes.isRegularFile` / `isDirectory` rather than relying on filename extensions.
 
-### 12.5. Cách làm stdout deterministic
+### 12.5. Making Stdout Deterministic
 
-Thư mục tạm có tên ngẫu nhiên do JDK cấp, nhưng chương trình **không in absolute root path**. Hàm `search` dùng `root.relativize` rồi chuẩn hóa separator để in, cuối cùng `sorted`; vì thế stdout không phụ thuộc thứ tự directory listing ngẫu nhiên giữa các lần chạy.
+The temporary directory has a JDK-assigned random name, yet the program **does not print the absolute root path**. `search` uses `root.relativize`, normalizes separators for printing, and finally sorts; thus stdout does not depend on arbitrary directory-listing order across runs.
 
-Đây là test kỹ thuật, không phải cam kết mọi filesystem sẽ cho phép tạo file/thư mục. Khi môi trường bị giới hạn permissions, thao tác tạo thư mục tạm vẫn có thể ném IOException đúng hợp đồng.
+This is a technical test, not a promise that every filesystem allows creating files/directories. In permission-restricted environments, creating a temporary directory can still throw `IOException` per contract.
 
-### 12.6. Vì sao dùng walkFileTree để dọn?
+### 12.6. Why Use `walkFileTree` for Cleanup?
 
-Xóa thư mục không rỗng cần xóa contents trước rồi xóa các directories từ dưới lên. `walkFileTree` có `visitFile` và `postVisitDirectory` để thực hiện thứ tự đó. Trong khi đó `Files.find` rất tốt cho **tìm và lọc** nhưng không là API thuận tiện nhất để kiểm soát xóa đệ quy và xử lý lỗi từng directory.
+Deleting a non-empty directory requires deleting contents first and then directories from bottom up. `walkFileTree` provides `visitFile` and `postVisitDirectory` to execute in that order. Meanwhile, `Files.find` is great for **searching and filtering**, but is not the most convenient API for controlling recursive deletion and handling per-directory errors.
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common Mistakes and How to Fix Them
 
-### Lỗi 1 — Quên đóng stream
+### Mistake 1 — Forgetting to Close the Stream
 
-`Files.find` có thể giữ directory handles mở. **Sửa:** luôn dùng `try (Stream<Path> s = Files.find(...))` hoặc control structure tương đương.
+`Files.find` can hold open directory handles. **Fix:** always use `try (Stream<Path> s = Files.find(...))` or an equivalent control structure.
 
-### Lỗi 2 — Nghĩ Files.find duyệt ngay khi gọi
+### Mistake 2 — Thinking `Files.find` Traverses Immediately Upon Calling
 
-Traversal lazy; lỗi I/O có thể xảy ra khi terminal op consume. **Sửa:** xử lý cả checked `IOException` lẫn `UncheckedIOException` khi phù hợp.
+Traversal is lazy; I/O errors can happen when a terminal operation consumes the stream. **Fix:** handle both checked `IOException` and `UncheckedIOException` appropriately.
 
-### Lỗi 3 — Dùng Files.list để tìm nhiều cấp
+### Mistake 3 — Using `Files.list` to Search Multiple Levels
 
-`list` chỉ immediate children. **Sửa:** dùng `find`/`walk`/`walkFileTree` cho đệ quy.
+`list` gives only immediate children. **Fix:** use `find`/`walk`/`walkFileTree` for recursion.
 
-### Lỗi 4 — Dùng maxDepth=1 rồi tưởng đi hết cây
+### Mistake 4 — Using `maxDepth=1` and Expecting the Whole Tree
 
-Depth 1 chỉ start và một cấp con. **Sửa:** đếm depth từ start=0.
+Depth 1 covers only `start` and one child level. **Fix:** count depth from `start=0`.
 
-### Lỗi 5 — Dùng maxDepth âm làm “vô hạn”
+### Mistake 5 — Using Negative `maxDepth` as "Unlimited"
 
-Âm là invalid. **Sửa:** depth dương hoặc `Integer.MAX_VALUE` có kiểm soát.
+Negative values are invalid. **Fix:** positive depth or `Integer.MAX_VALUE` under control.
 
-### Lỗi 6 — Dùng filter false trên directory để prune
+### Mistake 6 — Returning `false` on a Directory in `filter` to Prune
 
-Matcher false chỉ loại entry khỏi stream kết quả; traversal vẫn có thể đi vào subtree. **Sửa:** dùng `walkFileTree`/`SKIP_SUBTREE` hoặc chọn root nhỏ hơn.
+Returning `false` from the matcher only excludes that entry from the result stream; traversal can still descend into the subtree. **Fix:** use `walkFileTree`/`SKIP_SUBTREE` or choose a narrower root.
 
-### Lỗi 7 — Gọi lại Files.readAttributes trong matcher
+### Mistake 7 — Calling `Files.readAttributes` Again Inside the Matcher
 
-`Files.find` đã truyền BasicFileAttributes. **Sửa:** tận dụng attrs sẵn có để giảm I/O dư thừa, trừ khi cần revalidation riêng.
+`Files.find` already passes `BasicFileAttributes`. **Fix:** leverage the provided `attrs` to reduce redundant I/O, unless separate revalidation is needed.
 
-### Lỗi 8 — Nhầm bytes và ký tự
+### Mistake 8 — Confusing Bytes with Characters
 
-`attrs.size()` là bytes. **Sửa:** nếu muốn số ký tự thì phải đọc nội dung bằng charset phù hợp.
+`attrs.size()` is in bytes. **Fix:** if character count is desired, read content using the proper charset.
 
-### Lỗi 9 — Gọi attrs.size mà không kiểm tra file type
+### Mistake 9 — Calling `attrs.size` Without Checking File Type
 
-Size directory hoặc file đặc biệt không luôn mang nghĩa business như file thường. **Sửa:** `attrs.isRegularFile() && attrs.size() ...`.
+Directory or special-file sizes do not always carry the same business meaning as regular files. **Fix:** `attrs.isRegularFile() && attrs.size() ...`.
 
-### Lỗi 10 — Nghĩ mọi filesystem lưu creationTime chính xác
+### Mistake 10 — Thinking Every Filesystem Stores Accurate `creationTime`
 
-Có thể trả default hoặc resolution hạn chế. **Sửa:** dùng timestamp ứng dụng nếu nghiệp vụ đòi metadata đáng tin hơn.
+It may return a default or have limited resolution. **Fix:** use an application timestamp if business logic requires more reliable metadata.
 
-### Lỗi 11 — Xem fileKey là ID toàn cục
+### Mistake 11 — Treating `fileKey` as a Global ID
 
-`fileKey` provider-specific và có thể null. **Sửa:** không dùng làm primary key bền vững.
+`fileKey` is provider-specific and can be `null`. **Fix:** do not use it as a durable primary key.
 
-### Lỗi 12 — Dùng lambda có side effect xóa file
+### Mistake 12 — Using a Lambda with File-Deleting Side Effects
 
-Có thể phá traversal và tạo TOCTOU. **Sửa:** tách giai đoạn selection và mutation với policy an toàn.
+Can disrupt traversal and introduce TOCTOU. **Fix:** separate the selection phase from mutation with a safe policy.
 
-### Lỗi 13 — Nuốt IOException rồi trả danh sách rỗng
+### Mistake 13 — Swallowing `IOException` and Returning an Empty List
 
-Không phân biệt “không có file” với “không đọc được thư mục”. **Sửa:** trả lỗi/partial result rõ ràng theo contract.
+Does not distinguish "no files" from "unable to read directory". **Fix:** surface errors or explicit partial results per contract.
 
-### Lỗi 14 — Chỉ catch IOException
+### Mistake 14 — Catching Only `IOException`
 
-Lỗi khi consume stream lazy có thể là `UncheckedIOException`. **Sửa:** xử lý các đường exception tương ứng.
+Errors during lazy stream consumption can be `UncheckedIOException`. **Fix:** handle the corresponding exception paths.
 
-### Lỗi 15 — Nghĩ symlink được follow mặc định
+### Mistake 15 — Thinking Symlinks Are Followed by Default
 
-Không. **Sửa:** chọn `FileVisitOption.FOLLOW_LINKS` chỉ khi thật sự cần, hiểu cycle/traversal risk.
+They are not. **Fix:** choose `FileVisitOption.FOLLOW_LINKS` only when truly needed, understanding cycle/traversal risks.
 
-### Lỗi 16 — Truyền LinkOption.NOFOLLOW_LINKS vào find
+### Mistake 16 — Passing `LinkOption.NOFOLLOW_LINKS` to `find`
 
-Sai loại option; `find` nhận `FileVisitOption`. **Sửa:** không đưa `FOLLOW_LINKS` nếu muốn no-follow.
+Wrong option type; `find` accepts `FileVisitOption`. **Fix:** omit `FOLLOW_LINKS` when you do not want to follow links.
 
-### Lỗi 17 — Follow links mà không kiểm soát root
+### Mistake 17 — Following Links Without Root Controls
 
-Symlink có thể đưa traversal ra khỏi phạm vi dự tính. **Sửa:** xác định boundary, permissions và security policy rõ ràng.
+A symlink can take traversal outside the intended scope. **Fix:** define clear boundaries, permissions, and security policies.
 
-### Lỗi 18 — Coi một Path được tìm thấy là bằng chứng file vẫn tồn tại
+### Mistake 18 — Treating a Found `Path` as Proof the File Still Exists
 
-File có thể bị xóa/rename trước khi open. **Sửa:** xử lý IOException/TOCTOU ở thời điểm sử dụng.
+The file can be deleted/renamed before opening. **Fix:** handle `IOException`/TOCTOU at the time of use.
 
-### Lỗi 19 — Đòi thứ tự kết quả theo tên
+### Mistake 19 — Expecting Results Ordered by Name
 
-Directory listing/sibling order không mặc định sorted. **Sửa:** sort khi business cần, đồng thời tính chi phí memory.
+Directory listing/sibling order is not sorted by default. **Fix:** sort when business logic needs it, accounting for memory cost.
 
-### Lỗi 20 — Dùng findFirst để chọn file alphabetically first
+### Mistake 20 — Using `findFirst` to Pick the Alphabetically First File
 
-Không có guarantee “tên nhỏ nhất” nếu không sort. **Sửa:** định nghĩa comparator và thực hiện phù hợp.
+No guarantee of "smallest name" without sorting. **Fix:** define a comparator and apply it properly.
 
-### Lỗi 21 — Reuse Stream đã count
+### Mistake 21 — Reusing a `Stream` After `count`
 
-Stream terminal operation tiêu thụ stream. **Sửa:** tạo traversal mới hoặc collect kết quả một lần.
+A stream terminal operation consumes the stream. **Fix:** create a new traversal or collect results once.
 
-### Lỗi 22 — Đóng stream trước khi caller consume
+### Mistake 22 — Closing the Stream Before the Caller Consumes It
 
-Try-with-resources trong method rồi trả stream bên ngoài sẽ làm stream đã closed. **Sửa:** trả List có giới hạn hoặc chuyển ownership đóng sang caller rõ ràng.
+Try-with-resources inside a method returning the stream externally leaves the stream already closed. **Fix:** return a bounded `List` or explicitly transfer closing ownership to the caller.
 
-### Lỗi 23 — Collect hàng triệu Path không cân nhắc RAM
+### Mistake 23 — Collecting Millions of `Path`s Without Checking RAM
 
-Collect/sort tích lũy nhiều kết quả. **Sửa:** streaming bounded processing, giới hạn root/depth, hoặc protocol batch riêng.
+`collect`/`sort` accumulates many results. **Fix:** bounded streaming processing, root/depth limits, or a dedicated batching protocol.
 
-### Lỗi 24 — Cho rằng parallel luôn nhanh hơn
+### Mistake 24 — Assuming `parallel` Is Always Faster
 
-Filesystem traversal và processing khác nhau về đặc tính I/O. **Sửa:** benchmark, kiểm soát concurrency và side effects.
+Filesystem traversal and processing have distinct I/O properties. **Fix:** benchmark, and control concurrency and side effects.
 
-### Lỗi 25 — Đọc attrs xong rồi xóa file an toàn tuyệt đối
+### Mistake 25 — Reading `attrs` and Treating File Deletion as Completely Safe
 
-Metadata có thể stale, file bị thay thế giữa check và use. **Sửa:** revalidate và dùng workflow atomic/ownership phù hợp.
+Metadata can be stale and the file replaced between check and use. **Fix:** revalidate and use an appropriate atomic/ownership workflow.
 
-### Lỗi 26 — Dùng string path.contains cho permission boundary
+### Mistake 26 — Using String `path.contains` for Permission Boundaries
 
-Kiểm tra substring không xác định containment theo filesystem. **Sửa:** normalize/resolve/provider-aware validation và security policy phù hợp; tránh đi theo link không tin cậy.
+Substring checks do not establish filesystem containment. **Fix:** normalize/resolve/provider-aware validation and proper security policies; avoid following untrusted links.
 
-### Lỗi 27 — Tưởng Files.find giải quyết lỗi từng nhánh để tiếp tục
+### Mistake 27 — Expecting `Files.find` to Handle Per-Branch Errors and Continue
 
-Khi lazy stream ném `UncheckedIOException`, traversal không mặc định skip thành công. **Sửa:** `walkFileTree` với visitor error handling nếu cần.
+When the lazy stream throws `UncheckedIOException`, traversal does not skip cleanly by default. **Fix:** `walkFileTree` with visitor error handling if needed.
 
-### Lỗi 28 — Không kiểm thử file type khác regular file
+### Mistake 28 — Failing to Test File Types Other Than Regular Files
 
-Directory, symlink, special file có thuộc tính khác. **Sửa:** thêm cases type vào integration tests và kiểm tra portability.
+Directories, symlinks, and special files behave differently. **Fix:** add type cases to integration tests and verify portability.
 
-### Lỗi 29 — Giả định file tree không đổi khi duyệt
+### Mistake 29 — Assuming the File Tree Never Changes During Traversal
 
-Walk/find chỉ **weakly consistent** đối với mutations concurrent. **Sửa:** thiết kế theo eventual results hoặc bảo vệ snapshot ở tầng khác.
+`walk`/`find` are only **weakly consistent** under concurrent mutations. **Fix:** design for eventual results or protect snapshots at another layer.
 
-### Lỗi 30 — Bắt SecurityException theo giả định lịch sử là bảo mật đủ
+### Mistake 30 — Catching `SecurityException` Under Legacy Assumptions as Sufficient Security
 
-Trên các JDK hiện đại, cơ chế Security Manager truyền thống không còn là nền tảng kiểm soát quyền khuyến nghị. **Sửa:** dựa vào OS permissions, sandbox/process identity, chính sách truy cập path và exception handling phù hợp thay vì kiến thức legacy.
+On modern JDKs, the traditional Security Manager is no longer the recommended permission-control foundation. **Fix:** rely on OS permissions, sandbox/process identity, path access policies, and proper exception handling rather than legacy knowledge.
 
-## 14. Checklist thiết kế trước khi sử dụng Files.find
+## 14. Design Checklist Before Using `Files.find`
 
-| Câu hỏi | Nếu câu trả lời là... |
+| Question | If the answer is... |
 | --- | --- |
-| Root là directory thật hay regular file? | Xác định semantics depth 0 |
-| Cần chỉ một cấp? | Cân nhắc `Files.list` |
-| Cần duyệt đệ quy có lọc metadata? | `Files.find` phù hợp |
-| Cần prune directory? | Dùng `walkFileTree` |
-| maxDepth dự kiến? | Đặt giới hạn theo cấu trúc thực |
-| Matcher cần tên/size/type/time? | Dùng `Path` và `BasicFileAttributes` |
-| File size là bytes hay characters? | Định nghĩa đơn vị rõ |
-| Có symbolic links? | Chọn follow/no-follow có chủ đích |
-| Có quyền đọc mọi directory? | Xử lý I/O errors |
-| Duyệt số lượng file lớn? | Cân nhắc memory và streaming |
-| Có cần alphabetical order? | Sort và tính chi phí |
-| Có dùng short-circuit? | Vẫn cần close stream |
-| Có lazy I/O error? | Bắt `UncheckedIOException` phù hợp |
-| Cần error handling per file? | `walkFileTree` có callbacks |
-| Có mutate files sau khi chọn? | Kiểm soát TOCTOU và security |
-| Cần result bền vững sau scan? | `Path` không đóng băng file |
-| Code chạy Java 8? | Dùng API có từ Java 8 |
-| Có integration tests trên nhiều OS? | Kiểm tra separators, links, permissions |
-| Có nhu cầu benchmark? | Đo I/O và predicate với workload thật |
+| Is `root` a real directory or a regular file? | Determine depth-0 semantics |
+| Need only one level? | Consider `Files.list` |
+| Need recursive traversal with metadata filtering? | `Files.find` fits |
+| Need to prune directories? | Use `walkFileTree` |
+| Expected `maxDepth`? | Set limits matching the real structure |
+| Does the matcher need name/size/type/time? | Use `Path` and `BasicFileAttributes` |
+| Is file size in bytes or characters? | Define units clearly |
+| Are there symbolic links? | Choose follow/no-follow intentionally |
+| Do you have read permission for every directory? | Handle I/O errors |
+| Traversing a large number of files? | Consider memory and streaming |
+| Need alphabetical order? | Sort and account for cost |
+| Using short-circuiting? | Still must close the stream |
+| Possible lazy I/O errors? | Catch `UncheckedIOException` properly |
+| Need per-file error handling? | `walkFileTree` has callbacks |
+| Mutating files after selection? | Control TOCTOU and security |
+| Need durable results after scan? | `Path` does not freeze the file |
+| Does code run on Java 8? | Use APIs available since Java 8 |
+| Have cross-OS integration tests? | Test separators, links, permissions |
+| Need to benchmark? | Measure I/O and predicate with real workloads |
 
-### 14.1. Ma trận test quan trọng
+### 14.1. Key Test Matrix
 
-1. Root là directory và depth 0 trả directory nếu matcher chấp nhận.
-2. Root là một regular file, depth 0 vẫn xét chính file.
-3. depth 1 không đi vào grandchildren.
-4. depth 2/3 có đúng số matches theo cây đã dựng.
-5. Matcher true/false với `isRegularFile` và `isDirectory`.
-6. File có suffix `.txt` nhưng size nhỏ bị loại theo size filter.
-7. Đường dẫn có tên Unicode hoặc khoảng trắng vẫn được xử lý đúng theo provider.
-8. Input không tồn tại có I/O error rõ, không trả empty list giả.
-9. Negative maxDepth được báo tham số sai.
-10. Bỏ `FOLLOW_LINKS` thì symbolic link không bị duyệt target.
-11. Có `FOLLOW_LINKS` thì xử lý links/cycles phù hợp và không tràn sang root ngoài policy.
-12. Stream được đóng cả khi terminal operation return sớm/throw.
-13. Exception khi stream consume được xử lý theo contract.
-14. Nếu filesystem đang thay đổi, reader xử lý stale path/permission.
-15. Nếu cần determinism, sort kết quả trước khi assert.
-16. Cleanup temp directory hoàn chỉnh sau khi test.
-17. Unit test pure matcher không cần I/O khi tách logic đúng.
-18. Integration test trên filesystem thực cho symlink/case sensitivity/time resolution.
+1. `root` is a directory and depth 0 returns the directory if the matcher accepts it.
+2. `root` is a regular file and depth 0 still inspects that file.
+3. Depth 1 does not descend into grandchildren.
+4. Depth 2/3 yield the exact match count for the constructed tree.
+5. Matcher returns `true`/`false` for `isRegularFile` and `isDirectory`.
+6. Files with `.txt` suffix but small size are excluded by the size filter.
+7. Paths with Unicode names or spaces are handled accurately by the provider.
+8. Non-existent input produces a clear I/O error, not a fake empty list.
+9. Negative `maxDepth` reports invalid argument.
+10. Omitting `FOLLOW_LINKS` prevents traversing symbolic link targets.
+11. With `FOLLOW_LINKS`, links/cycles are handled properly without escaping allowed roots.
+12. Stream is closed even when terminal operations return early or throw.
+13. Exceptions during stream consumption are handled per contract.
+14. When the filesystem changes concurrently, the reader handles stale paths/permissions.
+15. When determinism is required, sort results before asserting.
+16. Complete cleanup of temporary directories after tests.
+17. Pure matcher unit tests require no I/O when logic is cleanly separated.
+18. Integration tests on real filesystems for symlinks/case sensitivity/time resolution.
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** `Files.find` trả về loại nào?
+**Q1.** What type does `Files.find` return?
 
-**Đáp án:** `Stream<Path>` được duyệt lazy; phải đóng.
+**Answer:** A lazily traversed `Stream<Path>`; must be closed.
 
-**Câu 2.** Matcher nhận những tham số nào?
+**Q2.** What arguments does the matcher receive?
 
-**Đáp án:** Một `Path` và một `BasicFileAttributes`, trả `boolean` qua `BiPredicate.test`.
+**Answer:** A `Path` and a `BasicFileAttributes`, returning `boolean` via `BiPredicate.test`.
 
-**Câu 3.** `Files.find(root,0,...)` có thể trả kết quả không?
+**Q3.** Can `Files.find(root,0,...)` return a result?
 
-**Đáp án:** Có. Nó kiểm tra chính `root` ở depth 0.
+**Answer:** Yes. It checks `root` itself at depth 0.
 
-**Câu 4.** `maxDepth=1` có duyệt file ở `root/docs/sub/deep.txt` không?
+**Q4.** Does `maxDepth=1` visit a file at `root/docs/sub/deep.txt`?
 
-**Đáp án:** Không, nếu root là `root` thì file đó ở depth 3.
+**Answer:** No; relative to `root`, that file is at depth 3.
 
-**Câu 5.** Matcher trả false cho directory `docs` có làm bỏ qua `docs/sub` không?
+**Q5.** Does returning `false` from the matcher for directory `docs` skip `docs/sub`?
 
-**Đáp án:** Không. Matcher chỉ lọc đầu ra của entry, không prune traversal.
+**Answer:** No. The matcher only filters entry output; it does not prune traversal.
 
-**Câu 6.** Vì sao `Files.find` có thể tiết kiệm I/O so với `Files.walk(...).filter(Files::isRegularFile)`?
+**Q6.** Why can `Files.find` save I/O compared to `Files.walk(...).filter(Files::isRegularFile)`?
 
-**Đáp án:** Vì `find` truyền sẵn attrs đã có trong traversal; filter trên walk có thể phải đọc metadata thêm.
+**Answer:** Because `find` supplies the `attrs` already retrieved during traversal; filtering on `walk` may have to read metadata again.
 
-**Câu 7.** `BasicFileAttributes.size()` trả đơn vị gì?
+**Q7.** What unit does `BasicFileAttributes.size()` return?
 
-**Đáp án:** Bytes, không phải ký tự hoặc dòng.
+**Answer:** Bytes, not characters or lines.
 
-**Câu 8.** `creationTime()` có luôn là ngày tạo thật chính xác tuyệt đối không?
+**Q8.** Is `creationTime()` always the exact real creation date?
 
-**Đáp án:** Không. File system có thể thiếu hoặc làm tròn metadata và trả default.
+**Answer:** No. Filesystems may lack or round metadata and return defaults.
 
-**Câu 9.** `fileKey()` có luôn non-null hoặc ổn định toàn hệ thống không?
+**Q9.** Is `fileKey()` always non-null or globally stable across systems?
 
-**Đáp án:** Không. Provider-specific và có thể null.
+**Answer:** No. It is provider-specific and can be `null`.
 
-**Câu 10.** Vì sao cần `try-with-resources` khi dùng Files.find?
+**Q10.** Why is `try-with-resources` needed when using `Files.find`?
 
-**Đáp án:** Vì stream có thể giữ directory handles; phải đóng để giải phóng tài nguyên.
+**Answer:** Because the stream can hold open directory handles; it must be closed to release resources.
 
-**Câu 11.** `findFirst()` có tự đóng stream không?
+**Q11.** Does `findFirst()` close the stream automatically?
 
-**Đáp án:** Không. Vẫn dùng try-with-resources.
+**Answer:** No. Still use try-with-resources.
 
-**Câu 12.** Một IOException khi đọc thư mục sau khi `find` trả stream có thể được thấy ở dạng gì?
+**Q12.** How can an `IOException` when reading a directory after `find` returns the stream appear?
 
-**Đáp án:** `UncheckedIOException` tại terminal/stream operation, cần xem cause theo contract.
+**Answer:** As `UncheckedIOException` at the terminal/stream operation; inspect the cause per contract.
 
-**Câu 13.** Mặc định `Files.find` có follow symbolic links không?
+**Q13.** Does `Files.find` follow symbolic links by default?
 
-**Đáp án:** Không. Chỉ follow khi cung cấp `FileVisitOption.FOLLOW_LINKS`.
+**Answer:** No. It only follows them when `FileVisitOption.FOLLOW_LINKS` is supplied.
 
-**Câu 14.** Có thể truyền `LinkOption.NOFOLLOW_LINKS` làm options của Files.find không?
+**Q14.** Can you pass `LinkOption.NOFOLLOW_LINKS` as an option to `Files.find`?
 
-**Đáp án:** Không; đó là kiểu option khác.
+**Answer:** No; that is a different option type.
 
-**Câu 15.** Có thể mặc định xóa một file vừa tìm thấy nếu attrs cho thấy nó cũ không?
+**Q15.** Should you automatically delete a newly found file if `attrs` indicates it is old?
 
-**Đáp án:** Không nên. Metadata và path có thể stale, cần policy revalidation/ownership và xử lý race.
+**Answer:** No. Metadata and paths can be stale; you need a revalidation/ownership policy and race handling.
 
-**Câu 16.** Khi cần bỏ qua một directory subtree ngay lập tức, nên chọn API nào?
+**Q16.** When you need to skip a directory subtree immediately, which API should you pick?
 
-**Đáp án:** `Files.walkFileTree` và `FileVisitResult.SKIP_SUBTREE` hoặc bắt đầu search từ một subdirectory nhỏ hơn.
+**Answer:** `Files.walkFileTree` with `FileVisitResult.SKIP_SUBTREE`, or start searching from a narrower subdirectory.
 
-**Câu 17.** `Files.list` và `Files.find` khác nhau ở điểm nào dễ nhớ?
+**Q17.** What is an easy-to-remember difference between `Files.list` and `Files.find`?
 
-**Đáp án:** `list` liệt kê một cấp; `find` duyệt cây theo maxDepth với matcher Path + attrs.
+**Answer:** `list` lists one level; `find` traverses a tree up to `maxDepth` with a `Path` + `attrs` matcher.
 
-**Câu 18.** Muốn output có thứ tự tên ổn định giữa các hệ thống nên làm gì?
+**Q18.** What should you do if you want stable filename ordering across systems?
 
-**Đáp án:** Chuyển về dạng relative path theo policy và sort; không phụ thuộc directory enumeration order.
+**Answer:** Convert to relative paths per policy and sort; do not depend on directory enumeration order.
 
-**Câu 19.** `Files.find` có phải một database index tìm file tức thời không?
+**Q19.** Is `Files.find` an instant database file index?
 
-**Đáp án:** Không. Nó thực hiện filesystem traversal, có chi phí I/O và số entry phụ thuộc cây.
+**Answer:** No. It performs filesystem traversal, with I/O cost and entry count depending on the tree.
 
-**Câu 20.** Khi dùng `Files.find` để rà file an toàn, có phải mọi nội dung sẽ không đổi sau khi match không?
+**Q20.** When using `Files.find` to safely scan files, does every file's content stay unchanged after matching?
 
-**Đáp án:** Không. Path và attributes là quan sát theo thời điểm; cần xử lý TOCTOU và security riêng.
+**Answer:** No. Paths and attributes are point-in-time observations; handle TOCTOU and security separately.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **`Files.find(start,maxDepth,matcher,options...)`** là API Java 8 **vẫn phù hợp hiện nay** để tìm Path trong cây thư mục bằng **tên/path và `BasicFileAttributes`**.
-- **`maxDepth` tính từ start=0**; start cũng được xét. Matcher false **không prune** subtree.
-- `BasicFileAttributes` cung cấp `isRegularFile`, `isDirectory`, `size` bytes, các `FileTime` và `fileKey` tùy provider; không mặc định metadata tuyệt đối chính xác hoặc file tồn tại mãi.
-- API có thể tiết kiệm những lần đọc attributes dư thừa so với `walk` + lọc lại metadata, nhưng hiệu năng còn phụ thuộc filesystem và workload.
-- **Stream lazy có giữ tài nguyên thư mục**, luôn dùng `try-with-resources`, kể cả khi `findFirst/limit`.
-- **IOException** lúc mở khác **UncheckedIOException** có thể xảy ra khi consume stream.
-- **Mặc định không follow symlink**; `FOLLOW_LINKS` cần đánh giá cycle và security. `LinkOption.NOFOLLOW_LINKS` không phải argument của `Files.find`.
-- `Files.list` hợp lý cho một cấp; `Files.walk` khi cần stream Path; **`Files.walkFileTree` cho phép prune và xử lý lỗi từng nhánh**.
-- **Kiểm thử Java 8 đầy đủ** ở mục 12 đã biên dịch/chạy, xác minh depths 0–3, lọc type/size/extension, deterministic output và cleanup.
-- Khi search để xóa/move/archive, phải thiết kế revalidation và TOCTOU chứ không dựa vào attrs lúc traversal.
+- **`Files.find(start,maxDepth,matcher,options...)`** is a Java 8 API **still relevant today** for finding `Path`s in a directory tree using **name/path and `BasicFileAttributes`**.
+- **`maxDepth` is counted from `start=0`**; `start` is also evaluated. Returning `false` from the matcher **does not prune** subtrees.
+- `BasicFileAttributes` provides `isRegularFile`, `isDirectory`, `size` in bytes, `FileTime` timestamps, and provider-dependent `fileKey`; do not assume metadata is strictly accurate or that files remain unchanged.
+- The API can save redundant attribute reads compared to `walk` + metadata re-filtering, though performance still depends on filesystem and workload.
+- **The lazy stream holds directory resources**, so always use `try-with-resources`, even with `findFirst`/`limit`.
+- **IOException** on open differs from **UncheckedIOException** that can occur during stream consumption.
+- **Symlinks are not followed by default**; `FOLLOW_LINKS` requires cycle and security evaluation. `LinkOption.NOFOLLOW_LINKS` is not an argument to `Files.find`.
+- `Files.list` suits one level; `Files.walk` suits a `Path` stream; **`Files.walkFileTree` supports pruning and per-branch error handling**.
+- **The full Java 8 test** in section 12 compiled and ran, verifying depths 0–3, type/size/extension filtering, deterministic output, and cleanup.
+- When searching to delete/move/archive, design revalidation and TOCTOU handling rather than relying solely on traversal-time `attrs`.
 
-### Tài liệu tham khảo chính thức
+### Official Reference Documentation
 
 - [Oracle Java SE 8 — Files.find, walk, list, walkFileTree](https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html)
 - [Oracle Java SE 8 — BasicFileAttributes](https://docs.oracle.com/javase/8/docs/api/java/nio/file/attribute/BasicFileAttributes.html)
@@ -1139,4 +1139,4 @@ Trên các JDK hiện đại, cơ chế Security Manager truyền thống không
 - [Oracle Java SE 8 — UncheckedIOException](https://docs.oracle.com/javase/8/docs/api/java/io/UncheckedIOException.html)
 - [Oracle Java SE 8 — FileTime](https://docs.oracle.com/javase/8/docs/api/java/nio/file/attribute/FileTime.html)
 - [Oracle Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html)
-- [Oracle Java SE 26 — Files.find hiện hành](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
+- [Oracle Java SE 26 — Current Files.find](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)

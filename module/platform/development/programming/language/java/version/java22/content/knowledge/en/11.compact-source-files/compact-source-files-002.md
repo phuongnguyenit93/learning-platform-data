@@ -1,14 +1,14 @@
-# Viết chương trình nhỏ với instance main và giảm phần khai báo lặp lại
+# Writing Small Programs with Instance Main and Reducing Boilerplate Declarations
 
-Từ Java 25, có thể viết một chương trình Java nhỏ mà không cần khai báo tường minh @@BT@@class@@BT@@, không cần viết @@BT@@public static void main(String[] args)@@BT@@ và cũng không phải khai báo @@BT@@static@@BT@@ cho mọi phương thức trợ giúp. Hai khả năng kết hợp với nhau là *compact source file* (tệp nguồn gọn) và *instance main method* (phương thức @@BT@@main@@BT@@ dạng instance).
+Starting from Java 25, you can write a small Java program without an explicit @@BT@@class@@BT@@ declaration, without writing @@BT@@public static void main(String[] args)@@BT@@, and without having to declare @@BT@@static@@BT@@ for every helper method. The two capabilities that work together are the *compact source file* and the *instance main method*.
 
-Đây là tính năng ngôn ngữ chính thức theo JEP 512, được hoàn thiện trong JDK 25. JDK 27 tiếp tục hỗ trợ cú pháp này như tính năng stable; không cần @@BT@@--enable-preview@@BT@@. Bài dùng trạng thái API hiện hành của JDK 27 và tương thích với JDK 25 LTS.
+This is an official language feature under JEP 512, finalized in JDK 25. JDK 27 continues to support this syntax as a stable feature; @@BT@@--enable-preview@@BT@@ is not required. This article uses the current API state of JDK 27 and is compatible with JDK 25 LTS.
 
-Tại thời điểm biên soạn (25/11/2026), JDK 27 đã phát hành GA ngày 15/09/2026 và JDK 25 là bản LTS mới nhất. Các ví dụ trong bài dùng cú pháp final của Java 25 và có thể biên dịch, chạy trên JDK 27.
+At the time of writing (November 25, 2026), JDK 27 was released GA on September 15, 2026 and JDK 25 is the latest LTS release. The examples in this article use the final syntax of Java 25 and can be compiled and run on JDK 27.
 
-## 1. Từ chương trình Java truyền thống đến tệp nguồn gọn
+## 1. From Traditional Java Programs to Compact Source Files
 
-Một chương trình Hello World truyền thống thường cần khai báo class và phương thức main:
+A traditional Hello World program usually requires declaring a class and a main method:
 
 @@BT@@@@BT@@@@BT@@java
 public class HelloWorld {
@@ -18,9 +18,9 @@ public class HelloWorld {
 }
 @@BT@@@@BT@@@@BT@@
 
-Với chương trình chỉ có một vài dòng, phần khai báo class, @@BT@@public@@BT@@, @@BT@@static@@BT@@ và @@BT@@String[] args@@BT@@ có thể làm người mới học phải tiếp cận nhiều khái niệm trước khi viết được logic đầu tiên.
+For a program that has only a few lines, declaring a class, @@BT@@public@@BT@@, @@BT@@static@@BT@@, and @@BT@@String[] args@@BT@@ can force beginners to confront many concepts before writing their first piece of logic.
 
-Compact source file cho phép viết trực tiếp các field và method ở cấp cao nhất của tệp:
+A compact source file lets you write fields and methods directly at the top level of the file:
 
 @@BT@@@@BT@@@@BT@@java
 void main() {
@@ -28,31 +28,31 @@ void main() {
 }
 @@BT@@@@BT@@@@BT@@
 
-Tệp này có thể được lưu thành @@BT@@HelloWorld.java@@BT@@ và chạy bằng:
+This file can be saved as @@BT@@HelloWorld.java@@BT@@ and run with:
 
 @@BT@@@@BT@@@@BT@@bash
 java HelloWorld.java
 @@BT@@@@BT@@@@BT@@
 
-Lệnh @@BT@@java@@BT@@ ở chế độ source-file tự biên dịch rồi chạy chương trình. Không cần tạo class bằng tay hoặc chạy @@BT@@javac@@BT@@ trước.
+The @@BT@@java@@BT@@ command in source-file mode compiles and then runs the program automatically. There is no need to generate class files manually or run @@BT@@javac@@BT@@ beforehand.
 
-## 2. Compact source file thực chất là gì?
+## 2. What Is a Compact Source File Really?
 
-Dù không viết @@BT@@class@@BT@@, Java vẫn tạo một class cho chương trình. Khi compiler gặp field hoặc method không nằm trong khai báo class tường minh, nó đặt các thành viên đó vào một *implicitly declared class* (class được khai báo ngầm).
+Even without writing @@BT@@class@@BT@@, Java still creates a class for the program. When the compiler encounters fields or methods that are not inside an explicit class declaration, it places those members into an *implicitly declared class*.
 
-Class được khai báo ngầm có các đặc điểm quan trọng:
+An implicitly declared class has several important characteristics:
 
-- Là class top-level @@BT@@final@@BT@@ trong unnamed package.
-- Kế thừa @@BT@@java.lang.Object@@BT@@ và không triển khai interface nào.
-- Có constructor mặc định không tham số; không thể khai báo thêm constructor khác trong compact source file.
-- Các field, method và class được viết ở cấp cao nhất trở thành thành viên của class này.
-- Phải có một phương thức @@BT@@main@@BT@@ mà Java launcher có thể gọi.
+- It is a top-level @@BT@@final@@BT@@ class in the unnamed package.
+- It extends @@BT@@java.lang.Object@@BT@@ and implements no interfaces.
+- It has a default no-argument constructor; no additional constructor can be declared in a compact source file.
+- Fields, methods, and classes written at the top level become members of this class.
+- It must have a @@BT@@main@@BT@@ method that the Java launcher can invoke.
 
-Class ngầm định không thể được tham chiếu bằng tên trong mã nguồn. Vì vậy, compact source file phù hợp với chương trình độc lập hoặc entry point nhỏ; nó không phải cách khai báo một class để những package khác import và sử dụng như một API thông thường.
+The implicit class cannot be referenced by name in source code. Therefore, a compact source file is suitable for standalone programs or small entry points; it is not a way to declare a class for other packages to import and use as a regular API.
 
-## 3. Instance main method
+## 3. Instance Main Method
 
-Instance main là phương thức @@BT@@main@@BT@@ không có từ khóa @@BT@@static@@BT@@. Với compact source file, có thể viết:
+An instance main is a @@BT@@main@@BT@@ method without the @@BT@@static@@BT@@ keyword. In a compact source file, you can write:
 
 @@BT@@@@BT@@@@BT@@java
 void main() {
@@ -60,18 +60,18 @@ void main() {
 }
 @@BT@@@@BT@@@@BT@@
 
-Khi Java launcher chọn một instance main, launcher tạo instance của class được khai báo ngầm bằng constructor mặc định rồi gọi phương thức trên instance đó.
+When the Java launcher selects an instance main, the launcher creates an instance of the implicitly declared class using the default constructor and then invokes the method on that instance.
 
-Phương thức main được chọn phải có kiểu trả về @@BT@@void@@BT@@ và thỏa một trong hai dạng:
+The selected main method must have return type @@BT@@void@@BT@@ and match one of two forms:
 
-- @@BT@@main(String[] args)@@BT@@: nhận tham số dòng lệnh.
-- @@BT@@main()@@BT@@: không nhận tham số.
+- @@BT@@main(String[] args)@@BT@@: accepts command-line arguments.
+- @@BT@@main()@@BT@@: takes no parameters.
 
-Phương thức có thể là @@BT@@static@@BT@@ hoặc instance method. Nó không bắt buộc phải khai báo @@BT@@public@@BT@@; ví dụ @@BT@@void main()@@BT@@ ở trên là hợp lệ.
+The method may be either @@BT@@static@@BT@@ or an instance method. It does not have to be declared @@BT@@public@@BT@@; for example, @@BT@@void main()@@BT@@ above is valid.
 
-Nếu có cả hai phương thức main đủ điều kiện và đều accessible, launcher ưu tiên phương thức nhận @@BT@@String[]@@BT@@. Nếu không có main phù hợp, chương trình không thể được khởi chạy theo giao thức này.
+If both main methods are eligible and accessible, the launcher prioritizes the method that takes @@BT@@String[]@@BT@@. If no suitable main exists, the program cannot be launched under this protocol.
 
-Ví dụ nhận đối số từ dòng lệnh:
+Example accepting command-line arguments:
 
 @@BT@@@@BT@@@@BT@@java
 void main(String[] args) {
@@ -84,23 +84,23 @@ void main(String[] args) {
 }
 @@BT@@@@BT@@@@BT@@
 
-Chạy chương trình:
+Running the program:
 
 @@BT@@@@BT@@@@BT@@bash
 java HelloWorld.java Linh
 @@BT@@@@BT@@@@BT@@
 
-Kết quả:
+Output:
 
 @@BT@@@@BT@@@@BT@@text
 Hello, Linh
 @@BT@@@@BT@@@@BT@@
 
-## 4. Dùng field và method instance mà không cần khai báo static
+## 4. Using Instance Fields and Methods Without Declaring Static
 
-Một lợi ích lớn của instance main là các field và method ở cấp cao nhất mặc định là thành viên instance. Phương thức main có thể gọi trực tiếp các method trợ giúp và đọc field mà không phải khai báo tất cả chúng là @@BT@@static@@BT@@.
+A major benefit of instance main is that top-level fields and methods are instance members by default. The main method can call helper methods directly and read fields without having to declare all of them @@BT@@static@@BT@@.
 
-Ví dụ:
+Example:
 
 @@BT@@@@BT@@@@BT@@java
 String applicationName = "Task Tracker";
@@ -115,28 +115,28 @@ void main() {
 }
 @@BT@@@@BT@@@@BT@@
 
-Ở đây:
+Here:
 
-- @@BT@@applicationName@@BT@@ và @@BT@@completedTasks@@BT@@ là field của class ngầm định.
-- @@BT@@statusMessage()@@BT@@ là instance method.
-- @@BT@@main()@@BT@@ gọi trực tiếp @@BT@@statusMessage()@@BT@@ trên cùng instance.
+- @@BT@@applicationName@@BT@@ and @@BT@@completedTasks@@BT@@ are fields of the implicit class.
+- @@BT@@statusMessage()@@BT@@ is an instance method.
+- @@BT@@main()@@BT@@ calls @@BT@@statusMessage()@@BT@@ directly on the same instance.
 
-Cách viết này giúp một chương trình nhỏ dùng chung state và method theo mô hình hướng đối tượng quen thuộc. Khi chương trình lớn dần, có thể chuyển những phần logic phù hợp sang các class có tên rõ ràng.
+This style allows a small program to share state and methods following the familiar object-oriented model. As the program grows, you can move the appropriate pieces of logic into explicitly named classes.
 
-## 5. Nhập dữ liệu và xuất kết quả với java.lang.IO
+## 5. Reading Input and Writing Output with java.lang.IO
 
-JDK 25 bổ sung class @@BT@@java.lang.IO@@BT@@ để hỗ trợ nhập xuất console theo dòng. Một số phương thức thường dùng:
+JDK 25 adds the @@BT@@java.lang.IO@@BT@@ class to support line-oriented console input and output. Some commonly used methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| @@BT@@IO.print(value)@@BT@@ | Ghi nội dung ra standard output |
-| @@BT@@IO.println(value)@@BT@@ | Ghi nội dung và xuống dòng |
-| @@BT@@IO.readln()@@BT@@ | Đọc một dòng từ standard input |
-| @@BT@@IO.readln(prompt)@@BT@@ | Hiển thị lời nhắc rồi đọc một dòng |
+| @@BT@@IO.print(value)@@BT@@ | Writes content to standard output |
+| @@BT@@IO.println(value)@@BT@@ | Writes content and a newline |
+| @@BT@@IO.readln()@@BT@@ | Reads a line from standard input |
+| @@BT@@IO.readln(prompt)@@BT@@ | Displays a prompt and then reads a line |
 
-@@BT@@IO@@BT@@ thuộc package @@BT@@java.lang@@BT@@, vì vậy tên class được tự động khả dụng mà không cần import. Tuy nhiên, các phương thức của @@BT@@IO@@BT@@ là static và không được tự động static import trong compact source file. Hãy gọi bằng tên class, ví dụ @@BT@@IO.println(...)@@BT@@.
+@@BT@@IO@@BT@@ belongs to the @@BT@@java.lang@@BT@@ package, so the class name is automatically available without an import. However, the methods of @@BT@@IO@@BT@@ are static and are not automatically static-imported in a compact source file. Call them via the class name, such as @@BT@@IO.println(...)@@BT@@.
 
-Ví dụ chương trình hỏi tên người dùng:
+Example program asking for the user's name:
 
 @@BT@@@@BT@@@@BT@@java
 void main() {
@@ -151,19 +151,19 @@ void main() {
 }
 @@BT@@@@BT@@@@BT@@
 
-@@BT@@readln@@BT@@ trả về @@BT@@null@@BT@@ nếu đã đến cuối luồng đầu vào mà không đọc được ký tự nào. Các phương thức đọc của @@BT@@IO@@BT@@ có thể ném @@BT@@IOError@@BT@@ nếu xảy ra lỗi I/O.
+@@BT@@readln@@BT@@ returns @@BT@@null@@BT@@ if the end of the input stream has been reached without reading any characters. The read methods of @@BT@@IO@@BT@@ may throw @@BT@@IOError@@BT@@ if an I/O error occurs.
 
-@@BT@@IO@@BT@@ được thiết kế cho I/O console đơn giản theo dòng. Sau lần gọi @@BT@@IO.readln@@BT@@ đầu tiên, không nên trộn cách đọc này với @@BT@@Scanner@@BT@@ hoặc một reader khác cùng đọc @@BT@@System.in@@BT@@, vì bộ giải mã có thể đã đọc đệm thêm dữ liệu.
+@@BT@@IO@@BT@@ is designed for simple line-oriented console I/O. After the first @@BT@@IO.readln@@BT@@ call, you should not mix this way of reading with @@BT@@Scanner@@BT@@ or another reader reading the same @@BT@@System.in@@BT@@, because the decoder may have buffered additional data.
 
-@@BT@@System.out.println@@BT@@ vẫn là API hợp lệ. @@BT@@IO@@BT@@ chỉ là cách viết ngắn gọn cho những chương trình console nhỏ; không bắt buộc phải thay toàn bộ code I/O hiện có.
+@@BT@@System.out.println@@BT@@ remains a valid API. @@BT@@IO@@BT@@ is simply a concise shorthand for small console programs; you are not required to replace all existing I/O code.
 
-## 6. Tự động import các kiểu thuộc java.base
+## 6. Automatic Import of java.base Types
 
-Compact source file tự động import theo nhu cầu tất cả public top-level class và interface thuộc các package được module @@BT@@java.base@@BT@@ export. Quy tắc này tương đương việc có khai báo @@BT@@import module java.base;@@BT@@ ở đầu compact source file.
+A compact source file automatically imports on demand all public top-level classes and interfaces in packages exported by the @@BT@@java.base@@BT@@ module. This rule is equivalent to having @@BT@@import module java.base;@@BT@@ at the top of the compact source file.
 
-Vì vậy, có thể dùng các kiểu phổ biến như @@BT@@List@@BT@@, @@BT@@Map@@BT@@, @@BT@@Stream@@BT@@ hoặc @@BT@@Collectors@@BT@@ mà không cần viết import riêng.
+Therefore, common types such as @@BT@@List@@BT@@, @@BT@@Map@@BT@@, @@BT@@Stream@@BT@@, or @@BT@@Collectors@@BT@@ can be used without writing separate imports.
 
-Ví dụ:
+Example:
 
 @@BT@@@@BT@@@@BT@@java
 void main() {
@@ -179,58 +179,58 @@ void main() {
 }
 @@BT@@@@BT@@@@BT@@
 
-Không phải mọi package trong JDK đều thuộc @@BT@@java.base@@BT@@. Nếu dùng kiểu thuộc module khác, chẳng hạn @@BT@@java.sql@@BT@@, vẫn cần khai báo import phù hợp và bảo đảm module đó có mặt trong môi trường chạy.
+Not every package in the JDK belongs to @@BT@@java.base@@BT@@. If you use types from another module, such as @@BT@@java.sql@@BT@@, you still need to declare the appropriate imports and ensure that the module is present in the runtime environment.
 
-Quy tắc tự động import này chỉ áp dụng cho compact source file. Với một class Java được khai báo tường minh, hãy tiếp tục viết import theo quy tắc thông thường.
+This automatic import rule applies only to compact source files. For an explicitly declared Java class, continue writing imports according to the standard rules.
 
-## 7. Chạy trực tiếp hoặc biên dịch trước
+## 7. Running Directly or Compiling Ahead of Time
 
-Có hai cách chạy compact source file phổ biến.
+There are two common ways to run a compact source file.
 
-**Chạy trực tiếp ở source-file mode:**
+**Running directly in source-file mode:**
 
 @@BT@@@@BT@@@@BT@@bash
 java HelloWorld.java
 @@BT@@@@BT@@@@BT@@
 
-Java launcher biên dịch tệp nguồn rồi chạy chương trình. Đây là cách nhanh để thử một ý tưởng, làm bài tập hoặc viết tiện ích nhỏ.
+The Java launcher compiles the source file and then runs the program. This is a quick way to test an idea, do exercises, or write small utilities.
 
-**Biên dịch thành class file rồi chạy:**
+**Compiling to a class file and then running:**
 
 @@BT@@@@BT@@@@BT@@bash
 javac HelloWorld.java
 java HelloWorld
 @@BT@@@@BT@@@@BT@@
 
-Nếu dùng JDK 27 để biên dịch nhưng muốn giới hạn ngôn ngữ và API ở Java 25, có thể dùng:
+If you use JDK 27 to compile but want to restrict the language and APIs to Java 25, you can use:
 
 @@BT@@@@BT@@@@BT@@bash
 javac --release 25 HelloWorld.java
 java HelloWorld
 @@BT@@@@BT@@@@BT@@
 
-Runtime để chạy class file phải hỗ trợ phiên bản bytecode được tạo. Với class file nhắm Java 25, có thể chạy bằng JDK 25 hoặc mới hơn.
+The runtime used to execute the class file must support the generated bytecode version. A class file targeting Java 25 can be run on JDK 25 or newer.
 
-Compact source file vẫn là mã Java chuẩn và được biên dịch thành class file. Khác biệt nằm ở cách khai báo class ngầm định và giao thức tìm phương thức main, không phải một ngôn ngữ riêng.
+A compact source file is still standard Java code and compiles into a class file. The difference lies in the implicit class declaration and the main method lookup protocol, not in a separate language.
 
-## 8. Giới hạn của compact source file
+## 8. Limitations of Compact Source Files
 
-Compact source file giúp giảm phần khai báo ban đầu, nhưng không thay thế class thông thường trong mọi tình huống.
+Compact source files reduce initial boilerplate declarations, but they do not replace ordinary classes in every scenario.
 
-| Giới hạn | Ý nghĩa |
+| Limitation | Meaning |
 |---|---|
-| Class nằm trong unnamed package | Không thể khai báo package có tên cho class ngầm định; class trong named package không thể tham chiếu class này bằng tên |
-| Không thể tham chiếu class ngầm định | Không thể gọi constructor hoặc dùng tên class ngầm định trong source code |
-| Chỉ có constructor mặc định không tham số | Không thể khai báo constructor riêng trong compact source file |
-| Phải có launchable main | Tệp phải có main method mà Java launcher có thể gọi |
-| Không phải API tái sử dụng | Phù hợp với chương trình độc lập hoặc entry point, không phù hợp làm class public cho module khác |
-| Hạn chế với Javadoc | @@BT@@javadoc@@BT@@ không thể tạo API documentation cho chính class ngầm định vì class này không được truy cập từ class khác |
+| Class resides in the unnamed package | You cannot declare a named package for the implicit class; classes in a named package cannot reference this class by name |
+| Cannot reference the implicit class | You cannot call its constructor or use the implicit class's name in source code |
+| Only has a default no-argument constructor | You cannot declare custom constructors in a compact source file |
+| Must have a launchable main | The file must have a main method that the Java launcher can invoke |
+| Not a reusable API | Suitable for standalone programs or entry points, not suitable as a public class for other modules |
+| Limitations with Javadoc | @@BT@@javadoc@@BT@@ cannot generate API documentation for the implicit class itself because the class is not accessible from other classes |
 
-Khi cần package rõ ràng, constructor có tham số, nhiều class phối hợp, access control hoặc API dùng lại giữa các module, hãy chuyển sang class được khai báo tường minh.
+When you need an explicit package, parameterized constructors, multiple collaborating classes, access control, or an API shared across modules, transition to an explicitly declared class.
 
-## 9. Mở rộng thành class tường minh và Flexible Constructor Bodies
+## 9. Expanding into an Explicit Class and Flexible Constructor Bodies
 
-Compact source file giúp bắt đầu với ít cú pháp. Khi chương trình cần một class có tên, có thể chuyển các field và method vào trong khai báo @@BT@@class@@BT@@:
+A compact source file helps you start with minimal syntax. When the program needs a named class, you can move the fields and methods inside a @@BT@@class@@BT@@ declaration:
 
 @@BT@@@@BT@@@@BT@@java
 public class TaskTracker {
@@ -248,9 +248,9 @@ public class TaskTracker {
 }
 @@BT@@@@BT@@@@BT@@
 
-Từ Java 25, JEP 513 cũng hoàn thiện *Flexible Constructor Bodies*. Đây là một thay đổi ngôn ngữ riêng, hữu ích khi class tường minh cần kiểm tra dữ liệu hoặc tính toán đối số trước khi gọi constructor của superclass.
+Starting in Java 25, JEP 513 also finalized *Flexible Constructor Bodies*. This is a separate language change that is useful when an explicit class needs to validate data or compute arguments before calling a superclass constructor.
 
-Ví dụ, có thể kiểm tra tham số trước khi gọi @@BT@@super(...)@@BT@@:
+For example, you can validate parameters before calling @@BT@@super(...)@@BT@@:
 
 @@BT@@@@BT@@@@BT@@java
 import java.math.BigInteger;
@@ -267,43 +267,43 @@ public class PositiveBigInteger extends BigInteger {
 }
 @@BT@@@@BT@@@@BT@@
 
-Trước JEP 513, lời gọi @@BT@@super(...)@@BT@@ hoặc @@BT@@this(...)@@BT@@ phải đứng trước các statement thông thường trong constructor. Từ Java 25, phần prologue trước lời gọi constructor tường minh có thể chứa các statement để xác thực dữ liệu, tính đối số hoặc gán field của instance đang tạo.
+Before JEP 513, a @@BT@@super(...)@@BT@@ or @@BT@@this(...)@@BT@@ call had to precede ordinary statements in a constructor. Starting in Java 25, the prologue before an explicit constructor invocation can contain statements to validate data, compute arguments, or assign fields of the instance being created.
 
-Giới hạn vẫn rất quan trọng: trong *early construction context*, không được đọc instance đang tạo, gọi instance method hoặc truy cập thành viên của @@BT@@super@@BT@@. Chỉ sau lời gọi @@BT@@super(...)@@BT@@ hoặc @@BT@@this(...)@@BT@@ mới có thể dùng @@BT@@this@@BT@@ theo cách thông thường.
+An important restriction still applies: in an *early construction context*, you must not read the instance being created, invoke instance methods, or access members of @@BT@@super@@BT@@. Only after the @@BT@@super(...)@@BT@@ or @@BT@@this(...)@@BT@@ call can @@BT@@this@@BT@@ be used in the normal way.
 
-Một compact source file không thể khai báo constructor riêng, nên Flexible Constructor Bodies chỉ áp dụng khi bạn đã chuyển sang class hoặc record có constructor tường minh. Hai tính năng bổ trợ cho quá trình phát triển chương trình: bắt đầu với cú pháp gọn, rồi bổ sung cấu trúc class và constructor khi cần.
+A compact source file cannot declare its own constructors, so Flexible Constructor Bodies apply only once you have transitioned to a class or record with an explicit constructor. The two features complement program growth: start with compact syntax, then add class structure and constructors when needed.
 
-## 10. Trạng thái phiên bản và preview trên JDK hiện hành
+## 10. Version Status and Previews on Current JDKs
 
-Tính năng compact source file và instance main đã trải qua nhiều vòng preview trước khi ổn định:
+Compact source files and instance main methods went through several preview rounds before stabilizing:
 
-| Phiên bản | Trạng thái |
+| Version | Status |
 |---|---|
-| Java 21 | JEP 445 — Unnamed Classes and Instance Main Methods (preview lần đầu) |
-| Java 22 | JEP 463 — Implicitly Declared Classes and Instance Main Methods (preview lần hai) |
-| Java 23 | JEP 477 — Implicitly Declared Classes and Instance Main Methods (preview lần ba) |
-| Java 24 | JEP 495 — Simple Source Files and Instance Main Methods (preview lần bốn) |
+| Java 21 | JEP 445 — Unnamed Classes and Instance Main Methods (first preview) |
+| Java 22 | JEP 463 — Implicitly Declared Classes and Instance Main Methods (second preview) |
+| Java 23 | JEP 477 — Implicitly Declared Classes and Instance Main Methods (third preview) |
+| Java 24 | JEP 495 — Simple Source Files and Instance Main Methods (fourth preview) |
 | Java 25 | JEP 512 — Compact Source Files and Instance Main Methods (final) |
-| Java 27 | Tính năng final, không cần preview flag |
+| Java 27 | Final feature, no preview flag required |
 
-Flexible Constructor Bodies cũng được hoàn thiện trong Java 25 theo JEP 513. Các tên JEP 447, JEP 482 và JEP 492 lần lượt mô tả các giai đoạn preview trước đó.
+Flexible Constructor Bodies was also finalized in Java 25 under JEP 513. JEP 447, JEP 482, and JEP 492 describe the earlier preview stages respectively.
 
-JDK 27 vẫn có một số preview khác không liên quan đến bài này. Ví dụ, Primitive Types in Patterns, @@BT@@instanceof@@BT@@ and @@BT@@switch@@BT@@ đang ở lần preview thứ năm theo JEP 532. Nếu thử tính năng preview đó bằng JDK 27, phải bật preview khi biên dịch và chạy:
+JDK 27 still has some other preview features unrelated to this article. For example, Primitive Types in Patterns, @@BT@@instanceof@@BT@@ and @@BT@@switch@@BT@@ is in its fifth preview under JEP 532. If you try that preview feature on JDK 27, you must enable preview when compiling and running:
 
 @@BT@@@@BT@@@@BT@@bash
 javac --enable-preview --release 27 Example.java
 java --enable-preview Example
 @@BT@@@@BT@@@@BT@@
 
-Các lệnh này chỉ dành cho code thực sự sử dụng preview feature của JDK 27. Compact source files, instance main methods và Flexible Constructor Bodies trong bài này đều là tính năng final từ Java 25, nên không dùng @@BT@@--enable-preview@@BT@@.
+These commands are only for code that actually uses a JDK 27 preview feature. Compact source files, instance main methods, and Flexible Constructor Bodies in this article are all final features from Java 25, so they do not use @@BT@@--enable-preview@@BT@@.
 
-## Kết luận
+## Conclusion
 
-Compact source file cho phép viết field và method trực tiếp trong tệp nguồn, còn instance main method cho phép Java launcher gọi @@BT@@void main()@@BT@@ mà không cần @@BT@@static@@BT@@ hoặc tham số @@BT@@String[]@@BT@@. Kết hợp với @@BT@@java.lang.IO@@BT@@ và tự động import các kiểu thuộc @@BT@@java.base@@BT@@, cú pháp này giúp viết chương trình nhỏ ngắn gọn hơn.
+A compact source file lets you write fields and methods directly in the source file, while an instance main method lets the Java launcher invoke @@BT@@void main()@@BT@@ without @@BT@@static@@BT@@ or a @@BT@@String[]@@BT@@ parameter. Combined with @@BT@@java.lang.IO@@BT@@ and automatic imports of @@BT@@java.base@@BT@@ types, this syntax makes small programs more concise.
 
-Tính năng đã stable từ Java 25 và chạy trên JDK 27 mà không cần preview flag. Khi chương trình phát triển thành ứng dụng có nhiều class, package hoặc constructor riêng, hãy chuyển sang cấu trúc class tường minh; Flexible Constructor Bodies từ Java 25 giúp việc xác thực và chuẩn bị đối số trước lời gọi superclass constructor rõ ràng hơn.
+The feature has been stable since Java 25 and runs on JDK 27 without preview flags. When a program grows into an application with multiple classes, packages, or custom constructors, move to an explicit class structure; Flexible Constructor Bodies from Java 25 make validating and preparing arguments before a superclass constructor call clearer.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512)
 - [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513)

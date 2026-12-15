@@ -1,50 +1,50 @@
-# collect() và tách thao tác tích lũy khỏi Stream pipeline (Java 8)
+# collect() and Separating Accumulation from the Stream Pipeline (Java 8)
 
-Trong nhóm **Collector cơ bản**, mục tiêu của bài này là hiểu rõ **Stream mô tả cách xử lý phần tử** còn **`collect(...)` quyết định cách tích lũy kết quả**. Tách hai trách nhiệm giúp code dễ đọc, tránh tác dụng phụ trong `map`/`filter`, dễ thay đổi kiểu kết quả và an toàn hơn khi xử lý song song. Các API trình bày ở đây đã có từ Java 8 và **vẫn được dùng trên các JDK hiện hành**.
+In the **Basic Collectors** group, the goal of this lesson is to clearly understand that **a Stream describes how elements are processed**, whereas **`collect(...)` decides how the results are accumulated**. Separating these two responsibilities makes code easier to read, avoids side effects inside `map`/`filter`, makes it easy to change the result type, and is safer when processing in parallel. The APIs presented here have been available since Java 8 and **are still used on current JDKs**.
 
-## 1. Một pipeline có hai phần trách nhiệm
+## 1. A Pipeline Has Two Parts of Responsibility
 
-Xét mẫu tổng quát:
+Consider the general pattern:
 
 ```java
-// Minh họa cấu trúc: source, transform và collector do ứng dụng cung cấp.
-Result result = source.stream()    // Tạo Stream từ nguồn
-    .filter(predicate)             // Chọn phần tử
-    .map(mapper)                   // Biến đổi phần tử
-    .collect(collector);           // Tích lũy, tạo kết quả cuối cùng
+// Illustrates structure: source, transform, and collector provided by the application.
+Result result = source.stream()    // Create a Stream from the source
+    .filter(predicate)             // Select elements
+    .map(mapper)                   // Transform elements
+    .collect(collector);           // Accumulate and produce the final result
 ```
 
-Đoạn trên **chỉ là sơ đồ**, không phải chương trình Java độc lập: `Result`, `source`, `predicate`, `mapper` và `collector` là tên đại diện.
+The snippet above is **only a schematic**, not a standalone Java program: `Result`, `source`, `predicate`, `mapper`, and `collector` are placeholder names.
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | What to Remember |
 | --- | --- | --- |
-| **Nguồn** | `List`, `Set`, mảng, một nguồn dữ liệu khác… | Stream duyệt nguồn; bản thân Stream không phải tập hợp lưu toàn bộ kết quả |
-| **Thao tác trung gian** | `filter`, `map`, `flatMap`, `distinct`, `sorted`… | Trả về Stream mới; thường *lazy*, chỉ thực thi khi terminal operation yêu cầu |
-| **Terminal `collect`** | Tiêu thụ Stream và tạo `List`, `Set`, `Map`, chuỗi hoặc thống kê… | Là điểm kết thúc pipeline; không thể tiếp tục sử dụng chính Stream đã tiêu thụ |
-| **Collector** | Quy định cách tích lũy phần tử vào kết quả | Thư viện `java.util.stream.Collectors` cung cấp các công thức có sẵn |
+| **Source** | `List`, `Set`, array, another data source… | A Stream traverses the source; the Stream itself is not a collection storing all results |
+| **Intermediate operations** | `filter`, `map`, `flatMap`, `distinct`, `sorted`… | Return a new Stream; usually *lazy*, executing only when requested by a terminal operation |
+| **Terminal `collect`** | Consumes the Stream and creates a `List`, `Set`, `Map`, string, or statistics… | Marks the end of the pipeline; the already-consumed Stream cannot be used again |
+| **Collector** | Defines how elements are accumulated into a result | The `java.util.stream.Collectors` library provides ready-made recipes |
 
-Cách nhìn dễ hiểu:
+An easy way to visualize this:
 
 ```text
-Nguồn dữ liệu
+Data source
     │
-    ├── filter: giữ những phần tử đáp ứng điều kiện
-    ├── map:    biến đổi từng phần tử
-    ├── ...     các bước xử lý tiếp theo
+    ├── filter: keep elements matching a condition
+    ├── map:    transform each element
+    ├── ...     subsequent processing steps
     │
-    └── collect(Collector)  ← điểm tích lũy
+    └── collect(Collector)  ← accumulation point
           │
           ├── List / Set
-          ├── Map / nhóm và đếm
-          └── String / kết quả tổng hợp khác
+          ├── Map / grouping and counting
+          └── String / other aggregated results
 ```
 
-**Tách trách nhiệm** không nhất thiết phải tách thành nhiều phương thức hoặc nhiều dòng lệnh. Ý chính là tránh nhét việc cập nhật một bộ chứa bên ngoài vào giữa `filter`/`map`. Pipeline tạo phần tử kết quả; collector nhận nhiệm vụ thu chúng thành một kết quả có cấu trúc.
+**Separating responsibilities** does not necessarily mean splitting into multiple methods or multiple statements. The main idea is to avoid stuffing updates to an external container into the middle of `filter`/`map`. The pipeline produces result elements; the collector takes responsibility for gathering them into a structured result.
 
-Ví dụ lựa chọn tốt:
+Example of a good choice:
 
 ```java
-// Đoạn minh họa trong một phương thức có sẵn biến names.
+// Illustrative snippet inside a method where a names variable already exists.
 List<String> cleaned = names.stream()
     .filter(Objects::nonNull)
     .map(String::trim)
@@ -52,33 +52,33 @@ List<String> cleaned = names.stream()
     .collect(Collectors.toList());
 ```
 
-Ở đây `filter` và `map` **không sửa** danh sách `cleaned`; danh sách chỉ được tạo ở terminal `collect`. Khi chưa gọi terminal operation, các bước trung gian thường chưa duyệt phần tử nào. Một phép `collect` bình thường sẽ duyệt những phần tử mà pipeline phát ra và tạo kết quả tương ứng.
+Here, `filter` and `map` **do not modify** the `cleaned` list; the list is only created at the terminal `collect`. Before a terminal operation is called, intermediate steps usually have not traversed any elements yet. A normal `collect` operation traverses the elements emitted by the pipeline and produces the corresponding result.
 
-## 2. Phân biệt collect, Collector và Collectors
+## 2. Distinguishing collect, Collector, and Collectors
 
-Ba tên rất dễ nhầm nhưng khác nhau:
+These three names are very easy to confuse, yet they are distinct:
 
-- **`Stream.collect(...)`** là **terminal operation** thực hiện quá trình tích lũy.
-- **`Collector<T, A, R>`** là mô tả cách thu các phần tử kiểu `T`, dùng trạng thái tích lũy kiểu `A` để tạo kết quả kiểu `R`. Hai kiểu `A` và `R` có thể bằng hoặc khác nhau.
-- **`Collectors`** là lớp tiện ích có các factory method như `toList()`, `toSet()`, `joining()`, `toMap()`, `groupingBy()`, `counting()` để xây dựng đối tượng `Collector`.
+- **`Stream.collect(...)`** is the **terminal operation** that executes the accumulation process.
+- **`Collector<T, A, R>`** describes how to collect elements of type `T`, using an accumulation state of type `A` to produce a result of type `R`. The two types `A` and `R` may be the same or different.
+- **`Collectors`** is a utility class with factory methods such as `toList()`, `toSet()`, `joining()`, `toMap()`, `groupingBy()`, and `counting()` to build `Collector` objects.
 
-Cú pháp phổ biến:
+Common syntax:
 
 ```java
-// Ví dụ trong ngữ cảnh có sẵn List<String> names.
+// Example in a context where List<String> names already exists.
 List<String> result = names.stream()
     .collect(Collectors.toList());
 ```
 
-**Chú ý hai cặp dấu ngoặc:** `Collectors.toList()` tạo collector; `collect(...)` dùng collector đó để tích lũy các phần tử.
+**Notice the two pairs of parentheses:** `Collectors.toList()` creates the collector; `collect(...)` uses that collector to accumulate the elements.
 
-Java 8 có **hai overload** quan trọng:
+Java 8 has **two important overloads**:
 
 ```java
-// (1) Một Collector định nghĩa quy tắc tích lũy:
+// (1) A Collector defining the accumulation rules:
 <R, A> R collect(Collector<? super T, A, R> collector)
 
-// (2) Ba hàm riêng cho kết quả tích lũy có thể thay đổi:
+// (2) Three separate functions for a mutable accumulation result:
 <R> R collect(
     Supplier<R> supplier,
     BiConsumer<R, ? super T> accumulator,
@@ -86,24 +86,24 @@ Java 8 có **hai overload** quan trọng:
 )
 ```
 
-Hai chữ ký trên là **trích dạng API để học**, không phải lệnh có thể đặt trực tiếp vào thân `main`. Cách thứ nhất thường nên dùng khi có collector chuẩn. Cách thứ hai cho phép tự nêu cách tạo bộ chứa, thêm phần tử và ghép bộ chứa từng phần.
+The two signatures above are **API excerpts for study**, not statements that can be placed directly inside a `main` body. The first form should usually be used when a standard collector is available. The second form lets you explicitly specify how to create the container, add an element, and merge partial containers.
 
-## 3. Ví dụ chạy được: giữ nguyên pipeline, thay cách thu kết quả
+## 3. Runnable Example: Keep the Pipeline, Change How Results Are Collected
 
-Nhiệm vụ: đọc danh sách tên, bỏ phần tử null, bỏ khoảng trắng đầu/cuối, loại chuỗi trống. Từ cùng **một quy tắc biến đổi**, xuất ra ba loại kết quả:
+Task: read a list of names, drop null elements, trim leading/trailing whitespace, and remove empty strings. From the exact same **transformation rules**, output three kinds of results:
 
-1. Danh sách giữ phần tử trùng.
-2. Tập hợp không trùng, theo thứ tự gặp.
-3. Một chuỗi ghép tên bằng dấu phẩy.
+1. A list preserving duplicate elements.
+2. A deduplicated set, in encounter order.
+3. A single comma-joined string of names.
 
-Tệp **`CollectorFlowDemo.java`** (Java 8 trở lên):
+File **`CollectorFlowDemo.java`** (Java 8 and above):
 
 ```java
 import java.util.*;
 import java.util.stream.*;
 
 public class CollectorFlowDemo {
-    // Mỗi lời gọi tạo MỘT Stream mới từ nguồn.
+    // Each call creates ONE new Stream from the source.
     static Stream<String> normalized(List<String> source) {
         return source.stream()
             .filter(Objects::nonNull)
@@ -131,14 +131,14 @@ public class CollectorFlowDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 CollectorFlowDemo.java
 java CollectorFlowDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 list=[Lan, An, Lan, Minh]
@@ -146,50 +146,50 @@ unique=[Lan, An, Minh]
 joined=Lan, An, Lan, Minh
 ```
 
-**Phân tích đúng vai trò:**
+**Analyzing each role accurately:**
 
-- `normalized(...)` định nghĩa **quy tắc biến đổi**, trả về `Stream<String>`; nó chưa tạo danh sách kết quả.
-- `Collectors.toList()` giữ các phần tử trùng và duy trì thứ tự gặp nếu nguồn có encounter order như `List` ở ví dụ này.
-- `Collectors.toCollection(LinkedHashSet::new)` yêu cầu rõ kiểu tập hợp muốn tạo. `LinkedHashSet` giữ thứ tự chèn; cách này hữu ích nếu đầu ra vừa cần loại trùng vừa cần thứ tự.
-- `Collectors.joining(", ")` ghép các chuỗi đã được chuẩn hóa; các bước xử lý đầu vào không cần biết kết quả cuối là chuỗi.
-- **Không tái sử dụng một đối tượng `Stream` sau `collect`**. Mã gọi `normalized(raw)` ba lần để tạo ba stream độc lập từ cùng danh sách `raw`.
+- `normalized(...)` defines the **transformation rules** and returns `Stream<String>`; it has not created a result list yet.
+- `Collectors.toList()` retains duplicate elements and preserves encounter order if the source has an encounter order such as `List` in this example.
+- `Collectors.toCollection(LinkedHashSet::new)` explicitly requests the desired set type. `LinkedHashSet` preserves insertion order; this is useful when the output needs both deduplication and ordering.
+- `Collectors.joining(", ")` joins the normalized strings; the input-processing steps do not need to know that the final result is a string.
+- **Do not reuse a `Stream` object after `collect`**. The code calls `normalized(raw)` three times to create three independent streams from the same `raw` list.
 
-Không nên thay ba lời gọi bằng:
+You should not replace those three calls with:
 
 ```java
-// Ví dụ SAI: cùng một Stream đã bị tiêu thụ bởi collect thứ nhất.
+// WRONG example: the same Stream was already consumed by the first collect.
 Stream<String> s = normalized(raw);
 List<String> list = s.collect(Collectors.toList());
 long count = s.count(); // IllegalStateException
 ```
 
-Cách sửa là tạo Stream mới từ nguồn, hoặc thu một kết quả rồi xử lý trên kết quả đó nếu phù hợp. Bản thân `List` nguồn vẫn có thể được dùng lại; giới hạn sử dụng một lần áp dụng cho **đối tượng Stream**, không phải danh sách.
+The fix is to create a new Stream from the source, or collect one result and then process that result if appropriate. The source `List` itself can still be reused; the single-use restriction applies to the **Stream object**, not the list.
 
-**Về `Collectors.toList()`:** hợp đồng API không bảo đảm một loại `List` cụ thể, khả năng chỉnh sửa, tính thread-safe hay serializability của danh sách trả về. Nếu cần chính xác một `ArrayList` có thể sửa, dùng `Collectors.toCollection(ArrayList::new)`. Trên JDK 16+ còn có `Stream.toList()` với kết quả không thể sửa; phương thức đó **không thuộc Java 8**, nên không dùng trong các ví dụ Java 8 ở đây.
+**Regarding `Collectors.toList()`:** the API contract does not guarantee a specific `List` implementation, mutability, thread safety, or serializability of the returned list. If you specifically need a mutable `ArrayList`, use `Collectors.toCollection(ArrayList::new)`. On JDK 16+ there is also `Stream.toList()` returning an unmodifiable result; that method **does not belong to Java 8**, so it is not used in the Java 8 examples here.
 
-## 4. Chọn collector theo kết quả muốn nhận
+## 4. Choosing a Collector Based on the Desired Result
 
-| Kết quả mong muốn | Collector Java 8 | Lưu ý |
+| Desired Result | Java 8 Collector | Notes |
 | --- | --- | --- |
-| Danh sách phần tử | `Collectors.toList()` | Không cam kết kiểu hoặc khả năng sửa danh sách cụ thể |
-| Một loại collection do mình chọn | `Collectors.toCollection(ArrayList::new)` | Cho phép nêu factory rõ ràng; cũng có thể dùng `LinkedHashSet::new` |
-| Tập hợp các phần tử không trùng | `Collectors.toSet()` | Không cam kết thứ tự duyệt hoặc kiểu `Set` |
-| Chuỗi từ `CharSequence` | `Collectors.joining(", ")` | Có thể chọn delimiter, prefix, suffix theo overload |
-| Map từ khóa tới giá trị | `Collectors.toMap(keyFn, valueFn)` | Khóa trùng sẽ gây lỗi nếu không có hàm giải quyết xung đột |
-| Map có xử lý khóa trùng | `Collectors.toMap(keyFn, valueFn, mergeFn)` | Merge phải có quy tắc nghiệp vụ rõ |
-| Nhóm phần tử theo khóa | `Collectors.groupingBy(classifier)` | Trả về map các nhóm; không bảo đảm loại/thứ tự Map nếu không chỉ định |
-| Nhóm rồi thống kê | `Collectors.groupingBy(classifier, Collectors.counting())` | Downstream collector xử lý từng nhóm |
-| Chia theo điều kiện đúng/sai | `Collectors.partitioningBy(predicate)` | Hai nhóm khóa Boolean; khác grouping theo nhiều khóa |
-| Đếm hoặc tổng hợp số | `Collectors.counting()`, `Collectors.summingInt(mapper)` | Trả kết quả tổng hợp; có thể dùng làm downstream collector |
+| List of elements | `Collectors.toList()` | Makes no guarantee about specific list type or mutability |
+| A collection type of your choice | `Collectors.toCollection(ArrayList::new)` | Lets you specify an explicit factory; `LinkedHashSet::new` can also be used |
+| Set of unique elements | `Collectors.toSet()` | Makes no guarantee about iteration order or `Set` implementation |
+| String from `CharSequence` | `Collectors.joining(", ")` | Overloads allow choosing delimiter, prefix, and suffix |
+| Map from key to value | `Collectors.toMap(keyFn, valueFn)` | Duplicate keys cause an error without a conflict-resolution function |
+| Map handling duplicate keys | `Collectors.toMap(keyFn, valueFn, mergeFn)` | Merge must have a clear business rule |
+| Group elements by key | `Collectors.groupingBy(classifier)` | Returns a map of groups; no guarantee on Map type/order unless specified |
+| Group then compute statistics | `Collectors.groupingBy(classifier, Collectors.counting())` | Downstream collector processes each group |
+| Split by true/false condition | `Collectors.partitioningBy(predicate)` | Two Boolean key groups; differs from grouping across multiple keys |
+| Count or aggregate numbers | `Collectors.counting()`, `Collectors.summingInt(mapper)` | Returns an aggregated result; can be used as a downstream collector |
 
-Lựa chọn dựa vào **hợp đồng kết quả**, không chọn `toList()` chỉ vì nó phổ biến. Nếu tầng gọi cần map, đừng thu danh sách rồi lặp tay để đắp vào map. Nếu chỉ cần số phần tử, `stream.count()` rõ ràng hơn thu toàn bộ danh sách rồi gọi `size()`.
+Choose based on the **result contract**, not `toList()` simply because it is common. If the caller needs a map, do not collect a list and manually loop to populate a map. If you only need the element count, `stream.count()` is clearer than collecting the entire list and calling `size()`.
 
-## 5. Ví dụ chạy được: groupingBy và toMap xử lý khóa trùng
+## 5. Runnable Example: groupingBy and toMap Handling Duplicate Keys
 
-Tệp **`CollectorVariantsDemo.java`** minh họa hai kết quả khác nhau từ cùng một nguồn:
+File **`CollectorVariantsDemo.java`** illustrates two different results from the same source:
 
-- Đếm số từ theo **độ dài**, sắp thứ tự các khóa độ dài.
-- Đếm số lần xuất hiện của **từng từ**, giữ thứ tự xuất hiện đầu tiên.
+- Count words by **length**, sorting the length keys.
+- Count occurrences of **each word**, preserving first-seen order.
 
 ```java
 import java.util.*;
@@ -232,48 +232,48 @@ byLength={2=3, 3=3, 4=1}
 frequency={an=2, ba=1, lam=1, minh=1, mai=1, bao=1}
 ```
 
-Phân tích:
+Analysis:
 
-- `groupingBy(String::length, TreeMap::new, counting())` tạo nhóm theo độ dài và dùng **downstream collector** để đếm; kết quả `TreeMap` có khóa số tăng dần.
-- `toMap(Function.identity(), w -> 1L, Long::sum, LinkedHashMap::new)` đặt chính chuỗi làm khóa, gán giá trị ban đầu bằng 1, cộng dồn khi khóa trùng, giữ thứ tự chèn khóa nhờ `LinkedHashMap`.
-- `Long::sum` là quy tắc xung đột của các giá trị ứng với cùng khóa. Nếu bỏ quy tắc này và dùng overload `toMap(keyFn, valueFn)`, phần tử `"an"` lặp sẽ khiến thao tác ném `IllegalStateException`.
-- Nếu không cần thứ tự khóa, không nhất thiết phải cấp `TreeMap` hoặc `LinkedHashMap`; nếu **cần** thứ tự, hãy nêu rõ kiểu Map và giả định về thứ tự của nguồn.
+- `groupingBy(String::length, TreeMap::new, counting())` creates groups by length and uses a **downstream collector** to count; the resulting `TreeMap` has ascending numeric keys.
+- `toMap(Function.identity(), w -> 1L, Long::sum, LinkedHashMap::new)` uses the string itself as the key, assigns an initial value of 1, sums when keys collide, and preserves key insertion order thanks to `LinkedHashMap`.
+- `Long::sum` is the conflict-resolution rule for values sharing the same key. If you omit this rule and use the `toMap(keyFn, valueFn)` overload, the repeated `"an"` element will cause the operation to throw `IllegalStateException`.
+- If key order is not needed, there is no need to allocate a `TreeMap` or `LinkedHashMap`; if order **is** needed, explicitly specify the Map type and your assumptions about source ordering.
 
-Các collector lồng nhau như `groupingBy(..., counting())` vẫn là **một terminal collect**; sau đó không cần chạy thêm một vòng lặp bên ngoài để đếm từng nhóm. Dữ liệu từ ngoài hệ thống cần được chuẩn hóa/kiểm tra trước bước nhóm; một số classifier không chấp nhận khóa null.
+Nested collectors like `groupingBy(..., counting())` are still **one terminal collect**; afterward there is no need to run another outer loop to count each group. Data from outside the system should be normalized/validated before the grouping step; some classifiers do not accept null keys.
 
-## 6. Bên trong một phép tích lũy: supplier, accumulator, combiner, finisher
+## 6. Inside an Accumulation Operation: supplier, accumulator, combiner, finisher
 
-Một `Collector` mô tả việc biến nhiều phần tử thành kết quả thông qua các vai trò sau:
+A `Collector` describes turning multiple elements into a result through the following roles:
 
-| Vai trò | Mục đích | Ví dụ khi thu vào danh sách |
+| Role | Purpose | Example When Collecting into a List |
 | --- | --- | --- |
-| **Supplier** | Tạo bộ chứa kết quả ban đầu/trạng thái tích lũy mới | `ArrayList::new` |
-| **Accumulator** | Thêm **một phần tử** đầu vào vào bộ chứa | `List::add` |
-| **Combiner** | Ghép **hai bộ chứa kết quả từng phần** thành một | `List::addAll` |
-| **Finisher** | Chuyển trạng thái tích lũy thành kết quả trả về nếu cần | Có thể là identity, tức trả bộ chứa trực tiếp |
+| **Supplier** | Creates a new initial result container / accumulation state | `ArrayList::new` |
+| **Accumulator** | Adds **one** input element into the container | `List::add` |
+| **Combiner** | Merges **two partial result containers** into one | `List::addAll` |
+| **Finisher** | Converts the accumulation state into the return type if needed | May be identity, meaning it returns the container directly |
 
-Với collector có sẵn, bạn thường không cần gọi các hàm này. Stream framework quản lý quá trình tích lũy, kể cả việc chia và hợp nhất kết quả khi chạy song song. Không nên giả định `combiner` luôn được gọi trong stream tuần tự, hoặc tự dựa vào thứ tự gọi accumulator để triển khai side effect ra bên ngoài.
+With built-in collectors, you usually do not need to call these functions yourself. The Stream framework manages the accumulation process, including splitting and merging results during parallel execution. You should not assume `combiner` is always called in a sequential stream, nor rely on accumulator call order to perform external side effects.
 
-Ví dụ dễ hình dung ở mức khái niệm:
+A conceptual illustration:
 
 ```text
-Nguồn:                  [a, b, c, d]
+Source:                 [a, b, c, d]
 
-supplier:               tạo collection rỗng
-accumulator(a):          thêm a vào collection
-accumulator(b):          thêm b vào collection
-...                      thực hiện theo chiến lược Stream
-combiner (nếu cần):     nối kết quả các phần
-finisher (nếu cần):     đổi trạng thái tạm thành kiểu kết quả
+supplier:               create an empty collection
+accumulator(a):          add a to the collection
+accumulator(b):          add b to the collection
+...                      executed according to the Stream strategy
+combiner (if needed):   merge partial results
+finisher (if needed):   convert temporary state to the result type
 
-collect trả về:          collection hoặc kết quả tổng hợp
+collect returns:         collection or aggregated result
 ```
 
-Với stream song song và collector **không khai báo CONCURRENT**, framework có thể tạo những bộ chứa riêng cho các phần, sau đó kết hợp chúng. Điều này khác căn bản với việc mọi worker tùy ý ghi vào **cùng một `ArrayList` bên ngoài**.
+With a parallel stream and a collector **not declared CONCURRENT**, the framework may create separate containers for parts of the stream and then combine them. This is fundamentally different from every worker arbitrarily writing to **the same external `ArrayList`**.
 
-### Ví dụ Java 8: collect ba tham số
+### Java 8 Example: Three-Argument collect
 
-Tệp **`ThreeArgCollectDemo.java`**:
+File **`ThreeArgCollectDemo.java`**:
 
 ```java
 import java.util.*;
@@ -285,9 +285,9 @@ public class ThreeArgCollectDemo {
         ArrayList<String> result = source.stream()
             .map(s -> s.toUpperCase(Locale.ROOT))
             .collect(
-                ArrayList::new,  // supplier: tạo list mới
-                ArrayList::add,  // accumulator: thêm một phần tử
-                ArrayList::addAll // combiner: ghép hai list
+                ArrayList::new,  // supplier: create a new list
+                ArrayList::add,  // accumulator: add one element
+                ArrayList::addAll // combiner: merge two lists
             );
 
         System.out.println(result);
@@ -304,40 +304,40 @@ java ThreeArgCollectDemo
 [RED, BLUE, GREEN]
 ```
 
-Hai cách viết sau tương đương về **mục tiêu thu vào ArrayList** trong ví dụ này:
+The following two ways of writing are equivalent with respect to **the goal of collecting into an ArrayList** in this example:
 
 ```java
-// Có sẵn một Stream<String> stream chưa từng bị tiêu thụ:
+// Given an unconsumed Stream<String> stream:
 ArrayList<String> a = stream.collect(
     ArrayList::new, ArrayList::add, ArrayList::addAll);
 
-// Trong lời gọi riêng, tạo stream mới từ cùng nguồn:
+// In a separate call, create a new stream from the same source:
 ArrayList<String> b = source.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Đây là ví dụ minh họa, không phải mã độc lập có thể chạy nếu chưa khai báo `stream` và `source`. Trong ứng dụng, **ưu tiên collector chuẩn** khi nó đã diễn tả đúng hành vi; dùng overload ba tham số khi muốn điều khiển cách tích lũy riêng một cách rõ ràng.
+This is an illustrative example, not standalone runnable code without declaring `stream` and `source`. In applications, **prefer a standard collector** when it already expresses the exact behavior; use the three-argument overload when you want explicit control over custom accumulation.
 
-### Hai nguyên tắc cho combiner đúng
+### Two Principles for a Correct Combiner
 
-1. **Cộng dồn và ghép phần phải nhất quán**: kết quả thu toàn bộ dữ liệu phải tương đương về ý nghĩa với việc thu từng phần rồi ghép lại. Tránh combiner làm mất phần tử, nhân đôi dữ liệu hoặc thay đổi phép tính.
-2. **Không chia sẻ bộ chứa ngoài pipeline**: supplier phải cung cấp bộ chứa mới khi được gọi; accumulator sửa bộ chứa được giao cho nó, không lén sửa một singleton hay biến toàn cục.
+1. **Accumulating and merging parts must be consistent**: collecting the entire dataset must be semantically equivalent to collecting parts and merging them. Avoid combiners that drop elements, duplicate data, or alter the computation.
+2. **Do not share containers outside the pipeline**: the supplier must provide a fresh container whenever called; the accumulator modifies the container handed to it, rather than secretly mutating a singleton or global variable.
 
-Khi viết `Collector.of(...)` tùy biến hoặc collector chạy song song, còn phải bảo đảm các ràng buộc về **identity, associativity và characteristics** theo hợp đồng `Collector`. Các đặc tính `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` chỉ được khai báo nếu thật sự đúng; gắn nhãn sai có thể làm thay đổi hành vi khi chạy song song. Trong bài Collector cơ bản, dùng factory method có sẵn là lựa chọn đầu tiên.
+When writing a custom `Collector.of(...)` or a parallel collector, you must also guarantee the constraints on **identity, associativity, and characteristics** according to the `Collector` contract. The characteristics `CONCURRENT`, `UNORDERED`, and `IDENTITY_FINISH` may only be declared if genuinely true; mislabeling them can change behavior during parallel execution. In this Basic Collectors lesson, using built-in factory methods is the first choice.
 
-## 7. Tích lũy bằng collect khác gì reduce?
+## 7. How Does Accumulating with collect Differ from reduce?
 
-Cả `reduce` và `collect` đều là terminal operation, nhưng mô hình sử dụng khác nhau:
+Both `reduce` and `collect` are terminal operations, but their usage models differ:
 
-| Tiêu chí | `reduce` | `collect` |
+| Criterion | `reduce` | `collect` |
 | --- | --- | --- |
-| Ý tưởng | Kết hợp các giá trị theo một phép giảm (*reduction*) | Tích lũy có quản lý trạng thái, thường là *mutable reduction* |
-| Ví dụ thường gặp | Tổng, tích, min/max, phép kết hợp bất biến | List, Set, Map, nhóm, ghép chuỗi, nhiều trường thống kê |
-| Trạng thái | Hàm giảm nên không sửa các đối tượng tích lũy dùng chung | Collector được phép sửa **bộ chứa riêng** do supplier cấp |
-| Khả năng song song | Phép kết hợp phải thỏa hợp đồng kết hợp phù hợp | Accumulator/combiner phải tuân thủ hợp đồng Collector |
-| Điểm chọn | Chỉ cần phép kết hợp rõ ràng, không cần bộ chứa có thể sửa | Cần tích lũy vào cấu trúc dữ liệu hoặc collector có sẵn |
+| Idea | Combines values via a *reduction* operation | State-managed accumulation, typically a *mutable reduction* |
+| Common examples | Sum, product, min/max, immutable combinations | List, Set, Map, grouping, string joining, multi-field statistics |
+| State | The reduction function should not mutate shared accumulation objects | The collector is allowed to mutate **its own container** provided by the supplier |
+| Parallelism | The combining operation must satisfy appropriate associativity contracts | Accumulator/combiner must follow the Collector contract |
+| When to choose | Only a clean combining operation is needed, without a mutable container | Need to accumulate into a data structure or use a built-in collector |
 
-Ví dụ minh họa trong phương thức có `List<Integer> amounts`:
+Illustrative example inside a method with `List<Integer> amounts`:
 
 ```java
 int totalWithReduce = amounts.stream()
@@ -351,106 +351,106 @@ List<Integer> copy = amounts.stream()
     .collect(Collectors.toList());
 ```
 
-Hai dòng đầu tính tổng; dòng cuối **lưu lại các phần tử**. Nếu chỉ cần tổng các `int`, `mapToInt(...).sum()` thường trực tiếp hơn việc tạo danh sách tạm để lặp cộng sau đó.
+The first two lines compute a sum; the last line **stores the elements**. If you only need the sum of `int` values, `mapToInt(...).sum()` is usually more direct than creating a temporary list just to loop and sum afterward.
 
-**Không** dùng `reduce` với cùng một đối tượng `StringBuilder`/`ArrayList` bị mutate làm identity trong phép giảm song song: mutable identity có thể vi phạm giả định của phép reduce. Dùng `collect`/collector phù hợp với mutable result.
+**Do not** use `reduce` with the same mutated `StringBuilder`/`ArrayList` as the identity in a parallel reduction: a mutable identity can violate the assumptions of `reduce`. Use `collect`/a collector suited for mutable results.
 
-## 8. Vì sao không nên tích lũy bằng forEach hoặc peek vào biến ngoài?
+## 8. Why Should You Not Accumulate via forEach or peek into an External Variable?
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```java
-// Ví dụ phản diện, KHÔNG chạy để xây dựng kết quả.
+// Anti-pattern example, DO NOT run to build results.
 List<String> output = new ArrayList<>();
 source.parallelStream()
     .map(String::trim)
-    .forEach(output::add); // Ghi đồng thời vào ArrayList không thread-safe.
+    .forEach(output::add); // Concurrent writes to a non-thread-safe ArrayList.
 ```
 
-Vấn đề là các luồng có thể cùng lúc sửa `output` mà không được đồng bộ; có thể mất dữ liệu, sai thứ tự, kết quả thiếu ổn định. Ngay cả khi chạy tuần tự, việc nhồi kết quả qua `forEach` khiến logic thu gom phân tán, không diễn tả trực tiếp mục đích và khó thay đổi.
+The issue is that threads can modify `output` simultaneously without synchronization; this can lose data, scramble order, and produce unstable results. Even when running sequentially, stuffing results through `forEach` scatters the collection logic, fails to express intent directly, and is harder to change.
 
-Mẫu phù hợp:
+Appropriate pattern:
 
 ```java
-// source là List<String> không chứa null trong ví dụ này.
+// source is a List<String> containing no nulls in this example.
 List<String> output = source.parallelStream()
     .map(String::trim)
     .collect(Collectors.toList());
 ```
 
-Collector chuẩn được thiết kế để phối hợp với cơ chế tích lũy của Stream. **Điều này không đồng nghĩa rằng `ArrayList` tự nhiên trở nên thread-safe**: framework kiểm soát trạng thái tích lũy phù hợp hợp đồng của collector.
+Standard collectors are designed to coordinate with the Stream accumulation mechanism. **This does not mean `ArrayList` magically becomes thread-safe**: the framework manages accumulation state in accordance with the collector's contract.
 
-Tương tự, đừng dùng `peek(output::add)` làm cách bắt buộc để tạo kết quả. `peek` là thao tác trung gian, có thể không chạy nếu không có terminal operation; đặc biệt các tối ưu hóa và terminal operation dừng sớm có thể khiến không phải phần tử nào cũng đi qua action như bạn kỳ vọng. `peek` chỉ nên hỗ trợ quan sát/debug trong phạm vi phù hợp, không làm nguồn sự thật của kết quả.
+Similarly, do not rely on `peek(output::add)` as a mandatory way to build results. `peek` is an intermediate operation and may not run if there is no terminal operation; in particular, optimizations and short-circuiting terminal operations can cause not every element to pass through the action as you expect. `peek` should only assist with observation/debugging in appropriate scopes, not serve as the source of truth for results.
 
-**Nguyên tắc thực dụng:** `filter`/`map` nên diễn tả biến đổi không có side effect; `collect` chịu trách nhiệm thu kết quả. Nếu cần ghi log, gửi sự kiện hoặc lưu cơ sở dữ liệu, nên đặt tác vụ bên ngoài phép biến đổi thuần hoặc quản lý side effect có chủ đích với hợp đồng rõ ràng.
+**Pragmatic principle:** `filter`/`map` should express side-effect-free transformations; `collect` is responsible for gathering results. If you need to log, emit events, or persist to a database, place those tasks outside pure transformations or manage side effects deliberately with a clear contract.
 
-## 9. Thứ tự, trùng lặp, null và tính ổn định của kết quả
+## 9. Ordering, Duplicates, Nulls, and Result Stability
 
-Việc chọn collector ảnh hưởng đến ý nghĩa kết quả. Trước khi thu, cần quyết định:
+Choosing a collector affects the meaning of the result. Before collecting, decide:
 
-**Có giữ thứ tự không?** Nguồn như `List` có encounter order; `Collectors.toList()` trên ordered stream bảo toàn encounter order. Nhưng `Collectors.toSet()` không cam kết thứ tự duyệt của tập hợp. Nếu bắt buộc loại trùng và giữ thứ tự, chọn `Collectors.toCollection(LinkedHashSet::new)` như ví dụ đầu.
+**Should order be preserved?** Sources like `List` have an encounter order; `Collectors.toList()` on an ordered stream preserves encounter order. However, `Collectors.toSet()` makes no guarantee about iteration order of the set. If you must deduplicate while preserving order, choose `Collectors.toCollection(LinkedHashSet::new)` as in the first example.
 
-**Có cho phép phần tử trùng không?** `toList()` giữ trùng; `toSet()` loại trùng dựa trên `equals` và `hashCode`; `toMap()` cần chính sách khi khóa trùng. Việc loại trùng đôi khi làm mất thông tin nghiệp vụ (ví dụ hai lần nhập tên giống nhau vẫn là hai bản ghi).
+**Are duplicate elements allowed?** `toList()` keeps duplicates; `toSet()` deduplicates based on `equals` and `hashCode`; `toMap()` needs a policy for duplicate keys. Deduplication can sometimes lose business information (for example, two entries with the same name are still two distinct records).
 
-**Có thể có null không?** `Stream` không mặc định bỏ null. Trước khi đưa dữ liệu vào collector, nên xác định null có ý nghĩa gì và lọc/chuyển đổi theo hợp đồng. Các collector khác nhau không có cùng cách xử lý null; đặc biệt `toMap`/`groupingBy` có thể không chấp nhận một số khóa hoặc giá trị null. Tránh coi null là giá trị hợp lệ một cách ngầm định.
+**Can nulls be present?** `Stream` does not drop nulls by default. Before passing data to a collector, clarify what `null` means and filter/transform according to the contract. Different collectors do not handle `null` the same way; in particular, `toMap`/`groupingBy` may reject certain null keys or values. Avoid implicitly treating `null` as a valid value.
 
-**Có nguồn quá lớn không?** Thu vào `List`/`Map` tạo kết quả lưu trong bộ nhớ. Nếu dữ liệu quá lớn, không chọn collect-to-list chỉ để đọc hết rồi bỏ phần lớn phần tử: cân nhắc lọc sớm, giới hạn khối lượng, xử lý theo lô hoặc luồng tiêu thụ khác có kiểm soát tài nguyên. Đừng tạo stream vô hạn rồi `collect(toList())` mà không có giới hạn.
+**Is the source too large?** Collecting into a `List`/`Map` creates an in-memory result. If the dataset is too large, do not choose collect-to-list only to read everything and discard most elements: consider filtering early, limiting volume, batching, or other resource-controlled consumption streams. Do not create an infinite stream and then call `collect(toList())` without a limit.
 
-**Có cần chỉnh sửa kết quả không?** Không suy luận tính mutable từ `Collectors.toList()`. Khi hợp đồng yêu cầu collection cụ thể, dùng `toCollection(factory)`; khi muốn bảo vệ dữ liệu không đổi, quyết định bất biến hóa ở ranh giới API phù hợp.
+**Does the result need to be modified?** Do not infer mutability from `Collectors.toList()`. When the contract requires a specific collection, use `toCollection(factory)`; when you want to protect data from mutation, decide on immutability at the appropriate API boundary.
 
-## 10. Quy trình thiết kế collector cho một bài toán thực tế
+## 10. Process for Designing a Collector for a Real-World Problem
 
-Giả sử một hệ thống có danh sách chuỗi tên sản phẩm đến từ API. Trách nhiệm nên được tổ chức như sau:
+Suppose a system receives a list of product name strings from an API. Responsibilities should be organized as follows:
 
-1. **Định nghĩa nguồn và hợp đồng:** đầu vào có thể null không; thứ tự đầu vào có quan trọng không; trùng lặp có được phép không.
-2. **Viết phép biến đổi độc lập:** lọc dữ liệu không hợp lệ, chuẩn hóa giá trị, ánh xạ sang kiểu domain. Tránh sửa collection ngoài trong `map`.
-3. **Chọn hình dạng đầu ra:** nếu hiển thị danh sách, dùng `toList`; nếu cần unique, dùng `toCollection(LinkedHashSet::new)`; nếu báo cáo số lượng, dùng `groupingBy(..., counting())`.
-4. **Chọn cơ chế giải quyết xung đột:** nhất là `toMap`, không bỏ mặc khóa trùng nếu dữ liệu có thể trùng. Nếu cần thứ tự, chọn kiểu Map phù hợp.
-5. **Gọi một terminal operation cho một Stream:** kiểm tra đúng số phần tử, thứ tự, các trường hợp null/chuỗi trống và tính hợp lệ của kết quả.
-6. **Chỉ dùng parallel nếu có lý do:** dữ liệu, chi phí biến đổi và yêu cầu hiệu năng cần chứng minh lợi ích; mỗi helper/collector phải tuân thủ hợp đồng khi chạy song song.
+1. **Define the source and contract:** can the input contain nulls; does input order matter; are duplicates allowed.
+2. **Write independent transformations:** filter invalid data, normalize values, map to domain types. Avoid mutating external collections inside `map`.
+3. **Choose the output shape:** if displaying a list, use `toList`; if uniqueness is needed, use `toCollection(LinkedHashSet::new)`; if reporting counts, use `groupingBy(..., counting())`.
+4. **Choose a conflict-resolution mechanism:** especially for `toMap`, do not leave duplicate keys unhandled if data may contain duplicates. If order is required, choose the appropriate Map type.
+5. **Call one terminal operation per Stream:** verify the element count, order, null/empty-string cases, and result validity.
+6. **Use parallel only with good reason:** data size, transformation cost, and performance requirements must prove a benefit; every helper/collector must obey the parallel execution contract.
 
-Một dấu hiệu thiết kế tốt là bạn có thể **giữ nguyên đoạn `filter`/`map` nhưng thay `collect(Collectors.toList())` bằng `collect(Collectors.joining(", "))`** khi yêu cầu đầu ra thay đổi và kiểu phần tử tương thích.
+A sign of good design is that you can **keep the `filter`/`map` chain intact and swap `collect(Collectors.toList())` for `collect(Collectors.joining(", "))`** when output requirements change and element types are compatible.
 
-## 11. Lỗi phổ biến và hướng khắc phục
+## 11. Common Mistakes and How to Fix Them
 
-| Lỗi | Biểu hiện/hậu quả | Cách xử lý |
+| Mistake | Symptom / Consequence | How to Handle |
 | --- | --- | --- |
-| Nhầm `map` với `collect` | Dùng `map` để sửa danh sách ngoài | Giữ mapper thuần; để collector tạo kết quả |
-| Quên terminal operation | Pipeline không được thực thi như mong đợi | Thêm terminal phù hợp khi thực sự cần kết quả |
-| Tái sử dụng Stream | `IllegalStateException` | Tạo Stream mới từ nguồn hoặc từ kết quả đã thu |
-| Ghi `forEach(list::add)` với `parallelStream` | Data race, kết quả không ổn định | Dùng `collect` và collector phù hợp |
-| Dùng `toSet()` nhưng trông đợi thứ tự | Thứ tự thay đổi theo implementation | Dùng `toCollection(LinkedHashSet::new)` khi cần |
-| Dùng `toMap(key,value)` với khóa trùng | `IllegalStateException` | Đặt hàm merge hoặc xác minh tính duy nhất trước |
-| Mặc định `toList()` luôn trả ArrayList có thể sửa | Phụ thuộc implementation | `toCollection(ArrayList::new)` nếu cần ArrayList |
-| Dùng `reduce` để mutate chung một bộ chứa | Vi phạm hợp đồng, dễ sai khi parallel | Dùng mutable reduction qua `collect` |
-| Tạo danh sách trung gian rồi lại nhóm bằng vòng lặp | Tốn bộ nhớ, tăng trách nhiệm mỗi khối code | Ưu tiên `collect(groupingBy(...))` khi phù hợp |
-| Dùng collector khi chỉ cần `count()`/`sum()` | Tạo kết quả trung gian không cần thiết | Dùng terminal đơn giản hoặc primitive stream |
+| Confusing `map` with `collect` | Using `map` to mutate an external list | Keep mappers pure; let the collector build the result |
+| Forgetting a terminal operation | Pipeline does not execute as expected | Add an appropriate terminal operation when you actually need the result |
+| Reusing a Stream | `IllegalStateException` | Create a new Stream from the source or from the collected result |
+| Calling `forEach(list::add)` with `parallelStream` | Data race, unstable results | Use `collect` and an appropriate collector |
+| Using `toSet()` while expecting order | Order changes depending on implementation | Use `toCollection(LinkedHashSet::new)` when needed |
+| Using `toMap(key, value)` with duplicate keys | `IllegalStateException` | Provide a merge function or verify uniqueness beforehand |
+| Assuming `toList()` always returns a mutable ArrayList | Depends on implementation | Use `toCollection(ArrayList::new)` if an ArrayList is required |
+| Using `reduce` to mutate a shared container | Violates contract, easily breaks in parallel | Use mutable reduction via `collect` |
+| Creating an intermediate list then grouping in a loop | Wastes memory, mixes responsibilities in one code block | Prefer `collect(groupingBy(...))` when appropriate |
+| Using a collector when only `count()`/`sum()` is needed | Creates unnecessary intermediate results | Use a simple terminal operation or primitive stream |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Knowledge Quiz
 
-**Câu 1.** `map` có tạo `List` kết quả ngay khi được gọi không?  
-**Đáp án:** Không. `map` là thao tác trung gian trả về Stream; việc duyệt phần tử thường do terminal operation như `collect` kích hoạt.
+**Question 1.** Does `map` create a result `List` immediately when called?  
+**Answer:** No. `map` is an intermediate operation returning a Stream; element traversal is normally triggered by a terminal operation such as `collect`.
 
-**Câu 2.** Cùng một pipeline chuẩn hóa tên, làm thế nào vừa tạo danh sách có trùng vừa tạo chuỗi ghép tên?  
-**Đáp án:** Tạo **hai Stream mới** từ cùng nguồn, dùng lần lượt `collect(Collectors.toList())` và `collect(Collectors.joining(", "))`.
+**Question 2.** Using the same name-normalization pipeline, how can you produce both a list keeping duplicates and a joined string of names?  
+**Answer:** Create **two new Streams** from the same source, using `collect(Collectors.toList())` and `collect(Collectors.joining(", "))` respectively.
 
-**Câu 3.** Khi nào `Collectors.toCollection(LinkedHashSet::new)` phù hợp hơn `Collectors.toSet()`?  
-**Đáp án:** Khi cần loại trùng **và** giữ thứ tự chèn/encounter order trong kết quả cho nguồn có thứ tự.
+**Question 3.** When is `Collectors.toCollection(LinkedHashSet::new)` more appropriate than `Collectors.toSet()`?  
+**Answer:** When you need both deduplication **and** preservation of insertion/encounter order in the result for an ordered source.
 
-**Câu 4.** Ba tham số của `collect(supplier, accumulator, combiner)` làm gì?  
-**Đáp án:** Tạo bộ chứa mới, thêm phần tử vào bộ chứa và ghép các bộ chứa từng phần.
+**Question 4.** What do the three parameters of `collect(supplier, accumulator, combiner)` do?  
+**Answer:** Create a new container, add an element to a container, and merge partial containers.
 
-**Câu 5.** Với các từ `["an", "ba", "an"]`, tại sao `Collectors.toMap(Function.identity(), s -> 1)` gây lỗi?  
-**Đáp án:** Khóa `"an"` trùng; overload hai tham số không có hàm merge. Cần chính sách xung đột như `Integer::sum` nếu muốn đếm.
+**Question 5.** Given the words `["an", "ba", "an"]`, why does `Collectors.toMap(Function.identity(), s -> 1)` throw an error?  
+**Answer:** The key `"an"` is duplicated; the two-argument overload has no merge function. A conflict policy such as `Integer::sum` is required if you want to count.
 
-**Câu 6.** Vì sao `parallelStream().forEach(externalArrayList::add)` không phải cách thu kết quả an toàn?  
-**Đáp án:** Nhiều luồng ghi đồng thời vào cùng `ArrayList` không được bảo vệ; dùng `collect` để framework quản lý trạng thái tích lũy.
+**Question 6.** Why is `parallelStream().forEach(externalArrayList::add)` not a safe way to collect results?  
+**Answer:** Multiple threads write concurrently to the same unprotected `ArrayList`; use `collect` so the framework manages the accumulation state.
 
-## Tài liệu chuẩn (API còn áp dụng)
+## Standard References (Currently Applicable APIs)
 
-- [Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html): các terminal `collect`, `reduce`, `count` và thao tác trung gian.
-- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): hợp đồng supplier, accumulator, combiner, finisher, characteristics.
+- [Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html): terminal operations `collect`, `reduce`, `count`, and intermediate operations.
+- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): contracts for supplier, accumulator, combiner, finisher, and characteristics.
 - [Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html): `toList`, `toCollection`, `joining`, `toMap`, `groupingBy`, `counting`.
-- [Java SE 8 — java.util.stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): quy tắc pipeline, laziness và side effect.
+- [Java SE 8 — java.util.stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): pipeline rules, laziness, and side effects.
 
-**Ghi nhớ:** pipeline xác định **phần tử được chọn và biến đổi thế nào**; `collect` xác định **chúng được tích lũy thành kết quả gì**. Đưa trách nhiệm tích lũy về terminal operation giúp mã rõ ràng, bớt trạng thái chia sẻ và dễ chọn đầu ra đúng hợp đồng.
+**Key takeaway:** the pipeline defines **how elements are selected and transformed**; `collect` defines **what result they are accumulated into**. Moving accumulation responsibility to the terminal operation makes code clearer, reduces shared state, and makes it easier to choose an output matching the contract.

@@ -1,26 +1,26 @@
-# Giới hạn của ThreadMXBean khi quan sát virtual thread
+# Limitations of ThreadMXBean When Observing Virtual Threads
 
-Trong Java 21, `ThreadMXBean` của `java.lang.management` chỉ cung cấp khả năng giám sát và quản lý **platform thread**. Các virtual thread không được tính vào các chỉ số thread của bean và không xuất hiện trong kết quả lấy thông tin thread qua API này.
+In Java 21, `ThreadMXBean` in `java.lang.management` only provides monitoring and management capabilities for **platform threads**. Virtual threads are not counted in the bean's thread metrics and do not appear in results retrieved via this API.
 
-Điều này rất quan trọng khi ứng dụng chuyển sang mô hình thread-per-task. Một dịch vụ có thể tạo hàng chục nghìn virtual thread nhưng `ThreadMXBean.getThreadCount()` vẫn chỉ phản ánh số platform thread đang sống, chẳng hạn các carrier thread và những platform thread khác. Không thể dùng số liệu này để suy ra số request hoặc virtual thread đang hoạt động.
+This is very important when an application adopts a thread-per-task model. A service can create tens of thousands of virtual threads while `ThreadMXBean.getThreadCount()` still only reflects the number of live platform threads, such as carrier threads and other platform threads. You cannot use this metric to deduce the number of active requests or virtual threads.
 
-## 1. ThreadMXBean quan sát được gì?
+## 1. What can ThreadMXBean observe?
 
-`ManagementFactory.getThreadMXBean()` trả về bean quản lý thông tin thread của JVM. Trong Java 21, các thao tác của bean chỉ áp dụng cho platform thread.
+`ManagementFactory.getThreadMXBean()` returns the bean that manages JVM thread information. In Java 21, the bean's operations apply only to platform threads.
 
-| API | Thông tin | Giới hạn với virtual thread |
+| API | Information | Limitation with virtual threads |
 |---|---|---|
-| `getThreadCount()` | Số platform thread đang sống | Không phải tổng số platform thread và virtual thread cộng lại |
-| `getPeakThreadCount()` | Số platform thread sống cao nhất kể từ khi JVM bắt đầu hoặc lần reset gần nhất | Không phản ánh peak virtual thread |
-| `getTotalStartedThreadCount()` | Tổng số platform thread đã được khởi chạy | Không dùng để đếm số virtual thread đã tạo |
-| `getAllThreadIds()` | ID của các platform thread có thể quan sát | Không trả về danh sách ID virtual thread |
-| `getThreadInfo(...)` | Stack, trạng thái và thông tin lock của platform thread | Không lấy được ThreadInfo của virtual thread |
-| `getThreadCpuTime(...)`, `getThreadUserTime(...)` | CPU time của platform thread nếu JVM hỗ trợ | Không cung cấp CPU time theo từng virtual thread |
-| `findDeadlockedThreads()` | Phát hiện deadlock trong phạm vi platform thread mà bean quản lý | Không phải công cụ phát hiện đầy đủ deadlock liên quan virtual thread |
+| `getThreadCount()` | Number of live platform threads | Not the combined sum of platform threads and virtual threads |
+| `getPeakThreadCount()` | Peak number of live platform threads since JVM startup or last reset | Does not reflect peak virtual threads |
+| `getTotalStartedThreadCount()` | Total number of platform threads started | Cannot be used to count created virtual threads |
+| `getAllThreadIds()` | IDs of observable platform threads | Does not return a list of virtual thread IDs |
+| `getThreadInfo(...)` | Stack, state, and lock info of platform threads | Cannot retrieve ThreadInfo for virtual threads |
+| `getThreadCpuTime(...)`, `getThreadUserTime(...)` | CPU time of platform threads if supported by the JVM | Does not provide CPU time per virtual thread |
+| `findDeadlockedThreads()` | Detects deadlocks within the platform threads managed by the bean | Not a full deadlock detector for virtual threads |
 
-Vì vậy, dashboard chỉ hiển thị `ThreadCount` từ `ThreadMXBean` có thể cho thấy số thread gần như ổn định dù lượng virtual thread của ứng dụng tăng mạnh.
+Therefore, a dashboard displaying only `ThreadCount` from `ThreadMXBean` may show a nearly flat thread count even as the application's virtual thread count grows sharply.
 
-## 2. Ví dụ đọc số liệu ThreadMXBean
+## 2. Example reading ThreadMXBean figures
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -51,19 +51,19 @@ public class PlatformThreadMetrics {
 }
 ```
 
-Các giá trị in ra là dữ liệu platform thread. Không diễn giải `getThreadCount()` là số tác vụ đồng thời của ứng dụng khi các tác vụ được chạy bằng virtual thread.
+The printed values are platform thread data. Do not interpret `getThreadCount()` as the number of concurrent application tasks when tasks are run on virtual threads.
 
-## 3. Vì sao ThreadMXBean không quản lý virtual thread?
+## 3. Why doesn't ThreadMXBean manage virtual threads?
 
-Virtual thread được thiết kế để có thể tạo với số lượng rất lớn, thường một virtual thread cho mỗi tác vụ. Chúng được JVM lập lịch lên một tập platform thread nhỏ hơn gọi là carrier thread. Một virtual thread có thể unmount khi chờ I/O rồi được mount lại trên carrier khác.
+Virtual threads are designed to be created in very large numbers, typically one virtual thread per task. They are scheduled by the JVM onto a smaller set of platform threads called carrier threads. A virtual thread can unmount when waiting on I/O and later remount onto a different carrier.
 
-ThreadMXBean được xây dựng quanh các thao tác quản lý thread truyền thống như liệt kê thread, lấy CPU time, đọc lock state và kiểm tra deadlock. Nếu mở rộng mọi thao tác này cho số lượng virtual thread rất lớn, chi phí thu thập và lưu trữ thông tin có thể trở nên không phù hợp với mô hình lightweight thread.
+ThreadMXBean is built around traditional thread management operations such as enumerating threads, retrieving CPU time, reading lock state, and checking for deadlocks. Extending all of these operations to huge numbers of virtual threads would incur collection and storage costs incompatible with the lightweight thread model.
 
-JEP 444 xác định giới hạn này: ThreadMXBean chỉ hỗ trợ platform thread. Đây là giới hạn thiết kế có chủ đích, không phải lỗi cấu hình của ứng dụng hoặc do bean chưa được bật.
+JEP 444 specifies this limitation: ThreadMXBean only supports platform threads. This is an intentional design limitation, not an application configuration error or an unenabled bean.
 
-## 4. Các API liệt kê thread khác cũng không thay thế được
+## 4. Other thread enumeration APIs are not substitutes either
 
-Không nên thay `ThreadMXBean` bằng `Thread.getAllStackTraces()` để tìm tất cả virtual thread. Trong Java 21, API này cũng chỉ trả về stack trace của các live platform thread.
+Do not replace `ThreadMXBean` with `Thread.getAllStackTraces()` to find all virtual threads. In Java 21, this API also returns stack traces only for live platform threads.
 
 ```java
 import java.util.Map;
@@ -72,65 +72,65 @@ Map<Thread, StackTraceElement[]> traces = Thread.getAllStackTraces();
 System.out.println("Threads in snapshot: " + traces.size());
 ```
 
-Snapshot trên không phải danh sách đầy đủ các virtual thread đang chạy. Tương tự, các công cụ dựa trên thread group hoặc thread dump truyền thống không nên được giả định là có thể liệt kê đầy đủ virtual thread.
+The snapshot above is not a complete list of running virtual threads. Similarly, tools based on thread groups or traditional thread dumps should not be assumed to enumerate all virtual threads.
 
-Không có API Java 21 công khai tương đương `ThreadMXBean.getAllThreadIds()` để lấy một danh sách toàn cục mọi virtual thread. Nên chọn công cụ quan sát được thiết kế cho virtual thread thay vì cố tạo một danh sách toàn cục trong ứng dụng.
+There is no public Java 21 API equivalent to `ThreadMXBean.getAllThreadIds()` to obtain a global list of all virtual threads. Choose observability tools designed for virtual threads instead of trying to build a global list inside the application.
 
-## 5. Dùng Java Flight Recorder để quan sát vòng đời virtual thread
+## 5. Using Java Flight Recorder to observe virtual thread lifecycles
 
-Java Flight Recorder (JFR) trong Java 21 có các event dành cho virtual thread, gồm:
+Java Flight Recorder (JFR) in Java 21 includes events for virtual threads:
 
-- `jdk.VirtualThreadStart`: ghi nhận virtual thread bắt đầu.
-- `jdk.VirtualThreadEnd`: ghi nhận virtual thread kết thúc.
-- `jdk.VirtualThreadPinned`: ghi nhận trường hợp virtual thread bị pin vào carrier đủ điều kiện theo cấu hình event.
-- `jdk.VirtualThreadSubmitFailed`: ghi nhận trường hợp scheduler không thể submit virtual thread để thực thi.
+- `jdk.VirtualThreadStart`: records when a virtual thread starts.
+- `jdk.VirtualThreadEnd`: records when a virtual thread ends.
+- `jdk.VirtualThreadPinned`: records cases where a virtual thread is pinned to a carrier meeting the event configuration criteria.
+- `jdk.VirtualThreadSubmitFailed`: records cases where the scheduler could not submit a virtual thread for execution.
 
-Các event này giúp quan sát vòng đời và vấn đề thực thi mà ThreadMXBean không cung cấp. Việc bật event start/end có thể tạo lượng dữ liệu lớn trong ứng dụng tạo rất nhiều virtual thread; chỉ bật trong khoảng thời gian và mức chi tiết phù hợp.
+These events help observe lifecycle and execution issues that ThreadMXBean does not provide. Enabling start/end events can generate large data volumes in applications creating many virtual threads; enable them only for an appropriate duration and level of detail.
 
-Khởi chạy ứng dụng cùng JFR recording:
+Launch the application with JFR recording:
 
 ```bash
 java -XX:StartFlightRecording=filename=virtual-threads.jfr,settings=profile,dumponexit=true -jar app.jar
 ```
 
-Xem thông tin tổng quan recording và các event virtual thread:
+View recording summary and virtual thread events:
 
 ```bash
 jfr summary virtual-threads.jfr
 jfr print --events jdk.VirtualThreadStart,jdk.VirtualThreadEnd,jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed virtual-threads.jfr
 ```
 
-Khi cần phân tích sâu, kiểm tra cấu hình event trong recording và bật những event cần thiết trước khi tái hiện vấn đề. Không giả định mọi event đều được bật trong mọi JFR configuration.
+When deep analysis is needed, inspect the event configuration in the recording and enable required events before reproducing the issue. Do not assume all events are enabled in every JFR configuration.
 
-## 6. Dùng jcmd để tạo thread dump có virtual thread
+## 6. Using jcmd to generate thread dumps with virtual threads
 
-JDK 21 bổ sung định dạng JSON cho thread dump để hỗ trợ số lượng lớn virtual thread. Có thể dùng `jcmd` của đúng JDK để ghi dump từ tiến trình đang chạy:
+JDK 21 adds a JSON format for thread dumps to support large numbers of virtual threads. You can use `jcmd` from the matching JDK to write a dump from a running process:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json virtual-threads.json
 ```
 
-Định dạng JSON được thiết kế để biểu diễn thread dump có nhiều virtual thread. Nó phù hợp hơn thread dump truyền thống khi cần kiểm tra một ứng dụng dùng virtual thread-per-task.
+The JSON format is designed to represent thread dumps containing many virtual threads. It is more suitable than traditional thread dumps when inspecting an application using virtual thread-per-task.
 
-Thread dump là snapshot tại một thời điểm. Nó hữu ích để xem stack và trạng thái của các thread trong lúc điều tra, nhưng không thay thế metrics theo thời gian hoặc JFR recording. Khi số virtual thread rất lớn, file dump có thể lớn và cần được bảo vệ vì stack trace có thể chứa dữ liệu nhạy cảm.
+A thread dump is a point-in-time snapshot. It is useful for viewing thread stacks and states during an investigation, but does not replace time-series metrics or JFR recordings. When virtual thread counts are very large, dump files can be large and must be protected because stack traces may contain sensitive data.
 
-Không suy luận rằng một thread không xuất hiện trong dump truyền thống thì thread đó chắc chắn không tồn tại. Chọn định dạng dump phù hợp với runtime và phiên bản JDK.
+Do not conclude that because a thread does not appear in a traditional dump, that thread certainly does not exist. Choose a dump format suited to the runtime and JDK version.
 
-## 7. Quan sát pinning và carrier thông qua JFR
+## 7. Observing pinning and carriers through JFR
 
-ThreadMXBean không cho biết virtual thread nào bị pin hoặc thời gian pinning. Với Java 21, JFR event `jdk.VirtualThreadPinned` là công cụ phù hợp để tìm stack trace liên quan đến pinning.
+ThreadMXBean does not tell which virtual threads are pinned or for how long. With Java 21, the JFR event `jdk.VirtualThreadPinned` is the appropriate tool to find stack traces related to pinning.
 
 ```bash
 jfr print --events jdk.VirtualThreadPinned virtual-threads.jfr
 ```
 
-Đối chiếu event với stack trace để xác định đoạn `synchronized`, native method hoặc foreign call có thể đang giữ carrier trong lúc blocking. Cần đọc kết quả theo đúng phiên bản runtime: hành vi monitor pinning của Java 21 đã được thay đổi từ JDK 24 qua JEP 491.
+Correlate the event with the stack trace to identify `synchronized` blocks, native methods, or foreign calls that may be holding the carrier during blocking. Read results according to the exact runtime version: Java 21 monitor pinning behavior changed in JDK 24 via JEP 491.
 
-Không dùng `ThreadMXBean.getThreadCount()` để ước tính số carrier đang bị pin. Bean không cung cấp trạng thái pinning của virtual thread; dùng JFR và đo throughput/latency trong cùng khoảng thời gian.
+Do not use `ThreadMXBean.getThreadCount()` to estimate the number of pinned carriers. The bean does not provide virtual thread pinning state; use JFR and measure throughput/latency over the same time range.
 
-## 8. Đo số tác vụ đang hoạt động ở tầng ứng dụng
+## 8. Measuring active tasks at the application layer
 
-Khi cần biết có bao nhiêu request hoặc task đang được xử lý, nên đo tại ranh giới nghiệp vụ. Ví dụ dùng `LongAdder` để đếm số task đang chạy:
+When you need to know how many requests or tasks are being processed, measure at business boundaries. For example, using `LongAdder` to count running tasks:
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -153,76 +153,76 @@ final class TaskMetrics {
 }
 ```
 
-Có thể đặt bộ đếm quanh mỗi request, job hoặc tác vụ gửi vào virtual-thread executor. Trong hệ thống thực tế, bổ sung counter cho tổng request, lỗi, timeout, cancellation và histogram cho latency.
+You can place counters around each request, job, or task submitted to a virtual-thread executor. In real systems, add counters for total requests, errors, timeouts, cancellations, and histograms for latency.
 
-Đo ở tầng ứng dụng phản ánh điều mà hệ thống thực sự quan tâm: số request đang xử lý, số task chờ một dịch vụ phụ thuộc, số request bị giới hạn bởi semaphore và thời gian hoàn tất. Đây là các chỉ số mà thread count không thể đại diện chính xác.
+Measuring at the application layer reflects what the system actually cares about: requests in progress, tasks waiting on a dependent service, requests throttled by a semaphore, and completion time. These are indicators that thread counts cannot accurately represent.
 
-## 9. Tránh metrics có cardinality quá cao
+## 9. Avoiding excessively high-cardinality metrics
 
-Không nên tạo một time series riêng cho mỗi virtual thread ID hoặc thread name nếu ứng dụng có thể tạo hàng trăm nghìn hoặc hàng triệu thread. Điều đó làm hệ thống metrics tốn bộ nhớ, tăng chi phí lưu trữ và truy vấn.
+Do not create a separate time series for each virtual thread ID or thread name if the application can create hundreds of thousands or millions of threads. That causes the metrics system to consume excessive memory and increases storage and query costs.
 
-Thay vào đó, gắn metrics với nhóm công việc hoặc endpoint:
+Instead, attach metrics to work categories or endpoints:
 
-- Số request đang chạy theo route hoặc loại job.
-- Tổng request thành công/thất bại.
-- Latency p50, p95, p99.
-- Số lần timeout, retry và cancellation.
-- Số tác vụ đang chờ semaphore, connection pool hoặc dịch vụ bên ngoài.
-- Số sự kiện virtual-thread pinned quan sát được qua JFR.
+- In-flight requests by route or job type.
+- Total successful/failed requests.
+- p50, p95, p99 latency.
+- Timeout, retry, and cancellation counts.
+- Tasks waiting on semaphores, connection pools, or external services.
+- Virtual-thread pinned events observed via JFR.
 
-Có thể ghi thread name có cấu trúc để hỗ trợ log và thread dump, nhưng không dùng thread name hoặc thread ID làm nhãn metrics không giới hạn.
+You can record structured thread names to assist logs and thread dumps, but do not use unbounded thread names or thread IDs as metric labels.
 
-## 10. Giám sát platform thread vẫn có ích
+## 10. Monitoring platform threads remains useful
 
-Giới hạn với virtual thread không làm ThreadMXBean trở nên vô dụng. Nó vẫn hữu ích để quan sát platform thread của JVM, bao gồm carrier thread và các thread nền khác:
+The limitation with virtual threads does not make ThreadMXBean useless. It remains helpful for observing JVM platform threads, including carrier threads and other background threads:
 
-- Theo dõi số platform thread sống và peak count.
-- Kiểm tra stack trace của platform thread bị block hoặc chạy lâu.
-- Quan sát CPU time của platform thread nếu JVM hỗ trợ.
-- Kiểm tra lock contention và deadlock trong phạm vi platform thread mà bean quản lý.
-- Kết hợp với GC, memory, CPU và JFR để tìm nguyên nhân nghẽn ở cấp JVM.
+- Monitor live and peak platform thread counts.
+- Inspect stack traces of blocked or long-running platform threads.
+- Observe platform thread CPU time if supported by the JVM.
+- Check lock contention and deadlocks within the platform thread scope managed by the bean.
+- Combine with GC, memory, CPU, and JFR to find JVM-level bottlenecks.
 
-Chỉ cần ghi rõ phạm vi của từng chỉ số. Ví dụ, số platform thread ổn định không chứng minh ứng dụng không có hàng chục nghìn virtual thread đang chờ I/O.
+Simply document the scope of each indicator clearly. For example, a steady platform thread count does not prove the application does not have tens of thousands of virtual threads waiting on I/O.
 
-## 11. Bảng chọn công cụ theo câu hỏi
+## 11. Tool selection table by question
 
-| Câu hỏi cần trả lời | Công cụ phù hợp | Giới hạn cần nhớ |
+| Question to answer | Appropriate tool | Limitation to remember |
 |---|---|---|
-| Có bao nhiêu platform thread đang sống? | `ThreadMXBean.getThreadCount()` | Không bao gồm virtual thread |
-| Stack của platform thread nào đang block? | `ThreadMXBean.getThreadInfo()` | Không lấy stack virtual thread |
-| CPU time của platform thread là bao nhiêu? | `getThreadCpuTime()` / `getThreadUserTime()` | Không có CPU time theo từng virtual thread |
-| Virtual thread bắt đầu/kết thúc khi nào? | JFR `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Cần cấu hình event và kiểm soát lượng dữ liệu |
-| Virtual thread có bị pin không? | JFR `jdk.VirtualThreadPinned` | Đọc theo phiên bản JDK và event threshold/configuration |
-| Stack của nhiều virtual thread tại một thời điểm? | `jcmd Thread.dump_to_file -format=json` | Snapshot có thể rất lớn; bảo vệ file dump |
-| Có bao nhiêu request đang xử lý? | Metrics tại tầng ứng dụng | Phải instrument theo task/request |
-| Latency và lỗi của từng loại công việc? | Application metrics, tracing và logs | Tránh cardinality không giới hạn |
+| How many platform threads are live? | `ThreadMXBean.getThreadCount()` | Does not include virtual threads |
+| Which platform thread stack is blocked? | `ThreadMXBean.getThreadInfo()` | Does not retrieve virtual thread stacks |
+| What is the CPU time of platform threads? | `getThreadCpuTime()` / `getThreadUserTime()` | No per-virtual-thread CPU time |
+| When did virtual threads start/end? | JFR `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Requires event configuration and data volume control |
+| Are virtual threads being pinned? | JFR `jdk.VirtualThreadPinned` | Interpret by JDK version and event threshold/configuration |
+| Stacks of many virtual threads at one moment? | `jcmd Thread.dump_to_file -format=json` | Snapshot can be very large; protect the dump file |
+| How many requests are being processed? | Application-layer metrics | Must instrument by task/request |
+| Latency and errors per work type? | Application metrics, tracing, and logs | Avoid unbounded cardinality |
 
-## 12. Quy trình quan sát ứng dụng Java 21 dùng virtual thread
+## 12. Observability workflow for Java 21 virtual-thread applications
 
-1. Dùng ThreadMXBean để theo dõi platform thread, CPU time và lock state trong đúng phạm vi hỗ trợ.
-2. Thêm metrics tại tầng request/task để đếm in-flight work, latency, lỗi, timeout và cancellation.
-3. Bật JFR recording khi cần điều tra vòng đời virtual thread, pinning hoặc scheduler submission failure.
-4. Dùng `jcmd Thread.dump_to_file -format=json` khi cần snapshot thread dump có virtual thread.
-5. Đối chiếu JFR, dump, application metrics, CPU, heap và GC log trong cùng khoảng thời gian.
-6. Khi chạy trên JDK khác Java 21, kiểm tra tài liệu runtime vì một số hành vi và công cụ chẩn đoán có thể thay đổi.
+1. Use ThreadMXBean to track platform threads, CPU time, and lock states within its supported scope.
+2. Add metrics at the request/task layer to count in-flight work, latency, errors, timeouts, and cancellations.
+3. Enable JFR recording when investigating virtual thread lifecycles, pinning, or scheduler submission failures.
+4. Use `jcmd Thread.dump_to_file -format=json` when a thread dump snapshot containing virtual threads is needed.
+5. Correlate JFR, dumps, application metrics, CPU, heap, and GC logs over the same time range.
+6. When running on a JDK other than Java 21, check runtime documentation because some behaviors and diagnostic tools may differ.
 
-Không dùng một chỉ số thread count duy nhất để đánh giá khả năng mở rộng của ứng dụng virtual thread. Kết hợp số liệu runtime với các chỉ số nghiệp vụ để xác định chính xác nơi tác vụ đang chờ.
+Do not use a single thread count metric to evaluate the scalability of a virtual-thread application. Combine runtime figures with business metrics to pinpoint exactly where tasks are waiting.
 
-## 13. Biên dịch và chạy với Java 21
+## 13. Compiling and running with Java 21
 
-`ThreadMXBean`, JFR, `jcmd` và Virtual Threads đều có thể dùng trong môi trường Java 21 mà không cần bật Preview.
+`ThreadMXBean`, JFR, `jcmd`, and Virtual Threads can all be used in Java 21 without enabling Preview features.
 
 ```bash
 javac --release 21 -d out src/PlatformThreadMetrics.java
 java -cp out PlatformThreadMetrics
 
-# Với tiến trình ứng dụng đang chạy:
+# For a running application process:
 jcmd <pid> Thread.dump_to_file -format=json virtual-threads.json
 ```
 
-Đảm bảo dùng công cụ `jcmd` cùng JDK tương thích với tiến trình mục tiêu và có quyền attach phù hợp. `--release 21` chỉ kiểm soát compiler/API mục tiêu, không quyết định JDK đang chạy ứng dụng.
+Ensure you use the `jcmd` tool from a JDK compatible with the target process and have appropriate attach permissions. `--release 21` only controls the target compiler/API; it does not determine which JDK runs the application.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html)

@@ -1,60 +1,60 @@
-# Kiểm thử tương thích mã nguồn, nhị phân và hành vi
+# Testing Source, Binary, and Behavioral Compatibility
 
-> Cập nhật ngày 29-11-2026 theo Oracle JDK 27. Một lần nâng JDK hoặc thư viện có thể giữ khả năng biên dịch nhưng làm binary cũ không liên kết được; cũng có thể giữ cả source lẫn binary nhưng thay đổi hành vi lúc chạy. Vì vậy, kiểm thử tương thích cần tách ba lớp: source compatibility, binary compatibility và behavioral compatibility.
+> Updated 29-11-2026 per Oracle JDK 27. A JDK or library upgrade may preserve compilation while breaking linkage for older binaries; it may also preserve both source and binary compatibility while changing runtime behavior. Therefore, compatibility testing must separate three layers: source compatibility, binary compatibility, and behavioral compatibility.
 
-Không nên kết luận ứng dụng tương thích chỉ vì `javac` biên dịch thành công hoặc JVM khởi động được. Mã nguồn, class file, dependency, reflection, service provider, dữ liệu serialization và môi trường chạy đều có hợp đồng riêng. Một bộ migration regression tốt phải kiểm tra các hợp đồng này bằng những phép thử độc lập và trên đúng JDK mục tiêu.
+Never conclude an application is compatible merely because `javac` compiles cleanly or the JVM starts. Source code, class files, dependencies, reflection, service providers, serialized data, and runtime environments each have separate contracts. A strong migration regression suite tests these contracts independently on the exact target JDK.
 
-## 1. Ba loại tương thích cần kiểm tra
+## 1. Three Kinds of Compatibility to Test
 
-Oracle JDK Release Notes và Java Language Specification phân biệt ba khái niệm:
+Oracle JDK Release Notes and the Java Language Specification distinguish three concepts:
 
-| Loại | Câu hỏi cần trả lời | Cách kiểm tra chính |
+| Kind | Question to Answer | Primary Verification |
 | --- | --- | --- |
-| Source compatibility | Source cũ có tiếp tục biên dịch được khi dùng compiler/API mới không? | Biên dịch lại source consumer với `javac --release`, dependency mới và cấu hình build thật |
-| Binary compatibility | Class file đã biên dịch trước đó có tiếp tục liên kết với thư viện mới không? | Giữ nguyên binary consumer cũ, thay dependency/runtime rồi chạy integration test; kiểm tra API signature và class-file version |
-| Behavioral compatibility | Chương trình có tiếp tục cho kết quả và tác dụng phụ như trước không? | Chạy regression suite, fixture dữ liệu, service loading, reflection và test theo locale/timezone/charset |
+| Source compatibility | Does old source code still compile with the new compiler/APIs? | Recompile consumer source with `javac --release`, new dependencies, and real build settings |
+| Binary compatibility | Do previously compiled class files continue linking against new libraries? | Keep old consumer binaries unchanged, swap dependencies/runtime, and run integration tests; inspect API signatures and class-file versions |
+| Behavioral compatibility | Does the program still produce the same outputs and side effects? | Run regression suites, data fixtures, service loading, reflection, and locale/timezone/charset tests |
 
-Ba loại tương thích liên quan nhưng không thay thế nhau:
+These three kinds of compatibility are related but cannot substitute for one another:
 
-- Source compile được không chứng minh binary cũ vẫn chạy; source có thể được biên dịch lại thành descriptor mới.
-- Binary liên kết được không chứng minh kết quả nghiệp vụ giống trước; method có thể vẫn tồn tại nhưng đổi logic.
-- Kết quả test trên một máy không chứng minh hành vi giống nhau trên máy khác nếu locale, timezone, charset, classpath hoặc module configuration khác nhau.
+- Source compiling does not prove old binaries still run; source may recompile into new descriptors.
+- Binary linking does not prove business results remain identical; a method may keep its signature while changing logic.
+- Test results on one machine do not prove identical behavior on another if locale, timezone, charset, classpath, or module configuration differs.
 
-JLS định nghĩa binary compatibility theo khả năng các binary đã liên kết thành công trước đó tiếp tục liên kết mà không lỗi. Behavioral compatibility rộng hơn vì nó xét ngữ nghĩa thực thi, dữ liệu và tương tác với môi trường.
+The JLS defines binary compatibility by whether binaries that previously linked cleanly continue to link without error. Behavioral compatibility is broader because it examines execution semantics, data, and environmental interactions.
 
-## 2. Chốt ma trận phiên bản trước khi nâng cấp
+## 2. Lock the Version Matrix Before Upgrading
 
-Trước khi chạy test, hãy ghi rõ:
+Before running tests, explicitly record:
 
-- JDK đang dùng ở production và JDK đích, bao gồm vendor, version, build và kiến trúc.
-- JDK tối thiểu mà ứng dụng phải hỗ trợ.
-- Phiên bản thư viện trực tiếp và gián tiếp, plugin build, annotation processor và agent.
-- Phiên bản bytecode của artifact, module path/classpath và các tùy chọn JVM.
-- Hệ điều hành, container image, CPU architecture, locale, timezone và encoding.
-- Dạng dữ liệu cũ phải tiếp tục đọc: Java Serialization, file, message, database record, cache hoặc format riêng.
-- Các SLO và hành vi nghiệp vụ không được thay đổi.
+- Current production JDK and target JDK, including vendor, version, build, and architecture.
+- Minimum JDK the application must support.
+- Versions of direct and transitive libraries, build plugins, annotation processors, and agents.
+- Artifact bytecode version, module path/classpath, and JVM options.
+- Operating system, container image, CPU architecture, locale, timezone, and encoding.
+- Legacy data formats that must remain readable: Java Serialization, files, messages, database records, caches, or custom formats.
+- SLOs and business behaviors that must not change.
 
-Một ma trận tối thiểu nên có các lượt sau:
+A minimal matrix should include the following passes:
 
-| Lượt | Compiler | Runtime | Dependency | Mục tiêu |
+| Pass | Compiler | Runtime | Dependencies | Purpose |
 | --- | --- | --- | --- | --- |
-| Baseline | JDK hiện tại | JDK hiện tại | Dependency hiện tại | Ghi kết quả chuẩn trước nâng cấp |
-| Source check | JDK 27 với `--release` theo target | JDK mục tiêu | Dependency mới | Kiểm tra source cũ có biên dịch với API mục tiêu không |
-| Binary check | Không biên dịch lại consumer cũ | JDK 27 | Dependency mới | Kiểm tra binary cũ có liên kết và chạy được không |
-| Behavioral check | Artifact candidate | JDK 27 | Dependency mới | Kiểm tra kết quả, side effect và tích hợp |
-| Environment check | Artifact candidate | JDK 27 | Dependency mới | Chạy trên locale, timezone, charset, OS và container đại diện |
+| Baseline | Current JDK | Current JDK | Current dependencies | Record reference results before upgrade |
+| Source check | JDK 27 with `--release` per target | Target JDK | New dependencies | Check if old source compiles against target APIs |
+| Binary check | Do not recompile old consumer | JDK 27 | New dependencies | Check if old binaries link and run |
+| Behavioral check | Candidate artifact | JDK 27 | New dependencies | Check outputs, side effects, and integration |
+| Environment check | Candidate artifact | JDK 27 | New dependencies | Run across representative locales, timezones, charsets, OSes, and containers |
 
-Nếu vừa thay JDK, thư viện, cấu hình module và dữ liệu cùng lúc, khi test thất bại sẽ khó xác định nguyên nhân. Hãy thay đổi theo từng nhóm có kiểm soát và lưu lại lệnh build/run chính xác.
+If you change the JDK, libraries, module configuration, and data simultaneously, diagnosing failures becomes difficult. Change one controlled group at a time and save exact build/run commands.
 
-## 3. Dùng `javac --release` để kiểm tra source/API target
+## 3. Using `javac --release` to Verify Source/API Target
 
-Trên JDK 27, `javac --release N` là cách chuẩn để biên dịch code cho một release Java được hỗ trợ. Tùy chọn này đồng thời đặt:
+On JDK 27, `javac --release N` is the standard way to compile code for a supported Java release. This option simultaneously sets:
 
-- Quy tắc ngôn ngữ/source level của release N.
-- Tập API Java SE và JDK được công bố ở release N.
-- Class file target tương ứng release N.
+- Language rules/source level of release N.
+- Published Java SE and JDK APIs of release N.
+- Class-file target matching release N.
 
-Ví dụ, ứng dụng cần tiếp tục hỗ trợ Java 17 nhưng được build bằng JDK 27:
+For example, an application that must continue supporting Java 17 while built with JDK 27:
 
 ```bash
 javac --release 17 \
@@ -63,9 +63,9 @@ javac --release 17 \
       src/main/java/com/example/App.java
 ```
 
-Nếu source dùng API chỉ có từ Java 21 trở lên, lệnh trên sẽ báo lỗi ngay cả khi compiler đang chạy trên JDK 27. Đây là điều mong muốn: nó phát hiện source đã vô tình phụ thuộc API mới hơn runtime tối thiểu.
+If source uses an API introduced in Java 21 or later, this command reports an error even though the compiler runs on JDK 27. This is desirable: it catches source accidentally depending on APIs newer than the minimum runtime.
 
-Khi target là Java 27:
+When targeting Java 27:
 
 ```bash
 javac --release 27 \
@@ -74,89 +74,89 @@ javac --release 27 \
       src/main/java/com/example/App.java
 ```
 
-Không ghép `--release` với `--source` hoặc `--target`; các tùy chọn này loại trừ lẫn nhau. Khi hỗ trợ JDK 9 trở lên, `--source` + `--target` riêng lẻ không đủ để giới hạn API mà source có thể gọi. `--release` giải quyết đồng thời source rules, API signatures và bytecode target. Cách cấu hình boot class path cũ cho JDK trước module system không phải cách chuẩn cho JDK hiện đại.
+Do not combine `--release` with `--source` or `--target`; these options are mutually exclusive. When targeting JDK 9 or later, `--source` + `--target` alone are insufficient to restrict which APIs source can call. `--release` solves source rules, API signatures, and bytecode target together. The old bootclasspath approach for pre-module-system JDKs is not the standard approach for modern JDKs.
 
-### Lưu ý về `--release` và preview
+### Notes on `--release` and Preview
 
-- Giá trị release phải nằm trong danh sách mà phiên bản `javac` hiện tại hỗ trợ; kiểm tra `javac --help` trên đúng JDK build.
-- Không thể dùng `--release 17` để biên dịch source dựa trên preview feature của JDK 27.
-- Class file phụ thuộc preview feature bị gắn với đúng release đó; không thể xem nó là artifact portable để chạy trên release khác.
-- `--release` kiểm tra compile-time API, không thay thế binary compatibility test với dependency thực tế.
+- The release value must be in the list supported by the current `javac` version; check `javac --help` on the exact JDK build.
+- You cannot use `--release 17` to compile source relying on JDK 27 preview features.
+- Class files depending on preview features are locked to that exact release; they cannot be treated as portable artifacts for other releases.
+- `--release` checks compile-time APIs and does not replace binary compatibility tests against real dependencies.
 
-### Kiểm tra cả test và generated source
+### Check Tests and Generated Sources Too
 
-Không chỉ compile `src/main/java`. Cần compile test source, generated source, module descriptor, annotation processor output và source set riêng của integration test với cùng release mục tiêu. Nếu chỉ production source dùng `--release` còn test source compile bằng API JDK 27 mặc định, test có thể che giấu dependency không tồn tại trên runtime tối thiểu.
+Do not compile only `src/main/java`. Compile test sources, generated sources, module descriptors, annotation processor outputs, and separate integration test source sets with the same target release. If only production sources use `--release` while test sources compile against default JDK 27 APIs, tests can hide dependencies missing on the minimum runtime.
 
-## 4. Kiểm tra public API signature trước và sau nâng cấp
+## 4. Inspecting Public API Signatures Before and After Upgrade
 
-Một thư viện được dùng bởi module khác nên xem public/protected API như hợp đồng. Hãy lưu snapshot API của phiên bản phát hành và so sánh với artifact mới.
+A library consumed by other modules should treat its public/protected API as a contract. Save an API snapshot of the released version and compare it against the new artifact.
 
-### Dùng `javap` để xem signature
+### Using `javap` to Inspect Signatures
 
-`javap` thuộc JDK 27, có thể xem public/protected member và JVM descriptor:
+`javap` is included in JDK 27 and displays public/protected members and JVM descriptors:
 
 ```bash
 javap -classpath old-library.jar -public -s com.example.PaymentService
 javap -classpath new-library.jar -public -s com.example.PaymentService
 ```
 
-`-public` giới hạn output ở public member; `-protected` bao gồm protected member; `-s` hiển thị descriptor JVM. Khi cần xem modifier, annotation, generic signature và attribute chi tiết hơn, dùng `-v` hoặc `-p` trong môi trường kiểm tra phù hợp.
+`-public` restricts output to public members; `-protected` includes protected members; `-s` prints JVM descriptors. To inspect modifiers, annotations, generic signatures, and detailed attributes, use `-v` or `-p` in an appropriate inspection environment.
 
-Ví dụ:
+Example:
 
 ```text
 public java.lang.String charge(java.math.BigDecimal);
   descriptor: (Ljava/math/BigDecimal;)Ljava/lang/String;
 ```
 
-Descriptor là thông tin quan trọng để hiểu binary liên kết tới method nào. Generic type thường bị type erasure; thay đổi generic signature có thể làm source consumer biên dịch lại thất bại dù descriptor JVM không đổi.
+Descriptors are critical for understanding which method a binary links to. Generic types undergo type erasure; changing a generic signature can break recompiling source consumers even when the JVM descriptor stays unchanged.
 
-### Dùng công cụ API compatibility trong CI
+### Using API Compatibility Tools in CI
 
-`javap` hữu ích để điều tra và lưu snapshot, nhưng so sánh thủ công không đủ cho thư viện lớn. Có thể tích hợp công cụ chuyên kiểm tra API như japicmp hoặc Revapi vào CI để so sánh public/protected API giữa artifact baseline và candidate.
+`javap` is useful for investigation and snapshots, but manual comparison does not scale to large libraries. Integrate dedicated API compatibility checkers such as japicmp or Revapi into CI to compare public/protected APIs between baseline and candidate artifacts.
 
-Các công cụ này không thuộc JDK và cần được pin version như build dependency. Hãy cấu hình rõ:
+These tools are external to the JDK and must be version-pinned as build dependencies. Configure explicitly:
 
-- Artifact baseline là phiên bản thực sự đã phát hành.
-- Artifact candidate là JAR vừa build.
-- Package/API nào là public contract.
-- Mức độ thay đổi nào làm build thất bại: binary incompatible, source incompatible hay thay đổi cần review.
-- Cách xử lý API được đánh dấu internal, experimental hoặc chỉ dùng nội bộ.
+- Baseline artifact as the actual released version.
+- Candidate artifact as the newly built JAR.
+- Which packages/APIs form the public contract.
+- Which severity of change fails the build: binary-incompatible, source-incompatible, or requiring review.
+- How APIs marked internal, experimental, or internal-only are handled.
 
-API checker chỉ phân tích cấu trúc khai báo. Nó không thể chứng minh hành vi method giữ nguyên hoặc mọi class loader/module đều nhìn thấy dependency.
+API checkers analyze declared structure only. They cannot prove method behavior remains unchanged or that every class loader/module can see a dependency.
 
-### Các thay đổi thường gây lỗi source hoặc binary
+### Changes That Commonly Break Source or Binary Compatibility
 
-| Thay đổi | Source compatibility | Binary compatibility | Rủi ro |
+| Change | Source Compatibility | Binary Compatibility | Risk |
 | --- | --- | --- | --- |
-| Xóa hoặc đổi tên public method | Không tương thích | Không tương thích | `NoSuchMethodError` với binary cũ |
-| Xóa hoặc đổi tên public field | Không tương thích | Không tương thích nếu binary còn tham chiếu | `NoSuchFieldError` |
-| Đổi kiểu trả về hoặc parameter type | Thường không tương thích | Descriptor thay đổi, thường không tương thích | `NoSuchMethodError` hoặc lỗi liên kết tương ứng |
-| Đổi checked exception trong `throws` | Source caller có thể phải sửa | Thường vẫn liên kết vì `throws` không nằm trong JVM descriptor | Source rebuild thất bại hoặc hành vi lỗi mới |
-| Thêm overload | Có thể gây ambiguous call khi compile lại | Binary cũ thường tiếp tục gọi descriptor cũ | Source cũ có thể không còn compile |
-| Đổi generic signature nhưng giữ erasure | Có thể không tương thích source | Có thể vẫn tương thích binary | Compiler/type inference hoặc reflection generic thay đổi |
-| Giảm access public/protected | Không tương thích | Có thể gây `IllegalAccessError` | Caller cũ mất quyền truy cập |
-| Đổi static thành instance hoặc ngược lại | Không tương thích | Không tương thích | `IncompatibleClassChangeError` |
-| Đổi logic nhưng giữ signature | Có thể vẫn compile | Có thể vẫn link | Behavioral regression |
+| Removing or renaming a public method | Incompatible | Incompatible | `NoSuchMethodError` in old binaries |
+| Removing or renaming a public field | Incompatible | Incompatible if binaries still reference it | `NoSuchFieldError` |
+| Changing return type or parameter type | Usually incompatible | Descriptor changes, usually incompatible | `NoSuchMethodError` or corresponding linkage error |
+| Changing checked exceptions in `throws` | Source callers may need updates | Usually still links since `throws` is not in the JVM descriptor | Source rebuild fails or new error behavior |
+| Adding an overload | May cause ambiguous calls when recompiling | Old binaries continue calling old descriptor | Old source may fail to compile |
+| Changing generic signature while preserving erasure | May be source-incompatible | May remain binary-compatible | Compiler type inference or generic reflection changes |
+| Reducing public/protected visibility | Incompatible | May cause `IllegalAccessError` | Old callers lose access |
+| Changing static to instance or vice versa | Incompatible | Incompatible | `IncompatibleClassChangeError` |
+| Changing logic while keeping signature | May still compile | May still link | Behavioral regression |
 
-Ví dụ về overload gây lỗi source:
+Example of an overload breaking source compatibility:
 
 ```java
-// API cũ
+// Old API
 public void send(Object value) {}
 
-// API mới thêm hai overload
+// New API adds two overloads
 public void send(String value) {}
 public void send(Integer value) {}
 ```
 
-Source cũ có lời gọi `send(null)` trước đây chọn `send(Object)`, nhưng sau khi thêm hai overload, lời gọi có thể trở nên mơ hồ. Binary cũ đã biên dịch vẫn chứa descriptor `send(Object)` và không tự đổi thành một lời gọi overload mới.
+Old source calling `send(null)` previously resolved to `send(Object)`, but after adding the two overloads, the call becomes ambiguous. Already-compiled old binaries still contain the `send(Object)` descriptor and do not automatically switch to a new overload.
 
-## 5. Kiểm tra class-file version và preview marker
+## 5. Checking Class-File Versions and Preview Markers
 
-Mỗi release Java có class-file major version. JVM chỉ nạp class file có version nằm trong phạm vi mà runtime hỗ trợ.
+Every Java release has a class-file major version. The JVM loads class files only within the version range supported by the runtime.
 
-| Java release | Major version |
+| Java Release | Major Version |
 | --- | ---: |
 | Java 8 | 52 |
 | Java 17 | 61 |
@@ -167,65 +167,65 @@ Mỗi release Java có class-file major version. JVM chỉ nạp class file có 
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-JDK 27 hỗ trợ class-file major version đến 71. Nếu ứng dụng hoặc dependency được build bằng JDK 27 rồi chạy trên JDK cũ hơn, runtime cũ có thể ném `UnsupportedClassVersionError`.
+JDK 27 supports class-file major versions up to 71. If an application or dependency is built with JDK 27 and run on an older JDK, the older runtime may throw `UnsupportedClassVersionError`.
 
-Kiểm tra version bằng `javap`:
+Check version with `javap`:
 
 ```bash
 javap -verbose -classpath build/classes com.example.App
 ```
 
-Trong output, tìm `major version` và `minor version`. Có thể dùng `javap -verbose path/to/App.class` để kiểm tra một class file cụ thể mà không cần biết classpath.
+In the output, check `major version` and `minor version`. You can use `javap -verbose path/to/App.class` to inspect a specific class file without needing a classpath.
 
-### Preview minor version
+### Preview Minor Version
 
-Với class file dùng preview feature từ Java 12 trở lên, minor version là `65535`. Ví dụ class file `71.65535` phụ thuộc preview feature của Java 27 và bị ràng buộc với đúng release đó. Nó cần runtime cùng release và `--enable-preview`; bật preview ở release khác không làm class file này portable.
+For class files using preview features from Java 12 onward, minor version is `65535`. For example, class file `71.65535` depends on Java 27 preview features and is tied to that exact release. It requires a runtime of the same release and `--enable-preview`; enabling preview on another release does not make this class file portable.
 
-Nếu sản phẩm phát hành cho nhiều JDK, hãy tránh để preview class file lọt vào artifact production ngoài mục đích đã được xác định. Kiểm tra cả class được sinh bởi compiler, annotation processor, bytecode enhancer, proxy generator và plugin.
+If a product targets multiple JDKs, prevent preview class files from slipping into production artifacts outside intended usage. Check classes generated by compilers, annotation processors, bytecode enhancers, proxy generators, and plugins.
 
-## 6. Chạy binary cũ với dependency mới mà không biên dịch lại
+## 6. Running Old Binaries Against New Dependencies Without Recompiling
 
-Đây là phép thử trực tiếp cho binary compatibility. Không compile lại consumer cũ trước khi chạy, nếu không compiler có thể che mất lỗi liên kết.
+This is the direct test for binary compatibility. Do not recompile the old consumer before running, or the compiler can mask linkage errors.
 
-Ví dụ quy trình:
+Example workflow:
 
-1. Compile `Client.class` với `old-library.jar`.
-2. Lưu nguyên binary consumer đã compile.
-3. Thay `old-library.jar` bằng `new-library.jar` trên runtime classpath/module path.
-4. Chạy chính binary cũ với JDK mục tiêu.
-5. Thực hiện các đường code thực tế, không chỉ khởi động main class.
+1. Compile `Client.class` against `old-library.jar`.
+2. Keep the compiled consumer binary untouched.
+3. Replace `old-library.jar` with `new-library.jar` on the runtime classpath/module path.
+4. Run the original old binary on the target JDK.
+5. Exercise real code paths, not just main class startup.
 
 ```bash
-# Build consumer với API cũ
+# Build consumer against old API
 javac -cp old-library.jar -d old-client-classes src/Client.java
 
-# Không compile lại Client.class; chỉ thay dependency lúc chạy
+# Do not recompile Client.class; swap only the dependency at runtime
 java -cp old-client-classes:new-library.jar com.example.Client
 ```
 
-Trong môi trường Windows, dấu phân cách classpath là dấu chấm phẩy (`;`); trong ví dụ trên dấu `:` phù hợp với Linux/macOS. Dùng đúng cú pháp theo shell và OS của CI.
+On Windows, the classpath separator is semicolon (`;`); the example above uses `:` for Linux/macOS. Use the syntax matching your CI shell and OS.
 
-### Các lỗi liên kết cần nhận diện
+### Linkage Errors to Recognize
 
-| Error | Nguyên nhân thường gặp |
+| Error | Common Cause |
 | --- | --- |
-| `NoSuchMethodError` | Method mà binary tham chiếu không còn tồn tại với descriptor cũ |
-| `NoSuchFieldError` | Field đã bị xóa, đổi tên hoặc descriptor không còn khớp |
-| `AbstractMethodError` | Runtime dispatch tới method abstract nhưng class thực tế không cung cấp implementation phù hợp |
-| `IncompatibleClassChangeError` | Thay đổi class/interface hoặc static/instance không tương thích với binary caller |
-| `IllegalAccessError` | Member/type không còn truy cập được theo access/module rule |
-| `NoClassDefFoundError` | Class cần thiết không có trong runtime linkage path hoặc class initialization trước đó thất bại |
-| `UnsupportedClassVersionError` | Class file có major/minor version runtime không hỗ trợ |
+| `NoSuchMethodError` | Method referenced by the binary no longer exists with the old descriptor |
+| `NoSuchFieldError` | Field was removed, renamed, or its descriptor no longer matches |
+| `AbstractMethodError` | Runtime dispatch reaches an abstract method whose concrete class lacks a valid implementation |
+| `IncompatibleClassChangeError` | Class/interface or static/instance change incompatible with binary callers |
+| `IllegalAccessError` | Member/type is no longer accessible under access/module rules |
+| `NoClassDefFoundError` | Required class is missing from runtime linkage path or prior class initialization failed |
+| `UnsupportedClassVersionError` | Class file has a major/minor version unsupported by the runtime |
 
-`ClassNotFoundException` khác `NoClassDefFoundError`: exception thứ nhất thường xuất hiện từ API tải class tường minh như `Class.forName`, còn error thứ hai xuất hiện khi JVM cần resolve một class trong quá trình liên kết hoặc thực thi.
+`ClassNotFoundException` differs from `NoClassDefFoundError`: the former typically arises from explicit class-loading APIs such as `Class.forName`, whereas the latter arises when the JVM attempts to resolve a class during linkage or execution.
 
-Lỗi có thể chỉ xuất hiện khi một nhánh code được gọi lần đầu. Vì vậy, integration test phải thực thi method, reflection path, service provider và plugin path có liên quan, thay vì chỉ kiểm tra ứng dụng khởi động thành công.
+Errors may appear only when a branch is invoked for the first time. Integration tests must therefore exercise relevant methods, reflection paths, service providers, and plugin paths rather than only checking that the application boots.
 
-## 7. Kiểm tra dependency và API nội bộ JDK
+## 7. Checking Dependencies and JDK Internal APIs
 
-Các ứng dụng phụ thuộc vào package nội bộ như `sun.*`, `com.sun.*` hoặc `jdk.internal.*` có rủi ro cao khi nâng JDK. Những package này không phải API công khai được bảo đảm tương thích.
+Applications depending on internal packages such as `sun.*`, `com.sun.*`, or `jdk.internal.*` face high risk during JDK upgrades. These packages are not public APIs with compatibility guarantees.
 
-JDK 27 cung cấp `jdeps` để phân tích dependency của class, directory và JAR:
+JDK 27 provides `jdeps` to analyze dependencies of classes, directories, and JARs:
 
 ```bash
 jdeps --jdk-internals --recursive app.jar
@@ -233,19 +233,19 @@ jdeps --missing-deps app.jar
 jdeps --api-only --recursive app.jar
 ```
 
-- `--jdk-internals` tìm tham chiếu đến JDK internal API.
-- `--missing-deps` tìm dependency không resolve được trong classpath/module path đã cung cấp.
-- `--api-only` giới hạn phân tích ở dependency xuất hiện trong public/protected API signature.
+- `--jdk-internals` finds references to JDK internal APIs.
+- `--missing-deps` finds dependencies unresolved in the provided classpath/module path.
+- `--api-only` restricts analysis to dependencies appearing in public/protected API signatures.
 
-`jdeps` là phân tích tĩnh. Nó không tìm được mọi class được nạp động bằng tên chuỗi, mọi resource lookup hoặc mọi dependency được thêm qua plugin. Kết hợp nó với runtime test, log class loading và test triển khai plugin.
+`jdeps` is static analysis. It cannot find every dynamically loaded class by string name, every resource lookup, or every dependency added by plugins. Combine it with runtime tests, class-loading logs, and plugin deployment tests.
 
-Không dùng package nội bộ JDK làm API thay thế chỉ vì class public tương đương chưa dễ tìm. Hãy chuyển sang API Java SE, API JDK được export chính thức hoặc thư viện được duy trì và có hợp đồng tương thích.
+Do not use internal JDK packages as fallback APIs simply because public equivalents are harder to locate. Move to Java SE APIs, officially exported JDK APIs, or maintained libraries with compatibility contracts.
 
-## 8. Reflection, module access và framework
+## 8. Reflection, Module Access, and Frameworks
 
-Nâng JDK có thể làm lộ các giả định cũ về reflection. Từ hệ module Java, việc truy cập member private của package thuộc module khác phụ thuộc vào package đó có được `opens` cho module gọi hay không.
+Upgrading the JDK can expose old assumptions about reflection. With the Java module system, accessing private members of packages in other modules depends on whether that package is `opens` to the calling module.
 
-Ví dụ:
+Example:
 
 ```java
 Field field = LegacyModel.class.getDeclaredField("internalState");
@@ -254,46 +254,46 @@ if (field.trySetAccessible()) {
     Object value = field.get(model);
 } else {
     throw new IllegalStateException(
-            "Module/package không mở quyền reflection cho internalState");
+            "Module/package does not open reflective access for internalState");
 }
 ```
 
-`trySetAccessible()` trả về `false` nếu không thể suppress access checks. `setAccessible(true)` có thể ném `InaccessibleObjectException` khi module/package không mở quyền cần thiết.
+`trySetAccessible()` returns `false` if access checks cannot be suppressed. `setAccessible(true)` can throw `InaccessibleObjectException` when the module/package does not open the required access.
 
-Khi điều tra framework:
+When investigating frameworks:
 
-- Kiểm tra stack trace để xác định framework đang reflect vào package nào.
-- Ưu tiên API public, constructor/factory hoặc extension point chính thức của framework.
-- Nếu thật sự cần deep reflection giữa hai module do ứng dụng kiểm soát, khai báo `opens package.name to target.module;` trong `module-info.java`.
-- `--add-opens source.module/package=target.module` có thể dùng làm biện pháp chẩn đoán hoặc chuyển tiếp có kiểm soát, nhưng cần đưa cấu hình cần thiết vào deployment manifest và kế hoạch loại bỏ.
-- Không dựa vào `--illegal-access` như giải pháp hiện hành; cơ chế này đã bị loại bỏ sau giai đoạn chuyển tiếp của hệ module.
+- Inspect stack traces to identify which package the framework is reflecting into.
+- Prefer public APIs, constructors/factories, or official framework extension points.
+- If deep reflection between two application-controlled modules is genuinely required, declare `opens package.name to target.module;` in `module-info.java`.
+- `--add-opens source.module/package=target.module` can be used for diagnostics or controlled transition, but record required settings in deployment manifests along with a removal plan.
+- Do not rely on `--illegal-access` as a current solution; that mechanism was removed after the module system transition period.
 
-Kiểm thử reflection phải bao gồm cả classpath và module path nếu ứng dụng hỗ trợ hai kiểu triển khai. Framework có thể hoạt động trên unnamed module nhưng thất bại khi chạy trong named module do ranh giới `exports`/`opens` khác nhau.
+Reflection testing must cover both classpath and module path if the application supports both deployment modes. A framework may work in the unnamed module yet fail in a named module due to stricter `exports`/`opens` boundaries.
 
-## 9. Service loading và plugin discovery
+## 9. Service Loading and Plugin Discovery
 
-Ứng dụng có thể biên dịch và liên kết thành công nhưng vẫn thiếu service provider ở runtime. `ServiceLoader` tìm provider theo cách khác nhau tùy classpath, module path, class loader và module layer.
+An application may compile and link cleanly yet still miss service providers at runtime. `ServiceLoader` discovers providers differently depending on classpath, module path, class loaders, and module layers.
 
-### Provider trên classpath
+### Providers on the Classpath
 
-JAR provider cần resource:
+Provider JARs require the resource:
 
 ```text
 META-INF/services/com.example.PaymentGateway
 ```
 
-Nội dung là tên binary fully qualified của từng provider, mỗi tên một dòng:
+Its contents are the binary fully qualified names of each provider, one per line:
 
 ```text
 com.example.payment.stripe.StripeGateway
 com.example.payment.bank.BankGateway
 ```
 
-File cấu hình provider phải được đóng gói trong JAR và mã hóa UTF-8. Kiểm tra artifact thực tế bằng `jar tf` hoặc mở JAR để xác nhận resource có mặt và tên service khớp chính xác.
+The provider configuration file must be packaged in the JAR and UTF-8 encoded. Inspect the actual artifact with `jar tf` or by opening the JAR to verify the resource exists and the service name matches exactly.
 
-### Provider trên module path
+### Providers on the Module Path
 
-Module ứng dụng khai báo service mà nó sử dụng:
+The consuming module declares the service it uses:
 
 ```java
 module com.example.checkout {
@@ -302,7 +302,7 @@ module com.example.checkout {
 }
 ```
 
-Module provider khai báo implementation:
+The provider module declares its implementation:
 
 ```java
 module com.example.payment.stripe {
@@ -312,48 +312,48 @@ module com.example.payment.stripe {
 }
 ```
 
-`uses` và `provides` là một phần của module descriptor. Việc chỉ đặt JAR lên module path mà không khai báo đúng service directive có thể khiến provider không được tìm thấy như mong đợi.
+`uses` and `provides` are part of the module descriptor. Simply placing a JAR on the module path without declaring proper service directives can prevent providers from being discovered as expected.
 
-### Lỗi runtime của ServiceLoader
+### `ServiceLoader` Runtime Errors
 
-Provider được tìm và khởi tạo lazy khi iterator/stream duyệt tới nó. `ServiceConfigurationError` có thể xuất hiện khi provider class không load được, không có constructor/provider method hợp lệ hoặc provider khởi tạo thất bại.
+Providers are discovered and instantiated lazily as the iterator/stream traverses them. `ServiceConfigurationError` can occur if a provider class fails to load, lacks a valid constructor/provider method, or fails initialization.
 
-Không dựa vào thứ tự provider giữa các module/layer nếu hợp đồng ứng dụng không quy định thứ tự. Nếu ứng dụng cần một provider cụ thể, hãy cấu hình lựa chọn bằng tên/priority rõ ràng thay vì phụ thuộc thứ tự discovery.
+Do not rely on provider order across modules/layers unless the application contract specifies ordering. If the application needs a specific provider, configure selection by explicit name/priority rather than discovery order.
 
-Regression test cần chạy ít nhất:
+Regression tests should cover at least:
 
-- Classpath với `META-INF/services`.
-- Module path với `uses`/`provides`.
-- Module layer hoặc plugin class loader nếu sản phẩm sử dụng.
-- Trường hợp thiếu provider, provider trùng, provider khởi tạo lỗi và provider phụ thuộc library khác.
+- Classpath with `META-INF/services`.
+- Module path with `uses`/`provides`.
+- Module layers or plugin class loaders if used by the product.
+- Missing providers, duplicate providers, failing provider initialization, and providers depending on other libraries.
 
-## 10. Serialization compatibility và dữ liệu đã lưu
+## 10. Serialization Compatibility and Stored Data
 
-Binary compatibility của class không đảm bảo serialized data compatibility. Một class vẫn có thể load và link nhưng không đọc được stream cũ do `serialVersionUID`, serialized field, class hierarchy hoặc custom serialization protocol thay đổi.
+Binary compatibility of a class does not guarantee serialized data compatibility. A class may load and link yet fail to read old streams due to changes in `serialVersionUID`, serialized fields, class hierarchy, or custom serialization protocols.
 
-Với class `Serializable` thông thường, cần kiểm tra:
+For ordinary `Serializable` classes, verify:
 
-- `serialVersionUID` được giữ theo serialized form đã phát hành.
-- Field name và field type trong stream có còn tương thích không.
-- Thay đổi superclass/interface có ảnh hưởng serialized class hierarchy không.
-- `writeObject`, `readObject`, `readObjectNoData`, `writeReplace`, `readResolve` và `serialPersistentFields` có đúng chữ ký và logic không.
-- Các invariant nghiệp vụ có còn được khôi phục đúng khi field mới nhận giá trị mặc định không.
+- `serialVersionUID` matches the published serialized form.
+- Field names and types in the stream remain compatible.
+- Superclass/interface changes do not break the serialized class hierarchy.
+- `writeObject`, `readObject`, `readObjectNoData`, `writeReplace`, `readResolve`, and `serialPersistentFields` have correct signatures and logic.
+- Business invariants are still restored properly when new fields receive default values.
 
-Ví dụ, thêm field vào class có thể đọc được từ stream cũ, nhưng field mới sẽ nhận `null`, `0` hoặc `false` nếu không có logic khởi tạo phù hợp. Đổi kiểu primitive field hoặc thay đổi hierarchy có thể không tương thích. Giữ UID không tự sửa được mọi thay đổi schema.
+For example, adding a field may still read older streams, but the new field receives `null`, `0`, or `false` without custom initialization logic. Changing primitive field types or altering hierarchy may be incompatible. Keeping the UID alone does not fix every schema change.
 
-Hãy giữ fixture serialized data được tạo bởi từng phiên bản producer còn được hỗ trợ. Mỗi fixture cần có expected business state sau khi deserialize, không chỉ kiểm tra không ném exception. Nếu dùng `ObjectInputFilter`, cấu hình filter trong test để bảo đảm class hợp lệ vẫn được phép và class ngoài hợp đồng vẫn bị từ chối.
+Maintain serialized data fixtures produced by every still-supported producer version. Each fixture should assert expected business state after deserialization rather than merely checking that no exception was thrown. When using `ObjectInputFilter`, configure filters in tests to confirm valid classes remain permitted while out-of-contract classes are rejected.
 
-Không dùng dữ liệu serialized từ nguồn không tin cậy làm fixture tùy tiện trong CI. Bảo vệ fixture và chỉ deserialize dữ liệu đã được kiểm soát bằng allow-list phù hợp.
+Do not use untrusted serialized data as arbitrary fixtures in CI. Protect fixtures and deserialize only data controlled by appropriate allow-lists.
 
-## 11. Kiểm thử behavioral compatibility theo môi trường
+## 11. Testing Behavioral Compatibility Across Environments
 
-Một thay đổi JDK có thể ảnh hưởng kết quả định dạng, parsing hoặc xử lý thời gian dù code vẫn compile và link. Hãy kiểm tra các phụ thuộc môi trường thường bị bỏ qua.
+A JDK upgrade can affect formatting, parsing, or time handling even when code still compiles and links. Test commonly overlooked environment dependencies.
 
 ### Locale
 
-Default `Locale` được xác định khi JVM khởi động từ môi trường và các system property như `user.language`, `user.script`, `user.country`, `user.variant` và `user.extensions`. Các API định dạng số, tiền tệ, ngày tháng và resource bundle có thể cho kết quả khác giữa máy developer, CI và production.
+The default `Locale` is determined at JVM startup from the environment and system properties such as `user.language`, `user.script`, `user.country`, `user.variant`, and `user.extensions`. APIs formatting numbers, currencies, dates, and resource bundles can produce different output across developer machines, CI, and production.
 
-Với dữ liệu máy đọc hoặc protocol, chỉ định locale rõ ràng:
+For machine-readable data or protocols, specify a locale explicitly:
 
 ```java
 String amount = NumberFormat.getNumberInstance(Locale.ROOT)
@@ -363,13 +363,13 @@ DateTimeFormatter formatter = DateTimeFormatter
         .ofPattern("uuuu-MM-dd", Locale.ROOT);
 ```
 
-Với nội dung hiển thị cho người dùng, dùng locale của user/request một cách tường minh. Đừng dùng default locale toàn JVM để tạo key, file name, decimal string hoặc nội dung protocol.
+For user-facing output, pass the user/request locale explicitly. Never use the JVM-wide default locale to generate keys, filenames, decimal strings, or protocol payloads.
 
-### Timezone và TZDB
+### Timezone and TZDB
 
-`ZoneId.systemDefault()` phụ thuộc timezone của môi trường. `ZoneRulesProvider` cung cấp quy tắc timezone và dữ liệu TZDB có thể được cập nhật giữa các JDK. JDK 27 chứa IANA timezone database 2026b; khi quy định giờ mùa hè hoặc lịch sử timezone thay đổi, kết quả chuyển đổi local date-time sang instant có thể khác so với runtime cũ.
+`ZoneId.systemDefault()` depends on the host timezone. `ZoneRulesProvider` supplies timezone rules, and TZDB data can update across JDK releases. JDK 27 includes IANA timezone database 2026b; when daylight saving rules or historical timezone rules change, converting local date-times to instants may differ from older runtimes.
 
-Hãy dùng `Instant` để lưu thời điểm tuyệt đối, giữ `ZoneId` vùng khi nghiệp vụ cần múi giờ địa lý, và chỉ định timezone rõ ràng khi format hoặc tính lịch:
+Use `Instant` to store absolute points in time, keep regional `ZoneId` values when business logic requires geographical timezones, and specify timezones explicitly when formatting or scheduling:
 
 ```java
 ZonedDateTime scheduled = LocalDateTime
@@ -379,121 +379,121 @@ ZonedDateTime scheduled = LocalDateTime
 String text = DateTimeFormatter.ISO_ZONED_DATE_TIME.format(scheduled);
 ```
 
-Không mặc định rằng cùng một `ZoneId` luôn có offset tương lai giống nhau giữa các phiên bản TZDB. Kiểm thử các thời điểm sát DST gap/overlap, ngày chuyển đổi chính sách và dữ liệu lịch sử. Nếu lưu `ZoneId`, runtime khác có thể không có đúng ruleset đã dùng khi ghi; kiểm tra `ZoneRulesException` và quy trình xử lý dữ liệu.
+Do not assume the same `ZoneId` always produces identical future offsets across TZDB versions. Test timestamps near DST gaps/overlaps, rule-change dates, and historical records. When persisting `ZoneId`, another runtime might lack the exact ruleset used when writing; test `ZoneRulesException` and data handling procedures.
 
 ### Charset
 
-Từ JDK 18, UTF-8 là default charset cho các API Java SE dùng default charset trên mọi hệ điều hành theo JEP 400. JDK 17 trở về trước thường phụ thuộc locale/code page của host. Vì vậy, file text cũ được ghi bằng Windows code page hoặc encoding địa phương có thể bị đọc sai khi nâng lên JDK mới.
+Since JDK 18, UTF-8 is the default charset for Java SE APIs using the default charset across all operating systems under JEP 400. JDK 17 and earlier often depended on the host locale/code page. Consequently, older text files written with Windows code pages or local encodings may be misread when upgrading to a newer JDK.
 
-Đừng dùng default charset cho định dạng lưu trữ hoặc protocol. Chỉ định rõ:
+Never rely on the default charset for storage formats or protocols. Specify explicitly:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-    // đọc dữ liệu UTF-8 đã được quy định trong format
+    // read UTF-8 data required by the format
 }
 
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 ```
 
-Lưu ý `System.in`, `System.out` và `System.err` có encoding riêng qua `stdin.encoding`, `stdout.encoding`, `stderr.encoding`; chúng không nhất thiết bằng `Charset.defaultCharset()`. Nếu chương trình CLI được dùng bởi script hoặc pipe, cần test encoding của cả hai phía.
+Note that `System.in`, `System.out`, and `System.err` have their own encodings via `stdin.encoding`, `stdout.encoding`, and `stderr.encoding`; they do not necessarily equal `Charset.defaultCharset()`. If a CLI program is invoked by scripts or pipes, test encoding on both ends.
 
-`-Dfile.encoding=COMPAT` trên JDK 18 trở lên có thể dùng trong điều tra để tái hiện hành vi default charset cũ; đây không phải cách sửa lâu dài cho dữ liệu không khai báo encoding. Với dữ liệu cũ, xác định encoding thật và đọc bằng charset tường minh.
+`-Dfile.encoding=COMPAT` on JDK 18+ can be used during investigation to reproduce legacy default charset behavior; it is not a permanent fix for undeclared data encodings. For legacy data, determine the true encoding and read with an explicit charset.
 
-## 12. Kiểm tra các thay đổi hành vi từ JDK release notes
+## 12. Checking Behavioral Changes in JDK Release Notes
 
-Mỗi release JDK có thể có behavioral incompatibility hoặc thay đổi mặc định. Khi nâng nhiều release, đừng chỉ đọc release notes của release cuối cùng. Hãy kiểm tra các thay đổi từ JDK hiện tại đến JDK đích theo từng release và migration guide.
+Every JDK release can introduce behavioral incompatibilities or default changes. When jumping multiple releases, do not read only the final release's notes. Review changes release-by-release from the current JDK to the target JDK alongside migration guides.
 
-Quy trình tham khảo trên JDK 27:
+Reference checklist on JDK 27:
 
-1. Đọc Oracle JDK 27 Migration Guide và Significant Changes.
-2. Đọc consolidated release notes cho từng release trung gian mà ứng dụng đi qua.
-3. Tìm mục source, binary, behavioral compatibility và removed/deprecated APIs.
-4. Kiểm tra cờ JVM cũ, internal API, default charset, locale/timezone data, security policy, TLS provider và serialization.
-5. Chạy `jdeps`, compile source và binary test trước khi chạy behavioral suite.
-6. Ghi lại từng thay đổi có ảnh hưởng, cách kiểm tra và quyết định giữ/sửa.
+1. Read the Oracle JDK 27 Migration Guide and Significant Changes.
+2. Read consolidated release notes for every intermediate release crossed.
+3. Look for source, binary, and behavioral compatibility notes as well as removed/deprecated APIs.
+4. Check legacy JVM flags, internal APIs, default charsets, locale/timezone data, security policies, TLS providers, and serialization.
+5. Run `jdeps`, source compilation, and binary tests before running the behavioral suite.
+6. Document each impacting change, how it was verified, and the keep/fix decision.
 
-JDK 27 release notes mô tả ba loại incompatibility source, binary và behavioral. Migration Guide cũng khuyến nghị thử chạy ứng dụng trên JDK mới trước, sau đó nâng dependency, compile khi cần và chạy `jdeps`; khi ứng dụng khởi động được, vẫn phải kiểm tra kỹ test để bảo đảm behavior không đổi.
+JDK 27 release notes describe three kinds of incompatibility: source, binary, and behavioral. The Migration Guide also recommends trying to run the application on the new JDK first, then upgrading dependencies, recompiling when needed, and running `jdeps`; even when the application starts, run thorough tests to ensure behavior remains unchanged.
 
-## 13. Xây dựng migration regression suite
+## 13. Building a Migration Regression Suite
 
-Một migration suite nên có các nhóm test độc lập để biết chính xác lớp tương thích nào bị hỏng.
+A migration suite should separate independent test groups so you know exactly which compatibility layer broke.
 
-| Nhóm test | Input | Điều kiện pass |
+| Test Group | Input | Pass Criteria |
 | --- | --- | --- |
-| Source compile | Source cũ, test source, generated source | Biên dịch được bằng JDK 27 với `--release` mục tiêu |
-| API signature | Baseline JAR và candidate JAR | Không có API break ngoài thay đổi đã được chấp thuận |
-| Binary linkage | Binary consumer cũ + dependency mới | Load/link và thực thi các đường code quan trọng không có linkage error |
-| Class-file version | Toàn bộ class trong artifact/dependency | Major/minor version phù hợp runtime tối thiểu; không có preview marker ngoài chủ đích |
-| Reflection | Framework, plugin, serializer, DI/ORM | Member cần truy cập được qua public API hoặc module `opens` hợp lệ |
-| Service loading | Classpath/module path/plugin layer | Provider được tìm đúng, khởi tạo được, lỗi được phát hiện rõ |
-| Serialization | Fixture từ các producer version cũ | Deserialize và khôi phục đúng state nghiệp vụ; filter vẫn từ chối class ngoài allow-list |
-| Locale/timezone | Locale và TZDB đại diện | Kết quả parsing/formatting/tính lịch đúng theo policy |
-| Charset | UTF-8 và fixture legacy encoding | Byte/text không bị mojibake hoặc thay đổi ngoài hợp đồng |
-| End-to-end | Workload nghiệp vụ thật | SLO, dữ liệu, side effect và tích hợp giữ đúng kỳ vọng |
+| Source compile | Old sources, test sources, generated sources | Compiles on JDK 27 with target `--release` |
+| API signature | Baseline JAR and candidate JAR | No unapproved API breaks |
+| Binary linkage | Old consumer binary + new dependencies | Loads/links and executes critical code paths with zero linkage errors |
+| Class-file version | All classes in artifact/dependencies | Major/minor versions fit minimum runtime; no unintended preview markers |
+| Reflection | Frameworks, plugins, serializers, DI/ORM | Required members accessible via public APIs or valid module `opens` |
+| Service loading | Classpath/module path/plugin layers | Providers discovered, instantiated, and errors detected clearly |
+| Serialization | Fixtures from older producer versions | Deserializes and restores business state; filters still reject non-allowlisted classes |
+| Locale/timezone | Representative locales and TZDB | Parsing/formatting/scheduling results match policy |
+| Charset | UTF-8 and legacy encoding fixtures | Bytes/text free of mojibake or out-of-contract changes |
+| End-to-end | Real business workloads | SLOs, data, side effects, and integrations meet expectations |
 
-### Kiểm thử source và binary song song
+### Parallel Source and Binary Testing
 
-Với mỗi thư viện nội bộ:
+For each internal library:
 
-1. Compile một consumer source sạch với API candidate.
-2. Chạy binary consumer đã build từ baseline với API candidate mà không rebuild.
-3. Chạy consumer mới với API candidate.
-4. So sánh lỗi compile, linkage error và kết quả nghiệp vụ.
+1. Compile a clean source consumer against the candidate API.
+2. Run a consumer binary built against the baseline with the candidate API without rebuilding.
+3. Run the new consumer against the candidate API.
+4. Compare compile errors, linkage errors, and business outputs.
 
-Ba lượt này giúp phân biệt lỗi source, binary và behavioral. Nếu chỉ chạy consumer mới, có thể bỏ sót binary cũ còn được triển khai ở một service khác.
+These three passes distinguish source, binary, and behavioral errors. Testing only rebuilt consumers can miss older binaries still deployed in another service.
 
-### Kiểm thử dữ liệu và side effect
+### Testing Data and Side Effects
 
-Regression suite cần kiểm tra không chỉ return value mà còn:
+Regression suites must verify not only return values, but also:
 
-- Database writes, transaction boundary và schema mapping.
-- Message key, ordering, retry và idempotency.
-- File format, encoding, newline và tên file.
-- Serialization/deserialization, cache key và persisted state.
-- Service provider được chọn, plugin lifecycle và class loader.
-- Log/metrics/trace labels nếu chúng là hợp đồng vận hành.
-- Threading, scheduling, timeout và resource cleanup.
+- Database writes, transaction boundaries, and schema mappings.
+- Message keys, ordering, retries, and idempotency.
+- File formats, encodings, newlines, and filenames.
+- Serialization/deserialization, cache keys, and persisted state.
+- Selected service providers, plugin lifecycles, and class loaders.
+- Log/metric/trace labels if they are operational contracts.
+- Threading, scheduling, timeouts, and resource cleanup.
 
-Khi test snapshot, chỉ snapshot phần output ổn định theo hợp đồng. Không nên khóa chặt toàn bộ stack trace, timestamp, locale-specific text hoặc thứ tự provider nếu các yếu tố đó không được quy định.
+When snapshot testing, snapshot only outputs guaranteed stable by contract. Avoid locking down entire stack traces, timestamps, locale-specific text, or provider order when those details are unspecified.
 
-## 14. Quy trình nâng cấp và tiêu chí chấp nhận
+## 14. Upgrade Workflow and Acceptance Criteria
 
-Một quy trình thực tế có thể chia thành các bước:
+A practical workflow can be divided into steps:
 
-1. **Inventory:** liệt kê runtime, build tool, dependency, agent, plugin, API nội bộ và dữ liệu lưu trữ.
-2. **Compile:** dùng JDK 27 với `--release` tương ứng runtime tối thiểu; xử lý warning/error source.
-3. **API review:** so sánh signature baseline/candidate và phân loại thay đổi source/binary.
-4. **Binary test:** chạy binary cũ với thư viện mới; xử lý linkage errors và class-file version.
-5. **Runtime integration:** test reflection, module boundaries, ServiceLoader, class loader và plugin.
-6. **Data compatibility:** chạy fixture serialization và dữ liệu lưu trữ lịch sử.
-7. **Behavior matrix:** chạy locale, timezone, charset, OS, container và timezone database đại diện.
-8. **End-to-end:** chạy migration regression suite, load test và kiểm tra SLO.
-9. **Canary:** triển khai một phần traffic, theo dõi error rate, latency, logs và dữ liệu thực tế.
-10. **Rollback:** giữ artifact, JDK image và cấu hình trước nâng cấp; xác minh khả năng quay lại mà không làm mất hoặc biến đổi dữ liệu.
+1. **Inventory:** list runtimes, build tools, dependencies, agents, plugins, internal APIs, and stored data.
+2. **Compile:** use JDK 27 with `--release` matching minimum runtime; resolve source warnings/errors.
+3. **API review:** compare baseline/candidate signatures and classify source/binary changes.
+4. **Binary test:** run old binaries with new libraries; fix linkage errors and class-file versions.
+5. **Runtime integration:** test reflection, module boundaries, `ServiceLoader`, class loaders, and plugins.
+6. **Data compatibility:** run serialization fixtures and historical stored data.
+7. **Behavior matrix:** run across representative locales, timezones, charsets, OSes, containers, and timezone databases.
+8. **End-to-end:** run the migration regression suite, load tests, and SLO checks.
+9. **Canary:** shift partial traffic, monitor error rates, latency, logs, and live data.
+10. **Rollback:** retain pre-upgrade artifacts, JDK images, and configs; verify rollback does not lose or corrupt data.
 
-Chỉ chấp nhận nâng cấp khi:
+Accept the upgrade only when:
 
-- Source consumer được hỗ trợ compile với `--release` mục tiêu.
-- Binary consumer cũ được hỗ trợ link/run hoặc có kế hoạch rebuild được phê duyệt.
-- API break được ghi nhận và có versioning/migration plan.
-- Không có class-file version hoặc preview dependency ngoài chủ đích.
-- Reflection, ServiceLoader và module path hoạt động như deployment thật.
-- Fixture dữ liệu cũ được đọc đúng hoặc đã có migration rõ ràng.
-- Behavioral regression suite đạt và SLO không suy giảm ngoài ngưỡng đã định.
-- Có kế hoạch rollback và kiểm chứng dữ liệu sau rollback.
+- Supported consumer sources compile with the target `--release`.
+- Supported legacy consumer binaries link/run or have an approved rebuild plan.
+- API breaks are documented with a versioning/migration plan.
+- No unintended class-file versions or preview dependencies exist.
+- Reflection, `ServiceLoader`, and module paths operate like real deployment.
+- Old data fixtures read cleanly or have an explicit migration path.
+- Behavioral regression suite passes and SLOs do not degrade beyond thresholds.
+- Rollback plan exists and post-rollback data integrity is verified.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-- **“`--release` chứng minh binary compatibility.”** Không. Nó kiểm tra source/API target và tạo bytecode target; binary cũ cần được chạy riêng với dependency mới.
-- **“JAR build được trên JDK 27 thì chạy được trên mọi JDK cũ.”** Không. Class-file major version và API được gọi phải nằm trong phạm vi runtime đích.
-- **“API signature không đổi nghĩa là hành vi không đổi.”** Không. Method có thể giữ descriptor nhưng đổi semantics, exception hoặc side effect.
-- **“Thêm overload luôn an toàn.”** Binary cũ có thể vẫn link, nhưng source cũ có thể trở nên ambiguous khi compile lại.
-- **“JVM khởi động thành công là migration pass.”** Không. Nhiều linkage, reflection, service loading hoặc serialization path chỉ lỗi khi được sử dụng.
-- **“Locale/timezone/charset là cấu hình ngoài ứng dụng.”** Chúng ảnh hưởng trực tiếp parsing, formatting, lịch và dữ liệu byte/text.
-- **“Giữ `serialVersionUID` là đủ.”** Không. Field type, hierarchy và custom serialization protocol vẫn có thể không tương thích.
-- **“`--add-opens` giải quyết triệt để reflection.”** Không. Đây chỉ là cấu hình mở package; cần xác định API/module contract và thu hẹp quyền mở.
+- **"`--release` proves binary compatibility."** No. It checks source/API targets and emits target bytecode; old binaries must be executed separately against new dependencies.
+- **"A JAR built on JDK 27 runs on every older JDK."** No. Class-file major version and called APIs must fit the target runtime.
+- **"Unchanged API signatures mean unchanged behavior."** No. A method can retain its descriptor while altering semantics, exceptions, or side effects.
+- **"Adding an overload is always safe."** Old binaries may still link, while old source can become ambiguous when recompiled.
+- **"The JVM starting means the migration passed."** No. Many linkage, reflection, service loading, or serialization paths fail only when invoked.
+- **"Locale/timezone/charset are external configuration."** They directly affect parsing, formatting, scheduling, and byte/text data.
+- **"Keeping `serialVersionUID` is enough."** No. Field types, hierarchies, and custom serialization protocols can still break compatibility.
+- **"`--add-opens` solves reflection completely."** No. It merely opens packages; determine the API/module contract and narrow openings.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 27 Release Notes — Kinds of Compatibility](https://www.oracle.com/java/technologies/javase/27all-relnotes.html)
 - [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html)

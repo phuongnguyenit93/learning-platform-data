@@ -1,32 +1,32 @@
-# `Duration.MIN`, `Duration.MAX` và giá trị biên
+# `Duration.MIN`, `Duration.MAX`, and Boundary Values
 
-Java 26 bổ sung hai hằng `Duration.MIN` và `Duration.MAX` để biểu diễn chính xác hai đầu của miền giá trị mà `java.time.Duration` hỗ trợ. Chúng hữu ích khi viết thuật toán cần giá trị khởi tạo cực tiểu/cực đại, kiểm thử overflow và xử lý các khoảng thời gian rất lớn. Tuy nhiên, `Duration` vẫn là một giá trị thời gian hữu hạn; `MIN` và `MAX` không có nghĩa là âm vô cực, dương vô cực hoặc “không giới hạn thời gian”.
+Java 26 adds two constants, `Duration.MIN` and `Duration.MAX`, to represent the exact two ends of the value range supported by `java.time.Duration`. They are useful when writing algorithms that need minimum/maximum initial values, testing overflow, and handling very large time intervals. However, `Duration` remains a finite time value; `MIN` and `MAX` do not mean negative infinity, positive infinity, or "unlimited time."
 
-`Duration.MIN` và `Duration.MAX` là API chính thức từ JDK 26 (`Since: 26`), không phải preview hay incubator. JDK 25 trở xuống chỉ có `Duration.ZERO`; nếu cần tương thích source với JDK cũ, có thể tạo hai giá trị biên bằng các factory `ofSeconds` đã tồn tại từ Java 8.
+`Duration.MIN` and `Duration.MAX` are official APIs starting in JDK 26 (`Since: 26`), not preview or incubator features. JDK 25 and earlier only have `Duration.ZERO`; if source compatibility with older JDKs is needed, the two boundary values can be constructed using the `ofSeconds` factories that have existed since Java 8.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cấu trúc giây và nano giây của `Duration` và cách chuẩn hóa giá trị âm.
-- Xác định chính xác giá trị của `Duration.MIN` và `Duration.MAX`.
-- Giải thích vì sao miền `Duration` bất đối xứng và tại sao `abs()` của `MIN` có thể overflow.
-- Dự đoán các phép cộng, trừ, nhân, đổi đơn vị và chuyển đổi có thể ném `ArithmeticException`.
-- Viết test cho các giá trị sát biên và xác nhận trường hợp overflow.
-- Phân biệt giới hạn của `Duration` với giới hạn của `Instant`.
-- Dùng `Instant.plusSaturating(Duration)` khi nghiệp vụ muốn giới hạn kết quả ở `Instant.MIN` hoặc `Instant.MAX`.
-- Chọn cách biểu diễn sentinel và timeout mà không nhầm một giá trị hữu hạn với vô cực.
+- Describe the seconds and nanoseconds structure of `Duration` and how negative values are normalized.
+- Identify the exact values of `Duration.MIN` and `Duration.MAX`.
+- Explain why the `Duration` range is asymmetric and why `abs()` of `MIN` can overflow.
+- Predict which addition, subtraction, multiplication, unit conversion, and transformation operations can throw `ArithmeticException`.
+- Write tests for near-boundary values and verify overflow cases.
+- Distinguish the bounds of `Duration` from the bounds of `Instant`.
+- Use `Instant.plusSaturating(Duration)` when business logic wants results clamped to `Instant.MIN` or `Instant.MAX`.
+- Choose how to represent sentinels and timeouts without confusing a finite value with infinity.
 
-## 1. `Duration` lưu trữ thời gian như thế nào?
+## 1. How Does `Duration` Store Time?
 
-`Duration` biểu diễn một khoảng thời gian theo giây và nano giây. Đây là giá trị có hướng: có thể dương, bằng không hoặc âm. Lớp này immutable và thread-safe; hai đối tượng có cùng giá trị được xem là tương đương. Vì là value-based class, không dùng instance `Duration` làm monitor cho `synchronized`.
+`Duration` represents an amount of time in seconds and nanoseconds. It is a directed value: it can be positive, zero, or negative. The class is immutable and thread-safe; two objects with the same value are considered equivalent. Because it is a value-based class, do not use a `Duration` instance as a monitor for `synchronized`.
 
-Về mặt biểu diễn, một `Duration` gồm hai phần:
+In terms of representation, a `Duration` consists of two parts:
 
-- `seconds`: kiểu `long`.
-- `nanos`: kiểu `int`, luôn nằm trong khoảng từ `0` đến `999_999_999`.
+- `seconds`: type `long`.
+- `nanos`: type `int`, always in the range from `0` to `999_999_999`.
 
-Tổng thời lượng bằng số giây cộng phần nano giây điều chỉnh. Phần nano luôn không âm, kể cả khi tổng thời lượng là số âm. Ví dụ:
+The total duration equals the seconds field plus the nanosecond adjustment. The nanosecond part is always non-negative, even when the total duration is negative. For example:
 
 ```java
 Duration negativeOneNano = Duration.ofNanos(-1);
@@ -35,13 +35,13 @@ System.out.println(negativeOneNano.getSeconds()); // -1
 System.out.println(negativeOneNano.getNano());    // 999999999
 ```
 
-Giá trị trên tương đương `-1 giây + 999_999_999 nano giây`, tức `-1 nano giây`. Không được đọc `getNano()` rồi kết luận rằng duration này dương. Dấu của tổng giá trị phải được xác định từ toàn bộ cặp giây/nano; dùng `isNegative()`, `isZero()` và `isPositive()` khi cần phân loại.
+The value above is equivalent to `-1 second + 999_999_999 nanoseconds`, i.e., `-1 nanosecond`. Do not read `getNano()` and conclude that this duration is positive. The sign of the total value must be determined from the entire seconds/nanos pair; use `isNegative()`, `isZero()`, and `isPositive()` when classifying.
 
-`Duration` cũng không phải `Period`. `Duration.ofDays(1)` luôn tương đương đúng 24 giờ (86.400 giây), không phải “một ngày theo lịch” có thể dài 23 hoặc 25 giờ do chuyển đổi daylight saving time. Với tháng, năm và đơn vị lịch, dùng các kiểu date-based phù hợp như `Period` hoặc thao tác trên `ZonedDateTime`.
+`Duration` is also not `Period`. `Duration.ofDays(1)` is always equivalent to exactly 24 hours (86,400 seconds), not "one calendar day" which could be 23 or 25 hours due to daylight saving time transitions. For months, years, and calendar units, use appropriate date-based types such as `Period` or operations on `ZonedDateTime`.
 
-## 2. Hai đầu của miền giá trị trong Java 26
+## 2. The Two Ends of the Value Range in Java 26
 
-Java 26 bổ sung:
+Java 26 adds:
 
 ```java
 import java.time.Duration;
@@ -51,15 +51,15 @@ Duration max = Duration.MAX;
 Duration zero = Duration.ZERO;
 ```
 
-Giá trị chính xác:
+Exact values:
 
-| Hằng | `getSeconds()` | `getNano()` | Ý nghĩa |
+| Constant | `getSeconds()` | `getNano()` | Meaning |
 |---|---:|---:|---|
-| `Duration.MIN` | `Long.MIN_VALUE` | `0` | Duration nhỏ nhất, âm nhất |
-| `Duration.ZERO` | `0` | `0` | Không có thời lượng |
-| `Duration.MAX` | `Long.MAX_VALUE` | `999_999_999` | Duration lớn nhất, dương nhất |
+| `Duration.MIN` | `Long.MIN_VALUE` | `0` | Smallest, most negative Duration |
+| `Duration.ZERO` | `0` | `0` | Zero duration |
+| `Duration.MAX` | `Long.MAX_VALUE` | `999_999_999` | Largest, most positive Duration |
 
-Có thể xác nhận bằng code:
+This can be verified in code:
 
 ```java
 System.out.println(Duration.MIN.getSeconds() == Long.MIN_VALUE); // true
@@ -69,13 +69,13 @@ System.out.println(Duration.MAX.getSeconds() == Long.MAX_VALUE); // true
 System.out.println(Duration.MAX.getNano() == 999_999_999);       // true
 ```
 
-Miền giá trị không đối xứng quanh zero. Phần giây nhỏ nhất là `-2^63`, trong khi phần giây lớn nhất là `2^63 - 1` và còn có thể cộng thêm `999_999_999` nano giây. Vì vậy không tồn tại một giá trị dương có độ lớn bằng `Duration.MIN`.
+The range is not symmetric around zero. The smallest seconds part is `-2^63`, while the largest seconds part is `2^63 - 1` plus an additional `999_999_999` nanoseconds. Therefore, no positive value exists with the same magnitude as `Duration.MIN`.
 
-Hai hằng này được thiết kế để dùng làm giá trị biên hoặc sentinel trong thuật toán và test. API ghi rõ cần thận trọng khi thực hiện số học với chúng vì nguy cơ `ArithmeticException` hoặc `DateTimeException` cao.
+These two constants are designed for use as boundary values or sentinels in algorithms and tests. The API notes caution when performing arithmetic with them due to the high risk of `ArithmeticException` or `DateTimeException`.
 
-## 3. Tạo lại giá trị biên bằng factory
+## 3. Recreating Boundary Values Using Factories
 
-`Duration.ofSeconds(long)` và `Duration.ofSeconds(long, long)` đã có từ Java 8. Do đó, trên JDK 25 trở xuống, có thể biểu diễn hai đầu miền như sau:
+`Duration.ofSeconds(long)` and `Duration.ofSeconds(long, long)` have existed since Java 8. Thus, on JDK 25 and earlier, the two ends of the range can be represented as follows:
 
 ```java
 static final Duration MIN_SUPPORTED_DURATION =
@@ -85,9 +85,9 @@ static final Duration MAX_SUPPORTED_DURATION =
         Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
 ```
 
-Trên JDK 26 trở lên, nên dùng trực tiếp `Duration.MIN` và `Duration.MAX` để diễn đạt ý định rõ ràng. Nếu một thư viện cần biên dịch bằng `--release 25`, không tham chiếu hai field mới vì chúng chưa có trong API Java 25.
+On JDK 26 and later, use `Duration.MIN` and `Duration.MAX` directly to express intent clearly. If a library must compile with `--release 25`, do not reference the two new fields because they do not yet exist in the Java 25 API.
 
-Factory hai tham số chuẩn hóa `nanoAdjustment` vào khoảng `0..999_999_999`, đồng thời điều chỉnh phần giây. Ví dụ:
+The two-argument factory normalizes `nanoAdjustment` into `0..999_999_999`, adjusting the seconds part accordingly. For example:
 
 ```java
 Duration a = Duration.ofSeconds(3, 1);
@@ -98,23 +98,23 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.equals(c)); // true
 ```
 
-Việc chuẩn hóa có thể làm phần giây vượt khỏi `long`. Nếu điều chỉnh khiến giá trị vượt miền `Duration`, factory ném `ArithmeticException`. Ví dụ tạo một nano giây nhỏ hơn `MIN` hoặc lớn hơn `MAX` sẽ thất bại thay vì wrap-around.
+Normalization can push the seconds part outside `long`. If the adjustment causes the value to exceed the `Duration` range, the factory throws `ArithmeticException`. For example, creating one nanosecond less than `MIN` or greater than `MAX` will fail rather than wrap around.
 
-## 4. Vì sao `abs(Duration.MIN)` bị overflow?
+## 4. Why Does `abs(Duration.MIN)` Overflow?
 
-Với số nguyên có dấu 64-bit:
+For 64-bit signed integers:
 
 - `Long.MIN_VALUE = -9_223_372_036_854_775_808`.
 - `Long.MAX_VALUE =  9_223_372_036_854_775_807`.
 
-Không có số `long` dương tương ứng với trị tuyệt đối của `Long.MIN_VALUE`. `Duration` có thêm nano giây nhưng phần đó không thể bù cho một giây vượt khỏi miền lưu trữ. Vì thế:
+There is no positive `long` corresponding to the absolute value of `Long.MIN_VALUE`. `Duration` adds nanoseconds, but that part cannot compensate for a full second beyond the storage range. Thus:
 
 ```java
 Duration.MIN.negated(); // ArithmeticException
 Duration.MIN.abs();     // ArithmeticException
 ```
 
-Trong khi đó, nhiều phép toán ở sát biên vẫn hợp lệ:
+Meanwhile, many operations near the boundaries remain valid:
 
 ```java
 Duration justAboveMin = Duration.MIN.plusNanos(1);
@@ -127,24 +127,24 @@ System.out.println(justBelowMax.getSeconds() == Long.MAX_VALUE); // true
 System.out.println(justBelowMax.getNano() == 999_999_998);       // true
 ```
 
-Một quan hệ biên hữu ích khác:
+Another useful boundary relationship:
 
 ```java
 Duration result = Duration.MIN.plus(Duration.MAX);
 System.out.println(result.equals(Duration.ofNanos(-1))); // true
 ```
 
-Tổng của hai đầu miền là `-1 nano giây`, vì phần giây `Long.MIN_VALUE + Long.MAX_VALUE` bằng `-1`, cộng phần nano `999_999_999` cho kết quả `-0.000000001` giây. Phép cộng này hợp lệ và cho thấy cách biểu diễn hai phần hoạt động ở vùng biên.
+The sum of the two ends of the range is `-1 nanosecond`, because the seconds part `Long.MIN_VALUE + Long.MAX_VALUE` equals `-1`, plus `999_999_999` nanoseconds yields `-0.000000001` seconds. This addition is valid and shows how the two-part representation behaves in the boundary region.
 
-## 5. Phép toán có thể vượt miền `Duration`
+## 5. Operations That Can Exceed the `Duration` Range
 
-`Duration` là immutable; các phép toán trả về instance mới. Nếu kết quả không biểu diễn được bằng `long seconds` và `0..999_999_999 nanos`, các phép toán số học ném `ArithmeticException`, không wrap-around như phép cộng `long` thông thường.
+`Duration` is immutable; operations return a new instance. If the result cannot be represented by `long seconds` and `0..999_999_999 nanos`, arithmetic operations throw `ArithmeticException` instead of wrapping around like standard `long` addition.
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 |---|---|
-| `Duration.MIN.plusNanos(1)` | Thành công; lớn hơn MIN một nano giây |
+| `Duration.MIN.plusNanos(1)` | Succeeds; one nanosecond greater than MIN |
 | `Duration.MIN.minusNanos(1)` | `ArithmeticException` |
-| `Duration.MAX.minusNanos(1)` | Thành công; nhỏ hơn MAX một nano giây |
+| `Duration.MAX.minusNanos(1)` | Succeeds; one nanosecond less than MAX |
 | `Duration.MAX.plusNanos(1)` | `ArithmeticException` |
 | `Duration.MIN.negated()` | `ArithmeticException` |
 | `Duration.MIN.abs()` | `ArithmeticException` |
@@ -152,7 +152,7 @@ Tổng của hai đầu miền là `-1 nano giây`, vì phần giây `Long.MIN_V
 | `Duration.MIN.minus(Duration.ofSeconds(1))` | `ArithmeticException` |
 | `Duration.MAX.multipliedBy(2)` | `ArithmeticException` |
 
-Ví dụ xử lý overflow có chủ đích:
+Example of intentional overflow handling:
 
 ```java
 static Duration addOrReject(Duration current, Duration increment) {
@@ -160,18 +160,18 @@ static Duration addOrReject(Duration current, Duration increment) {
         return current.plus(increment);
     } catch (ArithmeticException overflow) {
         throw new IllegalArgumentException(
-                "Tổng thời lượng vượt miền Duration", overflow);
+                "Total duration exceeds Duration range", overflow);
     }
 }
 ```
 
-Chỉ bắt `ArithmeticException` khi có chính sách nghiệp vụ cụ thể. Không tự thay overflow bằng `Duration.MAX` hoặc `Duration.MIN` nếu nghiệp vụ không định nghĩa cách bão hòa như vậy; việc âm thầm clamp có thể làm deadline, thời hạn lưu trữ hoặc thời gian tính phí sai.
+Only catch `ArithmeticException` when there is a specific business policy. Do not automatically replace overflow with `Duration.MAX` or `Duration.MIN` if the business domain does not define such saturation; silently clamping can make deadlines, retention periods, or billing durations incorrect.
 
-Các factory cũng có thể overflow trước khi tạo được duration. Ví dụ `Duration.ofDays(long)` nhân số ngày với 86.400 giây; một đầu vào quá lớn sẽ ném `ArithmeticException`. Đừng giả định tham số kiểu `long` luôn có thể chuyển đổi sang mọi đơn vị thời gian.
+Factories can also overflow before a duration is created. For example, `Duration.ofDays(long)` multiplies the number of days by 86,400 seconds; an overly large input throws `ArithmeticException`. Do not assume a `long` parameter can always be converted to every time unit.
 
-## 6. Chuyển đổi sang millisecond và nanosecond
+## 6. Converting to Milliseconds and Nanoseconds
 
-`Duration` có thể lưu một khoảng thời gian lớn hơn rất nhiều so với miền biểu diễn của một `long` nano giây. Vì thế, một `Duration` hợp lệ không nhất thiết chuyển đổi được thành tổng nanosecond hoặc millisecond kiểu `long`.
+`Duration` can store a time span much larger than the representable range of a `long` in nanoseconds. Therefore, a valid `Duration` cannot necessarily be converted into a total number of nanoseconds or milliseconds of type `long`.
 
 ```java
 Duration small = Duration.ofSeconds(2);
@@ -180,7 +180,7 @@ long millis = small.toMillis(); // 2000
 long nanos = small.toNanos();   // 2_000_000_000
 ```
 
-Nhưng với các giá trị biên:
+However, for boundary values:
 
 ```java
 Duration.MAX.toNanos(); // ArithmeticException
@@ -189,29 +189,29 @@ Duration.MAX.toMillis(); // ArithmeticException
 Duration.MIN.toMillis(); // ArithmeticException
 ```
 
-Lý do là tổng nanosecond hoặc millisecond vượt `Long.MAX_VALUE` hoặc thấp hơn `Long.MIN_VALUE`. `toMillis()` còn bỏ phần độ chính xác nhỏ hơn millisecond nếu giá trị vẫn nằm trong miền biểu diễn; nó không làm tròn lên. `toNanos()` và `toMillis()` ném `ArithmeticException` nếu tổng không vừa `long`.
+The reason is that the total nanoseconds or milliseconds exceed `Long.MAX_VALUE` or fall below `Long.MIN_VALUE`. `toMillis()` also drops sub-millisecond precision if the value still fits in the representable range; it does not round up. `toNanos()` and `toMillis()` throw `ArithmeticException` if the total does not fit in a `long`.
 
-Nếu cần hiển thị hoặc tính toán với giá trị cực lớn, giữ dạng `Duration`, hoặc dùng cặp `getSeconds()`/`getNano()` hay `BigInteger` cho phép tính tổng hợp. Đừng ép về `long nanos` rồi kỳ vọng kết quả không mất dữ liệu.
+If you need to display or compute with extremely large values, keep them as `Duration`, or use the `getSeconds()`/`getNano()` pair or `BigInteger` for aggregate calculations. Do not force them into `long nanos` expecting lossless results.
 
-Các phép đổi sang đơn vị lớn hơn như `toDays()`, `toHours()`, `toMinutes()` và `toSeconds()` chia phần giây theo đơn vị tương ứng nên phù hợp hơn khi cần đọc phần nguyên ở giá trị biên. Chúng trả về số đơn vị nguyên, bỏ phần nhỏ hơn đơn vị đó.
+Conversions to larger units such as `toDays()`, `toHours()`, `toMinutes()`, and `toSeconds()` divide the seconds part by the corresponding unit, making them more suitable when reading whole units near boundary values. They return the integer number of units, dropping smaller fractional parts.
 
-## 7. `Duration` hợp lệ không có nghĩa có thể cộng vào mọi `Instant`
+## 7. A Valid `Duration` Does Not Mean It Can Be Added to Every `Instant`
 
-Miền của `Instant` khác miền của `Duration`. Một `Duration` cực lớn có thể hoàn toàn hợp lệ, nhưng cộng nó vào một mốc thời gian có thể vượt `Instant.MIN` hoặc `Instant.MAX`.
+The range of `Instant` differs from the range of `Duration`. An extremely large `Duration` can be completely valid, yet adding it to a point in time can exceed `Instant.MIN` or `Instant.MAX`.
 
-Thông thường:
+Normally:
 
 ```java
 Instant deadline = Instant.now().plus(timeout);
 ```
 
-`Instant.plus(Duration)` ném `DateTimeException` nếu kết quả vượt miền `Instant`; phép tính cũng có thể ném `ArithmeticException` khi có overflow số học.
+`Instant.plus(Duration)` throws `DateTimeException` if the result exceeds the `Instant` range; the calculation can also throw `ArithmeticException` on arithmetic overflow.
 
-Java 26 bổ sung `Instant.plusSaturating(Duration)`. Phương thức này dùng saturated arithmetic:
+Java 26 adds `Instant.plusSaturating(Duration)`. This method uses saturated arithmetic:
 
-- Nếu kết quả sớm hơn `Instant.MIN`, trả về `Instant.MIN`.
-- Nếu kết quả muộn hơn `Instant.MAX`, trả về `Instant.MAX`.
-- Nếu kết quả nằm trong miền, trả về kết quả cộng bình thường.
+- If the result is earlier than `Instant.MIN`, return `Instant.MIN`.
+- If the result is later than `Instant.MAX`, return `Instant.MAX`.
+- If the result is within range, return the normal addition result.
 
 ```java
 import java.time.Duration;
@@ -227,29 +227,29 @@ System.out.println(fromEpochWithHugePositive.equals(Instant.MAX)); // true
 System.out.println(fromEpochWithHugeNegative.equals(Instant.MIN)); // true
 ```
 
-`plusSaturating` hữu ích khi tính deadline hoặc giới hạn thời gian mà chính sách yêu cầu kẹp kết quả vào miền Instant. Nó không thay đổi `Duration`, không làm `Duration.MAX` thành vô hạn và không thay thế `Duration.plus()` khi overflow của chính duration cần được phát hiện. Nếu việc vượt miền là lỗi dữ liệu nghiệp vụ, tiếp tục dùng phép cộng thông thường và xử lý exception.
+`plusSaturating` is useful when computing deadlines or time limits where policy requires clamping the result to the `Instant` range. It does not alter `Duration`, does not make `Duration.MAX` infinite, and does not replace `Duration.plus()` when overflow of the duration itself must be detected. If going out of range is a business data error, continue using standard addition and handle the exception.
 
-Khi tính timeout, hãy kiểm tra giá trị âm nếu nghiệp vụ chỉ cho phép timeout không âm:
+When computing a timeout, check for negative values if the business domain only allows non-negative timeouts:
 
 ```java
 static Instant deadlineFrom(Instant start, Duration timeout) {
     if (timeout.isNegative()) {
-        throw new IllegalArgumentException("Timeout không được âm");
+        throw new IllegalArgumentException("Timeout must not be negative");
     }
     return start.plusSaturating(timeout);
 }
 ```
 
-Không dùng phép cộng bão hòa để che giấu một timeout âm hoặc dữ liệu đầu vào sai. Saturation chỉ giải quyết trường hợp kết quả vượt miền `Instant`.
+Do not use saturating addition to hide a negative timeout or invalid input data. Saturation only addresses cases where the result exceeds the `Instant` range.
 
-## 8. Dùng MIN/MAX làm sentinel và giới hạn timeout
+## 8. Using MIN/MAX as Sentinels and Timeout Limits
 
-Một thuật toán tìm giá trị nhỏ nhất có thể khởi tạo kết quả tạm bằng `Duration.MAX`; thuật toán tìm giá trị lớn nhất có thể khởi tạo bằng `Duration.MIN`:
+An algorithm finding the minimum value can initialize its temporary best value with `Duration.MAX`; an algorithm finding the maximum value can initialize with `Duration.MIN`:
 
 ```java
 static Duration shortest(List<Duration> values) {
     if (values.isEmpty()) {
-        throw new IllegalArgumentException("Danh sách phải có phần tử");
+        throw new IllegalArgumentException("List must contain elements");
     }
 
     Duration best = Duration.MAX;
@@ -262,20 +262,20 @@ static Duration shortest(List<Duration> values) {
 }
 ```
 
-Phải xử lý collection rỗng. Nếu không có phần tử, sentinel vẫn còn nguyên và có thể bị nhầm thành kết quả thật. Với bài toán mà mọi giá trị đều có ý nghĩa, cân nhắc trả `Optional<Duration>` hoặc dùng một cờ `found` thay vì dựa vào sentinel.
+Empty collections must be handled. If there are no elements, the sentinel remains untouched and could be mistaken for a real result. For problems where every value is meaningful, consider returning `Optional<Duration>` or using a `found` flag instead of relying on a sentinel.
 
-Không tự động dùng `Duration.MAX` làm “không timeout” khi truyền vào API khác. Một API có thể:
+Do not automatically use `Duration.MAX` as "no timeout" when passing it to another API. An API might:
 
-- Chuyển duration thành nanosecond hoặc millisecond kiểu `long` và gặp overflow.
-- Chỉ chấp nhận duration không âm.
-- Diễn giải `Duration.ZERO` là không chờ hoặc không timeout.
-- Có giới hạn timeout riêng của hệ điều hành, giao thức hoặc thư viện.
+- Convert the duration into `long` nanoseconds or milliseconds and hit overflow.
+- Accept only non-negative durations.
+- Interpret `Duration.ZERO` as no wait or no timeout.
+- Have its own operating system, protocol, or library timeout limits.
 
-Hãy đọc hợp đồng của API nhận timeout. `Duration.MAX` là giá trị lớn nhất mà lớp `Duration` biểu diễn được, không phải quy ước toàn cục cho vô thời hạn. Tương tự, `Duration.MIN` không phải giá trị “chưa đặt” an toàn nếu dữ liệu âm cũng hợp lệ trong miền nghiệp vụ.
+Read the contract of the API receiving the timeout. `Duration.MAX` is the largest value representable by the `Duration` class, not a universal convention for indefinite time. Similarly, `Duration.MIN` is not a safe "unset" value if negative data is also valid in the business domain.
 
-## 9. Kiểm thử các giá trị biên bằng JUnit
+## 9. Testing Boundary Values with JUnit
 
-Kiểm thử biên nên xác nhận cả giá trị lớn nhất/nhỏ nhất hợp lệ và phép toán ngay bên ngoài miền. Ví dụ dưới đây dùng JUnit Jupiter:
+Boundary testing should verify both the largest/smallest valid values and operations immediately outside the range. The example below uses JUnit Jupiter:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -338,61 +338,61 @@ class DurationBoundaryTest {
 }
 ```
 
-Test nên được biên dịch và chạy bằng JDK 26 trở lên vì `Duration.MIN`, `Duration.MAX` và `Instant.plusSaturating` được bổ sung trong release này. Không cần `--enable-preview` vì đây là API final.
+Tests should be compiled and run with JDK 26 or later because `Duration.MIN`, `Duration.MAX`, and `Instant.plusSaturating` were added in this release. `--enable-preview` is not needed because these are final APIs.
 
-## 10. Những lỗi thường gặp khi làm việc với giá trị biên
+## 10. Common Mistakes When Working with Boundary Values
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Mistake | Why It Happens | How to Handle |
 |---|---|---|
-| Gọi `Duration.MIN.abs()` để lấy độ lớn dương | Không có giá trị dương tương ứng trong miền Duration | Xử lý trường hợp MIN riêng hoặc dùng kiểu số rộng hơn như `BigInteger` nếu cần trị tuyệt đối chính xác |
-| Gọi `toNanos()` trên duration cực lớn | Tổng nano giây vượt miền `long` | Giữ `Duration`, dùng seconds/nanos hoặc `BigInteger` |
-| Dùng `Duration.MAX` làm timeout vô hạn | API nhận timeout có thể đổi sang đơn vị hẹp hơn hoặc có giới hạn riêng | Kiểm tra hợp đồng timeout; biểu diễn “không timeout” bằng trạng thái riêng nếu API cần |
-| Cho rằng `Duration.MAX` cộng vào `Instant` luôn thành công | Miền Instant hẹp hơn miền Duration | Dùng `plusSaturating` nếu cần clamp, hoặc xử lý exception của `plus` |
-| Cho rằng nano component của duration âm cũng âm | `nanos` luôn nằm trong `0..999_999_999` | Xem cả cặp seconds/nanos hoặc dùng `isNegative()` |
-| Dùng `Duration.ofDays(1)` như một ngày theo lịch | Duration quy định ngày đúng 24 giờ | Dùng `Period` hoặc `ZonedDateTime` khi cần phép toán theo lịch |
-| Dùng `Duration.MIN/MAX` với `--release 25` | Hai field chưa tồn tại trong API Java 25 | Dựng giá trị tương ứng bằng `Duration.ofSeconds(...)` hoặc nâng target lên JDK 26 |
+| Calling `Duration.MIN.abs()` to get positive magnitude | No corresponding positive value exists in the `Duration` range | Handle the MIN case separately or use a wider numeric type such as `BigInteger` if exact absolute value is needed |
+| Calling `toNanos()` on an extremely large duration | Total nanoseconds exceed the `long` range | Keep `Duration`, use seconds/nanos, or `BigInteger` |
+| Using `Duration.MAX` as an infinite timeout | The receiving API might convert to narrower units or have its own limits | Check the timeout contract; represent "no timeout" with a separate state if needed by the API |
+| Assuming adding `Duration.MAX` to `Instant` always succeeds | The `Instant` range is narrower than the `Duration` range | Use `plusSaturating` if clamping is desired, or handle `plus` exceptions |
+| Assuming the nano component of a negative duration is also negative | `nanos` is always within `0..999_999_999` | Inspect the seconds/nanos pair together or use `isNegative()` |
+| Using `Duration.ofDays(1)` as one calendar day | `Duration` defines a day as exactly 24 hours | Use `Period` or `ZonedDateTime` when calendar arithmetic is needed |
+| Using `Duration.MIN/MAX` with `--release 25` | The two fields do not exist in the Java 25 API | Construct equivalent values via `Duration.ofSeconds(...)` or raise the target to JDK 26 |
 
-## 11. Trạng thái API và tương thích JDK
+## 11. API Status and JDK Compatibility
 
 | JDK | `Duration.MIN` / `Duration.MAX` | `Instant.plusSaturating(Duration)` | Preview flag |
 |---|---|---|---|
-| JDK 25 trở xuống | Chưa có field; có thể dựng bằng `ofSeconds` | Chưa có | Không liên quan |
-| JDK 26 | API final, `Since: 26` | API final, `Since: 26` | Không cần |
-| JDK 27 | Tiếp tục là API chính thức | Tiếp tục là API chính thức | Không cần |
+| JDK 25 and earlier | No fields yet; can construct via `ofSeconds` | Not available | Not applicable |
+| JDK 26 | Final API, `Since: 26` | Final API, `Since: 26` | Not needed |
+| JDK 27 | Continues as official API | Continues as official API | Not needed |
 
-Khi thư viện cần hỗ trợ nhiều release, có thể tạo một lớp tiện ích nội bộ để cung cấp hai bound bằng factory trên JDK 25 và dùng field mới trên source set JDK 26+. Nếu chỉ hỗ trợ JDK 26 trở lên, dùng trực tiếp hằng API để mã nguồn dễ đọc.
+When a library must support multiple releases, an internal utility class can provide the two bounds via factories on JDK 25 and use the new fields on the JDK 26+ source set. If only JDK 26 and later are supported, use the API constants directly for code readability.
 
-Không cần module bổ sung vì `java.time` thuộc module `java.base`. Đây là API Java SE chính thức, không phải preview, incubator hoặc API nội bộ của HotSpot.
+No extra module is needed because `java.time` belongs to module `java.base`. These are official Java SE APIs, not preview, incubator, or HotSpot internal APIs.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Viết một module nhỏ tính thời gian thực thi và deadline cho các job. Module phải xử lý dữ liệu timeout từ cấu hình, kiểm tra giá trị âm, cộng deadline và ghi nhận overflow.
+Write a small module that calculates execution durations and deadlines for jobs. The module must process timeout data from configuration, validate negative values, compute deadlines, and record overflow.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. In `getSeconds()` và `getNano()` của `Duration.MIN`, `Duration.ZERO` và `Duration.MAX`.
-2. Giải thích vì sao `Duration.MIN` không có trị tuyệt đối dương biểu diễn được.
-3. Viết test cho `MIN.plusNanos(1)`, `MAX.minusNanos(1)`, `MIN.minusNanos(1)` và `MAX.plusNanos(1)`.
-4. Chứng minh `Duration.MIN.plus(Duration.MAX)` bằng `Duration.ofNanos(-1)`.
-5. Kiểm tra `toNanos()` và `toMillis()` trên hai bound; phân loại exception.
-6. Tạo deadline từ `Instant.now()` với `Duration.MAX` bằng cả `plus()` và `plusSaturating()`; giải thích sự khác biệt.
-7. Viết hàm timeout từ chối duration âm và dùng `plusSaturating` nếu chính sách muốn kẹp deadline vào miền Instant.
-8. Viết hàm tìm thời lượng nhỏ nhất bằng `Duration.MAX` làm sentinel; xử lý rõ danh sách rỗng.
-9. Giải thích cách tạo bound tương đương nếu source phải biên dịch với JDK 25.
+1. Print `getSeconds()` and `getNano()` of `Duration.MIN`, `Duration.ZERO`, and `Duration.MAX`.
+2. Explain why `Duration.MIN` has no representable positive absolute value.
+3. Write tests for `MIN.plusNanos(1)`, `MAX.minusNanos(1)`, `MIN.minusNanos(1)`, and `MAX.plusNanos(1)`.
+4. Prove that `Duration.MIN.plus(Duration.MAX)` equals `Duration.ofNanos(-1)`.
+5. Check `toNanos()` and `toMillis()` on both bounds; classify the exceptions.
+6. Create deadlines from `Instant.now()` with `Duration.MAX` using both `plus()` and `plusSaturating()`; explain the difference.
+7. Write a timeout function that rejects negative durations and uses `plusSaturating` if policy wants to clamp the deadline to the `Instant` range.
+8. Write a function finding the shortest duration using `Duration.MAX` as a sentinel; explicitly handle an empty list.
+9. Explain how to construct equivalent bounds if source must compile with JDK 25.
 
-**Kết quả mong đợi:**
+**Expected Outcomes:**
 
-- Người học xác định chính xác cặp seconds/nanos của hai bound.
-- Không nhầm `Duration` với một số `long` nano giây.
-- Nhận diện được các phép toán overflow và không dựa vào wrap-around.
-- Biết phân biệt saturation của `Instant` với overflow của `Duration`.
-- Không dùng `Duration.MAX` như một quy ước vô hạn nếu API đích không định nghĩa như vậy.
-- Phân biệt API final từ Java 26 với các preview/incubator khác trong module.
+- The learner accurately identifies the seconds/nanos pairs of both bounds.
+- Does not confuse `Duration` with a `long` number of nanoseconds.
+- Recognizes overflowing operations and does not rely on wrap-around.
+- Distinguishes `Instant` saturation from `Duration` overflow.
+- Does not use `Duration.MAX` as an infinity convention unless the target API defines it that way.
+- Distinguishes final APIs in Java 26 from other preview/incubator features in the module.
 
-## Tài liệu tham khảo
+## References
 
-- [Duration — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html): miền giá trị, `MIN`, `MAX`, biểu diễn seconds/nanos, arithmetic và overflow.
-- [Instant — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): `plusSaturating(Duration)` và giới hạn `Instant.MIN`/`Instant.MAX`.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): bổ sung `Duration.MIN`, `Duration.MAX` và `Instant.plusSaturating`.
-- [Duration — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html): API trước Java 26, chưa có hai hằng MIN/MAX.
-- [java.time — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html): phân biệt kiểu thời gian dựa trên duration và kiểu thời gian dựa trên lịch.
+- [Duration — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html): value range, `MIN`, `MAX`, seconds/nanos representation, arithmetic, and overflow.
+- [Instant — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): `plusSaturating(Duration)` and `Instant.MIN`/`Instant.MAX` limits.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): addition of `Duration.MIN`, `Duration.MAX`, and `Instant.plusSaturating`.
+- [Duration — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html): pre-Java 26 API, prior to the two MIN/MAX constants.
+- [java.time — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html): distinguishing duration-based time types from calendar-based time types.

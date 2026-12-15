@@ -1,60 +1,60 @@
-# Phân biệt CPU tích lũy, độ trễ GC và thời gian thực
+# Distinguishing Cumulative CPU, GC Latency, and Wall-Clock Time
 
-Khi một dịch vụ Java phản hồi chậm, ba con số thường bị nhầm lẫn là CPU time, thời gian GC và thời gian thực (wall-clock elapsed time). Chúng đo ba khía cạnh khác nhau:
+When a Java service responds slowly, three numbers are frequently confused: CPU time, GC time, and wall-clock elapsed time. They measure three different dimensions:
 
-- **CPU time tích lũy** đo lượng thời gian CPU thực sự chạy các thread của tiến trình hoặc một thread cụ thể.
-- **GC pause time** đo khoảng thời gian ứng dụng bị dừng để garbage collector thực hiện các pha cần stop-the-world.
-- **Wall-clock elapsed time** đo khoảng thời gian trôi qua từ lúc bắt đầu đến lúc kết thúc một thao tác, chẳng hạn một request.
+- **Cumulative CPU time** measures how much time the CPU actually spent executing threads of a process or a specific thread.
+- **GC pause time** measures how long the application was stopped for the garbage collector to perform stop-the-world phases.
+- **Wall-clock elapsed time** measures the time elapsed from start to finish of an operation, such as a request.
 
-Không thể cộng hoặc thay thế ba số đo này cho nhau. Một request có thể mất 500 ms theo wall clock, chỉ tiêu thụ 40 ms CPU, và chịu 20 ms GC pause; phần thời gian còn lại có thể là chờ mạng, chờ database, chờ lock, xếp hàng hoặc bị hệ điều hành trì hoãn. Trong một JVM nhiều luồng, tổng CPU time còn có thể lớn hơn wall-clock elapsed time vì nhiều thread chạy đồng thời trên nhiều core.
+These three measurements cannot be added together or substituted for one another. A request might take 500 ms of wall clock time, consume only 40 ms of CPU, and experience 20 ms of GC pauses; the remaining time could be spent waiting on network, database, locks, queues, or OS scheduling delays. In a multithreaded JVM, total CPU time can even exceed wall-clock elapsed time because multiple threads run simultaneously across multiple cores.
 
-Các API và công cụ trong bài là những khả năng ổn định có sẵn trên JDK 26; đây không phải các API preview/incubator mới của riêng JDK 26. Mục tiêu là đọc đúng số đo và chọn công cụ chẩn đoán phù hợp.
+The APIs and tools in this lesson are stable capabilities available on JDK 26; they are not new preview/incubator APIs exclusive to JDK 26. The goal is to read measurements accurately and choose the right diagnostic tools.
 
-## 1. Ba loại thời gian trả lời ba câu hỏi khác nhau
+## 1. Three Time Measurements Answer Three Different Questions
 
-| Số đo | Câu hỏi cần trả lời | Đơn vị thường dùng | Bao gồm |
+| Measurement | Question Answered | Common Units | Includes |
 |---|---|---|---|
-| Process/thread CPU time | CPU đã thực thi bao nhiêu thời gian? | ns, ms, CPU-seconds | Thời gian thread thực sự được CPU chạy |
-| GC pause time | Ứng dụng bị dừng vì GC trong bao lâu? | ms, phần trăm thời gian | Các pha GC làm application threads dừng |
-| Wall-clock elapsed | Người dùng phải chờ bao lâu? | ms, s | CPU, I/O, lock, queue, scheduler delay, GC pause và các khoảng chờ khác |
+| Process/thread CPU time | How much execution time did the CPU spend? | ns, ms, CPU-seconds | Time threads actually ran on CPU |
+| GC pause time | How long was the application stopped for GC? | ms, percentage of time | GC phases that stop application threads |
+| Wall-clock elapsed | How long did the user have to wait? | ms, s | CPU, I/O, locks, queues, scheduler delays, GC pauses, and other waits |
 
-Ví dụ, một request mất 400 ms từ lúc nhận đến lúc trả response. Thread xử lý request tiêu thụ 55 ms CPU. Trong cùng khoảng thời gian, JVM có một GC cycle kéo dài 900 ms nhưng tổng các pause của cycle đó chỉ là 18 ms. Ba con số này không mâu thuẫn:
+For example, a request takes 400 ms from arrival to response. The thread handling the request consumes 55 ms of CPU. During the same window, the JVM has a GC cycle lasting 900 ms, yet total pauses in that cycle are only 18 ms. These three numbers do not contradict each other:
 
-- Request mất 400 ms theo thời gian trôi qua.
-- Thread xử lý request chỉ chạy trên CPU 55 ms; phần còn lại có thể chờ I/O, lock hoặc scheduler.
-- GC làm ứng dụng dừng tổng cộng 18 ms trong khoảng đo có liên quan. Phần lớn 900 ms của GC cycle có thể là công việc concurrent diễn ra khi ứng dụng vẫn tiếp tục chạy.
+- The request took 400 ms of elapsed time.
+- The request thread only executed on CPU for 55 ms; the rest could be waiting on I/O, locks, or the scheduler.
+- GC stopped the application for a total of 18 ms in the relevant measurement window. Most of the 900 ms GC cycle could be concurrent work running while the application continued executing.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu request"] --> B["Wall-clock timer chạy"]
-    B --> C["Thread được CPU chạy"]
-    B --> D["Thread chờ I/O, lock hoặc queue"]
-    B --> E["GC pause: application threads dừng"]
-    C --> F["Kết thúc request"]
+    A["Request starts"] --> B["Wall-clock timer runs"]
+    B --> C["Thread runs on CPU"]
+    B --> D["Thread waits on I/O, lock, or queue"]
+    B --> E["GC pause: application threads stop"]
+    C --> F["Request ends"]
     D --> F
     E --> F
-    F --> G["Đọc elapsed time, CPU time và GC pause riêng"]
+    F --> G["Read elapsed time, CPU time, and GC pause separately"]
 ```
 
-Wall-clock là thời gian trôi qua bên ngoài tiến trình. CPU time chỉ tăng khi thread thực sự được CPU chạy. GC pause là một phần của khoảng wall-clock mà ứng dụng bị dừng; nó không phải một lượng CPU time tương đương.
+Wall-clock time is time elapsing outside the process. CPU time increases only when a thread actually executes on CPU. A GC pause is the portion of the wall-clock window during which the application is stopped; it is not an equivalent amount of CPU time.
 
-## 2. CPU time tích lũy của process và thread
+## 2. Cumulative CPU Time of Processes and Threads
 
-CPU time thường là bộ đếm tích lũy kể từ khi process hoặc thread bắt đầu được đo. Để biết CPU tiêu thụ trong một khoảng, lấy hiệu giữa hai lần đọc:
+CPU time is typically a cumulative counter starting from when the process or thread began being measured. To find CPU consumed in an interval, take the difference between two reads:
 
 \[
-\Delta CPU = CPU_{sau} - CPU_{trước}
+\Delta CPU = CPU_{after} - CPU_{before}
 \]
 
-Ví dụ, process có CPU time từ 12,4 giây tăng lên 15,1 giây trong một khoảng wall-clock 2 giây. Process đã tiêu thụ 2,7 CPU-seconds trong 2 giây thực. Điều đó tương đương trung bình 1,35 core chạy liên tục trong khoảng đó.
+For example, a process's CPU time increases from 12.4 seconds to 15.1 seconds over a 2-second wall-clock interval. The process consumed 2.7 CPU-seconds in 2 real seconds. That corresponds to an average of 1.35 cores running continuously over that interval.
 
-Với process nhiều luồng, tổng CPU time có thể tăng nhanh hơn đồng hồ wall-clock vì nhiều thread có thể chạy song song. CPU time không phải thời gian request và cũng không phải phần trăm CPU tức thời.
+With multithreaded processes, total CPU time can grow faster than the wall-clock timer because multiple threads can run in parallel. CPU time is neither request duration nor instantaneous CPU percentage.
 
-### Process CPU time với OperatingSystemMXBean
+### Process CPU Time with OperatingSystemMXBean
 
-JDK cung cấp phần mở rộng `com.sun.management.OperatingSystemMXBean` trong module `jdk.management`. `getProcessCpuTime()` trả về CPU time tích lũy của tiến trình JVM theo nanosecond; trả `-1` nếu nền tảng không hỗ trợ. `getProcessCpuLoad()` trả về mức sử dụng CPU gần đây của tiến trình trong khoảng 0.0 đến 1.0; giá trị âm có nghĩa là không có số đo.
+The JDK provides the `com.sun.management.OperatingSystemMXBean` extension in the `jdk.management` module. `getProcessCpuTime()` returns the cumulative CPU time of the JVM process in nanoseconds; it returns `-1` if unsupported by the platform. `getProcessCpuLoad()` returns the recent CPU usage of the process in the range 0.0 to 1.0; a negative value means no measurement is available.
 
-Ứng dụng dùng module explicit cần khai báo `requires jdk.management;` trong `module-info.java` để truy cập phần mở rộng này. Đây là API quản lý riêng của JDK; nếu cần tính di động giữa các implementation JVM, phải kiểm tra khả năng hỗ trợ lúc chạy.
+Applications using explicit modules must declare `requires jdk.management;` in `module-info.java` to access this extension. This is a JDK-specific management API; if portability across JVM implementations is required, check support at runtime.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -95,13 +95,13 @@ static void measureProcessCpu(Runnable operation) {
 }
 ```
 
-`coresUsed` là số core trung bình mà process tiêu thụ trong khoảng đo. `normalizedPercent` chuẩn hóa theo số processor JVM nhìn thấy. Ví dụ, 1,5 core trên môi trường có 4 processor tương đương khoảng 37,5% tổng năng lực CPU mà JVM nhìn thấy. Nếu cần đối chiếu với giới hạn CPU quota của container, hãy kiểm tra thêm quota thực tế của môi trường triển khai.
+`coresUsed` is the average number of cores the process consumed in the measurement window. `normalizedPercent` normalizes against the processor count visible to the JVM. For instance, 1.5 cores in an environment with 4 processors equals roughly 37.5% of the total CPU capacity visible to the JVM. If you need to compare against a container's CPU quota, also inspect the actual quota of the deployment environment.
 
-`getProcessCpuLoad()` là số đo gần đây, không phải bộ đếm tích lũy. Khoảng quan sát do implementation quyết định và lần gọi đầu tiên chưa có khoảng tham chiếu xác định. Không nên diễn giải một lần gọi đơn lẻ thành CPU load ổn định. `getCpuLoad()` mô tả mức sử dụng CPU của toàn bộ môi trường; `getProcessCpuLoad()` chỉ mô tả process JVM, bao gồm cả application threads lẫn các thread nội bộ của JVM như GC và JIT.
+`getProcessCpuLoad()` is a recent measurement, not a cumulative counter. The observation window is implementation-defined, and the first call does not have a well-defined reference interval. A single call should not be interpreted as steady CPU load. `getCpuLoad()` describes CPU usage of the entire environment; `getProcessCpuLoad()` describes only the JVM process, including both application threads and internal JVM threads like GC and JIT.
 
-### Thread CPU time với ThreadMXBean
+### Thread CPU Time with ThreadMXBean
 
-`java.lang.management.ThreadMXBean` có thể đo CPU time của platform thread. `getCurrentThreadCpuTime()` trả về CPU time tích lũy của platform thread hiện tại; `getThreadCpuTime(threadId)` đọc một platform thread khác nếu JVM hỗ trợ. Các giá trị có độ chính xác biểu diễn nanosecond nhưng không bảo đảm độ chính xác thực tế đến từng nanosecond.
+`java.lang.management.ThreadMXBean` can measure platform thread CPU time. `getCurrentThreadCpuTime()` returns the cumulative CPU time of the current platform thread; `getThreadCpuTime(threadId)` reads another platform thread if supported by the JVM. Values have nanosecond precision in representation but do not guarantee actual nanosecond accuracy.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -144,15 +144,15 @@ static void measureCurrentPlatformThread(Runnable operation) {
 }
 ```
 
-Có một giới hạn quan trọng: `ThreadMXBean` không đo virtual threads. Nếu request bắt đầu trên virtual thread, tạm dừng ở I/O và tiếp tục trên carrier thread, số đo thread CPU của API này không đại diện cho toàn bộ công việc request. Với ứng dụng dùng virtual threads hoặc xử lý bất đồng bộ qua nhiều thread, hãy đo elapsed time ở ranh giới request và dùng JFR để phân tích CPU ở cấp JVM.
+There is an important limitation: `ThreadMXBean` does not measure virtual threads. If a request starts on a virtual thread, parks on I/O, and resumes on a carrier thread, thread CPU measurements from this API do not represent the full request work. For applications using virtual threads or asynchronous processing across multiple threads, measure elapsed time at request boundaries and use JFR to analyze CPU at the JVM level.
 
-Việc bật thread CPU-time measurement có thể tốn chi phí trên một số JVM. Kiểm tra `isThreadCpuTimeSupported()` và `isThreadCpuTimeEnabled()` trước khi sử dụng; không bật rồi lấy mẫu dày đặc trong mọi request nếu chưa đo overhead.
+Enabling thread CPU-time measurement can incur overhead on some JVMs. Check `isThreadCpuTimeSupported()` and `isThreadCpuTimeEnabled()` before using it; do not enable it and sample densely on every request without measuring overhead first.
 
-## 3. Wall-clock elapsed time và thời gian phản hồi
+## 3. Wall-Clock Elapsed Time and Response Time
 
-Wall-clock elapsed time là thời gian trôi qua giữa hai mốc của một thao tác. Đối với request HTTP, nên đo từ lúc server nhận request đến lúc response hoàn tất hoặc được gửi đi theo định nghĩa metric của hệ thống. Đối với một đoạn code đồng bộ, đo từ trước đến sau khi gọi.
+Wall-clock elapsed time is the time passing between two milestones of an operation. For an HTTP request, measure from when the server receives the request until the response completes or is sent, per your system's metric definition. For a synchronous code snippet, measure before and after the call.
 
-Dùng `System.nanoTime()` để đo khoảng thời gian:
+Use `System.nanoTime()` to measure intervals:
 
 ```java
 long start = System.nanoTime();
@@ -165,25 +165,25 @@ try {
 }
 ```
 
-`System.nanoTime()` là nguồn thời gian độ phân giải cao với mốc gốc tùy ý. Giá trị của nó chỉ có ý nghĩa khi lấy hiệu giữa hai lần gọi trong cùng JVM. Không dùng giá trị tuyệt đối của `nanoTime()` làm timestamp hoặc gửi sang máy khác để so sánh.
+`System.nanoTime()` is a high-resolution time source with an arbitrary origin. Its value is meaningful only when taking the difference between two calls in the same JVM. Do not use absolute `nanoTime()` values as timestamps or send them to another machine for comparison.
 
-`System.currentTimeMillis()` và `Instant.now()` phù hợp để ghi timestamp cho log, audit hoặc sự kiện trên dòng thời gian. Chúng biểu diễn thời điểm theo đồng hồ hệ thống; đồng hồ có thể được điều chỉnh. Vì vậy, không dùng phép trừ `currentTimeMillis()` để đo thời lượng chính xác hoặc timeout.
+`System.currentTimeMillis()` and `Instant.now()` are suitable for recording timestamps in logs, audits, or timeline events. They represent points in time according to the system clock; the clock can be adjusted. Therefore, do not subtract `currentTimeMillis()` to measure precise durations or timeouts.
 
-Một request có thể trải qua nhiều thread, queue và lời gọi dịch vụ bên ngoài. Khi đó, đo CPU time của một thread không đại diện cho toàn bộ request. Dùng distributed tracing hoặc span metrics để đo end-to-end latency và từng đoạn chờ; dùng CPU time/JFR để tìm nơi process hoặc JVM đang tiêu thụ tài nguyên.
+A request can pass through multiple threads, queues, and external service calls. In that case, measuring one thread's CPU time does not represent the entire request. Use distributed tracing or span metrics to measure end-to-end latency and individual wait segments; use CPU time/JFR to find where the process or JVM is consuming resources.
 
-## 4. GC cycle duration khác GC pause time
+## 4. GC Cycle Duration Differs from GC Pause Time
 
-Garbage collector có thể thực hiện một phần công việc trong khi application threads vẫn chạy. Vì vậy, thời gian từ lúc bắt đầu một GC cycle đến lúc kết thúc cycle không đồng nghĩa với thời gian ứng dụng bị dừng.
+A garbage collector can perform part of its work while application threads continue running. Therefore, the time from the start of a GC cycle to the end of the cycle does not equal the time the application is stopped.
 
-| Số đo GC | Ý nghĩa | Dùng để đánh giá |
+| GC Measurement | Meaning | Used to Evaluate |
 |---|---|---|
-| GC cycle duration | Thời gian toàn bộ một chu kỳ GC, có thể gồm pha concurrent | GC đang hoạt động trong bao lâu |
-| GC pause duration | Thời gian một pha stop-the-world làm application threads dừng | Tác động trực tiếp lên latency |
-| Sum of pauses | Tổng thời gian pause trong một GC hoặc một cửa sổ đo | Tỷ lệ thời gian ứng dụng bị dừng |
-| Maximum/p99 pause | Pause lớn nhất hoặc phân vị cao của các pause | Các đợt latency spike |
-| GC CPU consumption | CPU mà GC threads tiêu thụ | Ảnh hưởng throughput và cạnh tranh CPU |
+| GC cycle duration | Duration of an entire GC cycle, which may include concurrent phases | How long GC is active |
+| GC pause duration | Duration of a stop-the-world phase halting application threads | Direct impact on latency |
+| Sum of pauses | Total pause time in one GC or one measurement window | Fraction of time the application is stopped |
+| Maximum/p99 pause | Largest pause or high percentile of pauses | Latency spike episodes |
+| GC CPU consumption | CPU consumed by GC threads | Impact on throughput and CPU contention |
 
-Ví dụ một concurrent GC cycle kéo dài 2,8 giây nhưng tổng các pha pause chỉ là 65 ms. Không được kết luận ứng dụng bị dừng 2,8 giây. Nếu cửa sổ đo là 10 giây, tỷ lệ pause của GC trong cửa sổ đó là:
+For example, a concurrent GC cycle lasts 2.8 seconds, yet the sum of pause phases is only 65 ms. You must not conclude the application was stopped for 2.8 seconds. If the measurement window is 10 seconds, the GC pause ratio in that window is:
 
 \[
 \text{GC pause ratio} =
@@ -191,27 +191,27 @@ Ví dụ một concurrent GC cycle kéo dài 2,8 giây nhưng tổng các pha pa
 =0.65\%
 \]
 
-Tuy nhiên, một pause đơn lẻ 45 ms vẫn có thể ảnh hưởng đáng kể đến request có latency budget 30 ms. Vì vậy, cần xem cả tổng pause, phân phối pause và tương quan thời điểm với request latency.
+However, a single 45 ms pause can still significantly impact a request with a 30 ms latency budget. Thus, inspect total pause, pause distribution, and timing correlation with request latency.
 
-Trong Java Flight Recorder, sự kiện `jdk.GCPhasePause` ghi nhận thời lượng của pha pause. Có thể nhóm các sự kiện theo `gcId` để tính tổng pause của từng GC, sau đó tính tổng, trung bình, maximum và phân vị trên cửa sổ quan sát. Sự kiện `jdk.GarbageCollection` mô tả GC event/cycle; không lấy toàn bộ duration của cycle làm pause duration.
+In Java Flight Recorder, the `jdk.GCPhasePause` event records pause phase durations. You can group events by `gcId` to compute total pause per GC, then calculate sum, average, maximum, and percentiles over the observation window. The `jdk.GarbageCollection` event describes a GC event/cycle; do not treat the entire cycle duration as pause duration.
 
-## 5. Đọc User, Sys và Real trong GC log
+## 5. Reading User, Sys, and Real in GC Logs
 
-GC log có thể cung cấp thông tin CPU và elapsed time cho từng pause. Khi dùng `gc+cpu=info`, log có thể hiển thị:
+GC logs can provide CPU and elapsed time information for each pause. When using `gc+cpu=info`, the log may display:
 
 ```text
 User=0.19s Sys=0.00s Real=0.01s
 ```
 
-- `User`: CPU time chạy mã ở user mode.
-- `Sys`: CPU time chạy mã trong kernel/OS.
-- `Real`: thời gian thực trôi qua của khoảng pause.
+- `User`: CPU time executing code in user mode.
+- `Sys`: CPU time executing code in kernel/OS mode.
+- `Real`: real elapsed time of the pause interval.
 
-`User + Sys` có thể lớn hơn `Real` khi GC chạy song song trên nhiều core. Ví dụ 0,19 giây CPU time trong 0,01 giây real time không có nghĩa pause kéo dài 190 ms; nó có thể phản ánh nhiều GC worker cùng tiêu thụ CPU trong 10 ms.
+`User + Sys` can exceed `Real` when GC runs in parallel on multiple cores. For example, 0.19 seconds of CPU time in 0.01 seconds of real time does not mean the pause lasted 190 ms; it can reflect multiple GC workers consuming CPU together over 10 ms.
 
-Nếu `Real` lớn hơn nhiều so với `User + Sys`, JVM có thể đã không được cấp đủ CPU trong khoảng đó hoặc môi trường gặp stall. Cần kiểm tra CPU contention, container quota, tải hệ điều hành, memory pressure và I/O thay vì chỉ tăng heap hoặc đổi collector.
+If `Real` is much larger than `User + Sys`, the JVM may not have been given enough CPU during that interval or the environment experienced a stall. Check CPU contention, container quota, OS load, memory pressure, and I/O instead of just increasing heap or changing collectors.
 
-Có thể bật unified logging hiện hành bằng:
+Current unified logging can be enabled with:
 
 ```bash
 java \
@@ -219,114 +219,114 @@ java \
   -jar application.jar
 ```
 
-Unified Logging cho phép lọc tag, mức log, output và rotation. Cấu hình trên ghi GC, thông tin CPU của GC và safepoint ra file có rotation. Mức log chi tiết hơn có thể tăng lượng I/O và dung lượng log; chọn mức cần thiết cho môi trường đo.
+Unified Logging allows filtering by tag, log level, output, and rotation. The configuration above writes GC, GC CPU details, and safepoints to rotating files. More detailed log levels can increase I/O volume and log size; pick the level needed for the measurement environment.
 
-## 6. Dùng JFR để xem CPU, GC và các khoảng chờ
+## 6. Using JFR to View CPU, GC, and Wait Intervals
 
-Java Flight Recorder (JFR) là framework ghi sự kiện và profiling được tích hợp trong HotSpot. Dùng JFR để đối chiếu CPU load, thread activity, GC pauses và các sự kiện làm thread phải chờ.
+Java Flight Recorder (JFR) is an event recording and profiling framework built into HotSpot. Use JFR to correlate CPU load, thread activity, GC pauses, and events causing threads to wait.
 
-Các sự kiện hữu ích:
+Useful events:
 
-| JFR event | Nội dung |
+| JFR Event | Content |
 |---|---|
-| `jdk.CPULoad` | CPU load của JVM process và toàn bộ máy theo thời gian |
-| `jdk.ThreadCPULoad` | Mẫu CPU/method activity theo thread |
-| `jdk.GarbageCollection` | Thông tin GC event/cycle |
-| `jdk.GCPhasePause` | Các pha GC làm ứng dụng dừng |
-| `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` | Chờ monitor và tranh chấp đồng bộ |
-| `jdk.ThreadPark`, `jdk.ThreadSleep` | Thread bị park hoặc sleep |
-| `jdk.SocketRead`, `jdk.SocketWrite` | Thời gian đọc/ghi socket |
-| `jdk.FileRead`, `jdk.FileWrite` | Thời gian đọc/ghi file |
+| `jdk.CPULoad` | CPU load of the JVM process and entire machine over time |
+| `jdk.ThreadCPULoad` | CPU/method activity samples per thread |
+| `jdk.GarbageCollection` | GC event/cycle information |
+| `jdk.GCPhasePause` | GC phases that stop the application |
+| `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` | Monitor waits and synchronization contention |
+| `jdk.ThreadPark`, `jdk.ThreadSleep` | Parked or sleeping threads |
+| `jdk.SocketRead`, `jdk.SocketWrite` | Socket read/write durations |
+| `jdk.FileRead`, `jdk.FileWrite` | File read/write durations |
 
-Với JVM đang chạy, có thể tạo recording có thời hạn bằng `jcmd`:
+On a running JVM, you can create a time-bounded recording with `jcmd`:
 
 ```bash
 jcmd <pid> JFR.start name=performance settings=profile duration=120s filename=performance.jfr
 ```
 
-Sau khi recording hoàn tất, in các event cần phân tích:
+After the recording completes, print the events to analyze:
 
 ```bash
 jfr print --events jdk.CPULoad,jdk.ThreadCPULoad,jdk.GarbageCollection,jdk.GCPhasePause performance.jfr
 ```
 
-Mở file `.jfr` bằng JDK Mission Control (JMC) để xem CPU, GC pauses, hot methods, thread, lock và I/O theo dòng thời gian. JMC được phân phối riêng, không nằm trong cài đặt JDK thông thường; `jcmd`, `jfr` và JFR runtime được cung cấp cùng JDK.
+Open `.jfr` files with JDK Mission Control (JMC) to inspect CPU, GC pauses, hot methods, threads, locks, and I/O along a timeline. JMC is distributed separately and is not part of a standard JDK installation; `jcmd`, `jfr`, and the JFR runtime are shipped with the JDK.
 
-`jdk.ThreadCPULoad` dựa trên method sampling, không phải bộ đếm CPU time chính xác cho từng thread. Thread đang chờ I/O, ngủ hoặc chờ lock không được lấy mẫu như thread đang chạy code. Khi số mẫu thấp, kết luận về hot method hoặc thread tiêu thụ CPU có thể chưa đáng tin. Dùng sampling để tìm khu vực cần điều tra, sau đó xác nhận bằng số đo và workload phù hợp.
+`jdk.ThreadCPULoad` is based on method sampling, not an exact CPU time counter for each thread. Threads waiting on I/O, sleeping, or waiting on locks are not sampled the same way as threads executing code. When sample counts are low, conclusions about hot methods or CPU-consuming threads can be unreliable. Use sampling to locate areas to investigate, then confirm with proper measurements and workloads.
 
-JFR recording liên tục với template `default` có overhead thấp và hữu ích cho điều tra sau sự cố. Template `profile` thu thập nhiều dữ liệu hơn, phù hợp một đợt profiling có thời hạn nhưng có thể tạo overhead cao hơn. Đo overhead trong môi trường gần production trước khi dùng lâu dài. Không bật Heap Statistics khi đang đo latency thông thường vì tùy chọn này có thể kích hoạt old GC ở đầu và cuối recording, làm thay đổi chính số đo cần quan sát.
+Continuous JFR recordings with the `default` template have low overhead and are useful for post-incident investigation. The `profile` template collects more data, fitting time-bounded profiling runs but potentially creating higher overhead. Measure overhead in a production-like environment before long-term use. Do not enable Heap Statistics during routine latency measurements because that option can trigger old GCs at the beginning and end of the recording, altering the very metrics you are observing.
 
-## 7. Đọc các mẫu số đo để tìm bottleneck
+## 7. Reading Metric Patterns to Find Bottlenecks
 
-| Quan sát | Diễn giải có thể | Bước điều tra tiếp theo |
+| Observation | Possible Interpretation | Next Investigation Step |
 |---|---|---|
-| Wall latency cao, process CPU cao | Có thể CPU-bound hoặc GC/JIT đang cạnh tranh CPU | Xem `jdk.CPULoad`, `jdk.ThreadCPULoad`, hot methods và GC CPU |
-| Wall latency cao, process CPU thấp | Thread có thể đang chờ I/O, lock, queue hoặc scheduler | Xem socket/file events, monitor wait, park và trace spans |
-| GC cycle dài, tổng pause thấp | Collector đang làm nhiều việc concurrent | Xem allocation rate, GC CPU và throughput |
-| GC pause lớn trùng request p99 spike | GC pause có thể là nguyên nhân trực tiếp | Đối chiếu timestamp, `gcId`, `jdk.GCPhasePause` và request trace |
-| GC pause thấp nhưng process CPU cao | Có thể allocation rate cao hoặc concurrent GC tiêu thụ CPU | Xem allocation events, GC worker CPU và hot methods |
-| CPU process thấp, CPU máy cao | Process khác đang cạnh tranh tài nguyên máy | Kiểm tra process khác và giới hạn tài nguyên của container/host |
-| Average latency ổn nhưng p99 tăng | Một số request bị pause, chờ lock/I/O hoặc queue lâu | Phân tích histogram, trace và event theo đúng cửa sổ spike |
+| High wall latency, high process CPU | Possibly CPU-bound or GC/JIT competing for CPU | Inspect `jdk.CPULoad`, `jdk.ThreadCPULoad`, hot methods, and GC CPU |
+| High wall latency, low process CPU | Threads may be waiting on I/O, locks, queues, or scheduler | Inspect socket/file events, monitor waits, parks, and trace spans |
+| Long GC cycle, low total pause | Collector is doing substantial concurrent work | Inspect allocation rate, GC CPU, and throughput |
+| Large GC pause coincides with request p99 spike | GC pause may be the direct cause | Correlate timestamps, `gcId`, `jdk.GCPhasePause`, and request traces |
+| Low GC pause, high process CPU | Possible high allocation rate or concurrent GC consuming CPU | Inspect allocation events, GC worker CPU, and hot methods |
+| Low process CPU, high machine CPU | Other processes are competing for machine resources | Inspect other processes and container/host resource limits |
+| Stable average latency, rising p99 | Some requests hit pauses, lock/I/O waits, or long queues | Analyze histograms, traces, and events in the exact spike window |
 
-Không kết luận GC là nguyên nhân chỉ vì GC cycle dài xuất hiện gần một request chậm. Hãy kiểm tra pause có thực sự chồng lên khoảng request bị chậm không. Với concurrent collector, cycle có thể chạy nền trong lúc request chậm do database hoặc lock.
+Do not conclude GC is the cause merely because a long GC cycle appears near a slow request. Check whether a pause actually overlaps the slow request's window. With a concurrent collector, a cycle can run in the background while the request is slow due to a database or lock.
 
-Tương tự, process CPU thấp không đồng nghĩa ứng dụng khỏe. Một thread bị kẹt chờ lock có thể làm request latency tăng mạnh trong khi CPU gần như nhàn rỗi. CPU cao cũng không tự chứng minh GC gây chậm; code nghiệp vụ, serialization, regex, crypto hoặc JIT có thể đang dùng CPU.
+Similarly, low process CPU does not mean the application is healthy. A thread stuck waiting on a lock can cause request latency to spike while CPU sits nearly idle. Nor does high CPU automatically prove GC caused the slowdown; business logic, serialization, regex, crypto, or JIT may be using the CPU.
 
-## 8. Quy trình đo và so sánh trước/sau khi tối ưu
+## 8. Process for Measuring and Comparing Before/After Optimization
 
-Để kết quả có thể so sánh:
+To keep results comparable:
 
-1. Xác định đúng cửa sổ đo, endpoint, workload, số request và mức concurrency.
-2. Ghi nhận wall-clock latency theo histogram: p50, p95, p99 và maximum; không chỉ lấy trung bình.
-3. Lấy process CPU time ở đầu và cuối cửa sổ để tính CPU-seconds và số core trung bình.
-4. Nếu cần phân tích thread, kiểm tra hỗ trợ của `ThreadMXBean`; nhớ rằng API này chỉ đo platform threads.
-5. Thu JFR recording để phân tích CPU sampling, GC pause, lock, park và I/O.
-6. Thu GC unified log với rotation để đối chiếu pause, safepoint và `User/Sys/Real`.
-7. Đối chiếu các mốc timestamp trên cùng timeline; chỉ quy nguyên nhân khi có tương quan và bằng chứng hỗ trợ.
-8. Thay đổi một yếu tố mỗi lần, chạy lại cùng workload và so sánh cùng loại số đo.
+1. Define the exact measurement window, endpoint, workload, request count, and concurrency level.
+2. Record wall-clock latency as a histogram: p50, p95, p99, and maximum; do not take only the mean.
+3. Read process CPU time at the start and end of the window to compute CPU-seconds and average cores.
+4. If thread analysis is needed, check `ThreadMXBean` support; remember this API measures only platform threads.
+5. Capture a JFR recording to analyze CPU sampling, GC pauses, locks, parks, and I/O.
+6. Capture GC unified logs with rotation to cross-check pauses, safepoints, and `User/Sys/Real`.
+7. Align timestamps on the same timeline; attribute causality only with correlation and supporting evidence.
+8. Change one factor at a time, re-run the same workload, and compare identical metrics.
 
-Khi benchmark, giữ cùng JDK build, GC, heap, container CPU/memory limit, dữ liệu và tải. Tách startup/warmup khỏi steady state nếu ứng dụng có JIT warmup. Không so sánh CPU percentage từ hai môi trường có số core hoặc quota khác nhau mà không chuẩn hóa.
+When benchmarking, keep the same JDK build, GC, heap, container CPU/memory limits, data, and load. Separate startup/warm-up from steady state if the application has JIT warm-up. Do not compare CPU percentages from two environments with different core counts or quotas without normalizing.
 
-## 9. Những lỗi đo lường thường gặp
+## 9. Common Measurement Mistakes
 
-- Dùng `System.currentTimeMillis()` để benchmark một đoạn code ngắn; độ phân giải đồng hồ và việc điều chỉnh system clock có thể làm sai kết quả elapsed time.
-- Đọc `getProcessCpuTime()` một lần rồi gọi đó là CPU load; đây là bộ đếm tích lũy, cần lấy hiệu giữa hai mẫu.
-- Coi `getProcessCpuLoad()` là CPU load của toàn bộ máy; nó chỉ đo process JVM.
-- Cộng CPU time của nhiều thread rồi so trực tiếp với request elapsed như thể chúng phải bằng nhau; thread có thể chạy song song và CPU time có thể lớn hơn elapsed.
-- Dùng `ThreadMXBean` để kết luận CPU của virtual threads; API này không đo virtual threads.
-- Dùng toàn bộ GC cycle duration làm GC pause; cần đo các pha pause, ví dụ `jdk.GCPhasePause`.
-- Chỉ nhìn average GC pause; một pause maximum hoặc p99 có thể gây latency spike dù tổng pause thấp.
-- Bật JFR Heap Statistics trong lúc đo latency; các old GC được kích hoạt có thể làm nhiễu kết quả.
-- Bật sampling/GC log chi tiết mà không đo overhead; chính công cụ có thể làm thay đổi tải CPU và I/O.
-- Kết luận request chậm vì GC chỉ dựa vào hai biểu đồ cùng tăng; cần đối chiếu timestamp và khoảng pause thật.
+- Using `System.currentTimeMillis()` to benchmark a short snippet; clock resolution and system clock adjustments can skew elapsed time.
+- Reading `getProcessCpuTime()` once and calling it CPU load; it is a cumulative counter requiring the difference between two samples.
+- Treating `getProcessCpuLoad()` as the entire machine's CPU load; it measures only the JVM process.
+- Summing CPU time across multiple threads and comparing directly to request elapsed time as if they must match; threads can run in parallel and CPU time can exceed elapsed time.
+- Using `ThreadMXBean` to determine CPU for virtual threads; this API does not measure virtual threads.
+- Treating total GC cycle duration as GC pause; measure pause phases, such as `jdk.GCPhasePause`.
+- Looking only at average GC pause; a maximum or p99 pause can cause latency spikes even when total pause is low.
+- Enabling JFR Heap Statistics while measuring latency; triggered old GCs can distort results.
+- Enabling detailed sampling/GC logs without measuring overhead; instrumentation itself can change CPU and I/O load.
+- Concluding requests are slow due to GC just because two charts rise together; correlate timestamps and real pause intervals.
 
-## 10. Trạng thái API và công cụ trên JDK 26
+## 10. API and Tool Status on JDK 26
 
-| API/công cụ | Phạm vi | Trạng thái |
+| API/Tool | Scope | Status |
 |---|---|---|
-| `System.nanoTime()` | Đo elapsed time trong cùng JVM | API chính thức |
-| `System.currentTimeMillis()` / `Instant` | Timestamp và thời điểm lịch | API chính thức |
-| `ThreadMXBean` | CPU time và trạng thái platform threads | API chính thức; không hỗ trợ virtual threads |
-| `com.sun.management.OperatingSystemMXBean` | Process CPU time/load và thông tin OS | Public JDK management extension; kiểm tra hỗ trợ ở runtime |
-| JFR / `jfr` / `jcmd` | Recording và phân tích runtime events | Công cụ chính thức trong JDK |
-| JDK Mission Control | Phân tích recording bằng giao diện | Công cụ phân phối riêng |
-| Unified Logging `-Xlog` | GC, safepoint và các log JVM | Cơ chế logging hiện hành của HotSpot |
+| `System.nanoTime()` | Measure elapsed time within the same JVM | Official API |
+| `System.currentTimeMillis()` / `Instant` | Timestamps and calendar points in time | Official API |
+| `ThreadMXBean` | CPU time and state of platform threads | Official API; does not support virtual threads |
+| `com.sun.management.OperatingSystemMXBean` | Process CPU time/load and OS info | Public JDK management extension; check runtime support |
+| JFR / `jfr` / `jcmd` | Recording and analyzing runtime events | Official tools included in the JDK |
+| JDK Mission Control | Visual recording analysis | Separately distributed tool |
+| Unified Logging `-Xlog` | GC, safepoint, and JVM logs | Current HotSpot logging mechanism |
 
-Các số đo này không cung cấp bảo đảm hard real-time. `Wall-clock elapsed` chỉ là thời gian trôi qua mà ứng dụng quan sát được; JVM chạy trên hệ điều hành thông thường vẫn chịu ảnh hưởng của scheduler, CPU quota, I/O và các tiến trình khác.
+These measurements do not provide hard real-time guarantees. `Wall-clock elapsed` is merely elapsed time observed by the application; a JVM running on a general-purpose OS remains subject to the scheduler, CPU quotas, I/O, and other processes.
 
-## 11. Những điểm cần nhớ
+## 11. Key Takeaways
 
-- CPU time là lượng CPU đã dùng; wall-clock là thời gian người dùng chờ; GC pause là phần ứng dụng bị dừng do GC.
-- Lấy hiệu hai mẫu CPU time để tính mức tiêu thụ trong một cửa sổ; process CPU time có thể vượt elapsed time khi nhiều core chạy song song.
-- Dùng `System.nanoTime()` cho duration và timeout; dùng `Instant`/`currentTimeMillis()` cho timestamp.
-- `ThreadMXBean` chỉ đo platform threads; không dùng nó để đo CPU của virtual threads hoặc request chạy qua nhiều thread.
-- GC cycle duration có thể bao gồm công việc concurrent; dùng `jdk.GCPhasePause` và tổng pause để đánh giá tác động trực tiếp lên latency.
-- Trong GC log, `User + Sys` có thể lớn hơn `Real` vì GC chạy song song; `Real` là elapsed time của khoảng pause.
-- Dùng JFR để kết hợp CPU load, thread sampling, GC pause, lock và I/O trên cùng timeline.
-- Đối chiếu p95/p99 request latency với pause events và các sự kiện chờ; không kết luận nguyên nhân chỉ từ một metric.
-- Các API/công cụ trong bài là khả năng ổn định trên JDK 26, không cần preview flag.
+- CPU time is the CPU spent; wall-clock is the time the user waits; GC pause is the portion where the application is stopped due to GC.
+- Take the difference between two CPU time samples to compute consumption over a window; process CPU time can exceed elapsed time when multiple cores run in parallel.
+- Use `System.nanoTime()` for durations and timeouts; use `Instant`/`currentTimeMillis()` for timestamps.
+- `ThreadMXBean` measures only platform threads; do not use it to measure CPU of virtual threads or requests spanning multiple threads.
+- GC cycle duration can include concurrent work; use `jdk.GCPhasePause` and total pause to assess direct latency impact.
+- In GC logs, `User + Sys` can exceed `Real` because GC runs in parallel; `Real` is the elapsed time of the pause interval.
+- Use JFR to combine CPU load, thread sampling, GC pauses, locks, and I/O on the same timeline.
+- Correlate p95/p99 request latency with pause events and wait events; do not conclude root cause from a single metric.
+- The APIs and tools in this lesson are stable capabilities on JDK 26 and do not require preview flags.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: System.nanoTime()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime())
 - [Java SE 26 API: ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html)

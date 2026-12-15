@@ -1,18 +1,18 @@
-# Wildcard, PECS và phương sai trong API generic
+# Wildcards, PECS, and Variance in Generic APIs
 
-Trong Java 27, **generics** giúp biểu diễn mối quan hệ kiểu tại thời điểm biên dịch: `List<String>` chứa các phần tử được sử dụng như `String`, còn `List<Integer>` chứa các phần tử được sử dụng như `Integer`. Tuy nhiên, khi thiết kế API dùng collections, một phương thức chỉ cần đọc số có nên nhận đúng `List<Number>`? Một phương thức chỉ cần thêm `Integer` có thực sự cần đúng `List<Integer>`?
+In Java 27, **generics** help express type relationships at compile time: `List<String>` holds elements used as `String`, while `List<Integer>` holds elements used as `Integer`. However, when designing APIs that use collections, should a method that only needs to read numbers accept strictly `List<Number>`? Does a method that only needs to add `Integer` truly require strictly `List<Integer>`?
 
-Câu trả lời dẫn đến ba khái niệm quan trọng:
+The answer leads to three important concepts:
 
-- **Wildcard** (`?`): ký hiệu một kiểu đối số chưa biết, có thể đi kèm cận trên `extends` hoặc cận dưới `super`.
-- **Phương sai (variance)**: cách quan hệ subtype của phần tử được phản ánh qua kiểu generic của đối tượng chứa phần tử. Trong Java, generic types thông thường **bất biến** (*invariant*), nhưng wildcard tạo các *góc nhìn* linh hoạt hơn.
-- **PECS** (*Producer Extends, Consumer Super*): nguyên tắc chọn wildcard theo việc một tham số **cung cấp dữ liệu cho** hay **nhận dữ liệu từ** mã của chúng ta.
+- **Wildcard** (`?`): denotes an unknown type argument, optionally accompanied by an `extends` upper bound or a `super` lower bound.
+- **Variance**: how subtype relationships of elements are reflected through the generic type of the container holding those elements. In Java, ordinary generic types are **invariant**, but wildcards create more flexible *views*.
+- **PECS** (*Producer Extends, Consumer Super*): the guideline for choosing a wildcard depending on whether a parameter **supplies data to** or **receives data from** our code.
 
-Bài học này thuộc chương **Generics và hệ thống kiểu** của module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Tất cả cú pháp và API được trình bày đều tiếp tục áp dụng trong Java SE 27; không dựa vào raw types hay kỹ thuật legacy để giải quyết lỗi generic.
+This lesson belongs to the **Generics and Type System** chapter of the **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge** module. All syntax and APIs presented continue to apply in Java SE 27; they do not rely on raw types or legacy techniques to resolve generic errors.
 
-## 1. Vì sao `List<Dog>` không phải `List<Animal>`?
+## 1. Why Is `List<Dog>` Not a `List<Animal>`?
 
-Giả sử `Dog` là subtype của `Animal`:
+Suppose `Dog` is a subtype of `Animal`:
 
 ```java
 class Animal {
@@ -36,54 +36,54 @@ final class Cat extends Animal {
 }
 ```
 
-Một `Dog` là một `Animal`, nhưng phép gán sau **không hợp lệ**:
+A `Dog` is an `Animal`, yet the following assignment is **invalid**:
 
 ```java
 List<Dog> dogs = new ArrayList<>();
-// List<Animal> animals = dogs; // Lỗi biên dịch
+// List<Animal> animals = dogs; // Compile error
 ```
 
-Nếu phép gán đó được phép, mã dùng `animals` sẽ có thể thêm `Cat` vào danh sách thực tế vốn được khai báo chỉ chứa `Dog`:
+If that assignment were allowed, code using `animals` would be able to add a `Cat` to a list actually declared to hold only `Dog`:
 
 ```java
-// Giả sử phép gán sai ở trên được chấp nhận:
+// Suppose the invalid assignment above were accepted:
 // animals.add(new Cat("Mimi"));
-// Dog first = dogs.get(0); // Vi phạm bảo đảm kiểu Dog
+// Dog first = dogs.get(0); // Violates the Dog type guarantee
 ```
 
-Để ngăn tình huống này, Java coi `List<Dog>` và `List<Animal>` là hai parameterized types khác nhau; không có quan hệ subtype trực tiếp giữa chúng chỉ vì `Dog extends Animal`. Đây là **invariance**:
+To prevent this situation, Java treats `List<Dog>` and `List<Animal>` as two distinct parameterized types; there is no direct subtype relationship between them simply because `Dog extends Animal`. This is **invariance**:
 
 ```text
 Dog <: Animal
     |
-    +-- Không suy ra: List<Dog> <: List<Animal>
+    +-- Does not imply: List<Dog> <: List<Animal>
 ```
 
-Ngược lại, bản thân các triển khai `ArrayList<Dog>` vẫn có thể gán cho giao diện `List<Dog>` vì quan hệ subtype giữa các **generic classes/interfaces** tương ứng:
+Conversely, implementations like `ArrayList<Dog>` can still be assigned to the `List<Dog>` interface because of the subtype relationship between the corresponding **generic classes/interfaces**:
 
 ```java
 ArrayList<Dog> arrayList = new ArrayList<>();
-List<Dog> dogs = arrayList; // Hợp lệ
+List<Dog> dogs = arrayList; // Valid
 ```
 
-Khi chỉ cần duyệt các phần tử như `Animal`, ta nên dùng **wildcard** thay vì ép `List<Dog>` thành `List<Animal>`.
+When you only need to iterate over elements as `Animal`, you should use a **wildcard** instead of forcing `List<Dog>` into `List<Animal>`.
 
-## 2. Ba dạng wildcard cần nhớ
+## 2. Three Wildcard Forms to Remember
 
-| Kiểu tham số | Ý nghĩa trực quan | Đọc ra an toàn | Ghi một giá trị không-null vào được? |
+| Parameter Type | Intuitive Meaning | Safe Read Type | Can Write a Non-Null Value? |
 | --- | --- | --- | --- |
-| `List<?>` | List của **một kiểu chưa biết** | `Object` | Không thể thêm một giá trị tùy ý |
-| `List<? extends Number>` | List của **một kiểu chưa biết là subtype của Number** | `Number` | Không thể thêm `Number` hay `Integer` tùy ý |
-| `List<? super Integer>` | List của **một kiểu chưa biết là supertype của Integer** | `Object` | Có thể thêm `Integer` |
-| `List<Integer>` | List có đối số kiểu chính xác là `Integer` | `Integer` | Có thể thêm `Integer` |
+| `List<?>` | List of **an unknown type** | `Object` | Cannot add an arbitrary value |
+| `List<? extends Number>` | List of **an unknown subtype of Number** | `Number` | Cannot add an arbitrary `Number` or `Integer` |
+| `List<? super Integer>` | List of **an unknown supertype of Integer** | `Object` | Can add `Integer` |
+| `List<Integer>` | List whose exact type argument is `Integer` | `Integer` | Can add `Integer` |
 
-Những nhận xét trong bảng nói về **an toàn kiểu tại compile time**, không phải collection có mutable hay không. Ví dụ, `List.of(1, 2)` là một list không sửa được dù ta tham chiếu nó bằng `List<Integer>`; khi gọi `add` vẫn có thể ném `UnsupportedOperationException` lúc chạy.
+The remarks in this table refer to **compile-time type safety**, not whether a collection is mutable. For instance, `List.of(1, 2)` is an unmodifiable list even if referenced as `List<Integer>`; calling `add` can still throw `UnsupportedOperationException` at runtime.
 
-Trong một generic type có cận khác `Object`, kiểu đọc an toàn của `?` có thể chặt hơn. Ví dụ với `class Box<T extends Number>`, tham chiếu `Box<?>` vẫn cho phép đọc giá trị theo cận `Number`. Khi nói “đọc ra `Object`”, các ví dụ trong bài dùng `List<E>` có cận mặc định là `Object`.
+In a generic type with a bound other than `Object`, the safe read type of `?` can be tighter. For example, with `class Box<T extends Number>`, a `Box<?>` reference still allows reading the value according to the `Number` bound. When speaking of "reading `Object`", the examples in this article use `List<E>`, whose default bound is `Object`.
 
-## 3. Unbounded wildcard: `<?>`
+## 3. Unbounded Wildcard: `<?>`
 
-`List<?>` nghĩa là “list của một loại phần tử nào đó nhưng **chưa biết loại nào**”. Nó không đồng nghĩa với `List<Object>`.
+`List<?>` means "a list of some element type, **unknown which**". It is not synonymous with `List<Object>`.
 
 ```java
 static void printAll(List<?> values) {
@@ -96,9 +96,9 @@ printAll(List.of("Java", "27"));
 printAll(List.of(10, 20, 30));
 ```
 
-`printAll` không cần biết loại phần tử. Mỗi phần tử đều là một tham chiếu có thể sử dụng như `Object`, nên `List<?>` phù hợp với mục tiêu đọc tổng quát.
+`printAll` does not need to know the element type. Every element is a reference that can be used as `Object`, so `List<?>` fits the goal of general reading.
 
-Trái lại:
+By contrast:
 
 ```java
 static void printObjects(List<Object> values) {
@@ -106,35 +106,35 @@ static void printObjects(List<Object> values) {
 }
 
 List<String> names = List.of("Java", "27");
-// printObjects(names); // Lỗi biên dịch: List<String> không là List<Object>
+// printObjects(names); // Compile error: List<String> is not List<Object>
 ```
 
-`List<Object>` hứa rằng mã trong phương thức có thể thêm **bất kỳ `Object` nào**; vì thế không được nhận danh sách kiểu `String` như một `List<Object>`.
+`List<Object>` promises that code inside the method can add **any `Object`**; therefore, a list of `String` cannot be accepted as a `List<Object>`.
 
-### 3.1. Thao tác nào được phép trên `List<?>`?
+### 3.1. Which Operations Are Permitted on `List<?>`?
 
 ```java
 List<?> items = new ArrayList<String>(List.of("A", "B"));
-Object first = items.get(0); // Hợp lệ
-int size = items.size();     // Hợp lệ
+Object first = items.get(0); // Valid
+int size = items.size();     // Valid
 
-// items.add("C");           // Lỗi biên dịch
-// items.add(42);            // Lỗi biên dịch
-items.add(null);             // Hợp lệ về kiểu, nếu List cho phép sửa
-items.clear();               // Hợp lệ về kiểu, nếu List cho phép sửa
+// items.add("C");           // Compile error
+// items.add(42);            // Compile error
+items.add(null);             // Type-valid, if the List allows modification
+items.clear();               // Type-valid, if the List allows modification
 ```
 
-Giới hạn “không ghi” của wildcard không đồng nghĩa collection **bất biến**. Mã vẫn có thể xóa phần tử, sắp xếp hoặc thêm `null` trong các trường hợp được phép về kiểu và triển khai list hỗ trợ. Chỉ nên xem `<?>` là **góc nhìn không biết chính xác kiểu phần tử**, không phải một wrapper bảo vệ khỏi mọi phép sửa.
+The "no writing" restriction of a wildcard does not mean the collection is **immutable**. Code can still remove elements, sort, or add `null` where type-permitted and supported by the list implementation. Treat `<?>` purely as **a view whose exact element type is unknown**, not a wrapper protecting against all mutations.
 
-### 3.2. Khi nào dùng `<?>`?
+### 3.2. When to Use `<?>`?
 
-Chọn `<?>` khi thuật toán **không cần liên hệ** kiểu phần tử với tham số hay kết quả khác, ví dụ in nội dung, kiểm tra `size()`, đếm số phần tử hoặc xóa toàn bộ các phần tử nếu API có chủ đích làm vậy.
+Choose `<?>` when the algorithm **does not need to relate** the element type to another parameter or result—for example, printing contents, checking `size()`, counting elements, or clearing all elements if the API intends to do so.
 
-Nếu mục tiêu là đọc phần tử theo một kiểu cụ thể, cần một **upper-bounded wildcard** như `? extends Number`.
+If the goal is to read elements as a specific type, you need an **upper-bounded wildcard** such as `? extends Number`.
 
-## 4. Upper-bounded wildcard: `? extends T`
+## 4. Upper-Bounded Wildcard: `? extends T`
 
-`? extends T` biểu diễn một kiểu cụ thể nhưng chưa biết, có upper bound là `T`. Kiểu đó có thể là `T` hoặc một subtype của `T`.
+`? extends T` represents a specific but unknown type with upper bound `T`. That type can be `T` or a subtype of `T`.
 
 ```java
 static double total(List<? extends Number> numbers) {
@@ -149,44 +149,44 @@ double a = total(List.of(1, 2, 3));
 double b = total(List.of(1.25, 2.75));
 ```
 
-Phương thức này chấp nhận `List<Integer>`, `List<Double>`, `List<Long>` và `List<Number>` (nếu chúng đáp ứng cận trên). Điều thuật toán cần chỉ là đọc mỗi phần tử như một `Number`.
+This method accepts `List<Integer>`, `List<Double>`, `List<Long>`, and `List<Number>` (as long as they satisfy the upper bound). All the algorithm needs is to read each element as a `Number`.
 
-### 4.1. Vì sao không thêm được `Integer`?
+### 4.1. Why Can't You Add an `Integer`?
 
 ```java
 List<Integer> integers = new ArrayList<>(List.of(1, 2));
 List<? extends Number> numbers = integers;
 
-Number first = numbers.get(0); // Hợp lệ
-// numbers.add(3);             // Lỗi biên dịch
-// numbers.add(3.14);          // Lỗi biên dịch
+Number first = numbers.get(0); // Valid
+// numbers.add(3);             // Compile error
+// numbers.add(3.14);          // Compile error
 ```
 
-`numbers` có thể đang tham chiếu tới `List<Integer>`, `List<Double>` hay một list của subtype khác. Dù `Integer` và `Double` đều là `Number`, compiler không thể chứng minh việc thêm một trong hai kiểu là an toàn với **mọi** kiểu phần tử có thể có.
+`numbers` might refer to a `List<Integer>`, a `List<Double>`, or a list of another subtype. Although `Integer` and `Double` are both `Number`, the compiler cannot prove that adding either type is safe for **every** possible element type.
 
-Ngay cả việc thêm một biến `Number` cũng không an toàn:
+Even adding a `Number` variable is unsafe:
 
 ```java
 Number value = Integer.valueOf(5);
-// numbers.add(value); // Vẫn lỗi biên dịch
+// numbers.add(value); // Still a compile error
 ```
 
-Quy tắc này bảo vệ phần tử gốc khỏi bị chèn dữ liệu không đúng kiểu. Như với `<?>`, `add(null)` vẫn được phép ở mức kiểu, và các phép xóa có thể hợp lệ; vì thế “producer” không có nghĩa API hoàn toàn bất biến.
+This rule protects the underlying elements from having incorrectly typed data inserted. As with `<?>`, `add(null)` is still permitted at the type level, and removal operations may be valid; hence "producer" does not mean the API is completely immutable.
 
-### 4.2. Covariance ở vị trí sử dụng
+### 4.2. Use-Site Covariance
 
-Một `List<Dog>` có thể được xem qua tham chiếu `List<? extends Animal>`:
+A `List<Dog>` can be viewed through a `List<? extends Animal>` reference:
 
 ```java
 List<Dog> dogs = new ArrayList<>();
 List<? extends Animal> animals = dogs;
 ```
 
-Góc nhìn `List<? extends Animal>` mang tính **covariant** với subtype của `Animal`. Nhưng đây là **use-site variance của wildcard**, không phải khẳng định `List<T>` tự nhiên là covariant. Việc đọc như `Animal` an toàn bởi vì mọi `Dog` đều là `Animal`; việc thêm một `Animal` bất kỳ bị cấm.
+The `List<? extends Animal>` view is **covariant** with subtypes of `Animal`. However, this is **use-site variance of wildcards**, not a claim that `List<T>` is inherently covariant. Reading as `Animal` is safe because every `Dog` is an `Animal`; adding an arbitrary `Animal` is prohibited.
 
-## 5. Lower-bounded wildcard: `? super T`
+## 5. Lower-Bounded Wildcard: `? super T`
 
-`? super T` mô tả một kiểu phần tử chưa biết nhưng là **supertype của `T`**. Với `? super Integer`, list đích có thể thực sự là `List<Integer>`, `List<Number>` hoặc `List<Object>`.
+`? super T` describes an unknown element type that is a **supertype of `T`**. With `? super Integer`, the target list can actually be `List<Integer>`, `List<Number>`, or `List<Object>`.
 
 ```java
 List<? super Integer> sink = new ArrayList<Number>();
@@ -194,11 +194,11 @@ List<? super Integer> sink = new ArrayList<Number>();
 sink.add(10);
 sink.add(Integer.valueOf(20));
 
-Object first = sink.get(0); // Chỉ được bảo đảm là Object
-// Integer number = sink.get(0); // Lỗi biên dịch
+Object first = sink.get(0); // Only guaranteed to be Object
+// Integer number = sink.get(0); // Compile error
 ```
 
-Vì mọi supertype của `Integer` đều có thể chứa một giá trị `Integer`, việc thêm `Integer` là an toàn. Tuy nhiên, khi đọc ra, không thể giả định phần tử chắc chắn là `Integer`: một `List<Object>` có thể đã chứa các kiểu đối tượng khác trước đó.
+Because every supertype of `Integer` can hold an `Integer` value, adding `Integer` is safe. However, when reading back, you cannot assume the element is definitely an `Integer`: a `List<Object>` may already contain objects of other types.
 
 ```java
 static void putSample(List<? super Integer> destination) {
@@ -210,9 +210,9 @@ putSample(new ArrayList<Number>());
 putSample(new ArrayList<Object>());
 ```
 
-### 5.1. Contravariance ở vị trí sử dụng
+### 5.1. Use-Site Contravariance
 
-Giả sử `Dog extends Animal`. Một thao tác chỉ **nhận `Dog`** có thể ghi vào list kiểu `Dog`, `Animal` hoặc `Object`:
+Suppose `Dog extends Animal`. An operation that only **accepts `Dog`** can write to a list of type `Dog`, `Animal`, or `Object`:
 
 ```java
 static void registerDog(List<? super Dog> registry, Dog dog) {
@@ -223,26 +223,26 @@ List<Animal> animals = new ArrayList<>();
 registerDog(animals, new Dog("Milo"));
 ```
 
-Góc nhìn `List<? super Dog>` là một dạng **contravariant use-site view**. Type system cho phép dùng “đích chấp nhận phạm vi rộng hơn” khi phương thức chỉ cần cung cấp `Dog` để ghi.
+The `List<? super Dog>` view is a form of **contravariant use-site view**. The type system allows using "a destination accepting a broader range" when the method only needs to supply `Dog` for writing.
 
-Không nhầm `super` với “có thể thêm bất kỳ supertype nào”. Với `List<? super Dog>`, ta có thể thêm `Dog` (và subtype của `Dog` nếu có), chứ **không** được tự ý thêm một `Animal` bất kỳ, vì list thực tế có thể là `List<Dog>`.
+Do not confuse `super` with "being able to add any supertype". With `List<? super Dog>`, you can add `Dog` (and subtypes of `Dog`, if any), **not** an arbitrary `Animal`, because the actual list may be `List<Dog>`.
 
 ## 6. PECS: Producer Extends, Consumer Super
 
-**PECS** là quy tắc ghi nhớ khi thiết kế tham số generic:
+**PECS** is a mnemonic rule for designing generic parameters:
 
-> **Producer Extends, Consumer Super.** Nếu một nguồn *cung cấp `T`* cho thuật toán, cân nhắc `? extends T`. Nếu một đích *nhận `T`* từ thuật toán, cân nhắc `? super T`.
+> **Producer Extends, Consumer Super.** If a source *supplies `T`* to the algorithm, consider `? extends T`. If a destination *receives `T`* from the algorithm, consider `? super T`.
 
-Chữ “producer/consumer” ở đây nói về **vai trò của đối tượng trong thuật toán**, không phải class nào cũng tự nhiên chỉ đọc hoặc chỉ ghi.
+Here "producer/consumer" refers to **the object's role in the algorithm**, not that a class is inherently read-only or write-only.
 
-| Vai trò của tham số | Tác vụ | Kiểu nên cân nhắc |
+| Parameter Role | Task | Type to Consider |
 | --- | --- | --- |
-| Nguồn (producer) | Đọc phần tử dưới dạng `T` | `Iterable<? extends T>` |
-| Đích (consumer) | Thêm các giá trị kiểu `T` | `Collection<? super T>` |
-| Không quan tâm phần tử | Chỉ lấy kích thước hoặc duyệt dưới dạng `Object` | `Collection<?>` |
-| Đọc **và** ghi cùng kiểu chính xác | Phải giữ quan hệ cùng một kiểu phần tử | `List<T>`, dùng type parameter `T` |
+| Source (producer) | Read elements as `T` | `Iterable<? extends T>` |
+| Destination (consumer) | Add values of type `T` | `Collection<? super T>` |
+| Element type irrelevant | Only get size or iterate as `Object` | `Collection<?>` |
+| Read **and** write exact same type | Must maintain the same element type relationship | `List<T>`, using type parameter `T` |
 
-### 6.1. Ví dụ phương thức sao chép kiểu PECS
+### 6.1. PECS-Style Copy Method Example
 
 ```java
 import java.util.Collection;
@@ -256,7 +256,7 @@ static <T> void appendAll(
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<Integer> integers = List.of(1, 2, 3);
@@ -266,18 +266,18 @@ appendAll(numbers, integers);
 System.out.println(numbers); // [1, 2, 3]
 ```
 
-Diễn giải:
+Interpretation:
 
-1. `source` **sinh** các giá trị có thể dùng như `T`, nên dùng `Iterable<? extends T>`.
-2. `destination` **nhận** giá trị `T`, nên dùng `Collection<? super T>`.
-3. Phương thức không cần biết hoặc thay đổi kiểu phần tử cụ thể của hai collection.
-4. `Iterable` và `Collection` là kiểu tham số rộng vừa đủ cho thao tác cần thiết; không ép người gọi phải truyền `List` nếu ta chỉ duyệt nguồn và thêm vào đích.
+1. `source` **produces** values usable as `T`, so use `Iterable<? extends T>`.
+2. `destination` **receives** values of `T`, so use `Collection<? super T>`.
+3. The method does not need to know or alter the concrete element types of either collection.
+4. `Iterable` and `Collection` are parameter types just broad enough for the needed operation; callers are not forced to pass a `List` if we only iterate the source and add to the destination.
 
-Đích phải hỗ trợ `add` về mặt runtime. Truyền một collection không sửa được có thể dẫn đến `UnsupportedOperationException`. Ngoài ra, nếu `source` và `destination` cùng tham chiếu đến một collection, việc vừa duyệt vừa thêm có thể gây kết quả bất ngờ hoặc `ConcurrentModificationException`, tùy loại collection. Một API thực tế nên quy định rõ trường hợp alias này.
+The destination must support `add` at runtime. Passing an unmodifiable collection can result in `UnsupportedOperationException`. Additionally, if `source` and `destination` refer to the same collection, iterating while adding can cause unexpected results or `ConcurrentModificationException`, depending on the collection type. A production API should clearly specify this aliasing case.
 
-### 6.2. Ví dụ `Collections.copy` trong thư viện chuẩn
+### 6.2. `Collections.copy` Example in the Standard Library
 
-Java Collections Framework có API với hình dạng PECS:
+The Java Collections Framework has an API with a PECS shape:
 
 ```java
 public static <T> void copy(
@@ -285,7 +285,7 @@ public static <T> void copy(
         List<? extends T> source);
 ```
 
-Đó là chữ ký của `Collections.copy` (được viết lại theo tên tham số dễ đọc). Nó **ghi đè các phần tử đã có trong đích**, chứ không thêm phần tử vào cuối như `appendAll` ở trên.
+This is the signature of `Collections.copy` (rewritten with readable parameter names). It **overwrites existing elements in the destination**, rather than appending elements to the end like `appendAll` above.
 
 ```java
 import java.util.Collections;
@@ -298,17 +298,17 @@ Collections.copy(destination, source);
 System.out.println(destination); // [10, 20, 0]
 ```
 
-Với `Collections.copy`, kích thước của `destination` phải **ít nhất bằng** kích thước `source`, và list đích phải hỗ trợ thay thế phần tử qua `set`. Tạo `new ArrayList<>()` rỗng rồi gọi `Collections.copy` với nguồn không rỗng sẽ gây `IndexOutOfBoundsException`.
+With `Collections.copy`, the size of `destination` must be **at least as large as** the size of `source`, and the destination list must support element replacement via `set`. Creating an empty `new ArrayList<>()` and calling `Collections.copy` with a non-empty source will cause `IndexOutOfBoundsException`.
 
-Đây là khác biệt giữa một **hợp đồng API** và chỉ nhìn vào chữ ký generic: PECS mô tả kiểu an toàn, nhưng không nói hết các tiền điều kiện về kích thước hoặc khả năng sửa collection.
+This is the difference between a full **API contract** and looking only at a generic signature: PECS describes type safety, but does not capture all preconditions on collection size or mutability.
 
-## 7. Khi nào *không* nên dùng wildcard?
+## 7. When *Not* to Use Wildcards?
 
-PECS là nguyên tắc chọn wildcard **khi phù hợp**, không phải yêu cầu mọi chữ ký generic đều phải chứa `extends` hoặc `super`.
+PECS is a guideline for choosing wildcards **when appropriate**, not a requirement that every generic signature must contain `extends` or `super`.
 
-### 7.1. Đọc và ghi cùng chính xác một kiểu
+### 7.1. Reading and Writing the Exact Same Type
 
-Nếu thuật toán cần lấy phần tử từ một list và ghi lại vào **chính list đó**, việc giữ cùng một type parameter `T` thường rõ ràng hơn:
+If an algorithm needs to take an element from a list and write it back into **that same list**, keeping the same type parameter `T` is usually clearer:
 
 ```java
 static <T> void duplicateFirst(List<T> values) {
@@ -319,9 +319,9 @@ static <T> void duplicateFirst(List<T> values) {
 }
 ```
 
-`List<T>` đảm bảo cùng một `T` dùng cho cả `get` và `add`. Dù chỉ cần làm việc với một list, phương thức có thể được gọi với `List<String>`, `List<Integer>` hoặc `List<Dog>` mà không phải ép kiểu.
+`List<T>` ensures the same `T` is used for both `get` and `add`. Although it only works with a single list, the method can be called with `List<String>`, `List<Integer>`, or `List<Dog>` without casting.
 
-Tương tự, một phương thức **cần liên kết kiểu đầu vào với kết quả** nên khai báo type parameter:
+Similarly, a method that **needs to link the input type to the result** should declare a type parameter:
 
 ```java
 static <T> T first(List<T> values) {
@@ -332,27 +332,27 @@ Integer n = first(List.of(10, 20));
 String s = first(List.of("A", "B"));
 ```
 
-Nếu chỉ viết `Object first(List<?> values)`, thông tin “kiểu phần tử đầu vào cũng là kiểu trả về” sẽ bị mất tại call site.
+If you only wrote `Object first(List<?> values)`, the information that "the input element type is also the return type" would be lost at the call site.
 
-### 7.2. Khi wildcard khiến quan hệ kiểu khó đọc
+### 7.2. When Wildcards Make Type Relationships Harder to Read
 
-Một type parameter đặt tên (`T`, `E`, `K`, `V`, `R`) là lựa chọn tốt khi **một kiểu xuất hiện ở nhiều vị trí có quan hệ với nhau**: input, output, callback hoặc nhiều tham số cần cùng kiểu.
+A named type parameter (`T`, `E`, `K`, `V`, `R`) is a good choice when **one type appears in multiple related positions**: inputs, outputs, callbacks, or multiple parameters requiring the same type.
 
-Ngược lại, nếu một tham số là nguồn độc lập chỉ cần đọc, `List<? extends Number>` thường dễ hiểu hơn phương thức chỉ để thực hiện cùng việc đó với `<T extends Number>` mà không sử dụng `T` ở chỗ nào khác.
+Conversely, if a parameter is an independent source that only needs to be read, `List<? extends Number>` is usually easier to understand than a method doing the exact same thing with `<T extends Number>` without using `T` anywhere else.
 
-## 8. Wildcard trong các API generic hiện đại
+## 8. Wildcards in Modern Generic APIs
 
-Nguyên lý PECS xuất hiện rộng rãi trong Java SE 27, không chỉ ở `Collection`.
+The PECS principle appears widely in Java SE 27, not only in `Collection`.
 
 ### 8.1. `List.sort(Comparator<? super E>)`
 
-`List<E>` có phương thức:
+`List<E>` has the method:
 
 ```java
 void sort(Comparator<? super E> comparator);
 ```
 
-Một `Comparator<Animal>` biết cách so sánh `Animal` cũng đủ khả năng so sánh `Dog`:
+A `Comparator<Animal>` that knows how to compare `Animal` is also capable of comparing `Dog`:
 
 ```java
 Comparator<Animal> byName =
@@ -364,11 +364,11 @@ List<Dog> dogs = new ArrayList<>(
 dogs.sort(byName);
 ```
 
-Comparator là **consumer** đối với mỗi `Dog` được truyền vào phương thức so sánh, vì vậy `? super Dog` là lựa chọn hợp lý. Nếu chữ ký cố định `Comparator<Dog>`, ta sẽ không dùng được một comparator tổng quát có khả năng so sánh mọi `Animal`.
+The comparator is a **consumer** of each `Dog` passed into the comparison method, so `? super Dog` is the sensible choice. If the signature fixed `Comparator<Dog>`, we could not use a general comparator capable of comparing any `Animal`.
 
-### 8.2. `Consumer<? super T>` và `Predicate<? super T>`
+### 8.2. `Consumer<? super T>` and `Predicate<? super T>`
 
-Các callback nhận giá trị kiểu `T` từ API thường dùng lower-bounded wildcard:
+Callbacks that receive values of type `T` from an API typically use lower-bounded wildcards:
 
 ```java
 Consumer<Number> showNumber =
@@ -378,9 +378,9 @@ List<Integer> integers = List.of(1, 2, 3);
 integers.forEach(showNumber);
 ```
 
-`Iterable<T>.forEach` nhận `Consumer<? super T>`. Một consumer xử lý `Number` tất nhiên có thể nhận `Integer`.
+`Iterable<T>.forEach` accepts `Consumer<? super T>`. A consumer that handles `Number` can naturally accept `Integer`.
 
-`Stream<T>.filter` nhận `Predicate<? super T>`. Predicate kiểm tra `Number` cũng có thể dùng để lọc stream của `Integer`:
+`Stream<T>.filter` accepts `Predicate<? super T>`. A predicate testing `Number` can also be used to filter a stream of `Integer`:
 
 ```java
 Predicate<Number> positive = n -> n.doubleValue() > 0;
@@ -390,20 +390,20 @@ List<Integer> positives = List.of(-1, 0, 2, 4)
         .toList();
 ```
 
-`Stream.toList()` trả về list không sửa được; đừng dựa vào khả năng thêm phần tử của kết quả.
+`Stream.toList()` returns an unmodifiable list; do not rely on the result being able to add elements.
 
 ### 8.3. `Stream.map(Function<? super T, ? extends R>)`
 
-Chữ ký của `map` thể hiện **hai chiều phương sai** trên cùng một callback:
+The signature of `map` expresses **both variance directions** on the same callback:
 
 ```java
 <R> Stream<R> map(Function<? super T, ? extends R> mapper);
 ```
 
-- `Function` **nhận** mỗi phần tử `T` từ stream, nên kiểu đầu vào là `? super T`.
-- `Function` **tạo ra** kết quả được xem như `R`, nên kiểu đầu ra là `? extends R`.
+- `Function` **receives** each element `T` from the stream, so the input type is `? super T`.
+- `Function` **produces** a result viewed as `R`, so the output type is `? extends R`.
 
-Ví dụ:
+Example:
 
 ```java
 Function<Number, String> label =
@@ -416,11 +416,11 @@ System.out.println(texts.toList());
 // [value=1, value=2, value=3]
 ```
 
-Ở đây, stream nguồn chứa `Integer`; function chấp nhận `Number` (supertype của `Integer`) và trả `String` (subtype của `CharSequence`). Cả hai phía cùng hợp lệ nhờ wildcard.
+Here, the source stream contains `Integer`; the function accepts `Number` (a supertype of `Integer`) and returns `String` (a subtype of `CharSequence`). Both sides are valid thanks to wildcards.
 
-### 8.4. `Map`, `Optional` và các kiểu generic khác
+### 8.4. `Map`, `Optional`, and Other Generic Types
 
-Tư duy producer/consumer không chỉ áp dụng cho list:
+Producer/consumer thinking does not apply solely to lists:
 
 ```java
 Map<String, ? extends Number> metrics = Map.of(
@@ -428,27 +428,27 @@ Map<String, ? extends Number> metrics = Map.of(
         "errors", 2);
 
 Number requests = metrics.get("requests");
-// metrics.put("new", 3); // Không được phép thêm Number tùy ý
+// metrics.put("new", 3); // Not allowed to add arbitrary Number
 ```
 
-Nếu cần điền `Integer` vào một map, một chữ ký kiểu `Map<String, ? super Integer>` có thể phù hợp tùy API. Tuy vậy, với map còn phải xét **khả năng ghi key** và **khả năng đọc value** độc lập. Wildcard chỉ ở vị trí value không thay đổi ràng buộc của key.
+If you need to insert `Integer` into a map, a signature like `Map<String, ? super Integer>` may be appropriate depending on the API. Even so, with a map you must consider **key write capability** and **value read capability** independently. A wildcard only in the value position does not alter the constraint on the key.
 
-Một `Optional<? extends Number>` phù hợp khi chỉ cần lấy giá trị số không biết subtype cụ thể. Không áp dụng PECS máy móc thành “dùng `super` nếu muốn thay đổi Optional” vì `Optional` là container không có các thao tác thêm/sửa phần tử kiểu `List.add`.
+An `Optional<? extends Number>` is suitable when you only need to retrieve a numeric value without knowing the concrete subtype. Do not mechanically apply PECS as "use `super` if you want to modify Optional", because `Optional` is a container without `List.add`-style element insertion/mutation operations.
 
-## 9. Wildcard capture: khi cần giúp compiler “đặt tên” kiểu chưa biết
+## 9. Wildcard Capture: When the Compiler Needs Help "Naming" an Unknown Type
 
-`List<?>` không phải list có kiểu phần tử `Object`. Compiler coi dấu `?` là một kiểu chưa biết nhưng **cố định đối với một vị trí capture**. Việc chuyển wildcard thành type variable nội bộ được gọi là **capture conversion** (JLS `5.1.10).
+`List<?>` is not a list with element type `Object`. The compiler treats `?` as an unknown type that is **fixed for a single capture site**. Converting a wildcard into an internal type variable is called **capture conversion** (JLS §5.1.10).
 
-Xét yêu cầu hoán đổi hai phần tử đầu của list bất kỳ. Trực tiếp cố ghi hai giá trị với `List<?>` có thể gây lỗi liên quan đến `capture of ?`:
+Consider swapping the first two elements of an arbitrary list. Directly attempting to write two values with `List<?>` can cause an error involving `capture of ?`:
 
 ```java
-// Ví dụ về hướng viết không phù hợp với wildcard:
+// Example of an approach incompatible with wildcards:
 // static void swapFirstTwo(List<?> values) {
-//     values.set(0, values.get(1)); // Lỗi capture trong ngữ cảnh này
+//     values.set(0, values.get(1)); // Capture error in this context
 // }
 ```
 
-Giải pháp là **generic helper**: nắm giữ kiểu capture bằng một tên `T` và dùng nó nhất quán trong thân phương thức.
+The solution is a **generic helper**: capture the unknown type under a name `T` and use it consistently inside the method body.
 
 ```java
 static void swapFirstTwo(List<?> values) {
@@ -464,7 +464,7 @@ private static <T> void swapFirstTwoCaptured(List<T> values) {
 }
 ```
 
-Khi gọi `swapFirstTwoCaptured(values)`, compiler có thể **capture** kiểu phần tử thực của đối số và suy ra `T` cho lần gọi đó. Nhờ vậy, mọi lệnh `get` và `set` trong helper dùng cùng `T`, không cần unchecked cast.
+When calling `swapFirstTwoCaptured(values)`, the compiler can **capture** the actual element type of the argument and infer `T` for that call. As a result, all `get` and `set` calls inside the helper use the same `T`, without requiring an unchecked cast.
 
 ```java
 List<String> names = new ArrayList<>(List.of("An", "Binh"));
@@ -472,45 +472,45 @@ swapFirstTwo(names);
 System.out.println(names); // [Binh, An]
 ```
 
-List phải hỗ trợ `set` mới thực hiện được việc hoán đổi. Java cũng cung cấp `Collections.swap(List<?> list, int i, int j)` cho công việc này; ví dụ helper ở đây nhằm giải thích cơ chế type inference/capture, không phải thay thế API chuẩn.
+The list must support `set` for the swap to succeed. Java also provides `Collections.swap(List<?> list, int i, int j)` for this task; the helper example here is meant to explain the type inference/capture mechanism, not to replace the standard API.
 
-## 10. Phương sai trong Java: bất biến, đồng biến và nghịch biến
+## 10. Variance in Java: Invariance, Covariance, and Contravariance
 
-Ba thuật ngữ thường gặp:
+Three common terms:
 
-| Thuật ngữ | Quan hệ mong muốn khi `Dog <: Animal` | Hình thức trong Java |
+| Term | Desired Relationship When `Dog <: Animal` | Form in Java |
 | --- | --- | --- |
-| **Bất biến (invariance)** | `List<Dog>` không là subtype của `List<Animal>` | `List<T>` với đối số kiểu cụ thể |
-| **Đồng biến (covariance)** | Có thể đọc `Dog` qua góc nhìn biết chúng đều là `Animal` | `List<? extends Animal>` |
-| **Nghịch biến (contravariance)** | Đích xử lý `Animal` có thể nhận giá trị `Dog` | `List<? super Dog>` hoặc `Consumer<? super Dog>` |
+| **Invariance** | `List<Dog>` is not a subtype of `List<Animal>` | `List<T>` with a concrete type argument |
+| **Covariance** | `Dog` can be read through a view knowing all elements are `Animal` | `List<? extends Animal>` |
+| **Contravariance** | A destination handling `Animal` can accept `Dog` values | `List<? super Dog>` or `Consumer<? super Dog>` |
 
-Nói chính xác, wildcard trong Java cho phép **use-site variance**: người sử dụng generic type chọn ràng buộc ở vị trí tham số. Java không viết declaration-site variance bằng ký hiệu tương tự `out T` hay `in T` trên khai báo type parameter của class.
+Specifically, wildcards in Java provide **use-site variance**: the user of a generic type chooses the constraint at the parameter site. Java does not express declaration-site variance with notations like `out T` or `in T` on a class's type parameter declaration.
 
-### 10.1. Mảng Java không tuân theo cùng quy tắc generic
+### 10.1. Java Arrays Do Not Follow the Same Rules as Generics
 
-Array có quan hệ subtype mang tính covariance:
+Arrays have covariant subtyping:
 
 ```java
 Integer[] integers = new Integer[1];
-Number[] numbers = integers; // Hợp lệ khi biên dịch
+Number[] numbers = integers; // Valid at compile time
 
 // numbers[0] = Double.valueOf(3.14);
-// Nếu chạy: ArrayStoreException vì mảng thực sự là Integer[]
+// At runtime: ArrayStoreException because the actual array is Integer[]
 ```
 
-Việc mảng cho phép gán như trên phải được bảo vệ bằng **runtime store check**. Ngược lại, Java generics thường ngăn phép gán không an toàn tại compile time, ví dụ `List<Number> numbers = new ArrayList<Integer>()` không hợp lệ.
+Allowing such an array assignment must be guarded by a **runtime store check**. In contrast, Java generics generally prevent unsafe assignments at compile time—for instance, `List<Number> numbers = new ArrayList<Integer>()` is invalid.
 
-Không suy luận từ covariance của array rằng `List<T>` cũng covariance. Đây là hai cơ chế type system khác nhau.
+Do not infer from array covariance that `List<T>` is also covariant. These are two different type-system mechanisms.
 
-### 10.2. Wildcard không có nghĩa tự động chuyển kiểu đối tượng
+### 10.2. Wildcards Do Not Automatically Convert Object Types
 
-`List<? extends Animal>` không tạo bản sao của một `List<Dog>` và không chuyển tất cả phần tử thành instance của `Animal`. Nó chỉ là **kiểu tham chiếu** cho phép mã đọc các phần tử với mức đảm bảo kiểu `Animal`.
+`List<? extends Animal>` does not create a copy of a `List<Dog>` and does not convert all elements into `Animal` instances. It is solely a **reference type** that allows code to read elements with an `Animal` type guarantee.
 
-Tương tự, `List<? super Dog>` không làm list đang giữ `Dog` thay đổi cách lưu trữ. Những giới hạn ghi/đọc đến từ Java compiler và chữ ký generic.
+Similarly, `List<? super Dog>` does not alter how a list holding `Dog` stores its data. The read/write restrictions come from the Java compiler and generic signatures.
 
-## 11. Cận của type parameter và cận của wildcard khác nhau
+## 11. Type Parameter Bounds and Wildcard Bounds Are Different
 
-Hai cú pháp dùng từ `extends` nhưng có mục đích khác nhau:
+Both syntaxes use the word `extends`, yet serve different purposes:
 
 ```java
 static <T extends Number> T identity(T value) {
@@ -518,13 +518,13 @@ static <T extends Number> T identity(T value) {
 }
 ```
 
-Ở đây, `T` là **type parameter có tên**. Mã gọi có thể nhận lại chính kiểu được suy ra:
+Here, `T` is a **named type parameter**. Calling code can receive back the exact inferred type:
 
 ```java
 Integer result = identity(Integer.valueOf(7));
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 static Number firstNumber(List<? extends Number> values) {
@@ -532,9 +532,9 @@ static Number firstNumber(List<? extends Number> values) {
 }
 ```
 
-Ký hiệu `? extends Number` là **wildcard argument**, không đặt tên cho một type parameter mà các vị trí khác trong method có thể dùng lại.
+The notation `? extends Number` is a **wildcard argument**, which does not name a type parameter that other positions in the method can reuse.
 
-Khi cần bảo toàn subtype cụ thể, có thể khai báo:
+When you need to preserve the concrete subtype, you can declare:
 
 ```java
 static <T extends Number> T firstTyped(List<T> values) {
@@ -545,11 +545,11 @@ Integer firstInteger = firstTyped(List.of(1, 2));
 Double firstDouble = firstTyped(List.of(1.5, 2.5));
 ```
 
-Quy tắc thiết kế: **wildcard** cho quan hệ kiểu một chiều và độc lập; **named type parameter** cho những ràng buộc cần liên kết nhiều vị trí trong cùng một API.
+Design rule: **wildcards** for one-way, independent type relationships; **named type parameters** for constraints that need to link multiple positions in the same API.
 
-## 12. Giới hạn của erasure và vì sao không dùng raw types
+## 12. Limits of Erasure and Why Not to Use Raw Types
 
-Thông tin type argument như `String`, `Dog` hoặc `Integer` phần lớn được compiler kiểm tra rồi bị **type erasure** trong biểu diễn runtime của Java. Vì thế:
+Type argument information such as `String`, `Dog`, or `Integer` is largely checked by the compiler and then undergoes **type erasure** in Java's runtime representation. Therefore:
 
 ```java
 Object value = List.of("Java");
@@ -559,55 +559,55 @@ if (value instanceof List<?>) {
 }
 
 // if (value instanceof List<String>) { }
-// Lỗi: không thể kiểm tra đầy đủ type argument String tại runtime
+// Error: cannot fully check the String type argument at runtime
 ```
 
-`List<?>` là kiểu reifiable cho phép `instanceof`, nhưng không chứng minh phần tử có kiểu `String` hay `Integer`. Nếu dữ liệu không đáng tin cậy, cần kiểm tra từng phần tử hoặc dùng abstraction có hợp đồng rõ.
+`List<?>` is a reifiable type that permits `instanceof`, yet it does not prove that the elements are `String` or `Integer`. If data is untrusted, you must validate each element or use an abstraction with a clear contract.
 
-### 12.1. Không thay wildcard bằng raw type
+### 12.1. Do Not Replace Wildcards with Raw Types
 
-Kiểu `List` không có đối số kiểu là **raw type**, được giữ để tương thích với code cũ. Raw type có thể tạo unchecked warning và phá an toàn kiểu:
+A `List` type without type arguments is a **raw type**, retained for compatibility with legacy code. Raw types can generate unchecked warnings and break type safety:
 
 ```java
-// Chỉ minh họa điều KHÔNG nên làm:
+// Illustrating ONLY what NOT to do:
 List<String> names = new ArrayList<>();
 // List raw = names;
-// raw.add(123);         // Unchecked warning và gây heap pollution
-// String text = names.get(0); // Có thể ném ClassCastException
+// raw.add(123);         // Unchecked warning and causes heap pollution
+// String text = names.get(0); // May throw ClassCastException
 ```
 
-Với API hiện đại Java 27, nếu không cần biết kiểu phần tử, dùng `List<?>` thay vì raw `List`. Nếu cần đọc số, dùng `List<? extends Number>`. Nếu cần ghi số `Integer`, dùng `List<? super Integer>`. Không che unchecked warning bằng `@SuppressWarnings("unchecked")` nếu chưa chứng minh việc cast an toàn.
+In modern Java 27 APIs, if you do not need to know the element type, use `List<?>` instead of raw `List`. If you need to read numbers, use `List<? extends Number>`. If you need to write `Integer` values, use `List<? super Integer>`. Do not hide unchecked warnings with `@SuppressWarnings("unchecked")` unless you have proven the cast is safe.
 
-### 12.2. Wildcard không phải cú pháp tạo đối tượng
+### 12.2. Wildcards Are Not Object-Creation Syntax
 
-Ta có thể khai báo:
+You can declare:
 
 ```java
 List<? extends Number> values = new ArrayList<Integer>();
 ```
 
-Nhưng không thể tạo `new ArrayList<? extends Number>()`. Wildcard dùng trong **type arguments ở chỗ mô tả ràng buộc**, không phải một kiểu cụ thể để khởi tạo. Khi tạo object, chọn kiểu phần tử cụ thể hoặc dùng diamond inference:
+However, you cannot write `new ArrayList<? extends Number>()`. Wildcards are used in **type arguments at constraint sites**, not as a concrete type for instantiation. When creating an object, choose a concrete element type or use diamond inference:
 
 ```java
 List<Number> values = new ArrayList<>();
 ```
 
-### 12.3. Generic type arguments là kiểu tham chiếu
+### 12.3. Generic Type Arguments Are Reference Types
 
-Không thể viết `List<int>` vì `int` là primitive. Hãy dùng `List<Integer>` hoặc một abstraction dành cho primitive nếu bài toán chủ yếu xử lý số:
+You cannot write `List<int>` because `int` is a primitive. Use `List<Integer>` or a primitive-specific abstraction if the task primarily processes numbers:
 
 ```java
 List<Integer> ids = List.of(1, 2, 3);
 int sum = ids.stream().mapToInt(Integer::intValue).sum();
 ```
 
-`mapToInt` trả về `IntStream` nên tránh biểu diễn mỗi phép toán bằng stream generic của wrapper.
+`mapToInt` returns an `IntStream`, avoiding representing every operation as a generic stream of wrapper objects.
 
-## 13. Thiết kế API: vài quyết định thực tế
+## 13. API Design: Practical Decisions
 
-### 13.1. Chọn interface hẹp nhất cho nhiệm vụ
+### 13.1. Choose the Narrowest Interface for the Task
 
-Nếu chỉ cần duyệt các giá trị `Number`, có thể nhận `Iterable<? extends Number>` thay vì `List<? extends Number>`, bởi phương thức không cần truy cập theo chỉ số.
+If you only need to iterate over `Number` values, you can accept `Iterable<? extends Number>` instead of `List<? extends Number>`, since the method does not need indexed access.
 
 ```java
 static double sum(Iterable<? extends Number> values) {
@@ -619,23 +619,23 @@ static double sum(Iterable<? extends Number> values) {
 }
 ```
 
-Nếu phương thức cần sắp xếp hoặc sửa phần tử theo chỉ số, một `List<T>` mới là abstraction thích hợp. Việc chọn đúng interface có thể quan trọng không kém việc chọn đúng wildcard.
+If the method needs to sort or modify elements by index, a `List<T>` is the appropriate abstraction. Choosing the right interface can be just as important as choosing the right wildcard.
 
-### 13.2. Đừng biến mọi tham số thành `<?>`
+### 13.2. Do Not Turn Every Parameter into `<?>`
 
-Chữ ký `void process(List<?> values)` linh hoạt nhưng không nói rõ phần tử phải có thuộc tính gì. Nếu thuật toán cần `doubleValue()`, hãy dùng `? extends Number`. Nếu cần gọi `compareTo`, cân nhắc `Comparable` và cận type parameter thích hợp.
+The signature `void process(List<?> values)` is flexible, yet says nothing about what properties elements must have. If the algorithm needs `doubleValue()`, use `? extends Number`. If it needs to call `compareTo`, consider `Comparable` and an appropriate type parameter bound.
 
-Hợp đồng type system nên thể hiện yêu cầu tối thiểu nhưng đủ mạnh của thuật toán.
+The type-system contract should express the minimum yet sufficient requirements of the algorithm.
 
-### 13.3. Đừng trả về wildcard khi người dùng cần kiểu xác định
+### 13.3. Do Not Return a Wildcard When Callers Need a Definite Type
 
-Một API trả `List<? extends Animal>` có thể làm người gọi khó thêm phần tử hoặc khó duy trì thông tin subtype. Nếu phương thức **sở hữu** danh sách và biết rõ kiểu kết quả, nên cân nhắc trả `List<Animal>`, `List<Dog>` hoặc `List<T>` (khi cần bảo toàn `T`), thay vì dùng wildcard không cần thiết.
+An API returning `List<? extends Animal>` can make it difficult for callers to add elements or preserve subtype information. If a method **owns** the list and knows the exact result type, consider returning `List<Animal>`, `List<Dog>`, or `List<T>` (when `T` needs to be preserved), rather than using an unnecessary wildcard.
 
-Wildcard thường hữu ích nhất ở **tham số đầu vào**. Tuy nhiên, cũng có API hợp lý trả wildcard; phải dựa vào hợp đồng cụ thể, không áp dụng lệnh cấm tuyệt đối.
+Wildcards are usually most useful in **input parameters**. Nevertheless, there are legitimate APIs that return wildcards; base the decision on the specific contract rather than applying an absolute ban.
 
-### 13.4. Hai tham số cùng phải có quan hệ kiểu nào?
+### 13.4. What Type Relationship Must Two Parameters Share?
 
-Nếu nguồn tạo `T` và đích nhận `T`, dùng cả hai chiều PECS:
+If a source produces `T` and a destination consumes `T`, use both PECS directions:
 
 ```java
 static <T> void transfer(
@@ -647,11 +647,11 @@ static <T> void transfer(
 }
 ```
 
-Nếu yêu cầu chính xác cùng một `T` ở cả hai nơi, không phải là “nguồn/đích linh hoạt”, dùng `List<T>` cho những tham số cần ràng buộc tương đương. Sự khác nhau nằm ở chính **hợp đồng API**, không phải cố làm chữ ký càng nhiều wildcard càng tốt.
+If both places truly require the exact same `T`, rather than a "flexible source/destination", use `List<T>` for the parameters needing an identical constraint. The difference lies in the **API contract itself**, not in cramming as many wildcards into the signature as possible.
 
-## 14. Ví dụ tổng hợp chạy được với Java 27
+## 14. Complete Runnable Example for Java 27
 
-Lưu code sau vào `Demo.java`. Ví dụ có đủ một nguồn producer, một đích consumer, một comparator contravariant và một callback `Function` dùng cả hai chiều wildcard.
+Save the following code in `Demo.java`. The example includes a producer source, a consumer destination, a contravariant comparator, and a `Function` callback using both wildcard directions.
 
 ```java
 import java.util.ArrayList;
@@ -706,65 +706,65 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac Demo.java
 java Demo
 ```
 
-Không cần `--enable-preview`. Java wildcard, PECS và những API liên quan ở đây đều là các thành phần ổn định của Java SE 27.
+No `--enable-preview` is needed. Java wildcards, PECS, and the related APIs here are all stable features of Java SE 27.
 
-## 15. Các lỗi phổ biến và cách sửa
+## 15. Common Errors and How to Fix Them
 
-| Tình huống | Vấn đề | Cách tiếp cận |
+| Situation | Problem | Approach |
 | --- | --- | --- |
-| Gán `List<Dog>` cho `List<Animal>` | Generic invariant | Dùng `List<? extends Animal>` nếu chỉ cần đọc |
-| Dùng `List<Object>` để nhận mọi loại list | Không nhận được `List<String>` vì invariance | Dùng `List<?>` khi không cần kiểu cụ thể |
-| Thêm `Integer` vào `List<? extends Number>` | Không biết subtype phần tử thực | Dùng `List<Number>` nếu sở hữu list, hoặc `? super Integer` cho đích |
-| Đọc `Integer` từ `List<? super Integer>` | Chỉ bảo đảm phần tử là `Object` | Đọc thành `Object` hoặc thiết kế lại hợp đồng |
-| Coi `? extends T` là immutable | Wildcard không ngăn xóa/đổi cấu trúc qua mọi API | Dùng collection không sửa được khi cần immutability |
-| Truyền list rỗng làm đích `Collections.copy` | Đích chưa có đủ vị trí | Chuẩn bị list đích đủ phần tử hoặc dùng API append |
-| Dùng wildcard khi cần liên kết kiểu trả về | Mất thông tin subtype | Dùng named type parameter `<T>` |
-| Không xử lý lỗi `capture of ?` | Compiler chưa thể liên hệ kiểu chưa biết | Dùng generic helper có type parameter `T` |
-| Ép raw type để gọi API | Unchecked warning, heap pollution | Dùng bounded wildcard hoặc generic method đúng nghĩa |
-| Nhầm `List<?>` với `List<Object>` | Hai type có khả năng ghi khác nhau | Chọn theo vai trò mã gọi |
-| Nhầm array covariance với generic | Array có runtime store check khác generic | Không suy từ `Number[]` sang `List<Number>` |
-| Viết `new ArrayList<?>()` | Wildcard không phải type argument khởi tạo hợp lệ | Dùng `new ArrayList<>()` |
-| Viết `List<int>` | Generic type arguments cần kiểu tham chiếu | Dùng `List<Integer>` hoặc `IntStream` |
+| Assigning `List<Dog>` to `List<Animal>` | Generics are invariant | Use `List<? extends Animal>` if only reading is needed |
+| Using `List<Object>` to accept any kind of list | Cannot accept `List<String>` due to invariance | Use `List<?>` when no specific type is needed |
+| Adding `Integer` to `List<? extends Number>` | Actual element subtype is unknown | Use `List<Number>` if owning the list, or `? super Integer` for a destination |
+| Reading `Integer` from `List<? super Integer>` | Elements are only guaranteed to be `Object` | Read as `Object` or redesign the contract |
+| Treating `? extends T` as immutable | Wildcards do not prevent removal/structural mutation via every API | Use an unmodifiable collection when immutability is needed |
+| Passing an empty list as destination to `Collections.copy` | Destination does not yet have enough positions | Prepare a destination list with enough elements or use an append API |
+| Using a wildcard when the return type needs to be linked | Subtype information is lost | Use a named type parameter `<T>` |
+| Failing to resolve a `capture of ?` error | Compiler cannot relate unknown types | Use a generic helper with type parameter `T` |
+| Forcing a raw type to call an API | Unchecked warning, heap pollution | Use a bounded wildcard or a proper generic method |
+| Confusing `List<?>` with `List<Object>` | The two types have different write capabilities | Choose according to the calling code's role |
+| Confusing array covariance with generics | Arrays have runtime store checks unlike generics | Do not extrapolate from `Number[]` to `List<Number>` |
+| Writing `new ArrayList<?>()` | Wildcard is not a valid instantiation type argument | Use `new ArrayList<>()` |
+| Writing `List<int>` | Generic type arguments require reference types | Use `List<Integer>` or `IntStream` |
 
-## 16. Checklist trước khi công bố API generic
+## 16. Checklist Before Publishing a Generic API
 
-1. **Tham số này là nguồn hay đích dữ liệu?** Xác định vai trò tại đúng vị trí sử dụng.
-2. **Nếu chỉ đọc như `T`, `? extends T` có diễn đạt tốt hơn `T` không?**
-3. **Nếu chỉ nhận `T`, `? super T` có cho phép nhiều loại đích hợp lệ hơn không?**
-4. **Nếu không cần kiểu phần tử, có dùng `<?>` thay raw type không?**
-5. **Nếu cần giữ quan hệ kiểu giữa nhiều tham số và kết quả, có nên dùng `<T>`?**
-6. **Giao diện tham số có quá cụ thể không?** Có thật sự cần `List`, hay `Iterable`/`Collection` đã đủ?
-7. **Khả năng sửa dữ liệu của đối tượng đã được quy định chưa?** Wildcard không bảo đảm collection mutable hay immutable.
-8. **Có nguy cơ alias hoặc concurrent modification khi vừa đọc vừa ghi không?** Kiểu an toàn không tự giải quyết cấu trúc dữ liệu và phối hợp luồng.
-9. **Có unchecked cast/raw type không cần thiết không?** Ưu tiên type-safe API và generic helper.
-10. **Các trường hợp cần lỗi có rõ ràng không?** Ví dụ kích thước đích của `Collections.copy` hoặc list không hỗ trợ `set`.
+1. **Is this parameter a data source or destination?** Determine its role at the exact use site.
+2. **If only reading as `T`, does `? extends T` express it better than `T`?**
+3. **If only receiving `T`, does `? super T` allow more valid destination types?**
+4. **If the element type is not needed, is `<?>` used instead of a raw type?**
+5. **If a type relationship across multiple parameters and the result must be preserved, should `<T>` be used?**
+6. **Is the parameter interface overly specific?** Is `List` truly necessary, or are `Iterable`/`Collection` sufficient?
+7. **Is the object's mutability specified?** Wildcards do not guarantee whether a collection is mutable or immutable.
+8. **Is there a risk of aliasing or concurrent modification when both reading and writing?** Type safety alone does not solve data-structure and thread coordination issues.
+9. **Are there any unnecessary unchecked casts or raw types?** Prefer type-safe APIs and generic helpers.
+10. **Are failure conditions clear?** For example, the destination size requirement of `Collections.copy` or lists that do not support `set`.
 
-## 17. Tổng kết
+## 17. Summary
 
-Java generic types mặc định **bất biến**: `List<Dog>` không phải subtype của `List<Animal>`. Wildcard mở rộng khả năng sử dụng API mà vẫn bảo vệ an toàn kiểu lúc biên dịch:
+Java generic types are **invariant** by default: `List<Dog>` is not a subtype of `List<Animal>`. Wildcards expand API usability while preserving compile-time type safety:
 
-- `<?>`: không biết kiểu phần tử, thích hợp khi không cần ràng buộc với kiểu cụ thể.
-- `? extends T`: đọc các phần tử an toàn như `T`; nguồn **producer**.
-- `? super T`: ghi các giá trị kiểu `T` an toàn; đích **consumer**.
-- `<T>`: đặt tên kiểu khi cần liên kết nhiều vị trí, đặc biệt khi phải vừa đọc vừa ghi cùng kiểu.
+- `<?>`: unknown element type, suitable when no constraint to a specific type is needed.
+- `? extends T`: safely read elements as `T`; **producer** source.
+- `? super T`: safely write values of type `T`; **consumer** destination.
+- `<T>`: name a type when multiple positions must be linked, especially when both reading and writing the same type.
 
-**PECS — Producer Extends, Consumer Super** không chỉ là một mẹo ghi nhớ: nó giúp đưa những ràng buộc tối thiểu và đúng hướng vào chữ ký phương thức. Các API như `Collections.copy`, `List.sort`, `Iterable.forEach` và `Stream.map` cho thấy cách áp dụng tư duy này trong thư viện Java 27.
+**PECS — Producer Extends, Consumer Super** is not merely a mnemonic trick: it helps place minimal, properly oriented constraints into method signatures. APIs such as `Collections.copy`, `List.sort`, `Iterable.forEach`, and `Stream.map` demonstrate how this mindset is applied in the Java 27 library.
 
-Hãy phân biệt **an toàn kiểu**, **quyền sửa collection** và **tính bất biến dữ liệu**: một chữ ký generic đúng chưa đảm bảo collection hỗ trợ sửa, không tránh được alias/concurrency và cũng không thay thế việc xác thực dữ liệu nghiệp vụ. Một API tốt kết hợp wildcard hợp lý, named type parameters khi cần và hợp đồng rõ ràng về hành vi.
+Distinguish between **type safety**, **collection mutability**, and **data immutability**: a correct generic signature does not guarantee a collection supports mutation, does not prevent aliasing/concurrency bugs, and does not replace domain data validation. A well-designed API combines sensible wildcards, named type parameters where needed, and a clear behavioral contract.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — §4.5 Parameterized Types và §4.5.1 Wildcards](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5.1) — cận trên, cận dưới, wildcard type arguments và quan hệ containment.
-- [Java Language Specification, Java SE 27 — §4.10 Subtyping](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.10) — subtype trong Java, gồm parameterized types và arrays.
-- [Java Language Specification, Java SE 27 — §5.1.10 Capture Conversion](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.1.10) — quy tắc capture wildcard và generic helper.
-- [Collections (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html) — `copy`, `swap`, `addAll`, các chữ ký dùng wildcard.
-- [List (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html) — `sort(Comparator<? super E>)`, `add`, `set` và hợp đồng list.
+- [Java Language Specification, Java SE 27 — §4.5 Parameterized Types and §4.5.1 Wildcards](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5.1) — upper bounds, lower bounds, wildcard type arguments, and containment relationships.
+- [Java Language Specification, Java SE 27 — §4.10 Subtyping](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.10) — subtyping in Java, including parameterized types and arrays.
+- [Java Language Specification, Java SE 27 — §5.1.10 Capture Conversion](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.1.10) — wildcard capture rules and generic helpers.
+- [Collections (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html) — `copy`, `swap`, `addAll`, and wildcard-based signatures.
+- [List (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html) — `sort(Comparator<? super E>)`, `add`, `set`, and the list contract.
 - [Iterable (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Iterable.html) — `forEach(Consumer<? super T>)`.
-- [Stream (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — `filter(Predicate<? super T>)` và `map(Function<? super T, ? extends R>)`.
+- [Stream (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — `filter(Predicate<? super T>)` and `map(Function<? super T, ? extends R>)`.

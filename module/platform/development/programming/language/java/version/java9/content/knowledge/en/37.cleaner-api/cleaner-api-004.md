@@ -1,29 +1,29 @@
-# Gọi `clean()` chủ động từ `close()`
+# Calling `clean()` Proactively from `close()`
 
-`Cleaner` là API được bổ sung trong Java 9 để cung cấp một cơ chế dọn dẹp dự phòng khi object không còn được sử dụng và trở nên phantom reachable. Tuy nhiên, việc chờ garbage collector phát hiện object không phù hợp với vòng đời tài nguyên cần giải phóng đúng thời điểm. Với một wrapper quản lý tài nguyên, cách thiết kế rõ ràng là triển khai `AutoCloseable` và gọi `Cleanable.clean()` trực tiếp từ `close()`.
+`Cleaner` is an API added in Java 9 to provide a fallback cleanup mechanism when an object is no longer in use and becomes phantom reachable. However, waiting for the garbage collector to detect an object is not suitable for the lifecycle of resources that need to be released on time. For a wrapper that manages a resource, the clean design is to implement `AutoCloseable` and call `Cleanable.clean()` directly from `close()`.
 
-Khi `close()` được gọi, cleaning action được thực thi ngay bởi lời gọi `clean()` và `Cleanable` được disassociate khỏi `Cleaner`. Nếu caller quên đóng object, Cleaner vẫn có thể chạy cùng action như một phương án dự phòng khi object đủ điều kiện được thu gom. Hai đường đi dùng chung một action, nên trạng thái cleanup phải an toàn khi chỉ chạy một lần.
+When `close()` is called, the cleaning action is executed immediately by the `clean()` call and the `Cleanable` is disassociated from the `Cleaner`. If the caller forgets to close the object, Cleaner can still run the same action as a fallback when the object becomes eligible for collection. Both paths share a single action, so the cleanup state must be safe to run only once.
 
-## 1. Cleaner giải quyết vấn đề gì?
+## 1. What Problem Does Cleaner Solve?
 
-Một object Java đôi khi sở hữu một tài nguyên bên ngoài heap, ví dụ native memory, native handle, tài nguyên hệ điều hành hoặc một vùng cấp phát từ thư viện native. Garbage collector quản lý bộ nhớ heap nhưng không biết chính xác thời điểm nghiệp vụ mà tài nguyên bên ngoài nên được giải phóng.
+A Java object sometimes owns an off-heap resource, such as native memory, a native handle, an OS resource, or an allocation from a native library. The garbage collector manages heap memory but does not know the exact business timing at which the external resource should be released.
 
-`Cleaner` cho phép đăng ký một cleaning action gắn với vòng đời reachability của object. Khi object được đăng ký không còn được tham chiếu mạnh và trở nên phantom reachable, Cleaner có thể thực thi action trên thread dọn dẹp của nó.
+`Cleaner` lets you register a cleaning action tied to an object's reachability lifecycle. When the registered object is no longer strongly referenced and becomes phantom reachable, Cleaner can execute the action on its cleanup thread.
 
-Cleaner là cơ chế dự phòng. Thời điểm action tự động chạy phụ thuộc vào garbage collection và không được bảo đảm xảy ra ngay khi object không còn được sử dụng. Ứng dụng không nên dựa vào Cleaner để đóng file, socket, lock hoặc tài nguyên có giới hạn đúng thời hạn.
+Cleaner is a fallback mechanism. When the automatic action runs depends on garbage collection and is not guaranteed to happen immediately when the object is no longer used. Applications should not rely on Cleaner to close files, sockets, locks, or bounded resources on time.
 
-Với tài nguyên có vòng đời xác định, hãy cung cấp `close()` và khuyến khích caller dùng try-with-resources. Cleaner chỉ bổ sung một lớp bảo vệ khi caller quên đóng.
+For resources with a deterministic lifecycle, provide `close()` and encourage callers to use try-with-resources. Cleaner only adds a layer of protection when callers forget to close.
 
-## 2. Các thành phần của Cleaner
+## 2. Components of Cleaner
 
-API chính nằm trong `java.lang.ref`:
+The main API is in `java.lang.ref`:
 
-- `Cleaner.create()` tạo một Cleaner dùng để quản lý các cleaning action.
-- `Cleaner.register(object, action)` đăng ký object và action, trả về một `Cleaner.Cleanable`.
-- `Cleanable.clean()` yêu cầu thực thi action ngay nếu action chưa chạy; action chỉ chạy tối đa một lần.
-- `Cleaner` có thể dùng chung cho nhiều object; thường không cần tạo một Cleaner riêng cho mỗi tài nguyên.
+- `Cleaner.create()` creates a Cleaner used to manage cleaning actions.
+- `Cleaner.register(object, action)` registers an object and an action, returning a `Cleaner.Cleanable`.
+- `Cleanable.clean()` requests immediate execution of the action if it has not yet run; the action runs at most once.
+- `Cleaner` can be shared across multiple objects; there is usually no need to create a separate Cleaner for each resource.
 
-Một wrapper thường giữ `Cleanable`, còn cleaning action giữ phần state cần thiết để giải phóng tài nguyên:
+A wrapper typically holds the `Cleanable`, while the cleaning action holds the state needed to release the resource:
 
 ```text
 ManagedResource
@@ -33,14 +33,14 @@ ManagedResource
               v
         Cleanup State ----> native handle
 
-Cleanup State không được giữ tham chiếu mạnh tới ManagedResource.
+Cleanup State must not hold a strong reference to ManagedResource.
 ```
 
-Điều kiện cuối cùng rất quan trọng. Nếu action giữ trực tiếp hoặc gián tiếp object được đăng ký, object đó sẽ không trở nên phantom reachable; Cleaner không thể tự động chạy action và tài nguyên có thể bị giữ mãi.
+This last condition is crucial. If the action directly or indirectly retains the registered object, that object will never become phantom reachable; Cleaner cannot automatically run the action and the resource may be held forever.
 
-## 3. Vì sao `close()` nên gọi `cleanable.clean()`?
+## 3. Why Should `close()` Call `cleanable.clean()`?
 
-Wrapper có thể triển khai `AutoCloseable` và định nghĩa:
+A wrapper can implement `AutoCloseable` and define:
 
 ```java
 @Override
@@ -49,27 +49,27 @@ public void close() {
 }
 ```
 
-Cách này dùng cùng một cleaning action cho cả hai trường hợp:
+This approach uses the same cleaning action for both cases:
 
-1. Caller đóng tài nguyên chủ động bằng `close()` hoặc try-with-resources.
-2. Caller quên đóng; Cleaner chạy action sau khi wrapper không còn được tham chiếu mạnh.
+1. The caller proactively closes the resource via `close()` or try-with-resources.
+2. The caller forgets to close; Cleaner runs the action after the wrapper is no longer strongly referenced.
 
-Khi `cleanable.clean()` được gọi tường minh, action được chạy trong thread gọi `clean()`. Khi Cleaner tự động kích hoạt action, action được chạy bởi thread dọn dẹp của Cleaner. Vì vậy, cleanup action cần ngắn, an toàn khi chạy trên thread khác và không phụ thuộc vào thread-local state của caller.
+When `cleanable.clean()` is called explicitly, the action runs on the thread calling `clean()`. When Cleaner triggers the action automatically, the action runs on Cleaner's cleanup thread. Therefore, the cleaning action needs to be short, safe to run on another thread, and independent of the caller's thread-local state.
 
-`Cleanable.clean()` bảo đảm action chỉ được thực thi tối đa một lần, kể cả khi nhiều thread cùng gọi `close()` hoặc Cleaner đồng thời phát hiện object đủ điều kiện. Dù vậy, phần state quản lý tài nguyên vẫn nên có cơ chế one-time release rõ ràng, ví dụ `AtomicBoolean.compareAndSet(false, true)` hoặc `AtomicLong.getAndSet(0)`.
+`Cleanable.clean()` guarantees that the action executes at most once, even if multiple threads call `close()` simultaneously or Cleaner simultaneously detects the object is eligible. Even so, the resource-managing state should still have an explicit one-time release mechanism, such as `AtomicBoolean.compareAndSet(false, true)` or `AtomicLong.getAndSet(0)`.
 
-## 4. Cleanup State phải tách khỏi object được đăng ký
+## 4. Cleanup State Must Be Separated from the Registered Object
 
-Không viết cleaning action bằng lambda hoặc inner class vô tình capture `this`:
+Do not write a cleaning action using a lambda or inner class that accidentally captures `this`:
 
 ```java
-// Không an toàn: lambda có thể giữ tham chiếu đến wrapper.
+// Unsafe: the lambda may hold a reference to the wrapper.
 cleaner.register(this, () -> this.releaseResource());
 ```
 
-Action trên giữ wrapper sống vì nó cần gọi phương thức instance. Cleaner giữ action; action giữ wrapper; wrapper vì thế không thể trở nên phantom reachable.
+The action above keeps the wrapper alive because it needs to call an instance method. Cleaner holds the action; the action holds the wrapper; the wrapper therefore cannot become phantom reachable.
 
-Hãy dùng một static nested class chỉ giữ handle hoặc state tối thiểu:
+Use a static nested class holding only the handle or minimal state:
 
 ```java
 private static final class State implements Runnable {
@@ -86,13 +86,13 @@ private static final class State implements Runnable {
 }
 ```
 
-`State` không có tham chiếu tới wrapper. Nó chỉ sở hữu thông tin đủ để giải phóng tài nguyên. Tránh non-static inner class, method reference tới instance wrapper hoặc lambda tham chiếu đến field/method của `this`.
+`State` has no reference to the wrapper. It owns only enough information to release the resource. Avoid non-static inner classes, method references to the wrapper instance, or lambdas referencing fields/methods of `this`.
 
-## 5. Cleanup phải idempotent và an toàn khi cạnh tranh
+## 5. Cleanup Must Be Idempotent and Contention-Safe
 
-Cleanup có thể được kích hoạt bởi `close()` hoặc Cleaner. Caller cũng có thể gọi `close()` nhiều lần, hoặc nhiều thread cùng gọi `close()`. Do đó, giải phóng tài nguyên cần được bảo vệ để chỉ xảy ra một lần.
+Cleanup can be triggered by `close()` or by Cleaner. Callers may also call `close()` multiple times, or multiple threads may call `close()` concurrently. Therefore, releasing the resource must be protected so it occurs only once.
 
-Với một native handle có giá trị số, một mẫu thường dùng là:
+For a numeric native handle, a common pattern is:
 
 ```java
 private static final class State implements Runnable {
@@ -112,17 +112,17 @@ private static final class State implements Runnable {
 }
 ```
 
-Chỉ thread lấy được handle khác `0` mới thực hiện release. Các lần gọi sau nhìn thấy `0` và không giải phóng lại. Cách này giả định `0` là giá trị không hợp lệ và hàm release không ném exception; nếu handle có miền giá trị khác, hãy chọn sentinel phù hợp.
+Only the thread that obtains a non-`0` handle performs the release. Subsequent calls see `0` and do not release again. This approach assumes `0` is an invalid value and the release function does not throw exceptions; if the handle has a different value domain, choose an appropriate sentinel.
 
-Không dựa vào Cleaner để đồng bộ mọi thao tác sử dụng tài nguyên. Nếu `use()` có thể chạy đồng thời với `close()`, wrapper phải định nghĩa rõ hợp đồng: chặn thao tác mới sau khi đóng, đồng bộ thao tác đang chạy và tránh truy cập handle sau release. `Cleanable` chỉ điều phối việc chạy action một lần; nó không tự làm cho toàn bộ API của wrapper thread-safe.
+Do not rely on Cleaner to synchronize all resource usage operations. If `use()` can run concurrently with `close()`, the wrapper must clearly define its contract: block new operations after closing, synchronize in-flight operations, and avoid accessing the handle after release. `Cleanable` only coordinates running the action once; it does not automatically make the entire wrapper API thread-safe.
 
-## 6. Ví dụ hoàn chỉnh: `AutoCloseable.close()` gọi `cleanable.clean()`
+## 6. Complete Example: `AutoCloseable.close()` Calling `cleanable.clean()`
 
-Ví dụ sau mô phỏng một native handle bằng state có cờ `released`. `ManagedResource` giữ handle để sử dụng và đăng ký một static cleanup state với Cleaner. `close()` gọi `cleanable.clean()`; try-with-resources kích hoạt đường đóng chủ động. Gọi `close()` lần nữa không release lần hai.
+The following example simulates a native handle using state with a `released` flag. `ManagedResource` holds the handle for usage and registers a static cleanup state with Cleaner. `close()` calls `cleanable.clean()`; try-with-resources triggers the proactive close path. Calling `close()` again does not release a second time.
 
-Trong ứng dụng thật, `NativeHandle.release()` sẽ gọi hàm giải phóng native handle hoặc API giải phóng tài nguyên tương ứng. Phần mô phỏng giúp quan sát vòng đời mà không phụ thuộc thư viện native.
+In a real application, `NativeHandle.release()` would invoke the native handle release function or corresponding resource release API. The simulation allows observing the lifecycle without depending on native libraries.
 
-Tạo tệp `CleanerCloseDemo.java`:
+Create the file `CleanerCloseDemo.java`:
 
 ```java
 import java.lang.ref.Cleaner;
@@ -220,14 +220,14 @@ public class CleanerCloseDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all CleanerCloseDemo.java
 java CleanerCloseDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Using resource: demo
@@ -236,13 +236,13 @@ Released after close: true
 Release count after second close: 1
 ```
 
-Trong ví dụ, `try (resource)` gọi `close()` khi thoát block. `close()` gọi `cleanable.clean()`, nên action chạy trước dòng in trạng thái released. Lời gọi `resource.close()` tiếp theo không làm tăng `releaseCount`; cleaning action đã được thực thi và disassociate.
+In the example, `try (resource)` calls `close()` upon exiting the block. `close()` calls `cleanable.clean()`, so the action runs before the line printing the released status. The subsequent `resource.close()` call does not increment `releaseCount`; the cleaning action has already been executed and disassociated.
 
-Ví dụ không gọi `System.gc()` để cố kích hoạt Cleaner. GC không phải cơ chế điều khiển thời điểm cleanup và một test dựa vào `System.gc()` không thể bảo đảm action chạy ngay.
+The example does not call `System.gc()` to try to trigger Cleaner. GC is not a mechanism for controlling cleanup timing, and a test relying on `System.gc()` cannot guarantee the action runs immediately.
 
-## 7. Dùng Cleaner như safety net, không thay thế try-with-resources
+## 7. Using Cleaner as a Safety Net, Not a Replacement for try-with-resources
 
-Với tài nguyên có API đóng rõ ràng, hãy để caller sở hữu vòng đời bằng try-with-resources:
+For resources with an explicit close API, let the caller own the lifecycle with try-with-resources:
 
 ```java
 try (ManagedResource resource = new ManagedResource("connection")) {
@@ -250,61 +250,61 @@ try (ManagedResource resource = new ManagedResource("connection")) {
 }
 ```
 
-Đường đóng chủ động có thời điểm xác định và lỗi có thể được báo cho caller theo hợp đồng `close()`. Cleaner chỉ xử lý trường hợp caller bỏ sót bước đóng. Nếu Cleaner tự chạy, thời điểm cleanup không xác định và có thể quá muộn so với giới hạn tài nguyên.
+The proactive close path has deterministic timing, and errors can be reported to the caller according to the `close()` contract. Cleaner only handles the case where the caller misses the close step. If Cleaner runs on its own, cleanup timing is non-deterministic and may be too late relative to resource limits.
 
-Không dùng Cleaner để thay thế `AutoCloseable`, `Closeable` hoặc các API quản lý tài nguyên đã có. Với file, socket, stream, channel, database connection hoặc lock, hãy dùng cơ chế đóng chính thức và try-with-resources. Cleaner chỉ nên bổ sung cho state ngoài heap mà wrapper thực sự sở hữu.
+Do not use Cleaner to replace `AutoCloseable`, `Closeable`, or existing resource management APIs. For files, sockets, streams, channels, database connections, or locks, use official closing mechanisms and try-with-resources. Cleaner should only supplement off-heap state that the wrapper genuinely owns.
 
-## 8. Lỗi và ngoại lệ trong cleaning action
+## 8. Errors and Exceptions in Cleaning Actions
 
-Cleaning action có thể được gọi tự động trên Cleaner thread. Nếu action ném exception, không có caller nghiệp vụ đang chờ để nhận và xử lý lỗi như trong một lời gọi `close()` thông thường. Vì vậy action nên tự xử lý lỗi, ghi nhận metric/log phù hợp và không để exception thoát ra ngoài.
+A cleaning action may be invoked automatically on the Cleaner thread. If the action throws an exception, there is no business caller waiting to receive and handle the error as in a normal `close()` call. Therefore, the action should handle errors itself, record appropriate metrics/logs, and not let exceptions escape.
 
-Nếu explicit close phải báo lỗi cho caller, thiết kế đường đóng tường minh sao cho lỗi được trả qua `close()` theo hợp đồng của tài nguyên. Cùng lúc đó, cần một state dùng chung để Cleaner không thực hiện release lần hai. Không che mất lỗi quan trọng chỉ bằng cách chuyển mọi thao tác đóng sang một Runnable không có kênh trả lỗi.
+If explicit close must report errors to the caller, design the explicit close path so errors are returned via `close()` according to the resource's contract. At the same time, a shared state is needed so Cleaner does not perform a second release. Do not hide critical errors simply by moving all closing logic into a `Runnable` that has no error-reporting channel.
 
-Với `AutoCloseable`, `close()` có thể khai báo exception phù hợp, ví dụ `IOException`. Try-with-resources sẽ giữ exception từ thân block làm exception chính và ghi nhận exception phát sinh trong `close()` dưới dạng suppressed exception khi cần. Hãy duy trì semantics này nếu wrapper quản lý tài nguyên Java có thao tác đóng có thể thất bại.
+With `AutoCloseable`, `close()` can declare appropriate exceptions, such as `IOException`. Try-with-resources preserves the exception from the block body as the primary exception and records exceptions thrown in `close()` as suppressed exceptions when needed. Maintain these semantics if the wrapper manages a Java resource whose close operation can fail.
 
-## 9. Threading và hiệu năng của cleanup action
+## 9. Threading and Performance of Cleanup Actions
 
-Cleaning action tự động chạy trên thread do Cleaner quản lý; action gọi từ `Cleanable.clean()` chạy trong thread gọi phương thức. Do đó:
+Automatic cleaning actions run on a thread managed by Cleaner; actions called from `Cleanable.clean()` run on the thread calling the method. Therefore:
 
-- Không giả định action luôn chạy trên một thread cố định.
-- Không phụ thuộc thread-local, transaction context hoặc request context của thread tạo resource.
-- Không block lâu, chờ vô hạn hoặc thực hiện công việc không liên quan trong action.
-- Không giữ lock toàn cục trong thời gian dài; cleanup chậm có thể làm chậm các action khác dùng cùng Cleaner.
-- Nếu release cần phối hợp với executor hoặc event loop, thiết kế việc chuyển giao có giới hạn và bảo đảm tài nguyên vẫn được giữ hợp lệ đến lúc release thực sự hoàn tất.
+- Do not assume the action always runs on a fixed thread.
+- Do not depend on thread-local, transaction context, or request context of the thread that created the resource.
+- Do not block for long periods, wait indefinitely, or perform unrelated work inside the action.
+- Do not hold global locks for extended durations; slow cleanup can delay other actions sharing the same Cleaner.
+- If release needs to coordinate with an executor or event loop, design bounded handoff and ensure the resource remains valid until release actually completes.
 
-`Cleaner.create(ThreadFactory)` cho phép cung cấp cách tạo thread dọn dẹp khi có yêu cầu đặc biệt về đặt tên hoặc cấu hình thread. Hãy giữ thread dọn dẹp là daemon theo hợp đồng phù hợp của ứng dụng và không biến Cleaner thành một executor đa mục đích.
+`Cleaner.create(ThreadFactory)` allows providing a way to create the cleanup thread when there are special requirements for thread naming or configuration. Keep the cleanup thread a daemon according to the application's appropriate contract, and do not turn Cleaner into a general-purpose executor.
 
-## 10. Cleaner và finalization
+## 10. Cleaner and Finalization
 
-Không xây dựng quản lý tài nguyên mới dựa trên `finalize()`. Finalization là cơ chế cũ, có thời điểm chạy không xác định, khó dự đoán và đã bị deprecated để loại bỏ trong các phiên bản Java hiện đại.
+Do not build new resource management on `finalize()`. Finalization is a legacy mechanism with non-deterministic, unpredictable execution timing, and it has been deprecated for removal in modern Java versions.
 
-`Cleaner` là API hiện hành cho cleanup dự phòng dựa trên reachability, nhưng nó cũng không bảo đảm thời điểm chạy. Khác biệt quan trọng là Cleaner dùng một cleaning action tách khỏi object được đăng ký và cho phép gọi `Cleanable.clean()` chủ động từ `close()`.
+`Cleaner` is the current API for reachability-based fallback cleanup, though it also does not guarantee execution timing. The key difference is that Cleaner uses a cleaning action separated from the registered object and allows calling `Cleanable.clean()` proactively from `close()`.
 
-Không dùng `System.gc()` như một cách thay thế cho `close()`, và không viết test yêu cầu Cleaner phải chạy trong một khoảng thời gian ngắn sau khi bỏ reference.
+Do not use `System.gc()` as a substitute for `close()`, and do not write tests requiring Cleaner to run within a short interval after dropping references.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-- **Chỉ trông chờ Cleaner tự chạy:** cleanup có thể đến muộn; gọi `cleanable.clean()` từ `close()` và dùng try-with-resources.
-- **Action giữ `this`:** object không thể trở nên phantom reachable; chuyển dữ liệu cleanup sang static nested state.
-- **Tạo Cleaner riêng cho từng resource:** gây nhiều thread/overhead; thường dùng một Cleaner chung cho nhiều instance.
-- **Cleanup không idempotent:** close lặp hoặc cạnh tranh có thể giải phóng handle nhiều lần; dùng one-time state.
-- **Giả định action luôn chạy trên Cleaner thread:** explicit `clean()` chạy trên thread gọi; viết action an toàn với cả hai ngữ cảnh.
-- **Block trong action:** có thể làm chậm các cleanup khác; giữ action ngắn và có timeout ở những thao tác có thể chờ.
-- **Dùng Cleaner thay cho API đóng chính thức:** mất thời điểm cleanup xác định và có thể không báo lỗi cho caller.
-- **Ép GC trong test:** `System.gc()` không bảo đảm action chạy; kiểm thử đường chủ động qua `close()` và `Cleanable.clean()`.
-- **Không phối hợp `use()` với `close()`:** thao tác có thể truy cập tài nguyên sau release; định nghĩa hợp đồng thread-safety của wrapper.
+- **Relying solely on Cleaner to run automatically:** cleanup may arrive too late; call `cleanable.clean()` from `close()` and use try-with-resources.
+- **Action retains `this`:** the object can never become phantom reachable; move cleanup data into static nested state.
+- **Creating a separate Cleaner per resource:** causes excessive threads/overhead; typically use one shared Cleaner for many instances.
+- **Non-idempotent cleanup:** repeated or concurrent close calls could release the handle multiple times; use one-time state.
+- **Assuming the action always runs on the Cleaner thread:** explicit `clean()` runs on the calling thread; write actions safe in both contexts.
+- **Blocking inside the action:** can delay other cleanups; keep actions short and use timeouts on operations that might wait.
+- **Using Cleaner instead of the official close API:** loses deterministic cleanup timing and cannot report errors to the caller.
+- **Forcing GC in tests:** `System.gc()` does not guarantee the action runs; test the proactive path via `close()` and `Cleanable.clean()`.
+- **Not coordinating `use()` with `close()`:** operations might access the resource after release; define the wrapper's thread-safety contract.
 
-## 12. Quy trình triển khai
+## 12. Implementation Workflow
 
-1. Xác định tài nguyên bên ngoài heap mà wrapper sở hữu và API release tương ứng.
-2. Cung cấp `close()` và triển khai `AutoCloseable` để caller có thể dùng try-with-resources.
-3. Tạo hoặc dùng chung một `Cleaner` phù hợp với vòng đời ứng dụng.
-4. Tách cleanup state thành static nested class; chỉ giữ handle và dữ liệu cần thiết, không giữ wrapper.
-5. Đăng ký bằng `cleaner.register(this, state)` và lưu `Cleanable` trong wrapper.
-6. Trong `close()`, gọi `cleanable.clean()` để thực thi cùng action ngay khi caller yêu cầu.
-7. Bảo vệ release bằng one-time state; xác định cách xử lý exception và các thao tác use/close đồng thời.
-8. Giữ action ngắn, không phụ thuộc thread-local và không block vô hạn.
-9. Kiểm thử explicit close, close lặp, close cạnh tranh và hành vi sau khi resource đã đóng.
-10. Không dựa vào GC để xác định thời điểm release; xem Cleaner là safety net cho trường hợp caller quên đóng.
+1. Identify the off-heap resource owned by the wrapper and its corresponding release API.
+2. Provide `close()` and implement `AutoCloseable` so callers can use try-with-resources.
+3. Create or share a `Cleaner` suited to the application lifecycle.
+4. Separate cleanup state into a static nested class; hold only the handle and necessary data, without holding the wrapper.
+5. Register via `cleaner.register(this, state)` and store the `Cleanable` in the wrapper.
+6. In `close()`, call `cleanable.clean()` to execute the same action immediately when requested by the caller.
+7. Protect release with one-time state; define exception handling and concurrent use/close behavior.
+8. Keep the action short, independent of thread-locals, and non-blocking indefinitely.
+9. Test explicit close, repeated close, concurrent close, and behavior after the resource is closed.
+10. Do not rely on GC to determine release timing; treat Cleaner as a safety net when callers forget to close.
 
-Gọi `cleanable.clean()` từ `close()` kết hợp được cleanup chủ động, có thời điểm xác định với cơ chế dự phòng của Cleaner. Thiết kế đúng cần một cleanup state độc lập với wrapper, action idempotent và một hợp đồng `AutoCloseable` rõ ràng. Cleaner bảo vệ trường hợp caller quên đóng; try-with-resources vẫn là con đường chính để giải phóng tài nguyên đúng lúc.
+Calling `cleanable.clean()` from `close()` combines proactive, deterministic cleanup with Cleaner's fallback mechanism. A proper design requires cleanup state independent of the wrapper, an idempotent action, and a clear `AutoCloseable` contract. Cleaner protects against callers forgetting to close; try-with-resources remains the primary path for releasing resources on time.

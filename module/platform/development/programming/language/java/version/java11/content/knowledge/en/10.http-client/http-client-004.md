@@ -1,15 +1,15 @@
-# Tính bất biến và tái sử dụng HttpClient (Java 11+)
+# Immutability and Reusing HttpClient (Java 11+)
 
-**Chủ đề: HTTP Client.** Từ Java 11, `java.net.http.HttpClient` là API chuẩn để gửi HTTP request đồng bộ hoặc bất đồng bộ. Điểm quan trọng khi thiết kế ứng dụng lâu dài: **tạo và cấu hình client một lần cho nhóm tác vụ có cùng chính sách, sau đó tái sử dụng client để gửi nhiều request**. Một `HttpClient` đã được xây dựng là **bất biến về cấu hình** (*immutable*) nhưng vẫn quản lý kết nối, tác vụ và tài nguyên chạy nền.
+**Topic: HTTP Client.** Starting in Java 11, `java.net.http.HttpClient` is the standard API for sending synchronous or asynchronous HTTP requests. A key point when designing long-lived applications: **create and configure a client once for a group of tasks sharing the same policy, then reuse that client to send many requests**. A built `HttpClient` is **configuration-immutable** (*immutable*), while still managing connections, tasks, and background resources.
 
-Bài này giải thích bất biến nghĩa là gì, sự khác nhau giữa `HttpClient.Builder` và `HttpClient`, lợi ích và giới hạn của tái sử dụng kết nối, cách chia sẻ client giữa nhiều tác vụ, cấu hình theo từng request, vòng đời trong Java 11 so với Java 21+, cùng ví dụ có thể chạy với JDK 11 trở lên. Các kiến thức được trình bày ở đây vẫn áp dụng trong Java hiện đại.
+This lesson explains what immutability means, the difference between `HttpClient.Builder` and `HttpClient`, the benefits and limits of connection reuse, how to share a client across multiple tasks, per-request configuration, lifecycle in Java 11 versus Java 21+, along with runnable examples for JDK 11 and later. The knowledge presented here still applies in modern Java.
 
-## 1. Mô hình ba thành phần: client, request và response
+## 1. The Three-Component Model: Client, Request, and Response
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-HttpClient.Builder --build()--> HttpClient (cấu hình cố định)
+HttpClient.Builder --build()--> HttpClient (fixed configuration)
                                      |
                     +----------------+----------------+
                     |                                 |
@@ -22,11 +22,11 @@ HttpClient.Builder --build()--> HttpClient (cấu hình cố định)
                                                  HttpResponse B
 ```
 
-- **`HttpClient`:** sở hữu cấu hình liên quan đến nhiều request: chính sách redirect, proxy, SSL/TLS, `Authenticator`, `CookieHandler`, executor và phiên bản HTTP ưu tiên. Một client có thể gửi nhiều request.
-- **`HttpRequest`:** mô tả *một yêu cầu* (URI, method, headers, body publisher, timeout và một số tùy chọn). Request đã `build()` cũng bất biến về cấu hình và có thể được gửi nhiều lần, với điều kiện body publisher và ý nghĩa nghiệp vụ cho phép.
-- **`HttpResponse<T>`:** kết quả *của một lần gửi*: status, headers, body và metadata tương ứng. Mỗi lần gửi có response của riêng nó; đừng nhầm việc dùng lại client với việc dùng lại response.
+- **`HttpClient`:** owns configuration spanning multiple requests: redirect policy, proxy, SSL/TLS, `Authenticator`, `CookieHandler`, executor, and preferred HTTP version. One client can send many requests.
+- **`HttpRequest`:** describes *one request* (URI, method, headers, body publisher, timeout, and select options). A built request is also configuration-immutable and can be sent multiple times, provided the body publisher and business semantics allow it.
+- **`HttpResponse<T>`:** the result *of one send*: status, headers, body, and associated metadata. Each send has its own response; do not confuse reusing a client with reusing a response.
 
-Một ví dụ ngắn (đoạn minh họa trong phương thức có thể xử lý `IOException` và `InterruptedException`):
+A short example (illustrative snippet inside a method that handles `IOException` and `InterruptedException`):
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -42,23 +42,23 @@ HttpResponse<String> b = client.send(
         second, HttpResponse.BodyHandlers.ofString());
 ```
 
-Cần import các lớp trong `java.net.http` và `java.net.URI`. Hai lệnh gọi `send` dùng **cùng một** `client`. Đoạn này chỉ minh họa cấu trúc API, không phải bài test cần truy cập Internet; các ví dụ chạy độc lập phía dưới dùng máy chủ HTTP nội bộ.
+You need to import the classes in `java.net.http` and `java.net.URI`. Both `send` calls use the **same** `client`. This snippet only illustrates the API structure, not a test requiring Internet access; the standalone runnable examples below use an internal HTTP server.
 
-## 2. Bất biến sau build: phân biệt với Builder thay đổi được
+## 2. Immutable After Build: Distinguishing from the Mutable Builder
 
-Javadoc Java 11 nêu rõ: khi đã tạo bằng `build()`, `HttpClient` là *immutable* và có thể gửi nhiều request. Bất biến ở đây chủ yếu có nghĩa là **cấu hình được thiết lập lúc tạo không bị thay đổi bằng setter của client**.
+The Java 11 Javadoc explicitly states: once created with `build()`, `HttpClient` is *immutable* and can send multiple requests. Immutability here primarily means that **the configuration established at creation cannot be altered via setters on the client**.
 
-`HttpClient.Builder` thì khác:
+`HttpClient.Builder` is different:
 
-- `HttpClient.newBuilder()` trả về một builder có thể thay đổi.
-- Các lời gọi như `connectTimeout(...)`, `followRedirects(...)`, `version(...)` chỉnh trạng thái builder và trả về chính builder.
-- `build()` tạo một đối tượng `HttpClient` mới từ cấu hình hiện tại.
-- Thay đổi builder **sau khi tạo client A** không đổi lại cấu hình đã chốt của A; gọi `build()` tiếp tạo client B mới.
-- **Builder không thread-safe** theo hợp đồng API: không dùng chung một builder từ nhiều thread để gọi setter hay build nếu không đồng bộ bên ngoài.
+- `HttpClient.newBuilder()` returns a mutable builder.
+- Calls such as `connectTimeout(...)`, `followRedirects(...)`, and `version(...)` mutate the builder's state and return the builder itself.
+- `build()` creates a new `HttpClient` object from the current configuration.
+- Modifying the builder **after creating client A** does not change A's finalized configuration; calling `build()` again creates a new client B.
+- **Builder is not thread-safe** per the API contract: do not share one builder across multiple threads to call setters or build without external synchronization.
 
-### Ví dụ chạy độc lập: `ImmutableClientConfigDemo.java`
+### Standalone Example: `ImmutableClientConfigDemo.java`
 
-Ví dụ này không phát sinh kết nối mạng.
+This example opens no network connections.
 
 ```java
 import java.net.http.HttpClient;
@@ -89,7 +89,7 @@ public class ImmutableClientConfigDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 hoặc mới hơn:
+Compile and run with JDK 11 or newer:
 
 ```bash
 javac --release 11 -encoding UTF-8 ImmutableClientConfigDemo.java
@@ -106,44 +106,44 @@ second redirects: NORMAL
 same object: false
 ```
 
-`first` vẫn giữ timeout 3 giây và redirect policy `NEVER` dù builder được đổi sau đó. `second` là client khác, có timeout 8 giây và policy `NORMAL`. Việc cùng dùng một builder **không** làm hai client trở thành cùng một đối tượng hoặc dùng chung mọi tài nguyên nội bộ.
+`first` still retains its 3-second timeout and `NEVER` redirect policy even though the builder was modified afterward. `second` is a different client, with an 8-second timeout and `NORMAL` policy. Reusing the same builder **does not** make the two clients the same object or share all internal resources.
 
-**Phân biệt bất biến cấu hình với bất biến trạng thái chạy:** client vẫn có thể mở/đóng kết nối, cập nhật pool nội bộ, gửi request mới và hoàn tất tác vụ bất đồng bộ. Các đối tượng được đưa vào cấu hình như `CookieHandler`, `Authenticator` hoặc `Executor` cũng có thể chứa trạng thái riêng. “Client immutable” không có nghĩa mọi đối tượng liên quan đều immutable.
+**Distinguishing configuration immutability from runtime state immutability:** the client can still open/close connections, update its internal pool, send new requests, and complete asynchronous tasks. Objects passed into the configuration such as `CookieHandler`, `Authenticator`, or `Executor` can also hold their own state. "Immutable client" does not mean every related object is immutable.
 
-## 3. Vì sao nên tái sử dụng HttpClient?
+## 3. Why Should You Reuse HttpClient?
 
-Một client cung cấp cấu hình dùng chung và khả năng chia sẻ tài nguyên cho các request mà nó gửi. Trong triển khai JDK, các client thường quản lý **pool kết nối của riêng mình**; việc tạo client mới cho mỗi request có thể làm mất cơ hội tái sử dụng kết nối.
+A client provides shared configuration and resource sharing across the requests it sends. In the JDK implementation, clients typically manage **their own connection pool**; creating a new client for every request can forfeit the opportunity to reuse connections.
 
-**Lợi ích có thể có:**
+**Potential benefits:**
 
-1. **Giảm chi phí thiết lập lại kết nối**: với HTTP/1.1, một kết nối đủ điều kiện có thể được giữ lại để phục vụ request sau; kết nối HTTPS mới còn có thể tốn thêm quá trình bắt tay TLS.
-2. **Hỗ trợ trao đổi song song hiệu quả hơn**: với HTTP/2 được thương lượng thành công, nhiều request/response có thể được ghép kênh trên kết nối phù hợp.
-3. **Dùng chung chính sách**: các request cùng đích dịch vụ có thể chia sẻ proxy, SSL context, redirect policy, authenticator, cookie handler và executor được cấu hình nhất quán.
-4. **Giảm việc tạo những đối tượng và tài nguyên chạy nền lặp lại**: đặc biệt khi dịch vụ gửi rất nhiều request.
+1. **Reduces connection setup overhead:** with HTTP/1.1, an eligible connection can be kept alive to serve subsequent requests; new HTTPS connections can also incur an extra TLS handshake.
+2. **Supports more efficient concurrent exchanges:** when HTTP/2 is successfully negotiated, multiple requests/responses can be multiplexed over an appropriate connection.
+3. **Shares policies:** requests targeting the same service can share consistently configured proxy, SSL context, redirect policy, authenticator, cookie handler, and executor.
+4. **Reduces repeated creation of background objects and resources:** especially when a service sends many requests.
 
-Tuy nhiên, **tái sử dụng `HttpClient` không bảo đảm tái sử dụng cùng một TCP connection**. Server có thể đóng kết nối; mạng, timeout, proxy, TLS, nguồn đích, giới hạn pool, phiên bản giao thức hoặc trạng thái request đều có thể khiến client phải mở kết nối mới. Đây là cơ hội tối ưu mà triển khai có thể sử dụng, không phải cam kết “100% request dùng chung một socket”.
+However, **reusing `HttpClient` does not guarantee reusing the exact same TCP connection**. The server may close the connection; the network, timeouts, proxies, TLS, destination origin, pool limits, protocol version, or request state can all cause the client to open a new connection. This is an optimization opportunity the implementation can leverage, not a promise that "100% of requests share a single socket."
 
-`HttpClient.Version.HTTP_2` là **phiên bản ưu tiên/yêu cầu khi có thể**; không phải bảo đảm giao thức thực tế của mọi response. Hãy kiểm tra `HttpResponse.version()` nếu ứng dụng cần biết HTTP/1.1 hay HTTP/2 đã được dùng. Trong Java 11, client mặc định ưu tiên HTTP/2 nhưng có thể sử dụng HTTP/1.1 khi điều kiện không cho phép HTTP/2.
+`HttpClient.Version.HTTP_2` is the **preferred/requested version when possible**; it is not a guarantee of the actual protocol for every response. Check `HttpResponse.version()` if your application needs to know whether HTTP/1.1 or HTTP/2 was used. In Java 11, the client defaults to preferring HTTP/2 but may fall back to HTTP/1.1 when conditions do not permit HTTP/2.
 
-### Thói quen nên tránh
+### Habit to Avoid
 
 ```java
-// Không nên tạo một HttpClient mới cho từng request trong đường nóng:
+// Do not create a new HttpClient for every request on a hot path:
 HttpResponse<String> response = HttpClient.newHttpClient()
         .send(request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn minh họa không sai về cú pháp; điểm bất lợi nằm ở **vòng đời** khi được chạy lặp lại trong một ứng dụng. Với hàng nghìn lần gọi, tạo client liên tục thường kém phù hợp hơn việc dùng một client lâu dài cho cùng nhóm chính sách.
+The illustrative snippet is syntactically valid; the downside lies in its **lifecycle** when executed repeatedly in an application. With thousands of calls, creating clients continuously is usually far less suitable than using a long-lived client for the same policy group.
 
-Một client dùng chung không có nghĩa toàn ứng dụng bắt buộc chỉ được có đúng một client. Tạo **nhiều client có chủ đích** khi cần tách biệt SSL context, proxy, authenticator, cookie/session policy hoặc nhóm tài nguyên riêng.
+A shared client does not mean the entire application is forced to have strictly one client. Create **multiple clients intentionally** when you need to isolate SSL contexts, proxies, authenticators, cookie/session policies, or separate resource groups.
 
-## 4. Gửi nhiều request bằng cùng một client: ví dụ không cần Internet
+## 4. Sending Multiple Requests with the Same Client: No-Internet Example
 
-Ví dụ này khởi động HTTP server trên `127.0.0.1` với cổng do hệ điều hành chọn, gửi **hai request đồng bộ** và **hai request bất đồng bộ** bằng **cùng một `HttpClient`**. Kết quả có nội dung cố định để không phụ thuộc vào server bên ngoài.
+This example starts an HTTP server on `127.0.0.1` with an OS-chosen port, and sends **two synchronous requests** and **two asynchronous requests** through **the same `HttpClient` variable**. The output has fixed content so it does not depend on external servers.
 
-JDK cung cấp HTTP server nhỏ phục vụ test trong module `jdk.httpserver`. Đây chỉ là fixture để trình diễn; phần client vẫn dùng API `java.net.http` của Java 11.
+The JDK provides a small HTTP server for testing in the `jdk.httpserver` module. This is only a fixture for demonstration; the client portion still uses Java 11's `java.net.http` API.
 
-Tệp **`ClientReuseLocalDemo.java`**:
+File **`ClientReuseLocalDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -224,14 +224,14 @@ public class ClientReuseLocalDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 11+ với module fixture được bật:
+Compile/run using JDK 11+ with the fixture module enabled:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 ClientReuseLocalDemo.java
 java --add-modules jdk.httpserver ClientReuseLocalDemo
 ```
 
-Stdout khi local server nhận đủ bốn request:
+Stdout when the local server handles all four requests:
 
 ```text
 sync: 200/pong, 200/pong
@@ -239,35 +239,35 @@ async: pong, pong
 requests handled: 4
 ```
 
-Giải thích:
+Explanation:
 
-- Chỉ có **một lần tạo `HttpClient`**, nhưng có bốn lần gọi gửi request. Hai lệnh `send` chờ phản hồi; hai lệnh `sendAsync` trả về `CompletableFuture`.
-- `CompletableFuture.allOf(...).join()` chờ cả hai tác vụ async hoàn tất trước khi in kết quả. Hai response async có nội dung bằng nhau nên thứ tự xử lý nội bộ không làm thay đổi stdout.
-- Cùng một `HttpRequest` GET bất biến được gửi nhiều lần. Mỗi lần gửi trả về response riêng; máy chủ đếm được bốn request.
-- Ví dụ dùng `HTTP_1_1` để phù hợp server test tối giản; không suy luận rằng một kết nối TCP duy nhất đã phục vụ cả bốn request. Để đo connection reuse thật, cần công cụ quan sát socket/connection của server hoặc tầng mạng.
-- Nếu server local bị hệ điều hành hoặc sandbox chặn việc mở socket, lỗi môi trường đó không chứng minh API client bị sai.
+- **`HttpClient` is created only once**, yet there are four request-sending calls. Two `send` calls wait for the response; two `sendAsync` calls return `CompletableFuture`s.
+- `CompletableFuture.allOf(...).join()` waits for both async tasks to finish before printing results. Both async responses have identical content, so internal completion order does not alter stdout.
+- The same immutable GET `HttpRequest` is sent multiple times. Each send returns its own response; the server counts four requests.
+- The example uses `HTTP_1_1` to match the minimal test server; do not infer that a single TCP connection served all four requests. To measure actual connection reuse, you need server/network-layer socket/connection inspection tools.
+- If the local server is blocked from opening sockets by the OS or a sandbox, that environment error does not mean the client API is wrong.
 
-## 5. Chia sẻ client khi nhiều luồng cùng gửi request
+## 5. Sharing a Client When Multiple Threads Send Requests Concurrently
 
-Một `HttpClient` đã build được thiết kế để phục vụ nhiều request, gồm các lệnh gọi đồng bộ và bất đồng bộ. Vì vậy một dịch vụ có thể giữ **một tham chiếu client dùng chung** và để nhiều lời gọi cùng gửi request, thay vì tạo client mới cho mỗi thread.
+A built `HttpClient` is designed to serve many requests, including synchronous and asynchronous calls. Therefore, a service can hold **a single shared client reference** and let multiple callers send requests through it, rather than creating a new client per thread.
 
-Cần phân biệt ba loại đối tượng:
+Distinguish these objects:
 
-| Đối tượng | Cách sử dụng phù hợp |
+| Object | Appropriate Usage |
 | --- | --- |
-| `HttpClient.Builder` | Có thể thay đổi, **không thread-safe**; cấu hình lúc khởi tạo |
-| `HttpClient` đã build | Cấu hình bất biến, có thể dùng chung để gửi nhiều request đồng thời |
-| `HttpRequest.Builder` | Có thể thay đổi, **không thread-safe**; tạo builder riêng cho request cần khác cấu hình |
-| `HttpRequest` đã build | Bất biến về cấu hình; có thể gửi lại khi body publisher và nghiệp vụ cho phép |
-| `HttpResponse<T>` | Kết quả của một lần gửi, xử lý body/tài nguyên theo loại BodyHandler |
+| `HttpClient.Builder` | Mutable, **not thread-safe**; configure during initialization |
+| Built `HttpClient` | Configuration-immutable, can be shared to send many concurrent requests |
+| `HttpRequest.Builder` | Mutable, **not thread-safe**; create a separate builder for requests needing different configs |
+| Built `HttpRequest` | Configuration-immutable; can be resent when body publisher and business logic permit |
+| `HttpResponse<T>` | Result of a single send; handle body/resources per `BodyHandler` type |
 
-**Quan trọng:** Không chia sẻ một `HttpRequest.Builder` rồi để nhiều thread đồng thời thay URI, header hoặc body. Dùng một client chung nhưng tạo request builder **mới** trong từng lời gọi thường dễ suy luận nhất.
+**Important:** Do not share a single `HttpRequest.Builder` and let multiple threads concurrently modify URI, headers, or body. Using one shared client while creating a **new** request builder inside each call is usually easiest to reason about.
 
-### Mẫu tổ chức theo dependency injection
+### Dependency Injection Organization Pattern
 
-Dưới đây là một lớp dịch vụ hoàn chỉnh có thể biên dịch trong JDK 11. Nó giả định một client được tạo và truyền vào từ nơi khởi tạo ứng dụng.
+Below is a complete service class that compiles under JDK 11. It assumes a client is created and passed in from application startup.
 
-Tệp **`TextApi.java`**:
+File **`TextApi.java`**:
 
 ```java
 import java.net.URI;
@@ -306,13 +306,13 @@ public final class TextApi {
 }
 ```
 
-Biên dịch riêng (lớp không có `main` nên không chạy trực tiếp):
+Compile separately (the class has no `main`, so it cannot run directly):
 
 ```bash
 javac --release 11 -encoding UTF-8 TextApi.java
 ```
 
-Ví dụ nơi khởi tạo ứng dụng có thể dùng:
+Example of how application startup might use it:
 
 ```java
 HttpClient shared = HttpClient.newBuilder()
@@ -321,29 +321,29 @@ HttpClient shared = HttpClient.newBuilder()
         .build();
 
 TextApi api = new TextApi(shared);
-// Nhiều lời gọi api.getText(uri) dùng cùng shared.
+// Multiple api.getText(uri) calls use the same shared client.
 ```
 
-Đây là **đoạn tích hợp**, không phải một chương trình có `main` hay stdout. Tham chiếu `client` được gán một lần và giữ trong field `final`; mỗi lần `getText` tạo request riêng với timeout của chính request.
+This is an **integration snippet**, not a program with `main` or stdout. The `client` reference is assigned once and stored in a `final` field; each call to `getText` builds its own request with its own timeout.
 
-Việc tái sử dụng client **không** tự bảo đảm service có logic đúng về retry, xác thực, idempotency, backpressure hay giới hạn số request đồng thời. Hãy xử lý các yêu cầu đó riêng trong tầng gọi.
+Reusing the client does **not** automatically guarantee the service has proper logic for retries, authentication, idempotency, backpressure, or concurrency limits. Handle those requirements explicitly in the calling layer.
 
-## 6. Cấu hình nào gắn với client, cấu hình nào gắn với request?
+## 6. Which Configuration Belongs to the Client, and Which to the Request?
 
-| Phạm vi | Ví dụ cấu hình | Khi muốn đổi |
+| Scope | Example Configuration | When You Want to Change It |
 | --- | --- | --- |
-| **Client** | `connectTimeout`, `followRedirects`, proxy, `SSLContext`, `Authenticator`, `CookieHandler`, executor, HTTP version ưu tiên | Xây client khác cho chính sách khác |
-| **Request** | URI, HTTP method, headers, body publisher, timeout của request, version nếu chỉ định | Tạo `HttpRequest` khác; giữ client |
-| **Response** | Status code, headers, body, HTTP version thực tế | Nhận kết quả mới từ mỗi lần gửi |
+| **Client** | `connectTimeout`, `followRedirects`, proxy, `SSLContext`, `Authenticator`, `CookieHandler`, executor, preferred HTTP version | Build another client for a different policy |
+| **Request** | URI, HTTP method, headers, body publisher, per-request timeout, version if specified | Create another `HttpRequest`; keep the client |
+| **Response** | Status code, headers, body, actual HTTP version | Receive a fresh result from each send |
 
-Hai timeout cần phân biệt:
+Two timeouts to distinguish:
 
-- `HttpClient.Builder.connectTimeout(Duration)`: áp dụng **khi cần thiết lập kết nối mới**. Nếu có kết nối phù hợp để dùng lại, timeout thiết lập kết nối này không quyết định thời lượng xử lý request.
-- `HttpRequest.Builder.timeout(Duration)`: timeout cho **request cụ thể**. Có thể đặt giá trị khác nhau cho hai request gửi bằng cùng một client.
+- `HttpClient.Builder.connectTimeout(Duration)`: applies **when a new connection must be established**. If a suitable existing connection is reused, this connect timeout does not govern the request's execution duration.
+- `HttpRequest.Builder.timeout(Duration)`: timeout for the **specific request**. You can set different values for two requests sent through the same client.
 
-### Ví dụ chạy độc lập: `ClientAndRequestTimeouts.java`
+### Standalone Example: `ClientAndRequestTimeouts.java`
 
-Ví dụ không gửi request ra mạng; chỉ in cấu hình đã build.
+The example sends no network requests; it only prints the built configurations.
 
 ```java
 import java.net.URI;
@@ -388,39 +388,39 @@ quick request: 2
 slower request: 20
 ```
 
-Hai request có timeout khác nhau trong khi cấu hình client được giữ nguyên. Địa chỉ `example.org` chỉ được dùng để xây URI; ví dụ này không thực hiện I/O mạng.
+Two requests have different timeouts while the client configuration stays the same. The address `example.org` is used only to construct a URI; this example performs no network I/O.
 
-**Lưu ý về HTTP version:** chọn `client.version()` hoặc `HttpRequest.Builder.version(...)` chỉ biểu diễn phiên bản được ưu tiên/yêu cầu khi có thể; kiểm tra `response.version()` để biết phiên bản thực tế. Không coi preference HTTP/2 là lời hứa rằng mọi server đều dùng HTTP/2.
+**Note on HTTP version:** choosing `client.version()` or `HttpRequest.Builder.version(...)` only expresses the preferred/requested version when possible; inspect `response.version()` to learn the actual version. Do not treat an HTTP/2 preference as a promise that every server uses HTTP/2.
 
-## 7. Client bất biến nhưng cookie, chứng thực và executor có trạng thái
+## 7. The Client Is Immutable, but Cookies, Auth, and Executors Have State
 
-“Bất biến” của `HttpClient` không có nghĩa mọi thứ đi cùng client đều là hằng số:
+`HttpClient`'s "immutability" does not mean everything attached to the client is a constant:
 
-- `CookieHandler` có thể lưu, bổ sung hoặc xóa cookie theo các response và chính sách. Nếu dùng chung cookie handler, cần cân nhắc phạm vi người dùng/tenant hoặc phiên làm việc.
-- `Authenticator` có thể gọi đến nguồn thông tin xác thực, cache hoặc trạng thái nội bộ. Không vô tình chia sẻ session/credential của người dùng này sang người dùng khác chỉ vì muốn tái sử dụng client.
-- `Executor` tùy chỉnh là một đối tượng quản lý tác vụ và thread; nó có vòng đời và giới hạn công suất riêng.
-- `SSLContext`, `ProxySelector` và các handler tùy chỉnh có chính sách cần được cân nhắc theo phạm vi chia sẻ.
+- `CookieHandler` can store, add, or remove cookies depending on responses and policies. If sharing a cookie handler, consider user/tenant or session boundaries.
+- `Authenticator` may consult a credential source, cache, or internal state. Do not accidentally share one user's session/credentials with another user merely out of a desire to reuse a client.
+- A custom `Executor` is an object managing tasks and threads; it has its own lifecycle and capacity limits.
+- `SSLContext`, `ProxySelector`, and custom handlers have policies whose sharing scope must be evaluated.
 
-**Nguyên tắc:** Tái sử dụng client trong một **ranh giới cấu hình và bảo mật phù hợp**. Một client dùng chung cho nhiều request cùng chính sách là hợp lý; nếu hai nhóm yêu cầu cần cookie/ủy quyền/TLS/proxy thực sự khác nhau, tạo các client riêng biệt có cấu hình rõ ràng.
+**Principle:** Reuse a client within an **appropriate configuration and security boundary**. One client shared for many requests under the same policy is sensible; if two groups of requests require genuinely different cookies/authorization/TLS/proxy settings, create separate clients with clear configurations.
 
-Ví dụ một dịch vụ đa tenant nên xem lại cách gắn Authorization header, cookie và handler trước khi tạo singleton client. Có thể tiếp tục tái sử dụng client mà đặt header cho **từng HttpRequest** nếu chính sách bảo mật cho phép; không lưu token thay đổi theo người dùng vào các biến dùng chung không đồng bộ.
+For instance, a multi-tenant service should review how Authorization headers, cookies, and handlers are attached before creating a singleton client. You can continue reusing a client while setting headers on **each `HttpRequest`** if security policy allows; do not store per-user changing tokens in unsynchronized shared variables.
 
-## 8. Gửi lại HttpRequest: bất biến không có nghĩa thao tác luôn lặp lại an toàn
+## 8. Resending an HttpRequest: Immutability Does Not Mean Operations Are Always Safe to Repeat
 
-Javadoc của `HttpRequest.Builder` nêu rằng đối tượng `HttpRequest` sau `build()` là immutable và **có thể được gửi nhiều lần**. Điều này hữu ích cho các GET có cùng URI và headers, như ví dụ server local.
+The Javadoc for `HttpRequest.Builder` states that an `HttpRequest` object after `build()` is immutable and **can be sent multiple times**. This is useful for GET requests with the same URI and headers, as in the local server example.
 
-Tuy vậy cần kiểm tra **body publisher** và **ngữ nghĩa nghiệp vụ**:
+However, you must check the **body publisher** and **business semantics**:
 
-- GET không có body thường dễ dùng lại về mặt dữ liệu. Tuy nhiên server vẫn có thể thay đổi response giữa các lần gọi.
-- Một POST thực hiện tạo đơn hàng hoặc chuyển tiền có thể gây **tác dụng phụ lặp lại** nếu gửi nhiều lần; bất biến của request không làm POST trở thành idempotent. Khi cần retry, dùng cơ chế idempotency được server hỗ trợ và chính sách rõ ràng.
-- Nếu body được tạo từ nguồn dữ liệu chỉ đọc được một lần, cần bảo đảm publisher có thể cung cấp dữ liệu cho **mỗi lần gửi**. Không tự suy luận rằng mọi `BodyPublisher` tùy chỉnh đều có thể phát lại vô hạn.
-- `BodyPublishers.ofInputStream(...)` dùng một `Supplier<InputStream>` để cung cấp stream; khi gửi lại, supplier cần có khả năng cung cấp nguồn mới nếu payload phải lặp lại.
-- Header xác thực hay `X-Request-ID` thay đổi theo lượt gọi phải được đưa vào request **mới**, dù vẫn sử dụng client chung.
+- A GET with no body is usually easy to reuse data-wise. Still, the server may change its response between calls.
+- A POST that creates an order or transfers money can cause **duplicate side effects** if sent multiple times; request immutability does not make POST idempotent. When retries are needed, use a server-supported idempotency mechanism and an explicit policy.
+- If the body comes from a data source that can only be read once, ensure the publisher can supply data for **every send**. Do not assume every custom `BodyPublisher` can replay indefinitely.
+- `BodyPublishers.ofInputStream(...)` uses a `Supplier<InputStream>` to provide a stream; when resending, the supplier must be capable of providing a fresh source if the payload must be repeated.
+- Authentication headers or `X-Request-ID` values that vary per attempt must be placed into a **new** request, even while still using the shared client.
 
-Ví dụ cách tổ chức tốt:
+Example of good organization:
 
 ```java
-// client đã được tạo và lưu bên ngoài vòng lặp
+// client has already been created and stored outside the loop
 for (String id : ids) {
     HttpRequest request = HttpRequest.newBuilder(
             URI.create("https://example.org/items/" + id))
@@ -431,44 +431,44 @@ for (String id : ids) {
 }
 ```
 
-Đây là **đoạn minh họa**, giả định `ids`, `client` đã được khai báo. Trong ứng dụng thực, cần **giữ và quản lý các CompletableFuture trả về**, xử lý lỗi và chờ hoặc giới hạn số tác vụ phù hợp; chỉ gọi rồi bỏ future có thể khiến lỗi không được quan sát. Địa chỉ trong ví dụ không dành cho chạy trực tiếp.
+This is an **illustrative snippet**, assuming `ids` and `client` are already declared. In a real application, you must **retain and manage the returned `CompletableFuture`s**, handle errors, and await or bound task concurrency appropriately; firing and discarding futures can leave errors unobserved. The address in the example is not meant to be run directly.
 
-## 9. Quản lý vòng đời: Java 11 và Java 21 trở lên
+## 9. Lifecycle Management: Java 11 vs. Java 21 and Later
 
-Đây là khác biệt theo phiên bản cần biết để viết mã hiện đại đúng:
+This is an important version distinction to write modern code correctly:
 
-**Java 11 đến Java 20:**
+**Java 11 through Java 20:**
 
-- `HttpClient` **không triển khai `AutoCloseable`** và không có `close()`, `shutdown()` theo API hiện nay.
-- Vì vậy `try (HttpClient client = ...)` và `client.close()` **không biên dịch khi dùng `--release 11`**.
-- Thực hành thường phù hợp: giữ client cho vòng đời của thành phần/dịch vụ; quản lý kết quả request, body streaming và executor tùy chỉnh theo trách nhiệm của ứng dụng.
+- `HttpClient` **does not implement `AutoCloseable`** and does not have today's `close()` or `shutdown()` methods.
+- Consequently, `try (HttpClient client = ...)` and `client.close()` **do not compile when targeting `--release 11`**.
+- The usual sound practice: keep the client for the lifecycle of the component/service; manage request results, streaming bodies, and custom executors as the application's responsibility.
 
-**Java 21 trở lên:**
+**Java 21 and later:**
 
-- `HttpClient` triển khai `AutoCloseable`; có `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)` và `isTerminated()` (các API này được thêm từ Java 21).
-- `close()` tiến hành đóng theo hướng orderly: không chấp nhận request mới và chờ các request trước đó hoàn tất theo hợp đồng.
-- `shutdown()` khởi tạo quá trình ngừng nhận request mới nhưng không chờ; `awaitTermination(...)` có thể được dùng khi cần chờ có giới hạn.
-- `shutdownNow()` là best effort, không phải cam kết dừng tức thì mọi hoạt động. Cần tránh ngắt các request mà ứng dụng vẫn cần kết quả.
-- Trong cả hai thế hệ, response body dạng stream hoặc publisher cần được đọc hết/đóng/hủy đúng cách. Từ Java 21, nếu bỏ dở streaming body, việc `close()` theo hướng orderly có thể bị giữ lại lâu do request chưa hoàn tất.
+- `HttpClient` implements `AutoCloseable`; it has `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, and `isTerminated()` (these APIs were added in Java 21).
+- `close()` initiates an orderly shutdown: it rejects new requests and waits for prior requests to finish per its contract.
+- `shutdown()` initiates stopping acceptance of new requests without waiting; `awaitTermination(...)` can be used when a bounded wait is needed.
+- `shutdownNow()` is best effort, not a guarantee of instantaneously stopping every activity. Avoid interrupting requests whose results the application still needs.
+- In both generations, streaming response bodies or publishers must be fully read/closed/cancelled properly. From Java 21 onward, if a streaming body is abandoned, an orderly `close()` may block for a long time because the request has not completed.
 
-Minh họa **chỉ dành cho Java 21+**:
+Illustration **for Java 21+ only**:
 
 ```java
-// Java 21+ (không biên dịch với --release 11)
+// Java 21+ (does not compile with --release 11)
 try (HttpClient client = HttpClient.newHttpClient()) {
-    // Gửi request và xử lý response/body tại đây.
-} // close() khi kết thúc scope
+    // Send requests and handle responses/bodies here.
+} // close() at end of scope
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Với ứng dụng server đang phục vụ request, không nên tạo client trong try-with-resources của **mỗi lần xử lý request** nếu chủ đích là chia sẻ pool lâu dài. Đóng client khi thành phần sở hữu nó kết thúc vòng đời, sau khi xử lý các tác vụ cần hoàn tất.
+This is an **illustrative snippet**, not a standalone program. In a server application handling incoming requests, you should not create a client in try-with-resources **per request handler invocation** if the goal is long-lived pool sharing. Close the client when its owning component reaches the end of its lifecycle, after handling tasks that need to finish.
 
-**Tại sao vẫn gọi client là immutable ở Java 21+ dù có `close()`?** Bất biến nói về **cấu hình** client sau khi build; việc mở kết nối, gửi request, hoàn tất tác vụ hoặc chuyển sang trạng thái shutdown là **trạng thái vận hành/vòng đời**, không phải hành động sửa lại proxy, SSL context hay redirect policy.
+**Why is the client still called immutable in Java 21+ despite having `close()`?** Immutability refers to the client's **configuration** after building; opening connections, sending requests, completing tasks, or transitioning to a shutdown state is **operational/lifecycle state**, not mutating the proxy, SSL context, or redirect policy.
 
-## 10. Executor và tài nguyên của ứng dụng
+## 10. Executors and Application Resources
 
-Nếu không cung cấp executor, triển khai JDK tạo executor mặc định phục vụ các tác vụ bất đồng bộ của client. Tạo rất nhiều client lặp lại có thể kéo theo nhiều nhóm tài nguyên khó theo dõi.
+If no executor is supplied, the JDK implementation creates a default executor to serve the client's asynchronous tasks. Repeatedly creating many clients can bring along many resource pools that are hard to track.
 
-Khi cần executor riêng:
+When a dedicated executor is needed:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -477,27 +477,27 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là đoạn minh họa cần import `java.util.concurrent.ExecutorService` và `java.util.concurrent.Executors`. Ứng dụng phải quản lý executor do **chính mình tạo**, theo vòng đời và tải thực tế. Không gọi `executor.shutdown()` tùy tiện khi các request hoặc dependent tasks còn cần executor; điều đó có thể gây lỗi hoặc làm quá trình hoàn tất bị ảnh hưởng. Trên Java 21+, việc đóng client và tắt executor tùy chỉnh cần được phối hợp theo chính sách shutdown của hệ thống.
+This is an illustrative snippet requiring imports for `java.util.concurrent.ExecutorService` and `java.util.concurrent.Executors`. The application must manage an executor **it created itself**, matching its actual lifecycle and load. Do not call `executor.shutdown()` arbitrarily while requests or dependent tasks still need the executor; doing so can cause errors or disrupt completion. On Java 21+, closing the client and shutting down a custom executor must be coordinated according to the system's shutdown policy.
 
-Không hiểu rằng bất kỳ lời gọi `sendAsync` nào cũng dùng duy nhất một thread hoặc rằng một client chỉ có một kết nối. Số thread, pool và lịch tác vụ là chi tiết có thể thay đổi theo triển khai và workload. Khi cần giới hạn tải, hãy kiểm soát mức song song ở tầng ứng dụng, đo bằng công cụ phù hợp và không suy diễn từ số lượng client.
+Do not assume that every `sendAsync` call uses a single fixed thread or that a client has only one connection. Thread counts, pools, and task scheduling are implementation details that vary by JDK and workload. When you need to cap load, enforce concurrency limits at the application level, measure with appropriate tools, and do not infer capacity from client count.
 
-## 11. Kiểm thử những gì khi tái sử dụng client?
+## 11. What Should You Test When Reusing a Client?
 
-Một bộ kiểm thử đáng tin cậy nên phân biệt **hành vi được API bảo đảm** và **hiệu năng/kết nối phụ thuộc môi trường**.
+A reliable test suite should separate **API-guaranteed behavior** from **environment-dependent performance/connection behavior**.
 
-| Nhóm test | Điều cần xác minh | Điều không nên mặc định |
+| Test Group | What to Verify | What Not to Assume |
 | --- | --- | --- |
-| Bất biến cấu hình | Đổi builder sau build không đổi client đã tạo | Hai client từ cùng builder là cùng instance |
-| Tái sử dụng logic | Một client gửi được nhiều request và nhận response riêng | Mọi request dùng chung đúng một socket |
-| Đồng bộ/bất đồng bộ | `send` chờ response; `sendAsync` trả future và hoàn tất | Các request async luôn kết thúc theo thứ tự gửi |
-| Request scope | URI, headers, timeout khác nhau không buộc tạo client mới | `connectTimeout` thay thế timeout của request |
-| Builder đồng thời | Mỗi thread/lời gọi dùng request builder riêng | Dùng chung builder mutable là thread-safe |
-| Body streaming | Consume/close body theo handler | Đọc một phần rồi bỏ vẫn giải phóng mọi tài nguyên |
-| Vòng đời Java 21+ | Shutdown/close sau khi hoàn tất tác vụ, không gửi mới sau shutdown | `shutdownNow` bảo đảm hủy tức thì tất cả hoạt động |
+| Configuration immutability | Changing builder after build does not alter the already-created client | Two clients from the same builder are the same instance |
+| Logical reuse | One client can send multiple requests and receive separate responses | Every request shares the exact same socket |
+| Sync / async | `send` waits for response; `sendAsync` returns a future and completes | Async requests always finish in submission order |
+| Request scope | Different URIs, headers, and timeouts do not force creating a new client | `connectTimeout` replaces per-request timeout |
+| Concurrent builders | Each thread/call uses its own request builder | Sharing a mutable builder is thread-safe |
+| Body streaming | Consume/close body per handler | Reading partially and abandoning still frees all resources |
+| Java 21+ lifecycle | Shutdown/close after task completion; no new sends after shutdown | `shutdownNow` guarantees immediate cancellation of all work |
 
-### Bộ test cấu hình không cần mạng
+### Offline Configuration Test Suite
 
-Tệp **`ClientReuseAssertions.java`**:
+File **`ClientReuseAssertions.java`**:
 
 ```java
 import java.net.URI;
@@ -565,45 +565,45 @@ java ClientReuseAssertions
 PASS: 8 checks
 ```
 
-Đếm kiểm tra: hai timeout client, hai redirect policy, hai client khác nhau, hai timeout request và một kiểm tra client không đổi — tổng **8**. Nếu một điều kiện sai, chương trình ném `AssertionError` với tên case. Vì không có `send`, bài test không truy cập `example.org`.
+Check count: two client timeouts, two redirect policies, two different clients, two request timeouts, and one check that the client stayed unchanged — **8** total. If any condition is false, the program throws `AssertionError` with the case name. Because there is no `send`, the test does not access `example.org`.
 
-**Để kiểm chứng connection reuse thực sự**, dùng test tích hợp với server/proxy có logging connection ID hoặc công cụ phân tích mạng, đồng thời xét chính sách keep-alive, phiên bản HTTP, TLS và timeout của môi trường. Đừng đặt assertion rằng 100 request nhất định mở chính xác một socket; đây không phải bảo đảm của Javadoc.
+**To verify real connection reuse**, use integration tests against a server/proxy with connection-ID logging or network analysis tools, while considering keep-alive policies, HTTP version, TLS, and environment timeouts. Do not write an assertion that 100 requests are guaranteed to open strictly one socket; that is not a Javadoc guarantee.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-1. **Tạo `HttpClient.newHttpClient()` trong mỗi lần gọi.** Hệ thống mất cơ hội chia sẻ tài nguyên/kết nối; ưu tiên client được giữ theo vòng đời dịch vụ.
-2. **Cho nhiều thread sửa cùng `HttpClient.Builder` hoặc `HttpRequest.Builder`.** Builder có thể thay đổi và không thread-safe; chỉ chia sẻ đối tượng sau build khi hợp đồng cho phép.
-3. **Nghĩ immutable nghĩa là không có connection pool, cookie hay task chạy nền.** Đây là bất biến **cấu hình**, không loại bỏ trạng thái vận hành.
-4. **Đặt timeout toàn bộ request bằng `connectTimeout`.** Giá trị này chỉ có tác dụng khi cần thiết lập kết nối; dùng `HttpRequest.timeout` cho thời hạn cụ thể của request.
-5. **Cho rằng `version(HTTP_2)` ép mọi server dùng HTTP/2.** Kiểm tra `HttpResponse.version()` thay vì chỉ nhìn preference của client.
-6. **Dùng lại request chứa body chỉ phát được một lần hoặc thao tác POST có tác dụng phụ.** Xem lại publisher và ngữ nghĩa retry/idempotency.
-7. **Dùng chung cookie/credential giữa các phạm vi bảo mật không phù hợp.** Thiết kế chính sách auth/session trước khi tái sử dụng client.
-8. **Bỏ mặc `CompletableFuture` của `sendAsync`.** Cần quan sát lỗi, quản lý số tác vụ, completion và cancellation.
-9. **Đóng client quá sớm ở Java 21+.** Client dùng chung nên sống đến khi thành phần sở hữu nó shutdown; hoàn tất hoặc hủy các request theo chính sách.
-10. **Gọi `client.close()` trong mã phải chạy Java 11.** API close của `HttpClient` chỉ có từ Java 21; phân biệt phiên bản khi biên dịch.
-11. **Không tiêu thụ/đóng streaming response bodies.** Điều đó có thể giữ kết nối, tài nguyên và cản trở graceful shutdown.
+1. **Creating `HttpClient.newHttpClient()` on every call.** The system loses the chance to share resources/connections; prefer a client retained for the service lifecycle.
+2. **Having multiple threads mutate the same `HttpClient.Builder` or `HttpRequest.Builder`.** Builders are mutable and not thread-safe; share only built objects when their contracts allow.
+3. **Thinking immutable means no connection pool, cookies, or background tasks.** It is **configuration** immutability, not elimination of runtime state.
+4. **Setting the whole request's timeout via `connectTimeout`.** That value only applies when establishing a connection; use `HttpRequest.timeout` for a request's specific deadline.
+5. **Assuming `version(HTTP_2)` forces every server to use HTTP/2.** Check `HttpResponse.version()` instead of looking only at client preference.
+6. **Reusing a request containing a one-shot body or a POST with side effects.** Review the publisher and retry/idempotency semantics.
+7. **Sharing cookies/credentials across inappropriate security boundaries.** Design auth/session policies before reusing a client.
+8. **Abandoning the `CompletableFuture` from `sendAsync`.** Observe errors and manage task count, completion, and cancellation.
+9. **Closing a shared client too early on Java 21+.** A shared client should live until its owning component shuts down; complete or cancel requests per policy.
+10. **Calling `client.close()` in code that must run on Java 11.** The `HttpClient` close API exists only from Java 21 onward; distinguish versions when compiling.
+11. **Failing to consume/close streaming response bodies.** Doing so can hold connections and resources open and block graceful shutdown.
 
-## 13. Câu hỏi củng cố
+## 13. Review Questions
 
-**A.** Hai lời gọi `client.send(...)` dùng cùng một đối tượng client có bắt buộc dùng cùng TCP connection không?
+**A.** Must two `client.send(...)` calls using the same client object necessarily use the same TCP connection?
 
-**B.** Thay đổi `HttpClient.Builder.followRedirects(...)` sau khi `build()` có cập nhật client đã tạo không?
+**B.** Does modifying `HttpClient.Builder.followRedirects(...)` after `build()` update the already-created client?
 
-**C.** Ứng dụng cần hai request có timeout 3 và 20 giây, có bắt buộc tạo hai client không?
+**C.** An application needs two requests with timeouts of 3 and 20 seconds; must it create two clients?
 
-**D.** Có nên dùng chung một `HttpRequest.Builder` từ nhiều thread không?
+**D.** Should a single `HttpRequest.Builder` be shared across multiple threads?
 
-**E.** Mã `try (HttpClient client = HttpClient.newHttpClient())` dùng `--release 11` có biên dịch được không?
+**E.** Does `try (HttpClient client = HttpClient.newHttpClient())` compile with `--release 11`?
 
-**F.** Cùng `HttpRequest` POST được gửi lần thứ hai có tự bảo đảm nghiệp vụ không bị xử lý lặp không?
+**F.** If the same POST `HttpRequest` is sent a second time, is business logic automatically protected from duplicate processing?
 
-**Đáp án:** A: Không; có cơ hội tái sử dụng kết nối nhưng không bảo đảm. B: Không; client đã build có cấu hình cố định. C: Không; dùng `HttpRequest.timeout(...)` khác nhau. D: Không, builder không thread-safe. E: Không; `AutoCloseable/close` của HttpClient xuất hiện từ Java 21. F: Không; phải xét idempotency và khả năng phát lại body.
+**Answers:** A: No; there is an opportunity for connection reuse, not a guarantee. B: No; a built client has a fixed configuration. C: No; use different `HttpRequest.timeout(...)` values. D: No, builders are not thread-safe. E: No; `AutoCloseable/close` on `HttpClient` appeared in Java 21. F: No; you must consider idempotency and body replayability.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 11 — HttpClient: immutable sau khi build; send và sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
-- [Java SE 11 — HttpClient.Builder: cấu hình và tính không thread-safe của builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
-- [Java SE 11 — HttpRequest.Builder: request bất biến sau build, có thể gửi nhiều lần](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
-- [Java SE 11 — HttpRequest và BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
-- [Java SE 21 — HttpClient.close, shutdown, AutoCloseable (thêm từ 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html).
-- [Java SE 26 — HttpClient: quản lý tài nguyên và connection sharing hiện đại](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 11 — HttpClient: immutable after build; send and sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 11 — HttpClient.Builder: configuration and non-thread-safety of builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+- [Java SE 11 — HttpRequest.Builder: immutable request after build, can be sent multiple times](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
+- [Java SE 11 — HttpRequest and BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
+- [Java SE 21 — HttpClient.close, shutdown, AutoCloseable (added in 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 26 — HttpClient: modern resource management and connection sharing](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html).

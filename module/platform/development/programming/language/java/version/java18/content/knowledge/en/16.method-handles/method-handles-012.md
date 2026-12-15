@@ -1,23 +1,23 @@
-# Đối số null với kiểu tĩnh xác định và trường hợp receiver null
+# Null Arguments with Explicit Static Type and Null Receivers
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Bài học thuộc chương **MethodHandle** của mô-đun **JAVA_VERSION_JAVA18**. Mô-đun khám phá những điểm còn hữu ích từ Java 18 trên JDK hiện đại, bên cạnh UTF-8 mặc định, máy chủ web đơn giản và Javadoc snippet, đồng thời rèn cách kiểm chứng hợp đồng API về phân giải tên, reflection và `MethodHandle`. Trọng tâm ở đây là hai tình huống dễ nhầm: truyền **giá trị `null` có kiểu tĩnh xác định** và truyền **`null` vào vị trí receiver** của một method handle gọi instance method.
+This lesson belongs to the **MethodHandle** chapter of the **JAVA_VERSION_JAVA18** module. The module explores features from Java 18 that remain useful on modern JDKs—alongside default UTF-8, the Simple Web Server, and Javadoc snippets—while practicing how to verify API contracts for name resolution, reflection, and `MethodHandle`. The focus here is two easily confused scenarios: passing a **`null` value with an explicit static type** and passing **`null` in the receiver position** of an instance method handle.
 
-`MethodHandle` thuộc `java.lang.invoke` là đối tượng có kiểu phương thức (`MethodType`) mô tả chính xác danh sách kiểu tham số và kiểu trả về. Khác với cách gọi phương thức Java thông thường có thể được trình biên dịch chọn overload, một handle đã được tìm và lưu giữ có một kiểu cụ thể. Chính kiểu **ở vị trí gọi** quyết định lời gọi `invokeExact` có hợp lệ hay không; còn giá trị `null` chỉ được xét khi đã đạt đến bước truyền đối số/thực thi.
+A `MethodHandle` in `java.lang.invoke` is an object with a `MethodType` specifying the exact list of parameter types and return type. Unlike ordinary Java method calls where the compiler selects an overload, a resolved and stored handle has one concrete type. It is the type **at the call site** that determines whether an `invokeExact` call is valid; the `null` value itself is only evaluated once execution reaches argument passing or method invocation.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Xác định tham số và kiểu trả về của `MethodHandle.type()`, đặc biệt tham số receiver đối với instance method.
-- Dùng ép kiểu tường minh như `(String) null` để cố định kiểu tĩnh tại call site của `invokeExact`.
-- Phân biệt `WrongMethodTypeException`, `ClassCastException`, `NullPointerException` và ngoại lệ do chính phương thức đích ném.
-- Kiểm chứng sự khác nhau giữa `invokeExact`, `invoke` và một handle đã được điều chỉnh bằng `asType`.
-- Giải thích tại sao `null` có thể là đối số hợp lệ của một tham số tham chiếu, nhưng receiver `null` khi gọi instance method lại dẫn đến thất bại.
-- Tránh suy diễn hành vi từ các API cũ hay từ chi tiết triển khai JVM không được hợp đồng công khai bảo đảm.
+- Identify the parameters and return type of `MethodHandle.type()`, especially the receiver parameter for instance methods.
+- Use explicit casts such as `(String) null` to fix the static type at an `invokeExact` call site.
+- Distinguish `WrongMethodTypeException`, `ClassCastException`, `NullPointerException`, and exceptions thrown by the target method itself.
+- Verify the differences among `invokeExact`, `invoke`, and a handle adapted via `asType`.
+- Explain why `null` can be a valid argument for a reference parameter, whereas a `null` receiver on an instance method handle leads to failure.
+- Avoid inferring behavior from legacy APIs or JVM implementation details not guaranteed by public contracts.
 
-## 2. Kiểu `MethodType` và kiểu tĩnh tại call site
+## 2. `MethodType` and Static Types at the Call Site
 
-Giả sử một phương thức static:
+Suppose we have a static method:
 
 ```java
 static String describe(String text) {
@@ -25,7 +25,7 @@ static String describe(String text) {
 }
 ```
 
-Có thể lấy handle bằng:
+We can obtain a handle using:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -36,86 +36,86 @@ MethodHandle describe = lookup.findStatic(
         MethodType.methodType(String.class, String.class));
 ```
 
-Kiểu của handle là **`(String)String`**: nhận đúng một `String`, trả về `String`. `MethodType` không lưu riêng một kiểu cho giá trị `null`. Vì `String` là kiểu tham chiếu, đối số mang giá trị `null` có thể được chuyển vào phương thức; phương thức đích tự quyết định cách xử lý.
+The handle's type is **`(String)String`**: takes exactly one `String`, returns `String`. `MethodType` does not store a separate type for `null`. Because `String` is a reference type, an argument whose value is `null` can be passed into the method; the target method decides how to handle it.
 
-Trong lời gọi `invokeExact`, JVM cần kiểu tại **call site** khớp chính xác với `MethodType` của handle, gồm **tất cả kiểu tham số và kiểu kết quả**. Dù cùng là giá trị null ở runtime, hai biểu thức sau tạo những kiểu tĩnh khác nhau:
+In an `invokeExact` call, the JVM requires the **call-site** type to match the handle's `MethodType` exactly, including **all parameter types and the result type**. Even though both have runtime value `null`, the following two expressions produce different static types:
 
 ```java
 String a = (String) describe.invokeExact((String) null);
 
-// Chữ ký call site là (Object)String, không khớp (String)String.
+// Call-site signature is (Object)String, mismatching (String)String.
 String b = (String) describe.invokeExact((Object) null);
 ```
 
-Lệnh đầu hợp lệ và trả `"<null>"`. Lệnh thứ hai biên dịch được nhưng khi thực thi ném `WrongMethodTypeException` vì kiểu đối số ở call site là `Object` thay vì `String`. **Giá trị thực tế ở cả hai trường hợp đều là null**; điều làm chúng khác nhau là kiểu tĩnh đã được xác định khi biên dịch.
+The first statement is valid and returns `"<null>"`. The second compiles, yet at runtime throws `WrongMethodTypeException` because the call-site argument type is `Object` instead of `String`. **The actual runtime value in both cases is `null`**; what separates them is the static type determined at compile time.
 
-Không dựa vào `invokeExact(null)` không ép kiểu trong ví dụ cần kiểm chứng chính xác: cách biểu thức `null` được định kiểu tại call site có thể không khớp descriptor mong muốn. Hãy viết rõ `(String) null` (hoặc biến khai báo `String value = null`) để người đọc và trình biên dịch đều thấy kiểu mục tiêu.
+Do not rely on uncast `invokeExact(null)` in examples requiring exact verification: how an uncast `null` expression is typed at the call site may not match the expected descriptor. Write `(String) null` explicitly (or a typed variable `String value = null`) so both the reader and compiler see the target type clearly.
 
-### Kiểu kết quả cũng phải đúng
+### The result type must match too
 
 ```java
-// Đúng: call site mong muốn String.
+// Right: call site expects String.
 String value = (String) describe.invokeExact((String) null);
 
-// Sai kiểu kết quả: call site mong muốn Object, handle trả String.
+// Wrong result type: call site expects Object, handle returns String.
 Object wider = describe.invokeExact((String) null);
 ```
 
-Lệnh thứ hai có thể ném `WrongMethodTypeException`: với `invokeExact`, việc `String` là subtype của `Object` **không đủ** để tự điều chỉnh kiểu trả về. Ép kiểu kết quả tường minh `(String)` có vai trò xác định kiểu trả về của lời gọi signature-polymorphic. Nếu muốn nhận kết quả ở kiểu `Object` mà có chuyển đổi thích nghi, dùng `invoke` hoặc tạo adapter có kiểu tương ứng.
+The second statement throws `WrongMethodTypeException`: for `invokeExact`, `String` being a subtype of `Object` is **not enough** to automatically adjust the return type. An explicit `(String)` cast on the result sets the return type of the signature-polymorphic call. If you want to receive the result as `Object` with adaptation, use `invoke` or build an appropriately typed adapter.
 
-Đặc biệt, lời gọi `invokeExact` viết như một statement bỏ qua giá trị trả về có call site mong muốn kiểu `void`. Khi handle thực sự trả `String` hay `int`, việc bỏ qua giá trị theo cách đó không tương đương việc gọi Java thông thường; nó có thể gây lỗi kiểu phương thức. Vì thế các ví dụ đều nhận kết quả vào biến đúng kiểu.
+In particular, an `invokeExact` call written as a statement discarding its return value has a call site expecting `void`. When the handle actually returns `String` or `int`, discarding the value this way is not equivalent to a normal Java call; it triggers a method type error. Therefore the examples store results into properly typed variables.
 
-## 3. Ba đối tượng “null” cần phân biệt
+## 3. Three "null" Cases to Distinguish
 
-| Tình huống | Ví dụ | Điều quyết định kết quả |
+| Scenario | Example | What Determines the Outcome |
 | --- | --- | --- |
-| `null` là đối số của **phương thức static** nhận kiểu tham chiếu | `describe.invokeExact((String) null)` | Kiểu call site khớp; logic của `describe` có thể chấp nhận null |
-| `null` là **receiver** của instance method | `length.invokeExact((String) null)` | Có thể khớp kiểu handle, nhưng không có instance thực để gọi; thường ném `NullPointerException` |
-| Chính biến **`MethodHandle` là null** | `MethodHandle absent = null; absent.invokeExact(...)` | Không có đối tượng handle để gọi, nên ném `NullPointerException` |
-| `null` đi vào tham số primitive qua chuyển đổi | `twice.invoke((Integer) null)` với target nhận `int` | Chuyển đổi unboxing `Integer` null sang `int` thất bại bằng `NullPointerException` |
-| `null` có kiểu tĩnh sai ở `invokeExact` | `describe.invokeExact((Object) null)` | Lỗi khớp kiểu call site `WrongMethodTypeException`, dù giá trị null |
+| `null` as argument to a **static method** taking a reference type | `describe.invokeExact((String) null)` | Call-site type matches; `describe`'s logic can accept null |
+| `null` as the **receiver** of an instance method | `length.invokeExact((String) null)` | Matches handle type, yet no real instance exists to invoke on; throws `NullPointerException` |
+| The **`MethodHandle` variable itself is null** | `MethodHandle absent = null; absent.invokeExact(...)` | No handle object to invoke on, so throws `NullPointerException` |
+| `null` entering a primitive parameter via conversion | `twice.invoke((Integer) null)` with `int` target | Unboxing `null` `Integer` to `int` fails with `NullPointerException` |
+| `null` with wrong static type in `invokeExact` | `describe.invokeExact((Object) null)` | Call-site type mismatch `WrongMethodTypeException`, even though value is null |
 
-Điểm cốt lõi: **null là giá trị; kiểu tĩnh, vị trí receiver và chuyển đổi tại lời gọi là ba khái niệm riêng**. Chỉ nhìn thấy chữ `null` trong mã không đủ để đoán loại ngoại lệ.
+Key takeaway: **null is a value; static type, receiver position, and call-site conversion are three separate concepts**. Merely seeing `null` in code is insufficient to predict the exception type.
 
-## 4. `invokeExact` và `invoke` xử lý null khác nhau thế nào?
+## 4. How Do `invokeExact` and `invoke` Handle null Differently?
 
-Hai phương thức `MethodHandle.invokeExact` và `MethodHandle.invoke` là phương thức *signature-polymorphic*; trình biên dịch cho phép biểu diễn các dạng tham số/kiểu trả về tương ứng với call site. Khác biệt chính:
+Both `MethodHandle.invokeExact` and `MethodHandle.invoke` are *signature-polymorphic* methods; the compiler lets them express argument/return shapes matching each call site. Main differences:
 
-- `invokeExact` yêu cầu descriptor tại call site **trùng chính xác** với `MethodType` của handle. Nó không tự thêm chuyển đổi kiểu chỉ để lời gọi khớp.
-- `invoke` cho phép những thích nghi mà `MethodHandle.asType` hỗ trợ giữa kiểu call site và kiểu handle. Chuyển đổi kiểu tham chiếu có thể yêu cầu cast; chuyển đổi primitive có thể cần boxing, unboxing hoặc widening hợp lệ.
-- `asType(MethodType)` trả một handle đã thích nghi với kiểu mới (nếu có thể). Bạn vẫn có thể gọi **`invokeExact`** trên handle mới khi kiểu call site đã khớp kiểu mới.
+- `invokeExact` requires the call-site descriptor to **match the handle's `MethodType` exactly**. It never inserts type conversions just to make a call match.
+- `invoke` permits adaptations supported by `MethodHandle.asType` between the call-site type and the handle type. Reference conversions may involve casts; primitive conversions may involve boxing, unboxing, or valid widening.
+- `asType(MethodType)` returns a handle adapted to a new type (when possible). You can still call **`invokeExact`** on the new handle once your call site matches the new type.
 
-Với handle `(String)String`:
+With a `(String)String` handle:
 
 ```java
-// Khớp chính xác: (String)String.
+// Exact match: (String)String.
 String exact = (String) describe.invokeExact((String) null);
 
-// invoke có thể thích nghi từ (Object)String về (String)String.
-// Cast một Object null sang String vẫn cho giá trị null.
+// invoke can adapt from (Object)String to (String)String.
+// Casting a null Object to String still yields null.
 String generic = (String) describe.invoke((Object) null);
 
-// Điều chỉnh handle thành (Object)String trước khi gọi exact.
+// Adapt the handle to (Object)String before calling exact.
 MethodHandle adapted = describe.asType(
         MethodType.methodType(String.class, Object.class));
 
 String adjusted = (String) adapted.invokeExact((Object) null);
 ```
 
-Trong cả ba dòng thành công, phương thức `describe` nhận `null` và trả `"<null>"`. Nhưng khả năng thích nghi **không phải phép chuyển đổi tùy ý**:
+In all three succeeding lines, `describe` receives `null` and returns `"<null>"`. Yet adaptation capability **is not arbitrary coercion**:
 
 ```java
-// Đối số Object là Integer không thể cast thành String.
+// Object argument holds Integer, which cannot cast to String.
 String bad = (String) describe.invoke((Object) Integer.valueOf(7));
 ```
 
-Trường hợp này có thể ném `ClassCastException` khi adapter chuyển đối số `Object` sang `String`, trước khi thân `describe` được chạy.
+This case throws `ClassCastException` when the adapter attempts to cast the `Object` argument to `String`, before the body of `describe` executes.
 
-`WrongMethodTypeException` là một subtype của `RuntimeException`, dùng để chỉ lời gọi/kiểu handle không tương thích với descriptor mong muốn. `ClassCastException` và `NullPointerException` có thể xuất hiện **trong bước thích nghi hoặc khi thực thi target**. Hãy ghi đúng bước thất bại thay vì gom chúng thành một lỗi “MethodHandle không nhận null”.
+`WrongMethodTypeException` is a subtype of `RuntimeException` indicating that a call or handle type is incompatible with the requested descriptor. `ClassCastException` and `NullPointerException` can occur **during adaptation or target execution**. Record the exact failure stage instead of lumping them together as "MethodHandle rejects null."
 
-### Ví dụ đối chiếu tham số primitive
+### Contrasting Example with a Primitive Parameter
 
-Giả sử có:
+Suppose we have:
 
 ```java
 static int twice(int x) {
@@ -123,7 +123,7 @@ static int twice(int x) {
 }
 ```
 
-Handle tìm được có kiểu `(int)int`:
+The resolved handle has type `(int)int`:
 
 ```java
 MethodHandle twiceHandle = lookup.findStatic(
@@ -132,18 +132,18 @@ MethodHandle twiceHandle = lookup.findStatic(
 
 int ok = (int) twiceHandle.invokeExact(4); // 8
 
-// invoke thích nghi (Integer)int -> (int)int qua unboxing;
-// unbox một Integer null sẽ ném NullPointerException.
+// invoke adapts (Integer)int -> (int)int via unboxing;
+// unboxing a null Integer throws NullPointerException.
 int bad = (int) twiceHandle.invoke((Integer) null);
 ```
 
-Đây là null ở **đối số thường**, không phải receiver. `int` là kiểu primitive nên không có giá trị null hợp lệ. Trước khi vào `twice`, adapter phải unbox một `Integer` và không thể unbox giá trị null.
+Here `null` is in an **ordinary argument**, not a receiver. `int` is primitive and has no valid null value. Before entering `twice`, the adapter must unbox an `Integer` and cannot unbox `null`.
 
-Nếu thay `invoke` bằng `invokeExact((Integer) null)`, kiểu call site sẽ không trùng `(int)int`; phép thử chuyển sang nhánh `WrongMethodTypeException` thay vì đi tới bước unboxing.
+If you replace `invoke` with `invokeExact((Integer) null)`, the call-site type no longer matches `(int)int`; the call fails in the `WrongMethodTypeException` branch instead of reaching unboxing.
 
-## 5. Receiver null: khớp kiểu nhưng không có đối tượng để gọi
+## 5. Null Receiver: Type Matches, Yet No Object Exists to Invoke On
 
-Với phương thức instance `String.length()`, việc tra cứu:
+For instance method `String.length()`, the lookup:
 
 ```java
 MethodHandle length = lookup.findVirtual(
@@ -152,45 +152,45 @@ MethodHandle length = lookup.findVirtual(
         MethodType.methodType(int.class));
 ```
 
-trả handle có kiểu **`(String)int`**. Tham số `String` đầu tiên **chính là receiver**. Đây là điểm khác với `findStatic`, vốn không có receiver ngầm.
+returns a handle of type **`(String)int`**. The first `String` parameter **is the receiver**. This contrasts with `findStatic`, which has no implicit receiver.
 
 ```java
 int n = (int) length.invokeExact("Java"); // 4
 
-// Call site đúng kiểu (String)int nhưng receiver là null.
+// Call site has matching type (String)int, yet receiver is null.
 int missing = (int) length.invokeExact((String) null);
 ```
 
-Dòng thứ hai có kiểu tĩnh hoàn toàn hợp lệ; lỗi xảy ra ở runtime vì lời gọi instance method không có đối tượng receiver, dẫn đến `NullPointerException`. **Không được kết luận rằng mọi null truyền vào `MethodHandle` đều gây `WrongMethodTypeException`.** Ở đây lỗi không nằm ở kiểu; receiver null là nguyên nhân.
+The second line has a completely valid static type; it fails at runtime because an instance method call lacks a receiver object, throwing `NullPointerException`. **Do not conclude that every `null` passed to a `MethodHandle` causes `WrongMethodTypeException`.** Here the bug is not in the type; the `null` receiver is the cause.
 
-Nếu viết:
+If you write:
 
 ```java
 int wrong = (int) length.invokeExact((Object) null);
 ```
 
-call site lại có kiểu `(Object)int`. Khi đó `invokeExact` sẽ thất bại ở bước đối chiếu kiểu bằng `WrongMethodTypeException`. Việc giá trị receiver vẫn là null không xóa được sự khác nhau giữa hai tình huống.
+the call site now has type `(Object)int`. Then `invokeExact` fails during type matching with `WrongMethodTypeException`. The fact that the runtime receiver value is still `null` does not erase the difference between the two cases.
 
-Cũng cần phân biệt:
+Also distinguish:
 
 ```java
 MethodHandle absent = null;
 int value = (int) absent.invokeExact("Java");
 ```
 
-`absent` là chính **đối tượng MethodHandle** và đang null; đây là lỗi dereference handle, khác việc truyền receiver null vào một handle hợp lệ. Việc dùng handle không-null là điều kiện đầu tiên trước khi xem xét kiểu và giá trị các đối số.
+`absent` is the **`MethodHandle` object itself** and is `null`; this is a handle dereference failure, distinct from passing a `null` receiver to a valid handle. Having a non-null handle is the first prerequisite before considering argument types and values.
 
-### Liên hệ với reflection
+### Relationship with Reflection
 
-Ở reflection, `Method.invoke(receiver, arguments)` cung cấp receiver dưới dạng tham số riêng của API. Với `MethodHandle` trả về từ `findVirtual`, receiver xuất hiện như **tham số đầu tiên trong `MethodType`**. Do đó khi đọc log kiểu handle, phải chỉ ra tham số nào là receiver để diễn giải lỗi null.
+In reflection, `Method.invoke(receiver, arguments)` supplies the receiver as a separate API parameter. With a `MethodHandle` returned by `findVirtual`, the receiver appears as the **first parameter in `MethodType`**. Thus when reading handle type logs, identify which parameter is the receiver to interpret null failures correctly.
 
-Khi target method ném ngoại lệ, `MethodHandle.invokeExact` hoặc `invoke` nhìn chung truyền ngoại lệ của target ra caller trực tiếp; nó không mặc định bọc lỗi theo cơ chế `InvocationTargetException` như `Method.invoke`. Vì vậy một `NullPointerException` khi gọi qua method handle không nên bị chẩn đoán như một lỗi wrapper reflection.
+When a target method throws an exception, `MethodHandle.invokeExact` or `invoke` generally propagates the target's exception directly to the caller; it does not wrap errors in `InvocationTargetException` like `Method.invoke`. Consequently, a `NullPointerException` during a method handle call should not be diagnosed as a reflection wrapper error.
 
-## 6. Ví dụ Java tự chứa để kiểm chứng bốn nhánh
+## 6. Self-Contained Java Example Verifying Four Branches
 
-Chương trình sau sử dụng API vẫn được hỗ trợ từ JDK 18 trở lên; không cần thư viện ngoài, DNS hay truy cập private member. Nó tạo các handle hợp lệ rồi chủ động đưa vào từng tình huống: đúng kiểu với null thường, sai kiểu tĩnh ở `invokeExact`, receiver null, `invoke` thích nghi từ `Object`, và null đi qua unboxing.
+The following program uses APIs supported on JDK 18 and later; it requires no external libraries, DNS, or private member access. It obtains valid handles and intentionally exercises each case: exact match with normal null, wrong static type in `invokeExact`, null receiver, `invoke` adapting from `Object`, and null passing through unboxing.
 
-Lưu thành `NullMethodHandleDemo.java`:
+Save as `NullMethodHandleDemo.java`:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -238,12 +238,12 @@ public class NullMethodHandleDemo {
                     MethodType.methodType(int.class, String.class)),
                 "Virtual handle must have receiver parameter");
 
-        // 1. null ở tham số tham chiếu, kiểu tĩnh String:
+        // 1. null in reference parameter, static type String:
         String direct = (String) describe.invokeExact((String) null);
         require("<null>".equals(direct), "Null argument was not accepted");
         System.out.println("reference-null=OK:" + direct);
 
-        // 2. Cũng là null nhưng kiểu call site Object:
+        // 2. Also null, yet call-site type is Object:
         try {
             String ignored = (String) describe.invokeExact((Object) null);
             throw new AssertionError("Expected WrongMethodTypeException");
@@ -251,19 +251,19 @@ public class NullMethodHandleDemo {
             System.out.println("exact-object-null=WrongMethodTypeException");
         }
 
-        // 3. invoke có thể thích nghi Object -> String, null vẫn hợp lệ:
+        // 3. invoke can adapt Object -> String, null remains valid:
         String generic = (String) describe.invoke((Object) null);
         require("<null>".equals(generic), "invoke adaptation failed");
         System.out.println("invoke-object-null=OK:" + generic);
 
-        // 4. asType tạo handle mới có chữ ký chính xác (Object)String:
+        // 4. asType creates a new handle with exact signature (Object)String:
         MethodHandle adapted = describe.asType(
                 MethodType.methodType(String.class, Object.class));
         String adjusted = (String) adapted.invokeExact((Object) null);
         require("<null>".equals(adjusted), "asType adaptation failed");
         System.out.println("adapted-exact-null=OK:" + adjusted);
 
-        // 5. Instance method: tham số đầu tiên là String receiver.
+        // 5. Instance method: first parameter is String receiver.
         int validLength = (int) length.invokeExact("Java");
         require(validLength == 4, "Unexpected length");
         try {
@@ -273,7 +273,7 @@ public class NullMethodHandleDemo {
             System.out.println("null-receiver=NullPointerException");
         }
 
-        // 6. Primitive parameter: null Integer cần unbox thành int.
+        // 6. Primitive parameter: null Integer must unbox to int.
         try {
             int ignored = (int) twice.invoke((Integer) null);
             throw new AssertionError("Expected null unboxing failure");
@@ -281,7 +281,7 @@ public class NullMethodHandleDemo {
             System.out.println("null-unboxing=NullPointerException");
         }
 
-        // 7. Đối tượng MethodHandle null, khác receiver null.
+        // 7. Null MethodHandle object, distinct from null receiver.
         MethodHandle absent = null;
         try {
             String ignored = (String) absent.invokeExact((String) null);
@@ -295,14 +295,14 @@ public class NullMethodHandleDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 18 hoặc phiên bản mới hơn:
+Compile and run with JDK 18 or later:
 
 ```bash
 javac NullMethodHandleDemo.java
 java NullMethodHandleDemo
 ```
 
-Đầu ra kỳ vọng, không tính chi tiết của stack trace:
+Expected output, excluding stack trace details:
 
 ```text
 reference-null=OK:<null>
@@ -315,57 +315,57 @@ null-handle=NullPointerException
 PASS
 ```
 
-Bài thực hành dùng các phép kiểm tra `require` để không phụ thuộc vào tùy chọn bật Java `assert`. Các nhánh lỗi được bắt theo loại ngoại lệ cụ thể và dùng dữ liệu hoàn toàn cục bộ.
+This exercise uses `require` checks so it does not depend on enabling Java `assert`. Failure branches catch specific exception types and use purely local data.
 
-### Vì sao không đo thời gian trong ví dụ này?
+### Why are timings not measured in this example?
 
-Bài học kiểm chứng **hợp đồng kiểu và null**. Thời gian ném ngoại lệ không cho biết lý do kiểu, receiver hay adapter thất bại; một lần chạy có thể bị ảnh hưởng bởi khởi tạo lớp, JIT và tải máy. Hãy xác minh kiểu của handle, cách gọi và loại ngoại lệ trước khi triển khai bất kỳ benchmark riêng nào.
+This lesson verifies **type and null contracts**. Exception-throwing latency does not explain why a type, receiver, or adapter failed; a single run is skewed by class initialization, JIT warmup, and machine load. Verify handle types, invocation styles, and exception classes before designing any separate benchmark.
 
-## 7. Bảng chẩn đoán nhanh
+## 7. Quick Diagnostic Table
 
-| Biểu thức (giả sử có các handle đã tạo ở trên) | Kiểu tại call site | Kết quả kỳ vọng |
+| Expression (assuming handles created above) | Call-Site Type | Expected Outcome |
 | --- | --- | --- |
-| `(String) describe.invokeExact((String) null)` | `(String)String` | Thành công, target nhận null |
+| `(String) describe.invokeExact((String) null)` | `(String)String` | Succeeds, target receives null |
 | `(String) describe.invokeExact((Object) null)` | `(Object)String` | `WrongMethodTypeException` |
-| `(String) describe.invoke((Object) null)` | `(Object)String`, có thích nghi | Thành công, chuyển Object null sang String null |
-| `(String) describe.invoke((Object) 7)` | `(Object)String`, có thích nghi | `ClassCastException` khi cast Integer thành String |
-| `(String) adapted.invokeExact((Object) null)` | `(Object)String`, khớp handle mới | Thành công |
-| `(int) length.invokeExact((String) null)` | `(String)int` | `NullPointerException` khi dùng receiver null |
+| `(String) describe.invoke((Object) null)` | `(Object)String`, with adaptation | Succeeds, casts null Object to null String |
+| `(String) describe.invoke((Object) 7)` | `(Object)String`, with adaptation | `ClassCastException` casting Integer to String |
+| `(String) adapted.invokeExact((Object) null)` | `(Object)String`, matches new handle | Succeeds |
+| `(int) length.invokeExact((String) null)` | `(String)int` | `NullPointerException` due to null receiver |
 | `(int) length.invokeExact((Object) null)` | `(Object)int` | `WrongMethodTypeException` |
-| `(int) twice.invoke((Integer) null)` | `(Integer)int`, cần unboxing | `NullPointerException` khi unbox null |
-| `(String) absent.invokeExact((String) null)` khi `absent == null` | Call site khớp theo ví dụ | `NullPointerException` do biến handle null |
+| `(int) twice.invoke((Integer) null)` | `(Integer)int`, needs unboxing | `NullPointerException` unboxing null |
+| `(String) absent.invokeExact((String) null)` when `absent == null` | Call site matches example | `NullPointerException` from null handle variable |
 
-Bảng giả định trạng thái ban đầu đúng như chương trình đã cung cấp, các handle không bị thay thế và không có exception khác từ mã người dùng. Một đối tượng handle được tạo bằng `asType` có kiểu riêng; phải kiểm tra `adapted.type()` thay vì tiếp tục dùng kiểu của handle gốc để suy luận.
+The table assumes the initial state matches the provided program, handles were not reassigned, and no other exceptions come from user code. A handle created via `asType` has its own type; check `adapted.type()` rather than continuing to reason from the original handle's type.
 
-## 8. Những bẫy thường gặp khi kiểm chứng null
+## 8. Common Traps When Testing Nulls
 
-### 8.1. So sánh theo giá trị mà quên kiểu tĩnh
+### 8.1. Comparing by value while forgetting static types
 
-Hai cách ép kiểu khác nhau có thể dẫn đến hai descriptor call site khác nhau dù giá trị runtime giống hệt nhau. Một phép kiểm tra `value == null` không thể thay thế việc xác nhận `MethodHandle.type()`.
+Two different casts produce two different call-site descriptors even when the runtime value is identical. Checking `value == null` cannot substitute for verifying `MethodHandle.type()`.
 
-### 8.2. Hiểu nhầm mọi `NullPointerException` đều do receiver
+### 8.2. Assuming every `NullPointerException` comes from a receiver
 
-Nếu `invoke` cần unbox `Integer` null thành `int`, nó có thể ném `NullPointerException` trước khi chạy target. Nếu target static nhận `String` null rồi tự gọi `value.length()`, NPE đến từ **thân target**, dù không có receiver ở handle. Cần xem stack trace và cấu hình lời gọi để xác định nguồn.
+If `invoke` must unbox a null `Integer` to `int`, it throws `NullPointerException` before the target runs. If a static target accepts a null `String` and calls `value.length()`, the NPE comes from the **target body**, despite having no receiver on the handle. Inspect the stack trace and call configuration to identify the source.
 
-### 8.3. Quên kiểu trả về ở `invokeExact`
+### 8.3. Forgetting the return type in `invokeExact`
 
-`MethodHandle` có kiểu `(String)String` không phù hợp với call site `(String)Object` dù `String` có thể gán sang `Object` ở Java thông thường. Khi dùng `invokeExact`, hãy viết ép kiểu hoặc biến nhận kết quả đúng với kiểu trả về của handle.
+A `MethodHandle` of type `(String)String` does not match call site `(String)Object` even though `String` is assignable to `Object` in ordinary Java. With `invokeExact`, cast or receive into the handle's exact return type.
 
-### 8.4. Nhầm receiver của target với chính handle
+### 8.4. Confusing target receiver with the handle itself
 
-Với `findVirtual`, `length.type()` chứa tham số receiver `String`. Biến `length` phải khác null để thực hiện lời gọi. Receiver null và biến handle null đều có thể ném `NullPointerException`, nhưng là **hai lỗi ở hai tầng khác nhau**.
+With `findVirtual`, `length.type()` includes the `String` receiver parameter. The variable `length` must itself be non-null to invoke. A null receiver and a null handle variable both throw `NullPointerException`, yet they are **two errors at two different layers**.
 
-### 8.5. Dựa vào `invokeWithArguments` để kết luận về `invokeExact`
+### 8.5. Relying on `invokeWithArguments` to conclude about `invokeExact`
 
-`invokeWithArguments` là một API có chính sách truyền đối số và thích nghi riêng. Kết quả của nó không chứng minh tính hợp lệ của descriptor tại call site `invokeExact`. Để kiểm chứng kiểu tĩnh, hãy gọi trực tiếp `invokeExact` với ép kiểu rõ ràng và đối chiếu với `type()`.
+`invokeWithArguments` is an API with its own argument-passing and adaptation policy. Its outcome does not prove descriptor validity at an `invokeExact` call site. To test static typing, call `invokeExact` directly with explicit casts and compare against `type()`.
 
-### 8.6. Bỏ qua nguyên nhân khi thử nghiệm khác biệt quyền truy cập
+### 8.6. Overlooking lookup access failures
 
-Nếu `findVirtual` hoặc `findStatic` thất bại ngay lúc tra cứu vì không tìm thấy phương thức hay không đủ quyền, đó là vấn đề khác với truyền null vào một handle hợp lệ. Trong ví dụ, các handle đều trỏ tới phương thức public có thể tra cứu được, giúp cô lập riêng hành vi null.
+If `findVirtual` or `findStatic` fails during lookup because a method is missing or inaccessible, that is separate from passing null into a valid handle. In the examples, handles point to accessible public methods so null behavior is cleanly isolated.
 
-## 9. Bài tập ứng dụng
+## 9. Practice Exercises
 
-**Bài tập 1 — Xác định lỗi trước khi chạy.** Cho `MethodHandle` kiểu `(String)int` đại diện cho `String.length`. Dự đoán và giải thích:
+**Exercise 1 — Determine the failure before running.** Given a `MethodHandle` of type `(String)int` representing `String.length`, predict and explain:
 
 ```java
 int a = (int) length.invokeExact((String) null);
@@ -373,24 +373,24 @@ int b = (int) length.invokeExact((Object) null);
 int c = (int) length.invoke((Object) null);
 ```
 
-*Gợi ý đáp án:* `a` có descriptor đúng nhưng receiver null nên NPE; `b` sai kiểu `Object` so với `String` nên `WrongMethodTypeException`; `c` có thể thích nghi tham số Object null về String null rồi đến bước gọi instance method và ném NPE.
+*Hint:* `a` has matching descriptor yet null receiver so NPE; `b` mismatches `Object` vs. `String` so `WrongMethodTypeException`; `c` adapts null `Object` to null `String` and then fails at instance dispatch with NPE.
 
-**Bài tập 2 — Null tham chiếu có phải luôn lỗi?** Tạo static method `static String fallback(String text)` trả `"unknown"` khi text null. Tìm handle kiểu `(String)String`; thử `(String) handle.invokeExact((String) null)` và `(String) handle.invoke((Object) null)`. Cả hai có thể thành công vì target chấp nhận null.
+**Exercise 2 — Is a reference null always an error?** Write a static method `static String fallback(String text)` returning `"unknown"` when `text` is null. Obtain its `(String)String` handle; test `(String) handle.invokeExact((String) null)` and `(String) handle.invoke((Object) null)`. Both succeed because the target accepts null.
 
-**Bài tập 3 — Null unboxing.** Tạo static method `static int square(int x)` và handle kiểu `(int)int`. So sánh `(int) handle.invoke((Integer) null)` với `(int) handle.invokeExact((Integer) null)`. Trường hợp đầu cần unboxing null; trường hợp sau không khớp descriptor. Ghi hai ngoại lệ tương ứng.
+**Exercise 3 — Null unboxing.** Write a static method `static int square(int x)` and obtain its `(int)int` handle. Compare `(int) handle.invoke((Integer) null)` with `(int) handle.invokeExact((Integer) null)`. The first requires unboxing null; the second mismatches the descriptor. Record the two exceptions.
 
-**Bài tập 4 — Explicit adaptation.** Với handle gốc `(String)String`, hãy dùng `asType(MethodType.methodType(String.class, Object.class))` để tạo handle `(Object)String`. Thử gọi `invokeExact((Object) null)` và `invokeExact((Object) Integer.valueOf(1))`. Phân biệt nhánh cast null thành công với cast Integer sang String thất bại.
+**Exercise 4 — Explicit adaptation.** From an original `(String)String` handle, call `asType(MethodType.methodType(String.class, Object.class))` to produce a `(Object)String` handle. Test `invokeExact((Object) null)` and `invokeExact((Object) Integer.valueOf(1))`. Contrast the succeeding null cast with the failing `Integer`-to-`String` cast.
 
-**Bài tập 5 — Đọc log.** Một chương trình có hai dòng `WrongMethodTypeException` và `NullPointerException`. Hãy yêu cầu log in `handle.type()`, mô tả call site bằng kiểu tĩnh trong mã, đánh dấu vị trí receiver và ghi rõ có dùng `invoke`/`invokeExact`/`asType` không. Chỉ sau đó mới kết luận lỗi do kiểu, unboxing, null receiver, null handle hay thân target.
+**Exercise 5 — Reading logs.** A program logs both `WrongMethodTypeException` and `NullPointerException`. Make the log print `handle.type()`, describe each call site's static types in code, mark the receiver position, and note whether `invoke`, `invokeExact`, or `asType` was used. Only then conclude whether the failure stems from type mismatch, unboxing, null receiver, null handle, or target body.
 
-## 10. Ghi nhớ hợp đồng
+## 10. Contract Takeaways
 
-1. `MethodHandle.type()` mô tả cả kiểu tham số và kiểu trả về; đối với handle gọi instance method, receiver là **tham số đầu tiên**.
-2. `invokeExact` đòi kiểu tĩnh tại call site **khớp hoàn toàn** với kiểu handle; `(String) null` và `(Object) null` có thể dẫn đến hai kết quả khác nhau.
-3. `null` là giá trị hợp lệ của kiểu tham chiếu. Nếu target cho phép null, lời gọi hoàn toàn có thể thành công.
-4. Receiver null ở lời gọi instance method dẫn đến `NullPointerException` khi lời gọi thực sự cần đối tượng; đây là nhánh khác với `WrongMethodTypeException` do sai descriptor.
-5. `invoke` và `asType` có thể thích nghi kiểu khi chuyển đổi được hỗ trợ, nhưng chuyển đổi vẫn có thể ném `ClassCastException` hoặc `NullPointerException`.
-6. Null ở **biến `MethodHandle`**, null ở **receiver**, và null được **unbox sang primitive** là các nguyên nhân khác nhau, cần quan sát riêng.
-7. Khi kiểm chứng trên JDK hiện đại, hãy ghi rõ kiểu handle, kiểu call site, phương thức gọi, giá trị null ở vị trí nào và loại ngoại lệ; không dựa trên chi tiết nội bộ hoặc giả định lỗi thời.
+1. `MethodHandle.type()` describes both parameter types and return type; for instance method handles, the receiver is the **first parameter**.
+2. `invokeExact` requires call-site static types to **match the handle's type completely**; `(String) null` and `(Object) null` produce different outcomes.
+3. `null` is a valid value for reference types. If the target allows null, invocation can succeed cleanly.
+4. A null receiver on an instance method call triggers `NullPointerException` when the call actually needs a target object; this differs from `WrongMethodTypeException` caused by descriptor mismatch.
+5. `invoke` and `asType` can adapt types when conversions are supported, yet conversion can still throw `ClassCastException` or `NullPointerException`.
+6. Null in the **`MethodHandle` variable**, null in the **receiver**, and null **unboxed to a primitive** are distinct causes and should be observed separately.
+7. When verifying on modern JDKs, record handle type, call-site type, invocation method, where null appears, and exception class; do not rely on internals or outdated assumptions.
 
-Nắm rõ kiểu tĩnh và vị trí của giá trị null giúp bạn viết phép thử `MethodHandle` có thể tái lập, phân biệt được lỗi kiểu với lỗi receiver và đọc đúng hợp đồng API còn áp dụng trên các JDK được hỗ trợ.
+Understanding static types and where `null` resides helps you write reproducible `MethodHandle` tests, separate type errors from receiver errors, and read API contracts that remain valid on supported JDKs.

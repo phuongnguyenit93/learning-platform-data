@@ -1,46 +1,46 @@
-# Kiểm thử EOF, dữ liệu rỗng và thao tác bị gián đoạn với Java Console
+# Testing EOF, Empty Input, and Interrupted Operations with Java Console
 
-## 1. Tại sao đây là các trường hợp khác nhau?
+## 1. Why Are These Separate Cases?
 
-Ứng dụng Java chạy trong terminal thường gọi `java.io.Console.readLine(...)` để hỏi và đọc một dòng; nếu không có console, nó có thể đọc `System.in` qua `BufferedReader`. Tuy cùng phục vụ đầu vào dạng dòng, chúng phải được kiểm thử với **những trạng thái độc lập**:
+A Java application running in a terminal often calls `java.io.Console.readLine(...)` to prompt and read a line; when no console exists, it may read `System.in` via `BufferedReader`. Although both handle line-oriented input, they must be tested against **independent states**:
 
-1. Người dùng nhập dữ liệu hợp lệ.
-2. Người dùng nhấn Enter mà không gõ ký tự nào.
-3. Người dùng chỉ gõ khoảng trắng hoặc tab.
-4. Luồng input đã đến **EOF (end of file/end of stream)**.
-5. Dòng cuối có ký tự nhưng **không có dấu xuống dòng** trước EOF.
-6. Lỗi I/O thật, hoặc thao tác đọc bị gián đoạn trong một triển khai I/O có hỗ trợ báo lỗi đó.
-7. Một phép đọc bị **kẹt/chặn** và test hoặc ứng dụng muốn hủy vì timeout.
+1. The user enters valid data.
+2. The user presses Enter without typing any characters.
+3. The user types only spaces or tabs.
+4. The input stream has reached **EOF (end of file / end of stream)**.
+5. The final line has characters but **no trailing newline** before EOF.
+6. A real I/O error occurs, or a read operation is interrupted in an I/O implementation that supports reporting it.
+7. A read is **stuck/blocked** and a test or app wants to cancel on timeout.
 
-Cần phân biệt đặc biệt: **`null` không giống `""`; một phép đọc bị chặn không giống EOF; `Thread.interrupt()` không bảo đảm mọi lời gọi đọc console đều được hủy.**
+Distinguish carefully: **`null` is not `""`; a blocked read is not EOF; `Thread.interrupt()` does not guarantee every console read call will cancel.**
 
-Bài dùng API còn hợp lệ trong **Java 17+**, ưu tiên kiểm thử thuần Java với đầu vào có thể kiểm soát, kèm integration test cho console/pipe thật. Không giả định các cách khởi chạy Java đều có `Console`.
+This lesson uses APIs valid in **Java 17+**, prioritizing pure Java tests with controllable input alongside integration tests for real consoles/pipes. Never assume all Java launch environments provide a `Console`.
 
-## 2. Hợp đồng trả về của `readLine()`
+## 2. Return Contract of `readLine()`
 
-Với `Console`:
+With `Console`:
 
 ~~~java
 Console console = System.console();
 if (console == null) {
-    throw new IllegalStateException("Không có console tương tác.");
+    throw new IllegalStateException("No interactive console available.");
 }
 
-String value = console.readLine("Nhập một dòng: ");
+String value = console.readLine("Enter a line: ");
 if (value == null) {
     System.out.println("EOF");
 } else if (value.isEmpty()) {
-    System.out.println("Dòng rỗng");
+    System.out.println("Empty line");
 } else if (value.isBlank()) {
-    System.out.println("Chỉ có khoảng trắng");
+    System.out.println("Whitespace only");
 } else {
-    System.out.println("Có dữ liệu: " + value);
+    System.out.println("Has data: " + value);
 }
 ~~~
 
-Đây là **đoạn minh họa** bên trong method, có `import java.io.Console;`; nó không phải file chạy độc lập. `System.console()` có thể trả `null` nếu môi trường khởi động không có console phù hợp. `Console.readLine("...")` in prompt và đọc một dòng, bỏ ký tự xuống dòng ở cuối. `readLine()` không có argument sẽ đọc **không tự in prompt**.
+This is an **illustrative snippet** inside a method, requiring `import java.io.Console;`; it is not a standalone runnable file. `System.console()` may return `null` if the launch environment lacks a suitable console. `Console.readLine("...")` prints a prompt and reads one line, stripping trailing newline characters. `readLine()` with no arguments reads **without printing a prompt**.
 
-Với input từ file hoặc pipeline:
+With input from a file or pipeline:
 
 ~~~java
 BufferedReader reader = new BufferedReader(
@@ -48,47 +48,47 @@ BufferedReader reader = new BufferedReader(
 String value = reader.readLine();
 ~~~
 
-Đây là **đoạn ghép vào method** có import `java.io.BufferedReader`, `java.io.InputStreamReader`, `java.nio.charset.StandardCharsets` và khai báo/khống chế `IOException`. `BufferedReader.readLine()` đọc đến `\n`, `\r`, `\r\n` hoặc EOF. Đó là cơ chế chủ chốt để tạo unit test ổn định.
+This is a **method-embedded snippet** requiring `java.io.BufferedReader`, `java.io.InputStreamReader`, `java.nio.charset.StandardCharsets`, and declaring/handling `IOException`. `BufferedReader.readLine()` reads up to `\n`, `\r`, `\r\n`, or EOF. That is the core mechanism for writing deterministic unit tests.
 
-### Ma trận kết quả
+### Outcome Matrix
 
-| Input được cấp cho lần đọc | Giá trị trả về | Ý nghĩa cần kiểm tra |
+| Input Supplied to Read | Return Value | Meaning to Verify |
 | --- | --- | --- |
-| `"An\n"` | `"An"` | Dữ liệu bình thường; không gồm newline |
-| `"\n"` | `""` | Dòng rỗng: có line terminator, nhưng không có nội dung |
-| `"   \t\n"` | `"   \t"` | Dòng không rỗng nhưng chỉ gồm whitespace; `isBlank() == true` |
-| `""` (luồng trống và kết thúc ngay) | `null` | EOF trước khi đọc ký tự nào |
-| `"Cuoi"` (không có newline) | `"Cuoi"` ở lần đầu, `null` lần sau | Dòng cuối hợp lệ rồi mới EOF |
-| `"A\r\nB\r\n"` | `"A"`, `"B"`, rồi `null` | CRLF không được kèm vào chuỗi |
-| `"\n\n"` | `""`, `""`, rồi `null` | Hai dòng rỗng, **không phải** một lần EOF |
+| `"An\n"` | `"An"` | Normal data; excludes newline |
+| `"\n"` | `""` | Empty line: has line terminator, no content |
+| `"   \t\n"` | `"   \t"` | Non-empty line containing only whitespace; `isBlank() == true` |
+| `""` (empty stream ending immediately) | `null` | EOF before reading any characters |
+| `"Cuoi"` (no newline) | `"Cuoi"` first, `null` next | Valid final line followed by EOF |
+| `"A\r\nB\r\n"` | `"A"`, `"B"`, then `null` | CRLF is stripped from strings |
+| `"\n\n"` | `""`, `""`, then `null` | Two empty lines, **not** an immediate EOF |
 
-Chú ý **`BufferedReader.readLine()` trả `null` khi EOF mà chưa đọc một ký tự nào của dòng mới**. Nếu đã đọc một số ký tự rồi gặp EOF mà chưa có newline, nó trả về dòng cuối trước; lần đọc sau mới trả `null`. Với `Console.readLine()`, hợp đồng chung cũng là trả `null` khi đạt EOF, nhưng việc nhập ký hiệu EOF trực tiếp trên terminal có thể phụ thuộc OS và console provider. Dùng file/pipe khi cần kiểm thử tái lập.
+Note that **`BufferedReader.readLine()` returns `null` when EOF is reached without reading any characters of a new line**. If some characters were already read before EOF without a newline, it returns that final line first; the next read returns `null`. For `Console.readLine()`, the general contract is also returning `null` at EOF, though typing an EOF signal directly on a terminal can depend on OS and console provider. Use files/pipes when reproducible testing is needed.
 
-### Không trộn các trạng thái bằng một điều kiện
+### Do Not Collapse States in One Condition
 
 ~~~java
 String line = reader.readLine();
 
 if (line == null) {
-    // Kết thúc nguồn dữ liệu, không còn dòng tiếp theo.
+    // End of input source, no more lines.
 } else if (line.isEmpty()) {
-    // Có dòng nhưng không có ký tự nội dung.
+    // Line exists, zero characters of content.
 } else if (line.isBlank()) {
-    // Có ký tự, tất cả là khoảng trắng theo Unicode whitespace.
+    // Characters exist, all are Unicode whitespace.
 } else {
-    // Có nội dung khác khoảng trắng.
+    // Non-whitespace content present.
 }
 ~~~
 
-Đây là **mã ghép vào method**. `String.isBlank()` có từ Java 11 và vẫn áp dụng cho Java 17+. Nếu dùng `line.strip()` rồi kiểm tra rỗng, đó là một **quy tắc chuẩn hóa theo nghiệp vụ**, không phải cách phân loại raw input nguyên bản. Một câu trả lời chỉ chứa khoảng trắng có thể là dữ liệu có ý nghĩa trong một ứng dụng khác; test phải theo hợp đồng đầu vào của sản phẩm.
+This is a **method-embedded snippet**. `String.isBlank()` exists since Java 11 and applies to Java 17+. Calling `line.strip()` and then checking emptiness is a **business normalization rule**, not raw input classification. A whitespace-only answer could be meaningful data in another app; tests must follow the product's input contract.
 
-**Không dùng** `line == ""` để kiểm tra giá trị chuỗi, vì toán tử `==` kiểm tra identity object, không phải nội dung. Không gọi `line.length()`, `line.isEmpty()` hoặc `line.strip()` trước khi xử lý trường hợp `null`.
+**Never use** `line == ""` to check string values, because `==` checks object identity, not content. Never call `line.length()`, `line.isEmpty()`, or `line.strip()` before handling `null`.
 
-## 3. EOF không phải lỗi I/O
+## 3. EOF Is Not an I/O Error
 
-`Console.readLine()` và `BufferedReader.readLine()` đều dùng **giá trị `null`** để biểu thị EOF theo hợp đồng. Điều này khác với `java.io.EOFException`: exception đó xuất hiện ở **một số API đọc dữ liệu khác** khi kết thúc luồng là bất ngờ, nhưng không phải kết quả mặc định của hai phương thức `readLine` đang xét.
+Both `Console.readLine()` and `BufferedReader.readLine()` use **`null`** to represent EOF by contract. This differs from `java.io.EOFException`: that exception appears in **some other data-reading APIs** when end-of-stream is unexpected, not as the default behavior of these two `readLine` methods.
 
-Nếu ứng dụng đọc nhiều dòng cho tới hết input:
+When an application reads multiple lines until input ends:
 
 ~~~java
 String line;
@@ -97,61 +97,61 @@ while ((line = reader.readLine()) != null) {
 }
 ~~~
 
-Đây là đoạn minh họa, `processLine(...)` do ứng dụng cung cấp. Đoạn này sẽ vẫn **xử lý dòng rỗng**; nếu muốn bỏ dòng rỗng cần quy tắc riêng **bên trong vòng lặp**. Đừng viết `while (!(line = reader.readLine()).isBlank())` vì khi EOF, `line` là `null` và sẽ ném `NullPointerException`; hơn nữa nó sẽ coi dòng trắng là tín hiệu dừng dù chưa EOF.
+This is an illustrative snippet; `processLine(...)` is supplied by the app. This loop still **processes empty lines**; skipping blank lines requires an explicit check **inside the loop**. Never write `while (!(line = reader.readLine()).isBlank())` because at EOF, `line` is `null` and throws `NullPointerException`; moreover, it treats a blank line as a stop signal before actual EOF.
 
-Đối với terminal tương tác, Javadoc `Console` nêu rằng sau một sự kiện EOF (ví dụ tín hiệu được tạo từ bàn phím), **các lần đọc tiếp vẫn có thể thành công nếu người dùng sau đó nhập thêm ký tự trên console device**. Trong ứng dụng hỏi đáp thông thường, vẫn nên xem một kết quả `null` là điều kiện **kết thúc lần tương tác**. Không tự động hỏi lại vô hạn sau EOF, đặc biệt trong pipeline đã đóng input.
+For interactive terminals, the `Console` Javadoc notes that after an EOF event (such as a keyboard-generated EOF signal), **subsequent reads may still succeed if the user later enters more characters on the console device**. In ordinary prompt-response applications, treat a `null` result as **ending the interaction**. Never loop prompting infinitely after EOF, especially when a pipeline has closed input.
 
-### EOF giữa chừng một biểu mẫu
+### EOF Mid-Form
 
-Ví dụ chương trình hỏi tên rồi hỏi thành phố. Nếu bước đầu có dữ liệu nhưng bước thứ hai đạt EOF, quy tắc đúng thường là “form chưa hoàn tất”, không chuyển `null` thành `""` rồi ghi dữ liệu trống.
+Suppose a program prompts for a name and then a city. If the first step receives data yet the second hits EOF, the right rule is normally "incomplete form", not converting `null` to `""` and saving empty fields.
 
 ~~~java
-String name = console.readLine("Tên: ");
+String name = console.readLine("Name: ");
 if (name == null) {
-    return;  // Không có thông tin tên.
+    return;  // No name provided.
 }
-String city = console.readLine("Thành phố: ");
+String city = console.readLine("City: ");
 if (city == null) {
-    return;  // Input dừng trước khi đủ dữ liệu.
+    return;  // Input stopped before all data was entered.
 }
 saveForm(name, city);
 ~~~
 
-Đây là **đoạn minh họa trong method** với `console` hợp lệ và `saveForm(...)` của ứng dụng. Trong hệ thống thật, có thể phân biệt trạng thái `CANCELLED_BY_EOF` và `INVALID_EMPTY_LINE` để hiển thị thông báo và ghi audit chính xác.
+This is an **illustrative snippet inside a method** with a valid `console` and application-defined `saveForm(...)`. Real systems may distinguish `CANCELLED_BY_EOF` from `INVALID_EMPTY_LINE` for accurate messaging and auditing.
 
-## 4. “Gián đoạn” có ít nhất ba nghĩa
+## 4. "Interrupted" Has at Least Three Meanings
 
-| Tình huống | Tín hiệu kỹ thuật | Có phải EOF? |
+| Situation | Technical Signal | Is It EOF? |
 | --- | --- | --- |
-| Reader gặp lỗi I/O | `IOException` từ `BufferedReader` / reader triển khai riêng | Không |
-| Console gặp lỗi I/O | `IOError` từ `Console.readLine(...)` | Không |
-| Một I/O implementation báo bị gián đoạn | Có thể là `InterruptedIOException`, `ClosedByInterruptException`, hoặc cơ chế riêng | Không |
-| Thread được gọi `interrupt()` | Cờ interrupt và phản ứng **phụ thuộc thao tác đang chặn** | Không mặc nhiên |
-| Lời gọi `Future.get(...)` bị interrupt | `InterruptedException` đối với thread đang **đợi Future** | Không; khác với thread đang đọc |
-| Không có dữ liệu nhưng nguồn chưa đóng | `readLine()` có thể **block** | Không; chưa có kết quả |
-| Luồng đã kết thúc, không còn ký tự | `readLine() == null` | Có |
+| Reader encounters I/O error | `IOException` from `BufferedReader` / custom reader | No |
+| Console encounters I/O error | `IOError` from `Console.readLine(...)` | No |
+| An I/O implementation reports interruption | May be `InterruptedIOException`, `ClosedByInterruptException`, or custom mechanism | No |
+| `interrupt()` called on thread | Interrupt flag and reaction **depend on the blocking operation** | Not automatically |
+| `Future.get(...)` call interrupted | `InterruptedException` for the thread **waiting on the Future** | No; distinct from the reading thread |
+| No data yet and source still open | `readLine()` may **block** | No; no result yet |
+| Stream ended, no characters left | `readLine() == null` | Yes |
 
-`Console.readLine(...)` khai báo có thể ném **`IOError`**, không khai báo checked `InterruptedException`. `BufferedReader.readLine()` khai báo **`IOException`**. `InterruptedIOException` là subtype của `IOException`, mô tả một số tình huống truyền I/O bị ngắt; trường `bytesTransferred` có thể báo số byte đã truyền, nhưng **không biến exception thành “đã nhận một dòng hợp lệ”**.
+`Console.readLine(...)` declares that it may throw **`IOError`**, not checked `InterruptedException`. `BufferedReader.readLine()` declares **`IOException`**. `InterruptedIOException` is a subtype of `IOException` describing certain interrupted I/O transfers; its `bytesTransferred` field may report bytes moved, yet **never turns an exception into "a valid line was read"**.
 
-**Rất quan trọng:** `SocketTimeoutException` là subtype của `InterruptedIOException`. Vì thế một nhánh `catch (InterruptedIOException ex)` có thể còn nhận lỗi timeout ở những loại input khác; nó **không chứng minh** ai đó đã gọi `Thread.interrupt()`. Nếu ứng dụng cần phân biệt timeout với interrupt thực, hãy kiểm tra loại exception cụ thể và hợp đồng của source.
+**Very important:** `SocketTimeoutException` is a subtype of `InterruptedIOException`. Hence a `catch (InterruptedIOException ex)` block can also receive timeout errors from other input types; it **does not prove** anyone called `Thread.interrupt()`. If an application must distinguish timeouts from genuine interrupts, check the specific exception type and source contract.
 
-### Vì sao `Thread.interrupt()` không phải “nút hủy readLine” chung?
+### Why isn't `Thread.interrupt()` a universal "cancel readLine button"?
 
-Java `Thread.interrupt()` có xử lý xác định cho một số thao tác như `wait`/`sleep`/`join` và `InterruptibleChannel`. Nhưng **không có hợp đồng chung** bảo đảm việc interrupt một thread đang đọc qua `Console.readLine()` hay mọi `Reader/InputStream` sẽ khiến nó thoát ngay. Hành vi tùy backend, OS, channel, thread type và phiên bản JDK.
+Java's `Thread.interrupt()` has defined handling for operations like `wait`/`sleep`/`join` and `InterruptibleChannel`. However, **there is no general contract** guaranteeing that interrupting a thread blocked in `Console.readLine()` or any arbitrary `Reader/InputStream` will make it exit immediately. Behavior depends on the backend, OS, channel, thread type, and JDK version.
 
-Đừng viết một test có dạng “bắt thread đọc console → gọi `thread.interrupt()` → đợi tối đa 100 ms → khẳng định thread luôn dừng”. Trên môi trường khác, nó có thể kẹt; test suite của CI cũng có thể bị treo.
+Never write a test shaped like "start console-reading thread -> call `thread.interrupt()` -> wait up to 100 ms -> assert the thread always stops". In another environment, it can hang; CI test suites can stall.
 
-- `Future.cancel(true)` **cố gắng interrupt** thread chạy task. Nó không thể bảo đảm code đọc console sẽ dừng và giải phóng resource.
-- `Thread.interrupted()` **xóa cờ interrupt** của thread hiện tại khi đọc; trong code xử lý trạng thái, thường nên dùng `Thread.currentThread().isInterrupted()` nếu chỉ muốn kiểm tra mà không xóa.
-- Khi bắt **`InterruptedException`** ở mức orchestration, thông thường cần khôi phục cờ với `Thread.currentThread().interrupt()` và thoát/lan truyền phù hợp. Không áp dụng cách khôi phục một cách máy móc chỉ vì bắt `InterruptedIOException`, bởi exception có thể đại diện cho timeout và không giống hợp đồng `InterruptedException`.
+- `Future.cancel(true)` **requests an interrupt** on the task's thread. It cannot guarantee console-reading code will unblock and release resources.
+- `Thread.interrupted()` **clears the interrupt flag** of the current thread when reading it; in status-checking code, normally prefer `Thread.currentThread().isInterrupted()` to inspect without clearing.
+- When catching **`InterruptedException`** at the orchestration level, you normally restore the flag with `Thread.currentThread().interrupt()` and exit/propagate appropriately. Do not restore it mechanically merely upon catching `InterruptedIOException`, since that exception can represent a timeout and does not share `InterruptedException`'s contract.
 
-Với chương trình phải có **hard timeout** khi input do môi trường bên ngoài điều khiển, chạy input/console interaction trong **process riêng** rồi dùng một supervisor có thể kết thúc process an toàn hơn việc cố interrupt trực tiếp thread đọc trong JVM của server.
+For programs requiring a **hard timeout** when input is controlled externally, running console/input interaction in a **separate process** managed by a supervisor that can terminate the process is safer than trying to interrupt a reading thread directly inside a server JVM.
 
-## 5. Chiến lược test: tách phân loại đầu vào khỏi thiết bị
+## 5. Testing Strategy: Decouple Input Classification from Devices
 
-Bạn không thể giả định unit test có console vật lý; `Console` được JVM cung cấp, `System.console()` có thể `null`, và test chạy trên IDE/CI hoặc chuyển hướng I/O thường không giống người gõ thật. Ngoài ra, các phiên bản JDK có thể có console provider khác nhau, khiến `console != null` không đủ để kết luận có terminal tương tác.
+You cannot assume unit tests have a physical console; `Console` is JVM-supplied, `System.console()` can be `null`, and tests under IDEs, CI, or redirected I/O behave differently from real typing. Moreover, JDK versions may ship different console providers, making `console != null` insufficient to infer an interactive terminal.
 
-Hãy tách logic nghiệp vụ khỏi phần đọc:
+Separate business logic from reading:
 
 ~~~java
 @FunctionalInterface
@@ -160,25 +160,25 @@ interface LineInput {
 }
 ~~~
 
-Đây là **interface minh họa**, có thể là một nested interface trong class test, và cần import `IOException`. Tại runtime, implementation có thể gọi `Console.readLine("Lời nhắc: ")` hoặc `BufferedReader.readLine()`; tại unit test, implementation có thể đọc `StringReader` hoặc cố ý ném exception.
+This is an **illustrative interface** that can be nested inside a test class and requires importing `IOException`. At runtime, an implementation can call `Console.readLine("Prompt: ")` or `BufferedReader.readLine()`; in unit tests, an implementation can read a `StringReader` or intentionally throw exceptions.
 
-Ưu điểm:
+Benefits:
 
-1. **Không cần console thật** để kiểm tra EOF, rỗng, whitespace hoặc exception.
-2. Mỗi case có input xác định, assert một kết quả rõ ràng.
-3. Không thay `System.in` toàn cục làm ảnh hưởng những unit tests khác chạy song song.
-4. Có thể kiểm tra nhiều lượt đọc trên **cùng reader**: ví dụ dòng cuối `"Cuoi"` không có newline, rồi EOF ở lượt sau.
-5. Phân loại lỗi I/O riêng với EOF; không biến mọi exception thành `null` hoặc chuỗi rỗng.
+1. **No real console needed** to test EOF, empty input, whitespace, or exceptions.
+2. Each case has deterministic input and asserts one clear outcome.
+3. Avoids mutating global `System.in`, which would interfere with parallel unit tests.
+4. Supports testing multiple reads on **the same reader**: e.g., final line `"Cuoi"` without newline, followed by EOF on the next call.
+5. Classifies I/O errors separately from EOF; never turns exceptions into `null` or empty strings.
 
-Các phép thử này chứng minh **business logic khi nhận một kết quả từ input source**, không chứng minh mọi terminal thật đều phản ứng giống nhau trước phím Ctrl+C/Ctrl+D. Phần đó cần integration test có terminal hoặc PTY và policy timeout rõ ràng.
+These tests prove **business logic upon receiving results from an input source**, not that all real terminals react identically to Ctrl+C/Ctrl+D. That requires integration tests with a real terminal or PTY and explicit timeout policies.
 
-## 6. Chương trình Java 17+ hoàn chỉnh, kiểm thử tự động không cần terminal
+## 6. Complete Java 17+ Program: Automated Testing Without a Terminal
 
-Tạo **một tệp `ConsoleBoundaryTest.java`**. Chương trình có ba chế độ:
+Create **a single file `ConsoleBoundaryTest.java`**. The program has three modes:
 
-- Không argument: chạy **9 unit scenarios xác định**, gồm EOF/rỗng/dữ liệu cuối không có newline và các exception được **giả lập**.
-- `--stdin`: đọc một dòng thực sự từ `System.in`, dùng để test bằng file/pipe mà không phụ thuộc console provider.
-- `--console`: nếu có `System.console()` thì dùng `Console.readLine("...")`; nếu không có console thì báo không khả dụng. Chế độ này cần người dùng hoặc test runner có terminal/PTY phù hợp.
+- No arguments: runs **9 deterministic unit scenarios**, including EOF, empty input, trailing data without newline, and **simulated** exceptions.
+- `--stdin`: reads one actual line from `System.in`, for testing with files/pipes independent of console providers.
+- `--console`: if `System.console()` exists, calls `Console.readLine("...")`; otherwise reports unavailable. This mode requires a human or test runner with a suitable terminal/PTY.
 
 ~~~java
 import java.io.BufferedReader;
@@ -232,7 +232,7 @@ public final class ConsoleBoundaryTest {
                 return;
             }
             Outcome result = classify(
-                    () -> console.readLine("Nhập một dòng: "));
+                    () -> console.readLine("Enter a line: "));
             System.out.println("console -> " + describe(result));
             return;
         }
@@ -240,7 +240,7 @@ public final class ConsoleBoundaryTest {
         if (args.length > 0 && "--stdin".equals(args[0])) {
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(System.in, StandardCharsets.UTF_8));
-            System.out.print("Nhập một dòng: ");
+            System.out.print("Enter a line: ");
             System.out.flush();
             Outcome result = classify(reader::readLine);
             System.out.println();
@@ -270,16 +270,16 @@ public final class ConsoleBoundaryTest {
 }
 ~~~
 
-### 6.1. Biên dịch và chạy
+### 6.1. Compiling and Running
 
-Dùng JDK 17 hoặc mới hơn, tại thư mục chứa `ConsoleBoundaryTest.java`:
+Using JDK 17 or newer, in the directory containing `ConsoleBoundaryTest.java`:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ConsoleBoundaryTest.java
 java ConsoleBoundaryTest
 ~~~
 
-**Stdout chính xác** từ chế độ không argument (đã biên dịch và chạy trên JDK 24 với `--release 17`):
+**Exact stdout** from the no-argument mode (compiled and run on JDK 24 with `--release 17`):
 
 ~~~text
 text -> TEXT(An)
@@ -293,92 +293,92 @@ simulated-io-error -> IO_ERROR
 simulated-console-ioerror -> IO_ERROR
 ~~~
 
-Phân tích kết quả:
+Result analysis:
 
-1. `"An\n"` trở thành `TEXT(An)`, không mang `\n`.
-2. `"\n"` trở thành `EMPTY`; `"  \t\n"` trở thành `WHITESPACE` vì `isBlank()` đúng.
-3. `StringReader("")` lập tức đạt EOF, nên `readLine() == null`.
-4. `StringReader("Cuoi")` không có newline vẫn trả `"Cuoi"` lần đầu. **Lần sau** mới là `EOF`. Đây là một regression test quan trọng, vì code đọc dòng thường xử lý sai trường hợp file cuối không có newline.
-5. Ba case bắt đầu bằng `simulated-` **không mô phỏng phím Ctrl+C hoặc hủy thread thực**; chúng chỉ kiểm tra logic phân nhánh khi adapter ném `InterruptedIOException`, `IOException` và `IOError`. Unit test vì vậy ổn định và không bị treo.
+1. `"An\n"` becomes `TEXT(An)`, without carrying `\n`.
+2. `"\n"` becomes `EMPTY`; `"  \t\n"` becomes `WHITESPACE` because `isBlank()` is true.
+3. `StringReader("")` reaches EOF immediately, so `readLine() == null`.
+4. `StringReader("Cuoi")` without a newline still returns `"Cuoi"` on the first call. Only the **next call** is `EOF`. This is an important regression test, since line-reading code often mishandles a final line lacking a trailing newline.
+5. The three `simulated-` cases **do not simulate Ctrl+C or real thread cancellation**; they solely test branching logic when the adapter throws `InterruptedIOException`, `IOException`, and `IOError`. Unit tests thus stay deterministic and never hang.
 
-**Chú ý việc phân loại:** trong chương trình, `INTERRUPTED_IO` là nhãn cho exception `InterruptedIOException`. Nhãn này không khẳng định thao tác là do `Thread.interrupt()` của Java hoặc chỉ do timeout gây ra. Nếu adapter có contract cụ thể về cancellation, nên mở rộng `Outcome` để lưu cause, error code hoặc loại timeout tương ứng. Không dùng demo này như một lớp phân tích mọi lỗi I/O có thể xảy ra.
+**Note on classification:** in the program, `INTERRUPTED_IO` is a label for `InterruptedIOException`. This label does not prove the operation was caused by Java's `Thread.interrupt()` or solely by a timeout. If an adapter has a specific cancellation contract, extend `Outcome` to capture causes, error codes, or corresponding timeout types. Do not treat this demo as a complete classifier for all possible I/O errors.
 
-### 6.2. Vì sao phải bắt `IOError` ngoài `IOException`?
+### 6.2. Why catch `IOError` in addition to `IOException`?
 
-`Console.readLine(...)` ném `IOError` khi gặp lỗi I/O; đây là subclass của `Error`, **không** là subclass của `IOException`. `BufferedReader.readLine()` có checked `IOException`. Adapter `LineInput` chỉ khai báo `throws IOException`, nhưng lambda gọi `Console.readLine(...)` vẫn hợp lệ vì `IOError` là unchecked.
+`Console.readLine(...)` throws `IOError` on I/O failures; this is a subclass of `Error`, **not** a subclass of `IOException`. `BufferedReader.readLine()` throws checked `IOException`. The `LineInput` adapter declares only `throws IOException`, yet a lambda calling `Console.readLine(...)` still compiles because `IOError` is unchecked.
 
-Ví dụ bắt:
+Catch example:
 
 ~~~java
 try {
-    String value = console.readLine("Nhập: ");
-    // Kiểm tra value == null, isEmpty(), isBlank()...
+    String value = console.readLine("Input: ");
+    // Check value == null, isEmpty(), isBlank()...
 } catch (IOError ex) {
-    // Log/cảnh báo lỗi console I/O, quyết định kết thúc phiên nhập.
+    // Log/warn about console I/O error; decide to terminate input session.
 }
 ~~~
 
-Đây là **mã minh họa** với `console` hợp lệ. Không bắt mọi `Error` rồi nuốt bỏ vì những lỗi JVM nghiêm trọng không thể mặc nhiên coi là input invalid. Demo cố ý bắt đúng `IOError` để có thể đánh giá trạng thái của thiết bị console.
+This is **illustrative code** with a valid `console`. Never catch every `Error` and swallow it, as severe JVM errors cannot be treated as invalid input. The demo intentionally catches specifically `IOError` to evaluate console device status.
 
-### 6.3. Vì sao không in raw dữ liệu nhập trong mọi case?
+### 6.3. Why avoid printing raw input in every case?
 
-Chương trình chỉ in nội dung raw với trạng thái `TEXT` để minh họa. Trong production, việc log trực tiếp dữ liệu người dùng có thể làm rò rỉ bí mật hoặc gây log/terminal injection (ký tự điều khiển ANSI, newline). `Outcome` trong hệ thống thật có thể giữ giá trị mà không log ra ngoài; test khẳng định trạng thái và nội dung trong bộ nhớ thay vì echo không cần thiết.
+The program prints raw content only in the `TEXT` state for demonstration. In production, logging user input directly can leak secrets or cause log/terminal injection (ANSI control characters, newlines). In a real system, `Outcome` can hold the value without logging it externally; tests assert state and in-memory values without unnecessary echoing.
 
-## 7. Kiểm thử bằng file và pipe (integration test stdin)
+## 7. Testing with Files and Pipes (stdin Integration Tests)
 
-Những bài test sau **không** cần console thật vì chương trình được gọi với `--stdin`, buộc đi qua `BufferedReader(System.in)`. Điều này đặc biệt quan trọng vì `System.console()` có thể trả `null` trong CI/IDE và một số console provider có thể khác nhau khi I/O đã được redirect.
+The following tests **do not** need a real console because the program is invoked with `--stdin`, forcing execution through `BufferedReader(System.in)`. This is especially important since `System.console()` can return `null` in CI/IDEs and console providers may vary when I/O is redirected.
 
 ### 7.1. Linux/macOS/Bash
 
 ~~~bash
-# Một dòng có dữ liệu:
+# A line with data:
 printf 'An\n' | java ConsoleBoundaryTest --stdin
 
-# Một dòng rỗng:
+# An empty line:
 printf '\n' | java ConsoleBoundaryTest --stdin
 
-# EOF ngay lập tức:
+# Immediate EOF:
 printf '' | java ConsoleBoundaryTest --stdin
 
-# Dòng cuối không có newline:
+# Final line without newline:
 printf 'Cuoi' | java ConsoleBoundaryTest --stdin
 ~~~
 
-Các lệnh trên là **lệnh kiểm thử riêng biệt**. Không gộp cùng một process vì mỗi lần chạy chỉ đọc **một dòng**.
+The commands above are **separate test invocations**. Do not combine them into one process because each run reads only **one line**.
 
-Stdout của test `printf 'An\n'`:
+Stdout of `printf 'An\n'`:
 
 ~~~text
-Nhập một dòng: 
+Enter a line: 
 stdin -> TEXT(An)
 ~~~
 
-Stdout của test chỉ có `printf '\n'`:
+Stdout of `printf '\n'`:
 
 ~~~text
-Nhập một dòng: 
+Enter a line: 
 stdin -> EMPTY
 ~~~
 
-Stdout của test `printf ''`:
+Stdout of `printf ''`:
 
 ~~~text
-Nhập một dòng: 
+Enter a line: 
 stdin -> EOF
 ~~~
 
-Stdout của test `printf 'Cuoi'`:
+Stdout of `printf 'Cuoi'`:
 
 ~~~text
-Nhập một dòng: 
+Enter a line: 
 stdin -> TEXT(Cuoi)
 ~~~
 
-Dấu cách cuối sau `Nhập một dòng: ` là một phần của prompt được in bởi chương trình; input từ pipe **không tự echo**, nên helper thêm newline sau khi đọc để in kết quả trên dòng mới. Với test kiểm tra byte-for-byte, chú ý line-ending của hệ điều hành (`\n` hoặc `\r\n`).
+The trailing space after `Enter a line: ` is part of the prompt printed by the program; piped input **does not echo automatically**, so the helper prints a newline after reading to put the result on a fresh line. For byte-for-byte tests, mind OS line endings (`\n` vs `\r\n`).
 
 ### 7.2. Windows PowerShell / cmd.exe
 
-Trên Windows, có thể tạo input file **UTF-8 không BOM**:
+On Windows, you can create **UTF-8 without BOM** input files:
 
 ~~~powershell
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -389,7 +389,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText("eof.txt", "", $utf8)
 ~~~
 
-Rồi chạy file redirect bằng **cmd.exe**:
+Then run with file redirection in **cmd.exe**:
 
 ~~~bat
 java ConsoleBoundaryTest --stdin < input.txt
@@ -397,41 +397,41 @@ java ConsoleBoundaryTest --stdin < empty.txt
 java ConsoleBoundaryTest --stdin < eof.txt
 ~~~
 
-`<` trong các lệnh trên là **cú pháp redirect của cmd.exe**; không nên giả định cùng cú pháp hoạt động trong Windows PowerShell 5.1. Nếu chạy trong PowerShell, có thể gọi một lệnh cmd có quote/escape phù hợp hoặc dùng công cụ cung cấp stdin qua process API. `eof.txt` là file không có byte, nên ở lần đọc đầu `BufferedReader.readLine()` trả `null`.
+`<` in the commands above is **cmd.exe redirection syntax**; do not assume the same syntax works in Windows PowerShell 5.1. When running from PowerShell, invoke a properly quoted/escaped `cmd` command or use a tool supplying stdin via the process API. `eof.txt` has zero bytes, so on the first read `BufferedReader.readLine()` returns `null`.
 
-Đối với test tự động trên nhiều nền tảng, không dùng output mà một terminal **echo** dữ liệu nhập làm expected stdout. Hãy kiểm tra kết quả phân loại từ code và luồng stdout riêng; echo của terminal là một phần môi trường chứ không phải dữ liệu Java method trả về.
+For cross-platform automated tests, never use terminal-**echoed** input as expected stdout. Assert the code's classification outcome and separate stdout streams; terminal echo is an environmental artifact rather than data returned by Java methods.
 
-## 8. Kiểm thử terminal thật và Ctrl+C/Ctrl+D/Ctrl+Z
+## 8. Testing Real Terminals and Ctrl+C/Ctrl+D/Ctrl+Z
 
-Chạy:
+Run:
 
 ~~~bash
 java ConsoleBoundaryTest --console
 ~~~
 
-Khi có console tương tác, chương trình in prompt `Nhập một dòng: `. Có thể thử:
+When an interactive console exists, the program prints `Enter a line: `. You can try:
 
-- Nhập `An` rồi Enter: trạng thái `TEXT(An)`.
-- Nhấn Enter ngay: `EMPTY`.
-- Nhập vài dấu cách rồi Enter: `WHITESPACE`.
-- Trên terminal Unix, **Ctrl+D tại đầu dòng** thường biểu thị EOF.
-- Trên Windows console, **Ctrl+Z rồi Enter** thường biểu thị EOF.
+- Typing `An` then Enter: state `TEXT(An)`.
+- Pressing Enter immediately: `EMPTY`.
+- Typing spaces then Enter: `WHITESPACE`.
+- On Unix terminals, **Ctrl+D at the start of a line** typically signals EOF.
+- On Windows consoles, **Ctrl+Z then Enter** typically signals EOF.
 
-Đây là **hướng dẫn kiểm thử thủ công**, vì cách hệ điều hành/terminal/console provider phát sự kiện có thể khác nhau. Chú ý Ctrl+D sau khi đã gõ một phần nội dung có thể tạo **dòng cuối không newline** thay vì EOF ngay; kết quả phụ thuộc quy tắc terminal.
+This is a **manual testing guide**, because OS/terminal/console-provider event handling varies. Note that pressing Ctrl+D after typing partial content may produce a **final line without a newline** rather than immediate EOF; behavior depends on terminal rules.
 
-**Ctrl+C không phải unit test `InterruptedIOException`:** trên nhiều terminal nó gửi tín hiệu hủy đến process JVM, khiến process kết thúc thay vì `readLine()` ném một exception ổn định. Không viết test Java dựa vào việc “Ctrl+C phải tạo `InterruptedException`”, vì `Console.readLine` không có hợp đồng như vậy.
+**Ctrl+C is not a unit test for `InterruptedIOException`:** on most terminals it sends a termination signal to the JVM process, killing the process rather than making `readLine()` throw a consistent exception. Never write a Java test expecting "Ctrl+C must produce `InterruptedException`", because `Console.readLine` makes no such contract.
 
-### Vì sao nên xác định chế độ terminal thay vì dựa vào `System.console()!=null`?
+### Why specify terminal mode instead of relying on `System.console()!=null`?
 
-`System.console()` phụ thuộc cách JVM khởi động. Trong một số JDK 22–24 với JLine console provider, đối tượng console có thể tồn tại ngay cả khi I/O redirect; JDK 25 mặc định đổi provider. Với **Java 22+**, `Console.isTerminal()` giúp nhận biết console thực sự kết nối với terminal; API này **không có khi compile với `--release 17`**. Chương trình mẫu dùng option `--stdin` để kiểm thử nhất quán trên Java 17+ và không dựa vào heuristic provider.
+`System.console()` depends on how the JVM starts. In some JDK 22–24 builds with the JLine console provider, a console object may exist even when I/O is redirected; JDK 25 changed the default provider. With **Java 22+**, `Console.isTerminal()` checks whether the console is truly connected to a terminal; this API **is unavailable when compiling with `--release 17`**. The sample program uses `--stdin` for consistent testing on Java 17+ without relying on provider heuristics.
 
-Đối với GUI, IDE, background service và CI, nhiều khi không có một người thực sự điều khiển console. Tại những nơi này, hãy test logic với `StringReader` và test input thực qua file/pipe; chỉ yêu cầu PTY/console tương tác khi đó là phần hợp đồng sản phẩm.
+In GUIs, IDEs, background services, and CI, often no human controls a console. In those environments, test logic with `StringReader` and test real input via files/pipes; require a PTY/interactive console only when it is part of the product contract.
 
-## 9. Kiểm thử gián đoạn và timeout một cách an toàn
+## 9. Testing Interruption and Timeouts Safely
 
-### 9.1. Unit test ngoại lệ: nhanh và xác định
+### 9.1. Exception unit tests: fast and deterministic
 
-Trong ví dụ hoàn chỉnh, các callback sau **cố ý** ném lỗi:
+In the complete example, these callbacks **intentionally** throw errors:
 
 ~~~java
 test("simulated-interrupted-io", () -> {
@@ -445,22 +445,22 @@ test("simulated-console-ioerror", () -> {
 });
 ~~~
 
-Đây là **mã ghép trong `ConsoleBoundaryTest`**. Nó chứng minh rằng `classify` không biến lỗi thành EOF/rỗng; nó không chứng minh hệ điều hành có thể interrupt lệnh console read theo cách tương tự. Nếu test yêu cầu một nguồn có thể hủy thật, hãy chọn abstraction/input provider **có contract cancellation**, không áp nó cho console.
+This is **code integrated into `ConsoleBoundaryTest`**. It proves `classify` does not turn errors into EOF/empty; it does not prove the OS can interrupt a console read the same way. If a test requires a genuinely cancellable source, pick an abstraction/input provider **with a cancellation contract**, rather than assuming one for console.
 
-### 9.2. `Future.cancel(true)` không phải hard timeout cho mọi console
+### 9.2. `Future.cancel(true)` is not a hard timeout for every console
 
-Một đoạn kiểu sau chỉ **yêu cầu** hủy, không bảo đảm thread đọc console dừng:
+A snippet like the following only **requests** cancellation, without guaranteeing the console-reading thread stops:
 
 ~~~java
 try {
     return future.get(2, TimeUnit.SECONDS);
 } catch (TimeoutException timeout) {
-    future.cancel(true); // Yêu cầu interrupt; không bảo đảm đọc Console sẽ thoát.
+    future.cancel(true); // Requests interrupt; does not guarantee Console read will exit.
     throw timeout;
 }
 ~~~
 
-Đây là **mã minh họa trong method** đã có `future` (một `Future<T>`) và import `TimeUnit`, `TimeoutException`. Nếu `future.get` được thực thi trên một thread đang đợi và nhận `InterruptedException`, nên xử lý interruption **của thread đợi** riêng:
+This is an **illustrative snippet inside a method** that has `future` (a `Future<T>`) and imports `TimeUnit` and `TimeoutException`. If `future.get` runs on a waiting thread and receives `InterruptedException`, handle interruption **of the waiting thread** separately:
 
 ~~~java
 try {
@@ -471,11 +471,11 @@ try {
 }
 ~~~
 
-Cũng là **đoạn minh họa trong method** có `future`, không phải file độc lập. Hai ví dụ cố ý tách biệt: bị timeout khi **đợi** task và task đọc console bị chặn là hai sự kiện khác nhau. Không tạo unit test mở thread chặn trên `System.in` rồi cứ đợi kết thúc sau `cancel(true)`; test có thể treo trên CI.
+This is also an **illustrative snippet inside a method** with `future`, not a standalone file. The two examples are intentionally separate: timing out while **waiting** for a task and a task blocked in a console read are distinct events. Never write a unit test that spawns a thread blocked on `System.in` and expects it to terminate after `cancel(true)`; tests can hang on CI.
 
-### 9.3. Hard timeout bằng process độc lập
+### 9.3. Hard timeout via an independent process
 
-Khi test một chương trình **có thể đợi input vô hạn**, chạy nó dưới một **process supervisor** và áp deadline bên ngoài JVM con. Trong Java 17, `Process.waitFor(timeout, unit)` trả `false` nếu process chưa kết thúc khi hết thời hạn. Sau đó có thể `destroy()`, và nếu cần `destroyForcibly()`.
+When testing a program **that may wait on input indefinitely**, run it under a **process supervisor** and enforce a deadline outside the child JVM. In Java 17, `Process.waitFor(timeout, unit)` returns `false` if the process has not exited before the deadline. You can then call `destroy()`, and if needed `destroyForcibly()`.
 
 ~~~java
 Process child = new ProcessBuilder(
@@ -484,10 +484,10 @@ Process child = new ProcessBuilder(
 
 try {
     if (!child.waitFor(2, TimeUnit.SECONDS)) {
-        child.destroy();  // Đề nghị kết thúc một cách bình thường.
+        child.destroy();  // Request graceful termination.
         if (!child.waitFor(1, TimeUnit.SECONDS)) {
             child.destroyForcibly();
-            child.waitFor(); // Chờ process thực sự chấm dứt.
+            child.waitFor(); // Wait for the process to actually terminate.
         }
     }
 } finally {
@@ -497,102 +497,102 @@ try {
 }
 ~~~
 
-Đây là **mã minh họa trong method**: `javaExecutable`, `classPath` được harness xác định; cần import `java.util.concurrent.TimeUnit` và xử lý `IOException`/`InterruptedException` theo hợp đồng. Khi harness giữ stdin của child **mở nhưng không ghi dữ liệu**, child sẽ chờ đọc; khi harness chủ động đóng stdin, child sẽ nhận EOF và có thể kết thúc bình thường.
+This is an **illustrative snippet inside a method**: `javaExecutable` and `classPath` are supplied by the harness; import `java.util.concurrent.TimeUnit` and handle `IOException`/`InterruptedException` per contract. When the harness leaves the child's stdin **open without writing data**, the child blocks waiting to read; when the harness explicitly closes stdin, the child sees EOF and can exit normally.
 
-Trong test production cần **drain hoặc redirect stdout/stderr** của child để tránh deadlock do buffer đầy; nên chờ process kết thúc sau khi yêu cầu destroy cưỡng bức và cleanup handle/resource. Hãy định nghĩa outcome riêng cho `TIMED_OUT` hoặc `CANCELLED` thay vì giả dạng `EOF`. Đây là hard timeout ở **ranh giới tiến trình**, không phải bảo đảm rằng `Thread.interrupt()` ngắt console read.
+In production tests, **drain or redirect the child's stdout/stderr** to avoid buffer-full deadlocks; wait for process exit after forcible destroy and clean up handles/resources. Define distinct outcomes for `TIMED_OUT` or `CANCELLED` rather than disguising them as `EOF`. This provides a hard timeout at the **process boundary**, not a guarantee that `Thread.interrupt()` aborts console reads.
 
-### 9.4. Không đồng nhất InterruptedIOException với kết quả từng phần
+### 9.4. Do not equate InterruptedIOException with partial results
 
-Nếu một lần đọc/ghi I/O ném `InterruptedIOException`, nó **không trả String** của dòng hoàn chỉnh. Dù `bytesTransferred` có giá trị, số đó không bảo đảm bạn có một chuỗi UTF-8 hoàn chỉnh hoặc một dòng hợp lệ, nhất là với ký tự multibyte. Ứng dụng nên xử lý lỗi/rollback hoặc thử lại theo hợp đồng của nguồn dữ liệu cụ thể, chứ không đoán phần còn thiếu rồi coi dữ liệu đó là hợp lệ.
+If an I/O read/write throws `InterruptedIOException`, it **does not return a String** of a complete line. Even if `bytesTransferred` is populated, that count does not guarantee a valid UTF-8 string or a complete line, especially with multibyte characters. Applications should handle the error, roll back, or retry per the specific data source's contract rather than guessing the rest and treating partial data as valid.
 
-## 10. Kiểm tra mật khẩu: EOF và rỗng cũng cần phân biệt
+## 10. Password Checks: EOF and Empty Must Also Be Distinguished
 
-`Console.readPassword(...)` được dùng cho mật khẩu để tránh echo, trả **`char[]`**, không phải `String`. Nó cũng trả `null` khi EOF. Với một dòng không có ký tự, kết quả có thể là **mảng dài 0**; đây là một dữ liệu nhập rỗng, **không phải EOF**.
+`Console.readPassword(...)` is used for passwords to avoid echo, returning **`char[]`**, not `String`. It also returns `null` on EOF. For a line with zero characters, the result can be a **zero-length array**; that is empty input, **not EOF**.
 
 ~~~java
 Console console = System.console();
 if (console == null) {
-    throw new IllegalStateException("Cần console phù hợp để nhập mật khẩu.");
+    throw new IllegalStateException("A suitable console is required to enter password.");
 }
 
-char[] password = console.readPassword("Mật khẩu: ");
+char[] password = console.readPassword("Password: ");
 if (password == null) {
-    System.out.println("EOF khi nhập mật khẩu.");
+    System.out.println("EOF during password input.");
     return;
 }
 
 try {
     if (password.length == 0) {
-        System.out.println("Mật khẩu không được rỗng.");
+        System.out.println("Password cannot be empty.");
     } else {
-        // Chuyển cho thành phần xác thực mà không in lại dữ liệu.
+        // Pass to authentication component without printing data.
     }
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ~~~
 
-Đây là **đoạn minh họa trong method**. Không sử dụng `readLine` thay cho `readPassword` để thử test mật khẩu, vì có thể để lộ ký tự qua terminal echo. Không lưu mật khẩu vào log/snapshot/test output; sau khi xử lý nên xóa `char[]` khi còn quyền sở hữu.
+This is an **illustrative snippet inside a method**. Never use `readLine` instead of `readPassword` to test password prompts, as terminal echo may expose characters. Never store passwords in logs, snapshots, or test output; once processing finishes, clear the `char[]` while you still own it.
 
-## 11. Bảng các lỗi thường gặp
+## 11. Table of Common Mistakes
 
-| Sai lầm | Điều xảy ra | Cách sửa |
+| Mistake | What Happens | Fix |
 | --- | --- | --- |
-| Dùng `readLine() == ""` | `==` so sánh reference chứ không phải nội dung | Sau kiểm tra `null`, dùng `isEmpty()`/`isBlank()` |
-| Đọc `null` rồi gọi `strip()` | `NullPointerException` | Xử lý EOF trước |
-| Xem dòng chỉ có tab/space là rỗng hoàn toàn | Mất phân biệt dữ liệu raw | `isEmpty` khác `isBlank`; chuẩn hóa theo chính sách |
-| Cho rằng file không có newline ở cuối là không hợp lệ | Làm mất dòng cuối | Kiểm thử input `"Cuoi"` rồi EOF ở lượt sau |
-| Bắt `EOFException` cho `Console.readLine` | Không phản ánh giá trị trả về thông thường | Kiểm tra kết quả `null` |
-| Dùng `System.console().readLine` trong CI | Có thể `NullPointerException` khi không có console | Kiểm tra null; có reader/CLI mode thay thế |
-| Nhầm `IOError` thành `IOException` | Miss nhánh lỗi console | Xử lý loại exception đúng ở boundary |
-| Bắt `IOException` rồi trả `""` | Biến lỗi I/O thành dữ liệu nhập rỗng | Trạng thái `IO_ERROR` riêng |
-| Bắt `InterruptedIOException` rồi kết luận `Thread.interrupt` đã xảy ra | Có thể là timeout hoặc nguyên nhân riêng của I/O provider | Phân tích cause/subtype theo contract |
-| Cho rằng `Future.cancel(true)` chắc chắn dừng đọc console | Test treo/worker không dừng | Input source có cancellation contract hoặc process supervisor |
-| Không giới hạn thời gian integration test | Một lời nhắc chờ vĩnh viễn trên CI | Cấp input cụ thể hoặc test dưới hard timeout tiến trình |
-| Dùng một test cho cả terminal echo và piped stdin | Output dễ khác nhau theo OS/provider | Unit test phân loại; integration test chế độ riêng |
-| Trộn `Scanner`, `BufferedReader` và `System.in.read` cùng nguồn | Input có thể bị buffer/read-ahead | Dùng một abstraction và một reader nhất quán |
-| Không làm rõ encoding khi redirect input | Chuỗi Unicode bị lỗi trên vài hệ điều hành | Dùng cùng charset ở file, pipe và `InputStreamReader` |
-| Dùng `Console.readLine` cho mật khẩu | Thông tin nhạy cảm có thể bị echo | Dùng `readPassword` và xóa mảng sau xử lý |
+| Using `readLine() == ""` | `==` compares references rather than content | After null check, use `isEmpty()`/`isBlank()` |
+| Reading `null` then calling `strip()` | `NullPointerException` | Handle EOF first |
+| Treating tab/space-only lines as completely empty | Loses raw data distinction | `isEmpty` differs from `isBlank`; normalize per policy |
+| Assuming a file without a trailing newline is invalid | Drops the final line | Test `"Cuoi"` input followed by EOF on the next read |
+| Catching `EOFException` for `Console.readLine` | Does not match normal return behavior | Check for `null` result |
+| Calling `System.console().readLine` in CI | Throws `NullPointerException` when no console exists | Check null; provide reader/CLI fallback mode |
+| Confusing `IOError` with `IOException` | Misses console failure branch | Handle the right exception type at the boundary |
+| Catching `IOException` and returning `""` | Turns I/O failures into empty user input | Use a dedicated `IO_ERROR` state |
+| Catching `InterruptedIOException` and concluding `Thread.interrupt` occurred | May be a timeout or provider-specific cause | Inspect cause/subtype per contract |
+| Assuming `Future.cancel(true)` always stops console reads | Hanging tests / stuck workers | Use an input source with cancellation or a process supervisor |
+| Leaving integration tests without timeouts | A prompt waits forever in CI | Provide fixed input or run under a process hard timeout |
+| Using one test for both terminal echo and piped stdin | Output varies by OS/provider | Unit-test classification; integration-test modes separately |
+| Mixing `Scanner`, `BufferedReader`, and `System.in.read` on the same source | Input can be buffered/read-ahead | Use one abstraction and one consistent reader |
+| Leaving encoding unspecified when redirecting input | Unicode text corrupts on some OSes | Use matching charsets for files, pipes, and `InputStreamReader` |
+| Using `Console.readLine` for passwords | Sensitive data may echo | Use `readPassword` and clear array after use |
 
-## 12. Checklist QA cho tính năng đọc dòng
+## 12. QA Checklist for Line-Reading Features
 
-Trước khi phát hành một CLI hoặc một tác vụ đọc stdin:
+Before releasing a CLI or stdin-reading task:
 
-1. **Hợp đồng trạng thái rõ ràng:** `TEXT`, `EMPTY`, `WHITESPACE`, `EOF`, `IO_ERROR` và `INTERRUPTED_IO`/`TIMEOUT` nếu môi trường hỗ trợ.
-2. **Kiểm tra giá trị raw:** giữ chính xác dòng đã đọc; chỉ `strip`/normalize khi nghiệp vụ yêu cầu.
-3. **Kiểm thử không cần terminal:** dùng `StringReader` hoặc một `LineInput` giả cho unit tests, không phụ thuộc `System.console()`.
-4. **Kiểm thử lần đọc liên tiếp:** trường hợp có dòng cuối không có newline, rồi mới EOF.
-5. **Kiểm thử exception được chèn vào:** `IOException` và `IOError` không bị xem là EOF; `InterruptedIOException` được phân loại riêng.
-6. **Kiểm thử thực với stdin:** file có dữ liệu, newline đơn, file rỗng, cuối không có newline, CRLF nếu chạy Windows.
-7. **Kiểm thử terminal thật khi cần:** prompt, echo, EOF key sequence, môi trường không có console và các provider/JDK được hỗ trợ.
-8. **Giới hạn thời gian test:** không giả định interrupt một lời gọi đọc terminal có tác dụng tức thời; dùng process timeout nếu có nguy cơ block.
-9. **Quản lý resource:** không tùy tiện đóng `System.in` dùng chung hoặc trộn buffered readers; cleanup process con nếu timeout.
-10. **An toàn đầu vào:** không echo mật khẩu, giới hạn độ dài và tần suất nhập khi cần, không log input có control characters/secret.
+1. **Clear state contract:** `TEXT`, `EMPTY`, `WHITESPACE`, `EOF`, `IO_ERROR`, and `INTERRUPTED_IO`/`TIMEOUT` if supported by the environment.
+2. **Preserve raw values:** inspect the exact line read; only `strip`/normalize when business rules require it.
+3. **Test without a terminal:** use `StringReader` or a mock `LineInput` in unit tests without depending on `System.console()`.
+4. **Test consecutive reads:** final line without a trailing newline, followed by EOF.
+5. **Test injected exceptions:** `IOException` and `IOError` are never treated as EOF; `InterruptedIOException` is classified separately.
+6. **Test real stdin:** files with data, single newline, empty file, no trailing newline, and CRLF if targeting Windows.
+7. **Test real terminals when needed:** prompts, echo, EOF key sequences, missing-console environments, and supported providers/JDKs.
+8. **Time-bound tests:** never assume interrupting a terminal read works instantaneously; use process timeouts when blocking is possible.
+9. **Manage resources:** do not arbitrarily close shared `System.in` or mix buffered readers; clean up child processes on timeout.
+10. **Input safety:** never echo passwords, enforce length and rate limits as needed, and never log inputs containing control characters or secrets.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. **`BufferedReader.readLine()` trên `StringReader("")` trả gì?** `null` vì EOF trước ký tự đầu tiên.
-2. **`StringReader("\n")` trả gì ở lần đọc đầu?** `""`; lần tiếp là `null`.
-3. **`StringReader("Last")` không có newline có làm mất dòng cuối không?** Không. Lần đầu trả `"Last"`, lần kế trả `null`.
-4. **`" \t ".isEmpty()` và `.isBlank()` khác nhau thế nào?** `isEmpty()` là `false`, `isBlank()` là `true`.
-5. **`Console.readLine(...)` có luôn ném `EOFException` khi EOF không?** Không; nó trả `null` theo hợp đồng.
-6. **Lỗi console I/O thường được báo qua `IOException` hay `IOError`?** `IOError` từ `Console.readLine`.
-7. **Vì sao test phải giả lập `InterruptedIOException` thay vì ép interrupt console trên CI?** Để xác minh xử lý trạng thái ổn định, không phụ thuộc cách backend có/không hỗ trợ interruption.
-8. **`Future.cancel(true)` đủ để đặt hard timeout cho input từ terminal không?** Không; đó là yêu cầu interrupt, không phải kill bắt buộc.
-9. **`System.console() == null` có đồng nghĩa EOF không?** Không. Nó chỉ nghĩa JVM không cung cấp console theo cách khởi chạy/provider; `System.in` có thể vẫn còn dữ liệu.
-10. **Dữ liệu chỉ có khoảng trắng khác dòng rỗng ra sao?** `isEmpty` false nhưng `isBlank` true; quy tắc chấp nhận phụ thuộc nghiệp vụ.
-11. **EOF ở lượt nhập mật khẩu khác password rỗng không?** Có: `null` so với `char[]` có độ dài 0.
-12. **Muốn test chương trình đang chờ input mãi phải làm gì?** Cấp input/EOF bằng pipe hoặc chạy dưới process supervisor có timeout và cleanup.
+1. **What does `BufferedReader.readLine()` return on `StringReader("")`?** `null` due to EOF before the first character.
+2. **What does `StringReader("\n")` return on the first read?** `""`; the next read returns `null`.
+3. **Does `StringReader("Last")` without a newline lose the last line?** No. The first read returns `"Last"`, and the next returns `null`.
+4. **How do `" \t ".isEmpty()` and `.isBlank()` differ?** `isEmpty()` is `false`, whereas `isBlank()` is `true`.
+5. **Does `Console.readLine(...)` always throw `EOFException` on EOF?** No; it returns `null` by contract.
+6. **Are console I/O errors usually reported via `IOException` or `IOError`?** `IOError` from `Console.readLine`.
+7. **Why must tests simulate `InterruptedIOException` rather than forcing console interrupts in CI?** To verify state handling deterministically without relying on whether a backend supports interruption.
+8. **Is `Future.cancel(true)` sufficient as a hard timeout for terminal input?** No; it is an interrupt request, not a guaranteed kill.
+9. **Does `System.console() == null` mean EOF?** No. It only means the JVM did not provide a console for that launch/provider; `System.in` may still hold data.
+10. **How does whitespace-only data differ from an empty line?** `isEmpty` is false while `isBlank` is true; acceptance rules depend on business requirements.
+11. **Does EOF during password entry differ from an empty password?** Yes: `null` vs. a zero-length `char[]`.
+12. **How should you test a program that might wait forever for input?** Supply input/EOF via pipe or run under a process supervisor with timeouts and cleanup.
 
-## 14. Tham khảo chính thức đang còn hiệu lực
+## 14. Current Official References
 
 - [Java SE 25 — `Console`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): `readLine`, EOF, `IOError`, `readPassword`, console provider.
-- [Java SE 25 — `BufferedReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): dòng kết thúc ở LF/CR/CRLF/EOF, kết quả `null`, `IOException`.
-- [Java SE 25 — `StringReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/StringReader.html): tạo nguồn ký tự trong bộ nhớ cho unit tests.
-- [Java SE 25 — `InterruptedIOException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InterruptedIOException.html): loại exception và `bytesTransferred`.
-- [Java SE 25 — `Thread.interrupt`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt()): bảo đảm/hạn chế hủy các loại thao tác blocking.
-- [Java SE 25 — `Process.waitFor(timeout, unit)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Process.html#waitFor(long,java.util.concurrent.TimeUnit)): deadline khi chạy process con.
-- [Java SE 25 — `Future.cancel(boolean)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)): yêu cầu hủy task và giới hạn bảo đảm của interruption.
-- [Java SE 25 — `System.console`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#console()): môi trường không có console.
+- [Java SE 25 — `BufferedReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): lines terminated by LF/CR/CRLF/EOF, `null` result, `IOException`.
+- [Java SE 25 — `StringReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/StringReader.html): creating in-memory character sources for unit tests.
+- [Java SE 25 — `InterruptedIOException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InterruptedIOException.html): exception type and `bytesTransferred`.
+- [Java SE 25 — `Thread.interrupt`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt()): guarantees and limitations for cancelling blocking operations.
+- [Java SE 25 — `Process.waitFor(timeout, unit)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Process.html#waitFor(long,java.util.concurrent.TimeUnit)): deadlines when running child processes.
+- [Java SE 25 — `Future.cancel(boolean)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)): task cancellation requests and interruption guarantee limits.
+- [Java SE 25 — `System.console`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#console()): environments without a console.
 
-**Tổng kết:** EOF là một **giá trị `null` của phép đọc dòng**, rỗng là **`""`**, chỉ khoảng trắng là **dòng không rỗng nhưng `isBlank() == true`**, I/O failure là **ngoại lệ**, còn thao tác đang block chưa có kết quả. Kiểm thử tốt cần **nguồn input được điều khiển**, **bảng trạng thái tường minh**, và **quy tắc timeout phù hợp môi trường**, không dựa vào một phép interrupt chung cho mọi loại console.
+**Summary:** EOF is a **`null` return from line reading**, empty is **`""`**, whitespace-only is **a non-empty line with `isBlank() == true`**, I/O failure is an **exception**, and a blocked operation has no result yet. Good testing requires **controlled input sources**, an **explicit state table**, and **environment-appropriate timeout rules**, rather than relying on a universal interrupt mechanism across every console type.

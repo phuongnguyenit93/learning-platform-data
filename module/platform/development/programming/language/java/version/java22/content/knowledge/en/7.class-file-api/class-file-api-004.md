@@ -1,24 +1,24 @@
-# Khảo sát `FieldModel`, `MethodModel`, `CodeModel` và các thuộc tính của class file
+# Exploring `FieldModel`, `MethodModel`, `CodeModel`, and Class-File Attributes
 
-Class-File API cung cấp một mô hình có cấu trúc để đọc thông tin trong tệp `.class`. Khi phân tích một lớp, ta thường cần biết lớp có những field nào, mỗi method có descriptor và access flag gì, thân method gồm những instruction nào, và các metadata như generic signature, annotation, exception declaration hay debug information được lưu ở đâu.
+The Class-File API provides a structured model for reading information in `.class` files. When analyzing a class, we often need to know what fields the class has, what descriptors and access flags each method has, what instructions a method body consists of, and where metadata such as generic signatures, annotations, exception declarations, or debug information are stored.
 
-API tổ chức dữ liệu thành các model và element. `ClassModel` là model gốc; `FieldModel` và `MethodModel` mô tả thành viên của lớp; `CodeModel` mô tả phần bytecode của một method. Các model này còn cung cấp quyền truy cập tới những attribute gắn với cấu trúc tương ứng. Bài viết tập trung vào cách đọc và duyệt các thành phần đó bằng Class-File API chính thức từ JDK 24 trở lên.
+The API organizes data into models and elements. `ClassModel` is the root model; `FieldModel` and `MethodModel` describe class members; `CodeModel` describes the bytecode part of a method. These models also provide access to the attributes attached to the corresponding structures. This article focuses on how to read and traverse those components using the official Class-File API from JDK 24 onward.
 
-## 1. Phiên bản API cần sử dụng
+## 1. API version to use
 
-Class-File API được giới thiệu qua ba mốc:
+The Class-File API was introduced across three milestones:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| JDK 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview lần đầu. |
-| JDK 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần thứ hai. |
-| JDK 24 | [JEP 484](https://openjdk.org/jeps/484) | API chính thức. |
+| JDK 22 | [JEP 457](https://openjdk.org/jeps/457) | First preview. |
+| JDK 23 | [JEP 466](https://openjdk.org/jeps/466) | Second preview. |
+| JDK 24 | [JEP 484](https://openjdk.org/jeps/484) | Official API. |
 
-Các ví dụ trong bài dùng package `java.lang.classfile` của API final. Không cần `--enable-preview` và không sử dụng tên hoặc chữ ký của các phiên bản preview cũ. API thuộc module `java.base`, nên không cần thêm dependency bên ngoài.
+The examples in this article use the `java.lang.classfile` package of the final API. `--enable-preview` is not required, and names or signatures from earlier preview releases are not used. The API belongs to the `java.base` module, so no external dependencies need to be added.
 
-## 2. Cây model của một class file
+## 2. The model tree of a class file
 
-Class-File API biểu diễn class file như một cấu trúc phân cấp. Có thể hình dung như sau:
+The Class-File API represents a class file as a hierarchical structure. It can be visualized as follows:
 
 ```text
 ClassModel
@@ -29,24 +29,24 @@ ClassModel
 |-- MethodModel
 |   |-- method metadata
 |   |-- method attributes
-|   `-- CodeModel (nếu method có thân)
+|   `-- CodeModel (if the method has a body)
 |       |-- instructions
 |       |-- pseudo-instructions
 |       |-- exception handlers
 |       `-- code attributes
-`-- các class elements khác
+`-- other class elements
 ```
 
-Mỗi model có hai cách tiếp cận dữ liệu:
+Each model provides two ways to access data:
 
-- **Truy cập trực tiếp (random access):** dùng các accessor như `ClassModel.fields()`, `ClassModel.methods()`, `MethodModel.code()` hoặc `AttributedElement.attributes()` để lấy đúng phần cần phân tích.
-- **Duyệt tuần tự (element traversal):** duyệt các element của model bằng `for-each`, `iterator()` hoặc `elementStream()`. Một model như `FieldModel` cũng là element của `ClassModel`, và `CodeModel` cũng là element của `MethodModel`.
+- **Random access:** use accessors such as `ClassModel.fields()`, `ClassModel.methods()`, `MethodModel.code()`, or `AttributedElement.attributes()` to retrieve the exact part to analyze.
+- **Element traversal:** iterate over the model's elements using `for-each`, `iterator()`, or `elementStream()`. A model such as `FieldModel` is also an element of `ClassModel`, and `CodeModel` is also an element of `MethodModel`.
 
-Các model là immutable và được phân tích theo cơ chế lazy. Điều này giúp công cụ chỉ phải đọc sâu những phần nó thực sự truy cập. Ví dụ, chỉ liệt kê tên method không nhất thiết phải giải mã toàn bộ instruction của từng method.
+Models are immutable and are parsed lazily. This allows tools to deeply read only the parts they actually access. For example, merely listing method names does not require decoding all instructions of every method.
 
-## 3. Đọc `ClassModel`
+## 3. Reading `ClassModel`
 
-`ClassModel` là điểm bắt đầu để phân tích một class file. Ta có thể tạo model từ byte array hoặc đường dẫn:
+`ClassModel` is the starting point for analyzing a class file. You can create a model from a byte array or a path:
 
 ```java
 import java.io.IOException;
@@ -78,22 +78,22 @@ public class ReadClassModel {
 }
 ```
 
-`ClassModel` còn cung cấp thông tin như superclass, interfaces, access flags, constant pool và các class attribute. Khi cần phân tích dependency hoặc metadata sâu hơn, nên lấy model này làm gốc rồi đi xuống field, method và code tương ứng.
+`ClassModel` also provides information such as superclass, interfaces, access flags, constant pool, and class attributes. When you need to analyze dependencies or metadata more deeply, start from this model as the root and descend to the corresponding fields, methods, and code.
 
-## 4. Khảo sát `FieldModel`
+## 4. Exploring `FieldModel`
 
-`FieldModel` mô tả một field được khai báo trong class file. Các accessor quan trọng gồm:
+`FieldModel` describes a field declared in the class file. Key accessors include:
 
-| Accessor | Thông tin |
+| Accessor | Information |
 | --- | --- |
-| `fieldName()` | Tên field dưới dạng `Utf8Entry`. |
-| `fieldType()` | Field descriptor trong class file, cũng là `Utf8Entry`. |
-| `fieldTypeSymbol()` | Kiểu field dưới dạng `ClassDesc`. |
-| `flags()` | Access flags và các property flag của field. |
-| `attributes()` | Các attribute gắn với field. |
-| `elementStream()` | Dòng các `FieldElement` cấu thành model. |
+| `fieldName()` | Field name as a `Utf8Entry`. |
+| `fieldType()` | Field descriptor in the class file, also a `Utf8Entry`. |
+| `fieldTypeSymbol()` | Field type as a `ClassDesc`. |
+| `flags()` | Access flags and property flags of the field. |
+| `attributes()` | Attributes attached to the field. |
+| `elementStream()` | Stream of `FieldElement`s that make up the model. |
 
-Ví dụ đọc tên, descriptor và kiểu biểu diễn của từng field:
+Example reading the name, descriptor, and type representation of each field:
 
 ```java
 for (FieldModel field : model.fields()) {
@@ -105,21 +105,21 @@ for (FieldModel field : model.fields()) {
 }
 ```
 
-Descriptor là biểu diễn kiểu theo định dạng JVM. Một số ví dụ:
+A descriptor is a type representation in JVM format. Some examples:
 
-| Kiểu Java | Field descriptor |
+| Java Type | Field descriptor |
 | --- | --- |
 | `int` | `I` |
 | `long` | `J` |
 | `String` | `Ljava/lang/String;` |
 | `int[]` | `[I` |
-| `List<String>` sau type erasure | `Ljava/util/List;` |
+| `List<String>` after type erasure | `Ljava/util/List;` |
 
-Với field generic như `List<String> names`, descriptor chỉ thể hiện kiểu đã xóa generic (`List`). Nếu class file có `Signature` attribute, thông tin generic được lưu riêng và có thể đọc qua `SignatureAttribute`.
+For a generic field such as `List<String> names`, the descriptor only reflects the erased type (`List`). If the class file has a `Signature` attribute, the generic information is stored separately and can be read via `SignatureAttribute`.
 
-### Ví dụ đọc attribute của field
+### Example reading field attributes
 
-Một field có thể mang các attribute như `ConstantValue`, `Signature`, `Deprecated`, `Synthetic` hoặc annotation. Có thể duyệt danh sách attribute và xử lý theo kiểu cụ thể:
+A field can carry attributes such as `ConstantValue`, `Signature`, `Deprecated`, `Synthetic`, or annotations. You can iterate through the attribute list and handle specific types:
 
 ```java
 import java.lang.classfile.Attribute;
@@ -144,23 +144,23 @@ for (FieldModel field : model.fields()) {
 }
 ```
 
-`ConstantValueAttribute` thường xuất hiện với field `static final` có giá trị hằng được biểu diễn trong class file. Không phải mọi giá trị khởi tạo field đều được lưu dưới dạng attribute này; phép gán thực hiện trong constructor hoặc static initializer nằm trong bytecode của method tương ứng.
+`ConstantValueAttribute` typically appears on `static final` fields whose constant value is representable in the class file. Not every field initialization value is stored as this attribute; assignments performed in constructors or static initializers reside in the bytecode of the corresponding method.
 
-## 5. Khảo sát `MethodModel`
+## 5. Exploring `MethodModel`
 
-`MethodModel` mô tả method hoặc constructor. Nó cũng là một `CompoundElement`, vì vậy có thể truy cập metadata bằng accessor hoặc duyệt các `MethodElement`.
+`MethodModel` describes a method or constructor. It is also a `CompoundElement`, so you can access metadata via accessors or traverse its `MethodElement`s.
 
-| Accessor | Thông tin |
+| Accessor | Information |
 | --- | --- |
-| `methodName()` | Tên method dưới dạng `Utf8Entry`. Constructor thường có tên `<init>`; static initializer có tên `<clinit>`. |
-| `methodType()` | Method descriptor dưới dạng `Utf8Entry`. |
-| `methodTypeSymbol()` | Kiểu method dưới dạng `MethodTypeDesc`. |
-| `flags()` | Access flags của method. |
-| `code()` | `Optional<CodeModel>` chứa thân method nếu có. |
-| `attributes()` | Các attribute gắn với method. |
-| `elementStream()` | Dòng các `MethodElement` cấu thành method. |
+| `methodName()` | Method name as a `Utf8Entry`. Constructors are typically named `<init>`; static initializers are named `<clinit>`. |
+| `methodType()` | Method descriptor as a `Utf8Entry`. |
+| `methodTypeSymbol()` | Method type as a `MethodTypeDesc`. |
+| `flags()` | Access flags of the method. |
+| `code()` | `Optional<CodeModel>` containing the method body if present. |
+| `attributes()` | Attributes attached to the method. |
+| `elementStream()` | Stream of `MethodElement`s that make up the method. |
 
-Ví dụ đọc thông tin method:
+Example reading method information:
 
 ```java
 for (MethodModel method : model.methods()) {
@@ -174,13 +174,13 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-Method descriptor chứa kiểu tham số và kiểu trả về. Ví dụ, method Java `int sum(int a, int b)` có descriptor `(II)I`; method `void print(String text)` có descriptor `(Ljava/lang/String;)V`.
+A method descriptor contains parameter types and the return type. For example, the Java method `int sum(int a, int b)` has the descriptor `(II)I`; the method `void print(String text)` has the descriptor `(Ljava/lang/String;)V`.
 
-`methodTypeSymbol()` hữu ích khi muốn làm việc với kiểu method ở dạng biểu tượng thay vì tự phân tích chuỗi descriptor. Nếu cần thông tin generic như `List<String>`, hãy kiểm tra thêm `SignatureAttribute`; method descriptor chỉ chứa kiểu đã xóa generic.
+`methodTypeSymbol()` is useful when you want to work with the method type in symbolic form instead of manually parsing the descriptor string. If you need generic information such as `List<String>`, also inspect `SignatureAttribute`; the method descriptor only contains erased types.
 
-### Vì sao `code()` trả về `Optional`?
+### Why does `code()` return `Optional`?
 
-Không phải method nào cũng có thân bytecode. Method abstract và native thường không có `Code` attribute, vì vậy `MethodModel.code()` có thể là `Optional.empty()`.
+Not every method has a bytecode body. Abstract and native methods typically do not have a `Code` attribute, so `MethodModel.code()` can be `Optional.empty()`.
 
 ```java
 for (MethodModel method : model.methods()) {
@@ -192,20 +192,20 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-Không nên giả định mọi method đều có `CodeModel`. Hãy kiểm tra `Optional` trước khi duyệt instruction.
+Do not assume every method has a `CodeModel`. Check the `Optional` before traversing instructions.
 
-### Các attribute thường gặp của method
+### Common method attributes
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `Code` | Thân bytecode của method; được truy cập qua `MethodModel.code()`. |
-| `Exceptions` | Danh sách checked exception được khai báo trong `throws`. |
-| `MethodParameters` | Tên và cờ của các tham số method nếu có metadata. |
-| `Signature` | Generic signature của method hoặc constructor. |
-| `AnnotationDefault` | Giá trị mặc định của phần tử annotation. |
-| Runtime annotations | Annotation được giữ lại trong class file ở mức runtime hoặc class. |
+| `Code` | Bytecode body of the method; accessed via `MethodModel.code()`. |
+| `Exceptions` | List of checked exceptions declared in `throws`. |
+| `MethodParameters` | Names and flags of method parameters if metadata is present. |
+| `Signature` | Generic signature of the method or constructor. |
+| `AnnotationDefault` | Default value of an annotation element. |
+| Runtime annotations | Annotations retained in the class file at runtime or class level. |
 
-Ví dụ đọc `Exceptions` và `Signature`:
+Example reading `Exceptions` and `Signature`:
 
 ```java
 import java.lang.classfile.Attribute;
@@ -228,31 +228,31 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`ExceptionsAttribute` phản ánh danh sách exception được khai báo trong class file. Nó không liệt kê mọi exception mà method có thể ném khi chạy; một method có thể ném unchecked exception mà không khai báo trong `throws`.
+`ExceptionsAttribute` reflects the list of exceptions declared in the class file. It does not list every exception a method might throw at runtime; a method can throw unchecked exceptions without declaring them in `throws`.
 
-## 6. Khảo sát `CodeModel`
+## 6. Exploring `CodeModel`
 
-`CodeModel` mô tả phần thân của method, tức cấu trúc `Code` attribute trong class file. Model này được lấy từ `MethodModel.code()` hoặc khi duyệt các member element của method.
+`CodeModel` describes the body of a method, namely the `Code` attribute structure in the class file. This model is obtained from `MethodModel.code()` or when traversing the member elements of a method.
 
-Khác với danh sách field hoặc method, **thứ tự các element trong `CodeModel` có ý nghĩa**. Instruction, branch target và một số metadata được sắp theo vị trí tương đối trong code. Khi phân tích hoặc biến đổi code, phải giữ đúng thứ tự này.
+Unlike lists of fields or methods, **the order of elements in `CodeModel` is significant**. Instructions, branch targets, and certain metadata are ordered by relative position in the code. When analyzing or transforming code, you must preserve this order.
 
-`CodeModel` cung cấp:
+`CodeModel` provides:
 
-- Các `CodeElement` thông qua iterator, `forEach()` hoặc `elementStream()`.
-- Bảng exception handler qua `exceptionHandlers()`.
-- Attribute và metadata liên quan tới thân method qua `attributes()` và các element được mô hình hóa.
-- Quan hệ với method cha qua `parent()` nếu model biết method chứa nó.
+- `CodeElement`s via iterator, `forEach()`, or `elementStream()`.
+- The exception handler table via `exceptionHandlers()`.
+- Attributes and metadata related to the method body via `attributes()` and modeled elements.
+- Relationship to the parent method via `parent()` if the model knows its enclosing method.
 
-### Instruction và pseudo-instruction
+### Instructions and pseudo-instructions
 
-Các `CodeElement` thường được chia thành hai nhóm:
+`CodeElement`s are generally divided into two groups:
 
-| Nhóm | Vai trò | Ví dụ |
+| Group | Role | Examples |
 | --- | --- | --- |
-| `Instruction` | Lệnh bytecode thực thi trên JVM. | `InvokeInstruction`, `FieldInstruction`, `LoadInstruction`, `ReturnInstruction`, `BranchInstruction`. |
-| `PseudoInstruction` | Metadata gắn với vị trí trong code, không phải opcode thực thi thông thường. | `LabelTarget`, `LineNumber`, `LocalVariable`, `LocalVariableType`, `ExceptionCatch`. |
+| `Instruction` | Bytecode instruction executed on the JVM. | `InvokeInstruction`, `FieldInstruction`, `LoadInstruction`, `ReturnInstruction`, `BranchInstruction`. |
+| `PseudoInstruction` | Metadata attached to a position in code, not a normal executable opcode. | `LabelTarget`, `LineNumber`, `LocalVariable`, `LocalVariableType`, `ExceptionCatch`. |
 
-Ví dụ duyệt lời gọi method, truy cập field và số dòng nguồn:
+Example traversing method calls, field accesses, and source line numbers:
 
 ```java
 import java.lang.classfile.CodeElement;
@@ -280,11 +280,11 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`InvokeInstruction` mô tả lệnh gọi method thông thường; `invokedynamic` có model riêng là `InvokeDynamicInstruction`. `FieldInstruction` mô tả các lệnh đọc hoặc ghi field. Các model instruction cung cấp owner và thông tin constant pool tương ứng, giúp công cụ phân tích dependency mà không phải tự giải mã byte array.
+`InvokeInstruction` describes standard method call instructions; `invokedynamic` has its own model, `InvokeDynamicInstruction`. `FieldInstruction` describes instructions that read or write fields. Instruction models provide the owner and corresponding constant pool information, helping tools analyze dependencies without manually decoding byte arrays.
 
-### Exception handler
+### Exception handlers
 
-`CodeModel.exceptionHandlers()` trả về bảng exception handler của method. Đây là thông tin thể hiện các vùng `try/catch` trong bytecode:
+`CodeModel.exceptionHandlers()` returns the method's exception handler table. This information represents `try/catch` regions in bytecode:
 
 ```java
 for (MethodModel method : model.methods()) {
@@ -296,35 +296,35 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-Exception handler cũng xuất hiện như `ExceptionCatch` pseudo-instruction trong góc nhìn tuần tự của `CodeModel`. Dùng accessor `exceptionHandlers()` khi chỉ cần bảng handler; duyệt element khi cần hiểu vị trí tương đối giữa handler, label và instruction.
+Exception handlers also appear as `ExceptionCatch` pseudo-instructions in the sequential view of `CodeModel`. Use the `exceptionHandlers()` accessor when you only need the handler table; traverse elements when you need to understand relative positions between handlers, labels, and instructions.
 
-## 7. Debug metadata và các tùy chọn duyệt CodeModel
+## 7. Debug metadata and CodeModel traversal options
 
-Compiler có thể ghi thông tin debug vào class file, ví dụ:
+The compiler can write debug information into the class file, such as:
 
-- `LineNumberTable`: ánh xạ vị trí bytecode tới số dòng nguồn.
-- `LocalVariableTable`: tên, kiểu và phạm vi sống của biến cục bộ.
-- `LocalVariableTypeTable`: generic signature của biến cục bộ.
-- Các label và branch target dùng để mô tả vị trí trong code.
+- `LineNumberTable`: maps bytecode positions to source line numbers.
+- `LocalVariableTable`: names, types, and live ranges of local variables.
+- `LocalVariableTypeTable`: generic signatures of local variables.
+- Labels and branch targets used to describe positions in code.
 
-Class-File API mô hình hóa một số thông tin này thành pseudo-instruction như `LineNumber`, `LocalVariable`, `LocalVariableType` và `LabelTarget`. Chúng được đưa vào quá trình duyệt `CodeModel` theo các tùy chọn tương ứng của `ClassFile`, gồm `LineNumbersOption`, `DebugElementsOption` và `DeadLabelsOption`.
+The Class-File API models some of this information as pseudo-instructions such as `LineNumber`, `LocalVariable`, `LocalVariableType`, and `LabelTarget`. They are included during `CodeModel` traversal according to the corresponding `ClassFile` options, including `LineNumbersOption`, `DebugElementsOption`, and `DeadLabelsOption`.
 
-Ví dụ, `LineNumber` chỉ xuất hiện theo thiết lập `LineNumbersOption`; các pseudo-instruction debug như local variable phụ thuộc `DebugElementsOption`. Nếu class file không chứa debug metadata (chẳng hạn được biên dịch không có debug info), API không thể tự khôi phục tên biến hoặc số dòng đã bị loại bỏ.
+For example, `LineNumber` only appears according to the `LineNumbersOption` setting; debug pseudo-instructions such as local variables depend on `DebugElementsOption`. If a class file does not contain debug metadata (for instance, compiled without debug info), the API cannot recover variable names or line numbers that were stripped.
 
-`StackMapTable` là trường hợp đặc biệt: đây là metadata phục vụ xác minh bytecode và được xem là thuộc tính dẫn xuất từ code body. Nó không được biểu diễn như pseudo-instruction thông thường; khi cần đọc attribute này, phải truy cập attribute một cách tường minh. Khi xử lý code, nên ưu tiên `CodeModel` và các element có cấu trúc thay vì tự giải mã `StackMapTable` bằng byte thủ công.
+`StackMapTable` is a special case: it is metadata for bytecode verification and is treated as a derived attribute of the code body. It is not represented as a regular pseudo-instruction; when you need to read this attribute, it must be accessed explicitly as an attribute. When processing code, prefer `CodeModel` and structured elements rather than decoding `StackMapTable` bytes manually.
 
-## 8. Các attribute nằm ở đâu?
+## 8. Where do attributes live?
 
-Attribute là metadata được gắn vào một cấu trúc class file. `AttributedElement` là giao diện chung cung cấp `attributes()`, `findAttribute(...)` và `findAttributes(...)`. Các model class, field, method và code đều có thể cung cấp attribute của riêng mình.
+Attributes are metadata attached to a class-file structure. `AttributedElement` is the common interface providing `attributes()`, `findAttribute(...)`, and `findAttributes(...)`. The class, field, method, and code models can each provide their own attributes.
 
-| Vị trí | Ví dụ attribute | Mục đích |
+| Location | Example attributes | Purpose |
 | --- | --- | --- |
-| Class | `SourceFile`, `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `Record`, `PermittedSubclasses`, `Module` | Mô tả nguồn, cấu trúc lồng nhau, nest, record, sealed class hoặc module. |
-| Field | `ConstantValue`, `Signature`, `Deprecated`, annotations | Giá trị hằng, generic type và metadata của field. |
-| Method | `Exceptions`, `MethodParameters`, `AnnotationDefault`, `Signature`, annotations | Exception khai báo, tham số, generic signature và annotation. |
-| Code | `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `StackMapTable`, exception table | Debug metadata, xác minh bytecode và xử lý ngoại lệ. |
+| Class | `SourceFile`, `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `Record`, `PermittedSubclasses`, `Module` | Describes source, nested structures, nest, record, sealed class, or module. |
+| Field | `ConstantValue`, `Signature`, `Deprecated`, annotations | Constant values, generic types, and field metadata. |
+| Method | `Exceptions`, `MethodParameters`, `AnnotationDefault`, `Signature`, annotations | Declared exceptions, parameters, generic signature, and annotations. |
+| Code | `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `StackMapTable`, exception table | Debug metadata, bytecode verification, and exception handling. |
 
-Có thể liệt kê attribute của từng cấp bằng cùng một cách:
+Attributes at each level can be listed in the same way:
 
 ```java
 import java.lang.classfile.AttributedElement;
@@ -348,9 +348,9 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`attributes()` hữu ích khi muốn khảo sát tên attribute tổng quát. Nếu cần đọc nội dung, nên dùng interface attribute có kiểu cụ thể như `SignatureAttribute`, `ExceptionsAttribute` hoặc `ConstantValueAttribute`, thay vì tự phân tích cấu trúc byte.
+`attributes()` is useful when you want a general survey of attribute names. If you need to read the content, use typed attribute interfaces such as `SignatureAttribute`, `ExceptionsAttribute`, or `ConstantValueAttribute`, rather than manually parsing byte structures.
 
-Khi đã biết attribute cần tìm, có thể dùng `findAttribute(...)` với mapper được cung cấp trong lớp `Attributes`:
+When you already know which attribute to look for, you can use `findAttribute(...)` with a mapper provided in the `Attributes` class:
 
 ```java
 import java.lang.classfile.Attributes;
@@ -363,45 +363,45 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`findAttribute(...)` trả về `Optional` vì attribute có thể không xuất hiện. Với attribute cho phép nhiều instance trong cùng cấu trúc, dùng `findAttributes(...)` để lấy danh sách.
+`findAttribute(...)` returns `Optional` because the attribute may not be present. For attributes that allow multiple instances in the same structure, use `findAttributes(...)` to get a list.
 
-### Attribute không phải lúc nào cũng là element thông thường
+### Attributes are not always regular elements
 
-Nhiều attribute được đưa trực tiếp vào element traversal của model bao quanh. Ví dụ, `SignatureAttribute` có thể là `ClassElement`, `FieldElement` hoặc `MethodElement` tùy vị trí xuất hiện. Tuy nhiên, một số attribute gắn chặt với cấu trúc khác được API xử lý như một phần của cấu trúc đó. `LineNumberTable` và local variable tables được biểu diễn qua pseudo-instruction trong `CodeModel`; `BootstrapMethods` được mô hình hóa cùng constant pool; `StackMapTable` cần được đọc tường minh.
+Many attributes are included directly in the element traversal of their enclosing model. For example, `SignatureAttribute` can be a `ClassElement`, `FieldElement`, or `MethodElement` depending on where it appears. However, some attributes tightly coupled to other structures are handled by the API as part of those structures. `LineNumberTable` and local variable tables are represented via pseudo-instructions in `CodeModel`; `BootstrapMethods` is modeled alongside the constant pool; `StackMapTable` must be read explicitly.
 
-Vì vậy, khi cần đầy đủ dữ liệu, hãy xem cả accessor chuyên biệt, `attributes()` và element traversal. Chỉ duyệt `ClassModel` một lượt không có nghĩa mọi chi tiết nhị phân đều xuất hiện như cùng một loại element.
+Therefore, when you need complete data, inspect specialized accessors, `attributes()`, and element traversal together. A single pass over `ClassModel` does not mean every binary detail appears as the same kind of element.
 
-## 9. Attribute chuẩn, custom attribute và unknown attribute
+## 9. Standard attributes, custom attributes, and unknown attributes
 
-Class-File API có các interface cho attribute chuẩn của JVM và một số attribute riêng do nền tảng hoặc công cụ định nghĩa. Tên attribute được truy cập qua `attributeName()`; nội dung được đọc bằng interface chuyên biệt.
+The Class-File API provides interfaces for standard JVM attributes as well as certain platform- or tool-defined attributes. The attribute name is accessed via `attributeName()`; the content is read through specialized interfaces.
 
-Hai trường hợp cần phân biệt:
+Two cases should be distinguished:
 
-- **Custom attribute:** attribute riêng do công cụ hoặc framework định nghĩa. Có thể cung cấp `AttributeMapper` để chuyển đổi giữa dạng byte trong class file và object attribute trong API.
-- **Unknown attribute:** attribute được đọc từ class file nhưng không có mapper phù hợp trong cấu hình hiện tại. API có thể biểu diễn nó bằng `UnknownAttribute`.
+- **Custom attribute:** a proprietary attribute defined by a tool or framework. You can supply an `AttributeMapper` to convert between the byte representation in the class file and the attribute object in the API.
+- **Unknown attribute:** an attribute read from the class file that has no matching mapper in the current configuration. The API may represent it as `UnknownAttribute`.
 
-Khi xây dựng công cụ cần bảo toàn metadata của framework, hãy cấu hình `ClassFile.AttributeMapperOption` phù hợp. Nếu bỏ qua custom/unknown attribute trong quá trình biến đổi, công cụ có thể làm mất thông tin mà framework khác cần.
+When building a tool that must preserve framework metadata, configure `ClassFile.AttributeMapperOption` appropriately. Dropping custom/unknown attributes during transformation can cause the tool to lose information needed by other frameworks.
 
-Attribute có thể phụ thuộc vào constant pool, label hoặc cấu trúc khác. Không nên tự sao chép raw bytes của attribute sang class file mới nếu các chỉ mục hoặc vị trí liên quan đã thay đổi. Hãy dùng mapper và cơ chế transform của API để dữ liệu được xử lý theo ngữ cảnh.
+Attributes can depend on the constant pool, labels, or other structures. Do not manually copy raw attribute bytes into a new class file if the related indices or positions have changed. Use mappers and the API's transform mechanism so the data is handled in context.
 
-## 10. Descriptor, constant pool và generic signature
+## 10. Descriptors, constant pool, and generic signatures
 
-Khi đọc model, ta thường gặp `Utf8Entry`, `ClassEntry` và các loại `PoolEntry` khác. Đây là các biểu diễn có cấu trúc của entry trong constant pool. API cung cấp phương thức chuyển đổi sang symbolic descriptor để tránh phải tự giải mã chuỗi.
+When reading models, we frequently encounter `Utf8Entry`, `ClassEntry`, and other kinds of `PoolEntry`. These are structured representations of entries in the constant pool. The API provides methods to convert them to symbolic descriptors to avoid manually decoding strings.
 
-| Dữ liệu | Dạng raw/constant pool | Dạng biểu tượng |
+| Data | Raw/constant pool form | Symbolic form |
 | --- | --- | --- |
 | Field type | `FieldModel.fieldType()` (`Utf8Entry`) | `FieldModel.fieldTypeSymbol()` (`ClassDesc`) |
 | Method descriptor | `MethodModel.methodType()` (`Utf8Entry`) | `MethodModel.methodTypeSymbol()` (`MethodTypeDesc`) |
-| Class reference | `ClassEntry` | `ClassDesc` qua `asSymbol()` |
-| Generic signature | `SignatureAttribute.signature()` | Có thể phân tích thành `Signature`, `ClassSignature` hoặc `MethodSignature` |
+| Class reference | `ClassEntry` | `ClassDesc` via `asSymbol()` |
+| Generic signature | `SignatureAttribute.signature()` | Can be parsed into `Signature`, `ClassSignature`, or `MethodSignature` |
 
-Descriptor mô tả kiểu mà JVM sử dụng sau type erasure. Generic signature giữ thêm thông tin tham số hóa, ví dụ `List<String>`. Vì thế, công cụ phân tích API công khai, framework hoặc schema generic thường cần đọc cả descriptor và `SignatureAttribute`.
+Descriptors describe the types used by the JVM after type erasure. Generic signatures preserve parameterization information, such as `List<String>`. Consequently, tools analyzing public APIs, frameworks, or generic schemas often need to read both descriptors and `SignatureAttribute`.
 
-`ClassModel.constantPool()` cung cấp góc nhìn chỉ đọc, được nạp lazy, về constant pool. Không cần duyệt constant pool thủ công nếu mục tiêu chỉ là đọc tên field, method hoặc owner của instruction; các model đã cung cấp accessor tương ứng. Hãy dùng constant pool khi cần phân tích các entry hoặc liên kết mà accessor cấp cao không thể hiện trực tiếp.
+`ClassModel.constantPool()` provides a read-only, lazily loaded view of the constant pool. You do not need to traverse the constant pool manually if your goal is simply reading field names, method names, or instruction owners; the models already provide the corresponding accessors. Use the constant pool when you need to analyze entries or links that higher-level accessors do not expose directly.
 
-## 11. Kết hợp duyệt model và element
+## 11. Combining model and element traversal
 
-Ví dụ sau thu thập các lớp được method gọi hoặc truy cập field trong bytecode. Nó minh họa việc đi từ `ClassModel` xuống `MethodModel`, tiếp tục xuống `CodeModel` rồi xử lý instruction:
+The following example collects classes called by methods or accessed via fields in bytecode. It illustrates walking from `ClassModel` down to `MethodModel`, continuing down to `CodeModel`, and then processing instructions:
 
 ```java
 import java.lang.classfile.ClassElement;
@@ -438,57 +438,57 @@ static Set<ClassDesc> findReferencedClasses(ClassModel model) {
 }
 ```
 
-Đây là một phép phân tích dependency ở mức instruction. Nó không bao quát mọi tham chiếu kiểu trong class file: superclass, interface, field descriptor, method descriptor, annotation, generic signature, bootstrap method và các attribute khác cũng có thể chứa tham chiếu lớp. Nếu cần dependency graph đầy đủ, phải mở rộng phạm vi phân tích tương ứng.
+This is an instruction-level dependency analysis. It does not cover every type reference in the class file: superclass, interfaces, field descriptors, method descriptors, annotations, generic signatures, bootstrap methods, and other attributes can also contain class references. If a complete dependency graph is required, expand the analysis scope accordingly.
 
-## 12. Lazy parsing và những giới hạn cần lưu ý
+## 12. Lazy parsing and limitations to watch out for
 
-Các model được tạo lazy, nên `parse(...)` thành công chưa chứng minh mọi phần của class file đều hợp lệ. Một accessor hoặc quá trình duyệt sâu có thể phát hiện lỗi định dạng và ném `IllegalArgumentException` khi phần dữ liệu đó được phân tích.
+Models are created lazily, so a successful `parse(...)` does not prove every part of the class file is valid. An accessor or deep traversal may uncover a format error and throw `IllegalArgumentException` when that section of data is parsed.
 
-Ngoài ra:
+In addition:
 
-- Model immutable nhưng do lazy inflation nên không nên mặc định rằng cùng một model có thể được truy cập đồng thời an toàn từ nhiều thread.
-- Class file phải có phiên bản mà runtime hiện tại hỗ trợ. Công cụ chạy trên JDK cũ có thể không đọc được class file được tạo bởi JDK mới hơn.
-- Một số attribute hoặc debug element có thể vắng mặt do compiler không ghi chúng hoặc do tùy chọn xử lý của `ClassFile`.
-- `MethodModel.code()` có thể rỗng với method không có thân bytecode.
-- `CodeModel` phải được duyệt theo thứ tự vì instruction, label và metadata vị trí có quan hệ thứ tự.
-- Các attribute custom cần mapper tương ứng nếu muốn diễn giải nội dung thay vì chỉ giữ dưới dạng unknown.
+- Models are immutable, but because of lazy inflation you should not assume the same model can be safely accessed concurrently from multiple threads.
+- The class file must have a version supported by the current runtime. A tool running on an older JDK may not be able to read class files generated by a newer JDK.
+- Some attributes or debug elements may be absent because the compiler omitted them or due to `ClassFile` processing options.
+- `MethodModel.code()` can be empty for methods without a bytecode body.
+- `CodeModel` must be traversed in order because instructions, labels, and positional metadata have ordering relationships.
+- Custom attributes require a corresponding mapper if you want to interpret their content instead of keeping them only as unknown.
 
-Với công cụ phân tích class file không tin cậy, hãy xử lý lỗi quanh toàn bộ quá trình đọc accessor và duyệt model, không chỉ quanh lời gọi `parse(...)`.
+For tools analyzing class files from untrusted sources, place error handling around the entire accessor-reading and model-traversal process, not just around the `parse(...)` call.
 
-## 13. Quy trình phân tích một class file
+## 13. Workflow for analyzing a class file
 
-Một quy trình thực tế có thể triển khai như sau:
+A practical workflow can be implemented as follows:
 
-1. **Parse class file:** dùng `ClassFile.of().parse(Path)` hoặc `parse(byte[])` để lấy `ClassModel`.
-2. **Đọc metadata cấp lớp:** tên lớp, superclass, interfaces, flags và class attributes.
-3. **Duyệt field:** đọc tên, descriptor, symbolic type, flags và attributes.
-4. **Duyệt method:** đọc tên, descriptor, symbolic method type, flags và attributes.
-5. **Kiểm tra `code()`:** nếu có `CodeModel`, duyệt instruction, pseudo-instruction và exception handler theo thứ tự.
-6. **Đọc attribute có kiểu:** dùng các interface trong `java.lang.classfile.attribute` và mapper phù hợp.
-7. **Xử lý constant pool khi cần:** ưu tiên symbolic descriptor; chỉ đọc entry trực tiếp khi phân tích yêu cầu chi tiết hơn.
-8. **Xử lý lỗi lazy parsing:** bảo đảm các accessor và traversal được thực hiện trong phạm vi xử lý lỗi thích hợp.
+1. **Parse the class file:** use `ClassFile.of().parse(Path)` or `parse(byte[])` to obtain a `ClassModel`.
+2. **Read class-level metadata:** class name, superclass, interfaces, flags, and class attributes.
+3. **Traverse fields:** read names, descriptors, symbolic types, flags, and attributes.
+4. **Traverse methods:** read names, descriptors, symbolic method types, flags, and attributes.
+5. **Check `code()`:** if a `CodeModel` is present, traverse instructions, pseudo-instructions, and exception handlers in order.
+6. **Read typed attributes:** use the interfaces in `java.lang.classfile.attribute` and appropriate mappers.
+7. **Access the constant pool when needed:** prefer symbolic descriptors; only read entries directly when analysis requires finer detail.
+8. **Handle lazy parsing errors:** ensure accessors and traversals run within appropriate error-handling boundaries.
 
-## 14. Kiến thức cần nhớ
+## 14. Key takeaways
 
-- `ClassModel` là model gốc; `FieldModel`, `MethodModel` và `CodeModel` biểu diễn các phần có cấu trúc của class file.
-- `FieldModel.fieldType()` và `MethodModel.methodType()` trả về descriptor; các phương thức `*Symbol()` cung cấp kiểu biểu tượng `ClassDesc` hoặc `MethodTypeDesc`.
-- Generic signature được lưu riêng trong `SignatureAttribute`; descriptor không giữ lại tham số generic đã bị xóa.
-- `MethodModel.code()` trả về `Optional<CodeModel>` vì abstract/native method có thể không có thân bytecode.
-- `CodeModel` chứa các `CodeElement`; thứ tự instruction và pseudo-instruction có ý nghĩa và phải được giữ khi duyệt hoặc transform.
-- `AttributedElement.attributes()` cung cấp attribute tại cấp class, field, method hoặc code; dùng attribute interface có kiểu để đọc nội dung.
-- Debug metadata được mô hình hóa qua pseudo-instruction và chịu ảnh hưởng của các `ClassFile.Option` tương ứng.
-- Custom attribute cần `AttributeMapper`; attribute không được nhận diện có thể xuất hiện dưới dạng `UnknownAttribute`.
-- Model được parse lazy và có thể phát hiện lỗi khi accessor được gọi; không mặc định dùng chung model giữa nhiều thread.
-- Dùng API final trong JDK 24 trở lên theo JEP 484; không dùng preview JDK 22/23 cho mã mới.
+- `ClassModel` is the root model; `FieldModel`, `MethodModel`, and `CodeModel` represent structured parts of a class file.
+- `FieldModel.fieldType()` and `MethodModel.methodType()` return descriptors; `*Symbol()` methods provide `ClassDesc` or `MethodTypeDesc` symbolic types.
+- Generic signatures are stored separately in `SignatureAttribute`; descriptors do not retain erased generic parameters.
+- `MethodModel.code()` returns `Optional<CodeModel>` because abstract/native methods may lack a bytecode body.
+- `CodeModel` contains `CodeElement`s; the order of instructions and pseudo-instructions is meaningful and must be preserved when traversing or transforming.
+- `AttributedElement.attributes()` provides attributes at the class, field, method, or code level; use typed attribute interfaces to read their contents.
+- Debug metadata is modeled via pseudo-instructions and affected by the corresponding `ClassFile.Option`s.
+- Custom attributes require an `AttributeMapper`; unrecognized attributes may appear as `UnknownAttribute`.
+- Models are parsed lazily and may surface errors when accessors are called; do not share a model across threads by default.
+- Use the final API in JDK 24 or later per JEP 484; do not use JDK 22/23 previews for new code.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — chuẩn hóa Class-File API trong JDK 24.
-- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — mốc preview đầu tiên trong JDK 22.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — mốc preview thứ hai trong JDK 23.
-- [Package `java.lang.classfile` — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — tổng quan model, element, constant pool và attribute.
-- [FieldModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/FieldModel.html) — accessor và attribute của field.
-- [MethodModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html) — descriptor, code và attribute của method.
-- [CodeModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) — instruction, exception handler và code attributes.
-- [AttributedElement — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/AttributedElement.html) — truy cập attribute theo cấu trúc.
-- [Attribute package — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html) — các attribute chuẩn và custom.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — standardization of the Class-File API in JDK 24.
+- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — first preview milestone in JDK 22.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — second preview milestone in JDK 23.
+- [Package `java.lang.classfile` — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — overview of models, elements, constant pool, and attributes.
+- [FieldModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/FieldModel.html) — field accessors and attributes.
+- [MethodModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html) — method descriptors, code, and attributes.
+- [CodeModel — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) — instructions, exception handlers, and code attributes.
+- [AttributedElement — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/AttributedElement.html) — structured attribute access.
+- [Attribute package — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html) — standard and custom attributes.

@@ -1,63 +1,63 @@
-# Quan hệ giữa Markdown, HTML và comment Javadoc truyền thống
+# Relationship Between Markdown, HTML, and Traditional Javadoc Comments
 
-## 1. Bức tranh tổng thể: ba lớp cú pháp, một mục tiêu tài liệu API
+## 1. The Big Picture: Three Syntax Layers, One API Documentation Goal
 
-**JEP 467 — Markdown Documentation Comments** được chuẩn hóa trong **JDK 23**. Từ đó, standard doclet của `javadoc` hỗ trợ cả comment tài liệu truyền thống `/** ... */` và comment tài liệu Markdown `///`. Khả năng này vẫn có mặt trong **JDK 24, 25 LTS, 26 và 27**; **không cần `--enable-preview`**.
+**JEP 467 — Markdown Documentation Comments** was standardized in **JDK 23**. From then on, `javadoc`'s standard doclet supports both traditional `/** ... */` documentation comments and `///` Markdown documentation comments. This capability remains present in **JDK 24, 25 LTS, 26, and 27**; **no `--enable-preview` is needed**.
 
-Bài thuộc chương **Javadoc Markdown** trong module `JAVA_VERSION_JAVA23`. Chủ đề **“Quan hệ giữa Markdown, HTML và comment Javadoc truyền thống”** nhằm trả lời bốn câu hỏi: nguồn Java dùng cú pháp nào; Javadoc parser hiểu nội dung ra sao; HTML xuất ra có cấu trúc gì; và nên chọn phương án nào trên JDK đang sử dụng.
+This lesson belongs to the **Javadoc Markdown** chapter in module `JAVA_VERSION_JAVA23`. The topic **“Relationship Between Markdown, HTML, and Traditional Javadoc Comments”** answers four questions: which syntax Java source uses; how the Javadoc parser interprets content; what structure generated HTML has; and which approach to choose on your current JDK.
 
-Trong một tài liệu API có ba lớp tách biệt:
+API documentation has three distinct layers:
 
-- **Vỏ documentation comment:** `/** ... */` hoặc các dòng `///` liên tiếp. Nó quyết định trình phân tích nào xử lý mô tả.
-- **Ngôn ngữ đánh dấu trong mô tả:** kiểu truyền thống dùng **HTML + văn bản**; kiểu Markdown dùng **CommonMark + GFM pipe tables đơn giản**, và **vẫn có thể chứa HTML**.
-- **Các JavaDoc tags mang ngữ nghĩa Java:** `@param`, `@return`, `@throws`, `{@link ...}`, `{@code ...}`, `{@inheritDoc}`, `{@snippet ...}`. Chúng **dùng được trong cả hai kiểu**, trừ các vị trí được coi là văn bản literal như Markdown code spans/fences.
+- **Documentation comment shell:** `/** ... */` or consecutive `///` lines. This determines which parser processes the description.
+- **Markup language inside the description:** traditional style uses **HTML + text**; Markdown style uses **CommonMark + simple GFM pipe tables**, and **can still contain HTML**.
+- **JavaDoc tags carrying Java semantics:** `@param`, `@return`, `@throws`, `{@link ...}`, `{@code ...}`, `{@inheritDoc}`, `{@snippet ...}`. They **work in both styles**, except inside regions treated as literal text such as Markdown code spans/fences.
 
-Cả hai dạng tài liệu đều được standard doclet biến thành **HTML**. Markdown không phải định dạng đầu ra thay thế HTML của `javadoc`.
+Both documentation styles are turned by the standard doclet into **HTML**. Markdown is not an output format replacing `javadoc`'s HTML.
 
-**Định hướng sử dụng hiện nay:** ưu tiên `///` khi nó làm paragraph, danh sách và ví dụ code dễ đọc hơn; giữ `/** ... */` ở các chỗ đang ổn định; dùng HTML trong `///` khi cần caption, cấu trúc bảng hoặc ngữ nghĩa HTML không thể biểu đạt đầy đủ bằng Markdown. Không ép toàn bộ codebase phải đổi một lần.
+**Current usage direction:** prefer `///` when it makes paragraphs, lists, and code examples easier to read; keep `/** ... */` where existing comments are stable; use HTML inside `///` when needing captions, table structures, or HTML semantics that Markdown cannot express completely. Do not force an entire codebase to migrate all at once.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt traditional Javadoc, Markdown Javadoc, HTML, CommonMark, GFM và JavaDoc tags.
-2. Hiểu comment `/** ... */` **không tự parse Markdown**, trong khi `///` có parser Markdown.
-3. Biết **hai loại comment cùng tồn tại trong một source file**, nhưng một declaration chỉ nhận **một comment gần nhất**.
-4. Kết hợp inline HTML và HTML blocks trong Markdown, tránh đặt Markdown bên trong HTML block rồi mong được render.
-5. Chuyển paragraph, emphasis, lists, links, code, headings và tables từ traditional sang Markdown.
-6. Giữ chính xác `@param`, `@return`, `@throws`, `{@link}` và `{@inheritDoc}`.
-7. Phân biệt Java symbol reference link như `[String]` với text code span `String` và URL link.
-8. Hiểu heading Markdown `#` được doclet tự điều chỉnh mức, khác raw HTML heading.
-9. Tạo tài liệu `doc-files/*.md`, dùng `package-info.java` và nhận biết phạm vi hỗ trợ.
-10. Dùng `javadoc -Xdoclint:all`, kiểm tra generated HTML và chuẩn hóa quy trình review.
+1. Distinguish traditional Javadoc, Markdown Javadoc, HTML, CommonMark, GFM, and JavaDoc tags.
+2. Understand that `/** ... */` comments **do not automatically parse Markdown**, whereas `///` uses a Markdown parser.
+3. Know that **both comment types can coexist in one source file**, while a declaration receives only **the single closest comment**.
+4. Combine inline HTML and HTML blocks inside Markdown, avoiding placing Markdown inside an HTML block expecting it to render.
+5. Convert paragraphs, emphasis, lists, links, code, headings, and tables from traditional style to Markdown.
+6. Accurately preserve `@param`, `@return`, `@throws`, `{@link}`, and `{@inheritDoc}`.
+7. Distinguish Java symbol reference links like `[String]` from code span text `String` and URL links.
+8. Understand that Markdown `#` headings have their levels adjusted automatically by the doclet, unlike raw HTML headings.
+9. Author `doc-files/*.md` docs, use `package-info.java`, and recognize support boundaries.
+10. Run `javadoc -Xdoclint:all`, inspect generated HTML, and standardize a review workflow.
 
-## 2. So sánh nhanh hai kiểu documentation comments
+## 2. Quick Comparison of the Two Documentation Comment Styles
 
-| Tiêu chí | `/** ... */` (truyền thống) | `///` (Markdown) |
+| Criterion | `/** ... */` (Traditional) | `///` (Markdown) |
 | --- | --- | --- |
-| Vỏ cú pháp | Một block comment mở `/**` và đóng `*/`. | Các dòng `///` liên tục trước declaration. |
-| Định dạng chính | HTML 5, văn bản và Javadoc tags. | CommonMark, GFM pipe tables, HTML và Javadoc tags. |
-| Paragraph | `<p>` hoặc cấu trúc HTML. | Dòng `///` trống giữa các đoạn. |
-| Emphasis | `<em>` và `<strong>`. | `*em*` và `**strong**`. |
-| Inline code | `{@code text}` hoặc `<code>text</code>`. | Dấu backtick `code`; cũng hỗ trợ `{@code ...}`. |
-| List | `<ul><li>` và `<ol><li>`. | `- item` hoặc `1. item`. |
-| Link tới Java element | `{@link java.util.List}`. | `[java.util.List]` hoặc `{@link ...}`. |
-| External URL | `<a href="...">...`. | `[text](https://...)` hoặc HTML. |
-| Heading | `<h2>`, `<h4>`: tác giả đặt cấp. | `#`, `##`: doclet tự dịch cấp cho trang. |
-| Code block | `<pre>`/`{@snippet}` khi phù hợp. | Fenced/indented blocks hoặc `{@snippet}`. |
-| Table | HTML table đầy đủ. | GFM pipe table đơn giản, hoặc HTML. |
-| Bảng có caption | HTML `<caption>`. | Nên dùng HTML table. |
-| JavaDoc block tags | `@param`, `@return`, `@throws`. | **Giữ nguyên các tags**. |
-| Output từ standard doclet | HTML pages. | HTML pages. |
-| Toolchain | JDK cũ vẫn hiểu. | `javadoc` **JDK 23+** hoặc công cụ có hỗ trợ tương đương. |
+| Syntax shell | One block comment opening with `/**` and closing with `*/`. | Contiguous `///` lines before declaration. |
+| Primary format | HTML 5, text, and Javadoc tags. | CommonMark, GFM pipe tables, HTML, and Javadoc tags. |
+| Paragraphs | `<p>` or HTML structure. | Empty `///` line between paragraphs. |
+| Emphasis | `<em>` and `<strong>`. | `*em*` and `**strong**`. |
+| Inline code | `{@code text}` or `<code>text</code>`. | Backticks `code`; also supports `{@code ...}`. |
+| Lists | `<ul><li>` and `<ol><li>`. | `- item` or `1. item`. |
+| Link to Java element | `{@link java.util.List}`. | `[java.util.List]` or `{@link ...}`. |
+| External URL | `<a href="...">...`. | `[text](https://...)` or HTML. |
+| Headings | `<h2>`, `<h4>`: author sets exact level. | `#`, `##`: doclet adjusts level to fit the page. |
+| Code blocks | `<pre>`/`{@snippet}` when appropriate. | Fenced/indented blocks or `{@snippet}`. |
+| Tables | Full HTML table. | Simple GFM pipe table, or HTML. |
+| Table with caption | HTML `<caption>`. | Prefer an HTML table. |
+| JavaDoc block tags | `@param`, `@return`, `@throws`. | **Tags preserved unchanged**. |
+| Output from standard doclet | HTML pages. | HTML pages. |
+| Toolchain | Older JDKs still understand it. | `javadoc` **JDK 23+** or equivalent supporting tools. |
 
-**Không diễn giải sai:** JDK 23 đưa ra **cách viết mới**, không phải bãi bỏ cách viết trước. Nếu một dự án vẫn dùng traditional comments thì không vì thế mà trở thành lỗi thời.
+**Do not misinterpret:** JDK 23 introduced a **new writing style**, not a deprecation of the previous style. If a project continues using traditional comments, that does not make it obsolete.
 
-### 2.1. Pipeline tổng quát
+### 2.1. Overall Pipeline
 
 ```mermaid
 flowchart TD
-    A["Java source declaration"] --> B{"Kiểu documentation comment?"}
+    A["Java source declaration"] --> B{"Documentation comment style?"}
     B -->|"Traditional"| C["HTML + JavaDoc tags"]
     B -->|"Markdown"| D["CommonMark + HTML + JavaDoc tags"]
     C --> E["Standard javadoc doclet"]
@@ -67,260 +67,260 @@ flowchart TD
     G --> H["Review semantics, links, accessibility"]
 ```
 
-Nên phân biệt **mã nguồn**, **parser**, **output HTML** và **trải nghiệm người đọc**. Một comment nhìn đẹp trong IDE chưa chắc được render đúng khi pipeline CI dùng JDK khác hoặc custom doclet.
+Distinguish **source code**, **parser**, **HTML output**, and **reader experience**. A comment that looks nice in an IDE is not guaranteed to render properly when the CI pipeline runs a different JDK or custom doclet.
 
-## 3. Traditional comment `/** ... */` và HTML
+## 3. Traditional `/** ... */` Comments and HTML
 
-Traditional documentation comment phải đặt ngay trước declaration Java:
+A traditional documentation comment must sit immediately before a Java declaration:
 
 ```java
 /**
- * Tính tổng hai số nguyên.
+ * Sums two integers.
  *
- * <p>Đây là đoạn thứ hai chứa <strong>HTML</strong>.</p>
+ * <p>This is the second paragraph containing <strong>HTML</strong>.</p>
  *
- * @param left số hạng đầu
- * @param right số hạng sau
- * @return tổng, nếu không bị tràn
- * @throws ArithmeticException nếu phép cộng bị tràn số
+ * @param left first addend
+ * @param right second addend
+ * @return sum, if no overflow occurs
+ * @throws ArithmeticException if addition overflows
  */
 public static int add(int left, int right) {
     return Math.addExact(left, right);
 }
 ```
 
-Những điểm cần hiểu:
+Key points:
 
-- `<p>`, `<strong>`, `<em>`, `<ul>`, `<table>` là HTML markup.
-- `{@code ...}`, `{@link ...}` là **inline JavaDoc tags**, không phải HTML tags.
-- `@param`, `@return`, `@throws` là **block Javadoc tags**.
-- Javadoc bỏ phần tiền tố `*` trong cách viết truyền thống theo những quy tắc indentation riêng.
-- Chuỗi `*/` kết thúc Java block comment nên **không thể viết nguyên văn bên trong** như dữ liệu tùy ý.
+- `<p>`, `<strong>`, `<em>`, `<ul>`, `<table>` are HTML markup.
+- `{@code ...}`, `{@link ...}` are **inline JavaDoc tags**, not HTML tags.
+- `@param`, `@return`, `@throws` are **block Javadoc tags**.
+- Javadoc strips the `*` prefix in traditional style according to its own indentation rules.
+- The `*/` sequence ends a Java block comment, so **it cannot be written verbatim inside** as arbitrary data.
 
-### 3.1. Traditional comment không tự hỗ trợ Markdown
+### 3.1. Traditional Comments Do Not Automatically Support Markdown
 
 ```java
 /**
- * Dòng **rất quan trọng** này chứa dấu hoa thị Markdown.
- * Dòng `value` có backticks.
+ * This **very important** line contains Markdown asterisks.
+ * This `value` line has backticks.
  */
 public void sample() { }
 ```
 
-Cách này **không tương đương** viết `<strong>rất quan trọng</strong>` và `{@code value}`. Traditional comment được diễn giải theo HTML/Javadoc, **không kích hoạt CommonMark chỉ vì có dấu `*` hoặc backtick**.
+This **is not equivalent** to writing `<strong>very important</strong>` and `{@code value}`. Traditional comments are interpreted as HTML/Javadoc and **do not activate CommonMark just because asterisks or backticks appear**.
 
-Muốn trình bày đúng mà vẫn giữ traditional:
+To format properly while staying traditional:
 
 ```java
 /**
- * Dòng <strong>rất quan trọng</strong> này dùng HTML.
- * Dòng {@code value} dùng inline JavaDoc tag.
+ * This <strong>very important</strong> line uses HTML.
+ * This {@code value} line uses an inline JavaDoc tag.
  */
 public void sample() { }
 ```
 
-Traditional Javadoc vẫn phù hợp với thư viện có tài liệu lâu năm, các bảng HTML phức tạp hoặc tooling phải hỗ trợ compiler/Javadoc cũ. Trên JDK 27 nó **không phải API legacy đã bị deprecate**.
+Traditional Javadoc remains appropriate for libraries with long-standing documentation, complex HTML tables, or tooling that must support older compilers/Javadocs. On JDK 27 it is **not a deprecated legacy API**.
 
-### 3.2. `/* ... */` khác `/** ... */`
+### 3.2. `/* ... */` Differs from `/** ... */`
 
 ```java
-/* Đây chỉ là comment Java thông thường. */
+/* This is just an ordinary Java comment. */
 private int counter;
 
-/** Đây là documentation comment truyền thống. */
+/** This is a traditional documentation comment. */
 public int counter() { return counter; }
 ```
 
-Một dấu `*` hay hai dấu `*` sau dấu `/` quyết định compiler/doclet phân loại comment. Đừng giả định tất cả block comments đều xuất hiện trong Javadoc HTML.
+One `*` versus two `*` characters after `/` determines how the compiler/doclet classifies the comment. Do not assume all block comments appear in Javadoc HTML.
 
-## 4. Markdown `///`: quy tắc liền dòng và giữ indentation
+## 4. Markdown `///`: Line Continuity and Indentation Preservation
 
-Từ JDK 23, các dòng Java line comments bắt đầu bằng `///`, **liền nhau**, được nhận như documentation comment Markdown:
+Since JDK 23, contiguous Java line comments starting with `///` are recognized as Markdown documentation comments:
 
 ```java
-/// Tính tổng hai số nguyên.
+/// Sums two integers.
 ///
-/// Đây là mô tả **Markdown**:
+/// This is a **Markdown** description:
 ///
-/// - Thao tác dùng `Math.addExact`.
-/// - Phép tính phát hiện overflow.
+/// - Operation uses `Math.addExact`.
+/// - Addition detects overflow.
 ///
-/// @param left số hạng đầu
-/// @param right số hạng sau
-/// @return tổng nếu hợp lệ
-/// @throws ArithmeticException nếu bị tràn số
+/// @param left first addend
+/// @param right second addend
+/// @return sum if valid
+/// @throws ArithmeticException if overflow occurs
 public static int add(int left, int right) {
     return Math.addExact(left, right);
 }
 ```
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. Mỗi dòng thuộc comment tài liệu cần có `///` sau optional leading whitespace.
-2. Dòng trống **bên trong documentation comment** phải viết `///` riêng.
-3. Một dòng trống thuần, không có `///`, **ngắt thành hai comment khác nhau**.
-4. Sau khi bỏ indentation chung tối thiểu, khoảng trắng còn lại **có ý nghĩa** với Markdown lists, code blocks, line breaks.
-5. Vẫn phải đặt comment ngay trước declaration, **trước annotation và modifiers**.
-6. Một comment có thể có main description và các block tags, không phải chỉ là text Markdown.
+1. Each line of the doc comment needs `///` after optional leading whitespace.
+2. Blank lines **inside the documentation comment** must be written as their own `///`.
+3. A plain blank line without `///` **breaks it into two distinct comments**.
+4. After stripping the minimum common indentation, remaining whitespace **carries meaning** for Markdown lists, code blocks, and line breaks.
+5. The comment must still sit immediately before the declaration, **before annotations and modifiers**.
+6. A comment can contain both a main description and block tags, not merely plain Markdown prose.
 
-### 4.1. Ví dụ đúng: dòng trống có `///`
+### 4.1. Correct Example: Empty `///` Line
 
 ```java
-/// Mô tả thứ nhất.
+/// First description.
 ///
-/// Mô tả thứ hai vẫn thuộc cùng một comment.
+/// Second description still belongs to the same comment.
 ///
-/// @return kết quả
+/// @return result
 public int answer() { return 42; }
 ```
 
-### 4.2. Ví dụ sai: dòng trống thuần chia đôi comment
+### 4.2. Incorrect Example: Plain Blank Line Splits the Comment in Two
 
 ```java
-/// Mô tả này bị tách khỏi phần phía dưới.
+/// This description is split from the section below.
 
-/// Chỉ mô tả này gần method nhất.
-/// @return kết quả
+/// Only this description is closest to the method.
+/// @return result
 public int answer() { return 42; }
 ```
 
-Khi có hai nhóm, Javadoc chỉ sử dụng comment gần declaration hơn; phần trước có thể trở thành **dangling documentation comment**. Trên JDK hỗ trợ, dùng `javac -Xlint:dangling-doc-comments` để phát hiện.
+When two groups exist, Javadoc uses only the comment closer to the declaration; the earlier part can become a **dangling documentation comment**. On supporting JDKs, run `javac -Xlint:dangling-doc-comments` to detect them.
 
-### 4.3. Indentation vẫn ảnh hưởng nội dung
+### 4.3. Indentation Still Affects Content
 
 ```java
-/// Danh sách:
+/// List:
 ///
-/// - Mục cấp 1
-///   - Mục cấp 2
+/// - Level-1 item
+///   - Level-2 item
 ///
-///     Code được thụt trong khối.
+///     Code indented inside the block.
 public void nested() { }
 ```
 
-Đừng dùng formatter xóa mọi indentation/trailing spaces trong `///`, bởi Markdown dựa vào chúng để quyết định nesting và các loại block.
+Do not let a formatter strip all indentation/trailing spaces inside `///`, because Markdown relies on them for nesting and block types.
 
-## 5. Hai kiểu comments có thể cùng tồn tại trong một Java file
+## 5. Both Comment Styles Can Coexist in One Java File
 
-Bạn có thể dùng traditional comment cho một method và Markdown cho method khác:
+You can use a traditional comment on one method and Markdown on another:
 
 ```java
 /**
- * Phiên bản tài liệu dùng <em>HTML</em>.
+ * Documentation version using <em>traditional HTML</em>.
  *
- * @return văn bản
+ * @return text
  */
 public String oldStyle() { return "old"; }
 
-/// Phiên bản tài liệu dùng *Markdown*.
+/// Documentation version using *Markdown*.
 ///
-/// @return văn bản
+/// @return text
 public String newStyle() { return "new"; }
 ```
 
-**Không bắt buộc cả repository phải chuyển sang `///`.** Trên JDK 23–27, hai cách viết đều được standard doclet chấp nhận.
+**You do not have to convert an entire repository to `///`.** On JDK 23–27, both styles are accepted by the standard doclet.
 
-### 5.1. Chỉ một comment có hiệu lực trên mỗi declaration
+### 5.1. Only One Comment Takes Effect per Declaration
 
 ```java
-/** Comment truyền thống thứ nhất. */
-/// Comment Markdown thứ hai.
+/** First traditional comment. */
+/// Second Markdown comment.
 public void doWork() { }
 ```
 
-Hai comments **không cộng dồn**. Chỉ comment gần declaration nhất được gắn vào tài liệu method. Khi migrate từ `/** ... */` sang `///`, phải **chuyển toàn bộ nội dung có nghĩa** rồi loại comment cũ, không xếp hai comment sát nhau để “kế thừa”.
+Two comments **do not accumulate**. Only the comment closest to the declaration attaches to the method's documentation. When migrating from `/** ... */` to `///`, **transfer all meaningful content** and remove the old comment rather than stacking two comments expecting inheritance.
 
-### 5.2. Comment phải đứng trước annotation
+### 5.2. Comments Must Precede Annotations
 
 ```java
-/// Mô tả việc chuyển đối tượng thành chuỗi.
+/// Describes converting the object to a string.
 @Override
 public String toString() {
     return "demo";
 }
 ```
 
-Đúng: comment nằm trước `@Override`. Đặt comment sau `@Override` hoặc chen vào giữa modifier và declaration có thể làm comment không được gắn như ý. Đây là quy tắc vị trí chung của Javadoc, không phải lỗi Markdown riêng.
+Correct: the comment precedes `@Override`. Placing the comment after `@Override` or between a modifier and the declaration can prevent attachment as intended. This is a general Javadoc placement rule, not a Markdown-specific bug.
 
-## 6. Quy đổi cú pháp HTML sang Markdown
+## 6. Converting HTML Syntax to Markdown
 
-Bảng bên dưới dùng để hướng dẫn migration, **không phải công thức bảo đảm output DOM giống từng byte**:
+The table below guides migration, **not a formula guaranteeing byte-for-byte identical DOM output**:
 
-| Tác vụ | Traditional HTML/Javadoc | Markdown `///` |
+| Task | Traditional HTML/Javadoc | `///` Markdown |
 | --- | --- | --- |
-| Tách paragraph | `<p>` | Một dòng `///` trống. |
-| In nghiêng | `<em>text</em>` | `*text*`. |
-| In đậm | `<strong>text</strong>` | `**text**`. |
-| Inline code | `{@code foo()}` / `<code>foo()</code>` | `foo()` giữa cặp backticks. |
+| Separate paragraphs | `<p>` | One empty `///` line. |
+| Italics | `<em>text</em>` | `*text*`. |
+| Bold | `<strong>text</strong>` | `**text**`. |
+| Inline code | `{@code foo()}` / `<code>foo()</code>` | `foo()` between backticks. |
 | Bullet list | `<ul><li>A</li><li>B</li></ul>` | `- A`, `- B`. |
 | Numbered list | `<ol><li>...</li></ol>` | `1. ...`, `2. ...`. |
 | HTTP link | `<a href="https://example.org">docs</a>` | `[docs](https://example.org)`. |
 | API link | `{@link java.util.List}` | `[java.util.List]`. |
-| API link, custom text | `{@linkplain java.util.List danh sách}` | `[danh sách][java.util.List]`. |
-| Heading của method | `<h4>Ví dụ</h4>` | `# Ví dụ` và doclet tự điều chỉnh. |
-| Code block | `<pre>` hoặc `{@snippet}`. | Fence `~~~java` hoặc `{@snippet}`. |
-| Bảng nhỏ | HTML `<table>`. | GFM pipe table. |
-| Bảng có caption | HTML `<caption>`. | **Giữ HTML**. |
-| Contract tags | `@param`, `@return`, `@throws`. | **Giữ nguyên**. |
+| API link, custom text | `{@linkplain java.util.List list}` | `[list][java.util.List]`. |
+| Method heading | `<h4>Example</h4>` | `# Example` and the doclet adjusts automatically. |
+| Code block | `<pre>` or `{@snippet}`. | `~~~java` fence or `{@snippet}`. |
+| Small table | HTML `<table>`. | GFM pipe table. |
+| Table with caption | HTML `<caption>`. | **Keep HTML**. |
+| Contract tags | `@param`, `@return`, `@throws`. | **Keep unchanged**. |
 
-Tuy Markdown giảm nhiều cú pháp HTML lặp lại, **raw HTML vẫn hợp lệ trong Markdown**. Không nên đổi tất cả HTML nếu HTML có khả năng riêng cần giữ.
+Although Markdown cuts down repetitive HTML syntax, **raw HTML remains valid inside Markdown**. Do not convert all HTML if that HTML provides capabilities worth preserving.
 
-### 6.1. Paragraph khác một lần xuống dòng
+### 6.1. Paragraphs Differ from Single Line Breaks
 
 ```java
-/// Câu trên dòng thứ nhất.
-/// Câu trên dòng thứ hai vẫn cùng paragraph.
+/// Sentence on first line.
+/// Sentence on second line is still the same paragraph.
 ///
-/// Đây mới là paragraph thứ hai.
+/// Only this is the second paragraph.
 public void paragraphs() { }
 ```
 
-Một newline thông thường trong CommonMark không nhất thiết biến thành `<br>`. Với văn bản tài liệu, ưu tiên paragraphs đúng nghĩa thay vì thêm nhiều `<br>` để ép dòng.
+A regular newline in CommonMark does not necessarily turn into `<br>`. For prose documentation, prefer proper paragraphs instead of scattering `<br>` tags to force line breaks.
 
-Trong traditional:
+In traditional style:
 
 ```java
 /**
- * Đây là paragraph thứ nhất.
- * <p>Đây là paragraph thứ hai.</p>
+ * This is the first paragraph.
+ * <p>This is the second paragraph.</p>
  */
 public void paragraphs() { }
 ```
 
-Khi đổi markup, kiểm tra HTML được sinh thay vì chỉ so số dòng trong source.
+When switching markup, inspect the generated HTML rather than merely counting lines in source.
 
-## 7. JavaDoc tags vẫn giữ nguyên trong Markdown
+## 7. JavaDoc Tags Stay Intact in Markdown
 
-Các **inline tags** thường gặp:
+Common **inline tags**:
 
-- `{@link ...}`: liên kết tới Java symbol.
-- `{@linkplain ...}`: liên kết với text không buộc font code.
-- `{@code ...}`: code literal.
-- `{@literal ...}`: text literal.
-- `{@inheritDoc}`: kế thừa tài liệu từ supertype.
-- `{@snippet ...}`: code example có cơ chế hỗ trợ riêng.
-- `{@summary ...}`: giúp xác định summary đầu tài liệu.
-- `{@value ...}`: liên kết/hiển thị giá trị field phù hợp.
+- `{@link ...}`: links to a Java symbol.
+- `{@linkplain ...}`: links with text not forced into code font.
+- `{@code ...}`: literal code.
+- `{@literal ...}`: literal text.
+- `{@inheritDoc}`: inherits documentation from a supertype.
+- `{@snippet ...}`: code example with dedicated snippet support.
+- `{@summary ...}`: helps define the opening summary sentence.
+- `{@value ...}`: links/displays a constant field's value.
 
-Các **block tags** thường gặp:
+Common **block tags**:
 
 - `@param`, `@return`, `@throws`/`@exception`.
 - `@see`, `@since`, `@deprecated`.
-- `@implSpec`, `@implNote` và các tag chuẩn/custom được doclet hỗ trợ.
+- `@implSpec`, `@implNote`, and standard/custom tags supported by the doclet.
 
-**Không hiểu nhầm:** Chuyển sang Markdown không làm `@param` biến thành bullet list, cũng không làm `{@link}` trở nên không hợp lệ.
+**Do not misunderstand:** Switching to Markdown does not turn `@param` into a bullet list item, nor does it invalidate `{@link}`.
 
-### 7.1. Cùng một hợp đồng method bằng hai dạng
+### 7.1. Same Method Contract in Two Styles
 
 Traditional:
 
 ```java
 /**
- * Chuẩn hóa chuỗi đầu vào.
+ * Normalizes the input string.
  *
- * @param text chuỗi không được là {@code null}
- * @return kết quả được cắt khoảng trắng hai đầu
- * @throws NullPointerException nếu {@code text} là {@code null}
+ * @param text string that must not be {@code null}
+ * @return result with leading and trailing whitespace trimmed
+ * @throws NullPointerException if {@code text} is {@code null}
  */
 public static String normalize(String text) {
     return text.trim();
@@ -330,39 +330,39 @@ public static String normalize(String text) {
 Markdown:
 
 ```java
-/// Chuẩn hóa chuỗi đầu vào.
+/// Normalizes the input string.
 ///
-/// @param text chuỗi không được là `null`
-/// @return kết quả được cắt khoảng trắng hai đầu
-/// @throws NullPointerException nếu `text` là `null`
+/// @param text string that must not be `null`
+/// @return result with leading and trailing whitespace trimmed
+/// @throws NullPointerException if `text` is `null`
 public static String normalize(String text) {
     return text.trim();
 }
 ```
 
-Ở ví dụ thứ hai, `null` và `text` được bao bởi backticks trong nội dung thực tế, tạo code spans. Javadoc vẫn hiểu các block tags như cũ.
+In the second example, `null` and `text` are wrapped in backticks in real content, forming code spans. Javadoc still processes the block tags as before.
 
-### 7.2. Main description phải đứng trước block tags
+### 7.2. Main Description Must Precede Block Tags
 
 ```java
-/// Tính số lượng phần tử.
+/// Counts the number of elements.
 ///
-/// @return tổng số phần tử
-/// Dòng này tiếp tục nội dung của @return,
-/// không quay lại làm main description.
+/// @return total number of elements
+/// This line continues @return's content,
+/// and does not return to the main description.
 public int count() { return 0; }
 ```
 
-Khi bắt đầu một `@return` hay `@param`, phần sau là **nội dung tag** cho tới tag kế tiếp hoặc hết comment. Muốn có paragraph mô tả độc lập, đặt nó **trước tag đầu tiên**.
+Once `@return` or `@param` begins, everything afterward is **tag content** until the next tag or the end of the comment. If you want an independent description paragraph, put it **before the first tag**.
 
-### 7.3. `{@inheritDoc}` hỗ trợ mix traditional và Markdown
+### 7.3. `{@inheritDoc}` Supports Mixing Traditional and Markdown
 
 ```java
 interface Processor {
     /**
-     * Xử lý một chuỗi.
+     * Processes a string.
      *
-     * @param value nội dung
+     * @param value content
      */
     void process(String value);
 }
@@ -370,7 +370,7 @@ interface Processor {
 final class ProcessorImpl implements Processor {
     /// {@inheritDoc}
     ///
-    /// Triển khai này ghi dữ liệu đã nhận.
+    /// This implementation logs the received data.
     @Override
     public void process(String value) {
         System.out.println(value);
@@ -378,245 +378,245 @@ final class ProcessorImpl implements Processor {
 }
 ```
 
-Quy tắc kế thừa dựa trên **method inheritance** chứ không yêu cầu parent và child cùng dùng một định dạng comment. Đừng lạm dụng `{@inheritDoc}` trên method không override/implement được tài liệu tương ứng.
+Inheritance follows **method inheritance** rules rather than requiring parent and child to share the same comment format. Do not misuse `{@inheritDoc}` on methods without matching inherited documentation.
 
-## 8. Link syntax: URL, Java symbol và inline code không giống nhau
+## 8. Link Syntax: URLs, Java Symbols, and Inline Code Are Not Alike
 
-### 8.1. URL link
+### 8.1. URL Links
 
 ```java
-/// Xem [Java Documentation](https://docs.oracle.com/en/java/).
+/// See [Java Documentation](https://docs.oracle.com/en/java/).
 public void help() { }
 ```
 
-Đây là **Markdown URL link**. Trong traditional, tác giả có thể dùng `<a href="...">...`.
+This is a **Markdown URL link**. In traditional style, authors would write `<a href="...">...`.
 
-### 8.2. Reference links tự nhận Java symbols
+### 8.2. Reference Links Automatically Recognize Java Symbols
 
 ```java
 import java.util.List;
 
-/// Trả về một [List].
+/// Returns a [List].
 ///
-/// Xem thêm [String], [String#chars()] và [java.util.Map].
+/// See also [String], [String#chars()], and [java.util.Map].
 ///
-/// Cũng có thể ghi [một danh sách][java.util.List].
+/// Can also write [a list][java.util.List].
 ///
-/// @return danh sách tên
+/// @return list of names
 public List<String> names() {
-    return List.of("An", "Bình");
+    return List.of("An", "Binh");
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `[List]` là JavaDoc reference link tới type nếu được resolve bằng import/package/context.
-- `[String#chars()]` liên kết tới method.
-- `[một danh sách][java.util.List]` có text tùy ý, tương tự `{@linkplain java.util.List một danh sách}`.
-- `[java.base/]` có thể liên kết tới module, `[java.util]` tới package.
-- `[text](https://...)` là URL link, không tự link tới symbol.
-- `List` giữa backticks chỉ là **code span**, không nhất thiết có hyperlink.
+- `[List]` is a JavaDoc reference link to the type if resolved via import/package/context.
+- `[String#chars()]` links to the method.
+- `[a list][java.util.List]` uses custom prose, similar to `{@linkplain java.util.List a list}`.
+- `[java.base/]` can link to a module, `[java.util]` to a package.
+- `[text](https://...)` is a URL link, not an automatic symbol link.
+- `List` inside backticks is just a **code span**, without creating a hyperlink.
 
-Đừng đánh đồng “nhìn như tên class” với “đã tạo hyperlink”. Với API, links đúng làm tài liệu hữu ích hơn rất nhiều.
+Do not equate “looks like a class name” with “created a hyperlink.” In APIs, accurate links make documentation far more useful.
 
-### 8.3. Escape ký tự `[ ]` trong tên method có mảng
+### 8.3. Escaping `[ ]` in Method Names Taking Arrays
 
-Một Java symbol reference tới `String.copyValueOf(char[])` có dấu ngoặc vuông trong type `char[]`. Với Markdown reference label, phải escape chúng theo CommonMark:
+A Java symbol reference to `String.copyValueOf(char[])` contains square brackets in type `char[]`. Inside a Markdown reference label, escape them per CommonMark:
 
 ```java
-/// Gọi [String#copyValueOf(char\[\])] nếu có mảng `char`.
+/// Call [String#copyValueOf(char\[\])] if holding a `char` array.
 public void arrayLink() { }
 ```
 
-Nếu không escape `[ ]`, parser Markdown có thể hiểu sai ranh giới reference label. Khi link unresolved, `-Xdoclint` và xem generated HTML giúp phát hiện.
+Without escaping `[ ]`, the Markdown parser can misread the reference label boundary. When links fail to resolve, `-Xdoclint` and inspecting generated HTML catch the problem.
 
-### 8.4. Explicit reference definitions có phạm vi giới hạn
+### 8.4. Explicit Reference Definitions Have Limited Scope
 
 ```java
-/// Đọc [quy chuẩn nhóm][guide].
+/// Read the [team standard][guide].
 ///
 /// [guide]: https://example.org/java-docs
 public void seeGuide() { }
 ```
 
-Definition `[guide]` phải ở **cùng documentation comment**, không nằm ở comment của class/method khác. Một reference dùng trong main description không thể trỏ đến definition nằm trong phần của `@return` hay tag khác. Với câu summary đầu tiên, tránh phụ thuộc vào user-defined reference labels được định nghĩa tận phía sau; dùng link inline khi cần.
+The `[guide]` definition must sit in **the same documentation comment**, not in another class/method's comment. A reference used in the main description cannot target a definition sitting inside `@return` or another tag. In the first summary sentence, avoid relying on user-defined reference labels defined later; use an inline link when needed.
 
-## 9. HTML trong `///`: inline HTML khác HTML block
+## 9. HTML Inside `///`: Inline HTML Differs from HTML Blocks
 
-Markdown Javadoc **cho phép chèn HTML**. Điều này không có nghĩa mọi tổ hợp HTML và Markdown luôn được parse như nhau.
+Markdown Javadoc **allows embedding HTML**. That does not mean every combination of HTML and Markdown parses the same way.
 
 ### 9.1. Inline HTML
 
 ```java
-/// Diện tích đo bằng m<sup>2</sup>.
+/// Area measured in m<sup>2</sup>.
 ///
-/// <span class="note">Lưu ý cho người đọc.</span>
+/// <span class="note">Note for readers.</span>
 public void area() { }
 ```
 
-Inline HTML phù hợp với phần tử HTML không có Markdown tương đương gọn và rõ. Nên giữ đơn giản, tránh inline CSS phức tạp gây lệ thuộc Javadoc theme.
+Inline HTML suits HTML elements lacking a clean, concise Markdown equivalent. Keep it simple, avoiding complex inline CSS coupled tightly to a Javadoc theme.
 
-### 9.2. Markdown không parse bên trong HTML block
+### 9.2. Markdown Does Not Parse Inside an HTML Block
 
 ```java
 /// <div>
-/// **Dòng này trong HTML block không được parse Markdown strong.**
+/// **This line inside an HTML block is not parsed as Markdown strong.**
 /// </div>
 ///
-/// **Dòng này** nằm ngoài HTML block và là Markdown strong.
+/// **This line** sits outside the HTML block and becomes Markdown strong.
 public void mixed() { }
 ```
 
-Theo quy tắc **CommonMark HTML blocks**, Markdown syntax trong HTML block được coi là raw text thay vì trở thành `<strong>` hay danh sách Markdown. Bởi vậy **không đặt `**bold**` hoặc pipe tables bên trong `<div>`/`<table>` rồi mong doclet tự diễn giải**.
+Per **CommonMark HTML block** rules, Markdown syntax inside an HTML block is treated as raw text rather than turning into `<strong>` or a Markdown list. Therefore **never put `**bold**` or pipe tables inside `<div>`/`<table>` expecting the doclet to interpret them**.
 
-Nếu muốn danh sách trong HTML block, viết HTML list:
+To put a list inside an HTML block, write an HTML list:
 
 ```java
 /// <div>
 /// <ul>
-/// <li>Bước một</li>
-/// <li>Bước hai</li>
+/// <li>Step one</li>
+/// <li>Step two</li>
 /// </ul>
 /// </div>
 public void htmlList() { }
 ```
 
-Hoặc bỏ HTML block, dùng Markdown list:
+Or drop the HTML block and use a Markdown list:
 
 ```java
-/// Các bước:
+/// Steps:
 ///
-/// - Bước một
-/// - Bước hai
+/// - Step one
+/// - Step two
 public void markdownList() { }
 ```
 
-### 9.3. Không lồng GFM table vào `<table>`
+### 9.3. Do Not Nest a GFM Table Inside `<table>`
 
-**Sai mục đích**:
+**Wrong purpose**:
 
 ```java
 /// <table>
-/// | Tên | Giá trị |
+/// | Name | Value |
 /// | --- | --- |
 /// | A | 1 |
 /// </table>
 public void wrongTable() { }
 ```
 
-Đây không phải cách tạo HTML table có các hàng/cột tương ứng với GFM table, vì parser đang ở **HTML block**. Hãy viết **bảng GFM thuần** hoặc **bảng HTML thuần**.
+This does not build an HTML table with rows/columns matching the GFM table, because the parser is inside an **HTML block**. Write either a **pure GFM table** or a **pure HTML table**.
 
-### 9.4. Raw HTML phải được review
+### 9.4. Raw HTML Must Be Reviewed
 
-Dù dùng traditional hay Markdown:
+Whether using traditional or Markdown style:
 
-- Viết HTML 5 hợp lệ và có semantic meaning.
-- Tránh tự tạo `id` trùng với anchor JavaDoc-generated.
-- Kiểm tra links, heading hierarchy, captions và screen reader support.
-- Không nhúng HTML/JS lấy từ dữ liệu chưa được kiểm duyệt.
-- Không nghĩ standard doclet sẽ tự sửa/sanitize mọi lỗi HTML.
+- Write valid, semantic HTML 5.
+- Avoid creating `id`s colliding with JavaDoc-generated anchors.
+- Check links, heading hierarchy, captions, and screen-reader support.
+- Never embed HTML/JS sourced from unvetted data.
+- Do not assume the standard doclet automatically fixes/sanitizes all broken HTML.
 
-**`javadoc` không phải HTML validator đầy đủ.** Doclint hỗ trợ tìm lỗi, nhưng luôn kiểm tra HTML output nếu có raw markup.
+**`javadoc` is not a full HTML validator.** Doclint helps catch errors, yet always inspect HTML output when raw markup is present.
 
-## 10. Headings: cấp Markdown `#` không giống raw HTML `<h2>`
+## 10. Headings: Markdown `#` Levels Differ from Raw HTML `<h2>`
 
-Trong documentation comment traditional dùng HTML, specification khuyến nghị:
+In traditional HTML documentation comments, the specification recommends:
 
-- Với module/package/type descriptions, headings trong comment bắt đầu từ **`<h2>`**.
-- Với method/constructor/field descriptions, headings bắt đầu từ **`<h4>`**.
-- Với standalone HTML pages trong `doc-files`, heading có thể bắt đầu **`<h1>`**.
+- For module/package/type descriptions, headings inside comments start at **`<h2>`**.
+- For method/constructor/field descriptions, headings start at **`<h4>`**.
+- For standalone HTML pages in `doc-files`, headings may start at **`<h1>`**.
 
-Đây là cấp heading trong **generated HTML page**, nơi standard doclet đã tạo heading cho module/class/method.
+Those are heading levels inside the **generated HTML page**, where the standard doclet has already emitted headings for the module/class/method.
 
-### 10.1. Traditional method comment
+### 10.1. Traditional Method Comment
 
 ```java
 /**
- * Tính chiều dài.
+ * Computes length.
  *
- * <h4>Ví dụ</h4>
- * <p>Sử dụng phương thức này trong ứng dụng gọi.</p>
+ * <h4>Example</h4>
+ * <p>Call this method from the client application.</p>
  */
 public int length() { return 1; }
 ```
 
-### 10.2. Markdown method comment
+### 10.2. Markdown Method Comment
 
 ```java
-/// Tính chiều dài.
+/// Computes length.
 ///
-/// # Ví dụ
+/// # Example
 ///
-/// Sử dụng phương thức này trong ứng dụng gọi.
+/// Call this method from the client application.
 ///
-/// ## Lưu ý
+/// ## Note
 ///
-/// Đây là nội dung heading cấp con.
+/// This is sub-heading content.
 public int length() { return 1; }
 ```
 
-Trong `///`, Markdown heading **bắt đầu bằng `#` cho heading cấp cao nhất**; Javadoc tự chuyển sang heading level phù hợp khi tạo HTML. **Đừng copy `<h4>` thành `####`** như một phép thay máy móc, vì doclet đã tự điều chỉnh ngữ cảnh.
+Inside `///`, Markdown headings **start at `#` for the top-level heading**; Javadoc shifts it to the right heading level when generating HTML. **Do not mechanically turn `<h4>` into `####`**, because the doclet already adjusts for context.
 
-### 10.3. HTML headings bên trong Markdown
+### 10.3. HTML Headings Inside Markdown
 
 ```java
-/// Tính chiều dài.
+/// Computes length.
 ///
-/// <h4>Ví dụ HTML</h4>
-/// <p>Raw HTML heading do tác giả chọn cấp.</p>
+/// <h4>HTML Example</h4>
+/// <p>Raw HTML heading whose level is chosen by the author.</p>
 public int length() { return 1; }
 ```
 
-Raw `<h4>` **không được điều chỉnh như Markdown `#`**. Tác giả cần tự bảo đảm đúng heading hierarchy. Khi tạo anchors cho heading, đọc generated HTML; đừng hardcode IDs khi chưa thấy output thực.
+Raw `<h4>` **is not adjusted like Markdown `#`**. The author must ensure a proper heading hierarchy manually. When creating anchors to headings, inspect the generated HTML rather than hardcoding IDs before seeing actual output.
 
-## 11. Tables: GFM đơn giản, HTML khi cần accessibility
+## 11. Tables: Simple GFM, HTML When Accessibility Demands It
 
-### 11.1. GFM pipe table
+### 11.1. GFM Pipe Table
 
 ```java
-/// Mã kết quả:
+/// Result codes:
 ///
-/// | Mã | Ý nghĩa |
+/// | Code | Meaning |
 /// | --- | --- |
-/// | 200 | Thành công |
-/// | 404 | Không tìm thấy |
+/// | 200 | Success |
+/// | 404 | Not found |
 public void codes() { }
 ```
 
-GFM pipe table đơn giản được standard doclet hỗ trợ trong `///`. Nó phù hợp bảng nhỏ, ít nested content, không cần gộp ô.
+Simple GFM pipe tables are supported by the standard doclet in `///`. They suit small tables with minimal nested content and no merged cells.
 
-### 11.2. HTML table có `<caption>` và header
+### 11.2. HTML Table with `<caption>` and Headers
 
 ```java
-/// Mã kết quả:
+/// Result codes:
 ///
 /// <table>
-/// <caption>Mã trạng thái và ý nghĩa</caption>
+/// <caption>Status codes and meanings</caption>
 /// <thead>
-/// <tr><th scope="col">Mã</th>
-///     <th scope="col">Ý nghĩa</th></tr>
+/// <tr><th scope="col">Code</th>
+///     <th scope="col">Meaning</th></tr>
 /// </thead>
 /// <tbody>
-/// <tr><td>200</td><td>Thành công</td></tr>
-/// <tr><td>404</td><td>Không tìm thấy</td></tr>
+/// <tr><td>200</td><td>Success</td></tr>
+/// <tr><td>404</td><td>Not found</td></tr>
 /// </tbody>
 /// </table>
 public void codes() { }
 ```
 
-Theo Oracle Javadoc Guide, **GFM tables thiếu caption và một số khả năng accessibility**. Khi tài liệu cần `<caption>`, `scope`, merged cells, headers nhiều tầng hoặc semantics bảng đặc biệt, HTML table là lựa chọn phù hợp.
+Per the Oracle Javadoc Guide, **GFM tables lack captions and several accessibility capabilities**. When documentation requires `<caption>`, `scope`, merged cells, multi-row headers, or specialized table semantics, an HTML table is the right choice.
 
-**Markdown và HTML bổ sung nhau**, không phải cách mới bắt buộc thay hoàn toàn cách cũ.
+**Markdown and HTML complement one another**—the new style does not force discarding all old mechanisms.
 
-## 12. Code spans, code fences và `{@snippet}`
+## 12. Code Spans, Code Fences, and `{@snippet}`
 
-### 12.1. Inline code khác JavaDoc link
+### 12.1. Inline Code Differs from JavaDoc Links
 
 Traditional:
 
 ```java
 /**
- * Gọi {@code Math.max(a, b)} để lấy số lớn hơn.
+ * Call {@code Math.max(a, b)} to get the larger number.
  */
 public void explain() { }
 ```
@@ -624,16 +624,16 @@ public void explain() { }
 Markdown:
 
 ```java
-/// Gọi `Math.max(a, b)` để lấy số lớn hơn.
+/// Call `Math.max(a, b)` to get the larger number.
 public void explain() { }
 ```
 
-Ở câu Markdown trên, nội dung `Math.max(a, b)` được bao bởi backticks trong tệp cuối cùng, tạo **code span**. Nó không tự sinh JavaDoc link. Muốn link, dùng `[Math#max(int, int)]` hoặc `{@link Math#max(int, int)}`.
+In the Markdown sentence above, `Math.max(a, b)` is wrapped in backticks in the source file, creating a **code span**. It does not generate a JavaDoc link automatically. To link, use `[Math#max(int, int)]` or `{@link Math#max(int, int)}`.
 
-### 12.2. Fenced code blocks
+### 12.2. Fenced Code Blocks
 
 ```java
-/// Ví dụ:
+/// Example:
 ///
 /// ~~~java
 /// int larger = Math.max(5, 9);
@@ -642,12 +642,12 @@ public void explain() { }
 public void example() { }
 ```
 
-Fences có thể dùng **ba backticks** hoặc **ba tildes**. Info string `java` cho biết ngôn ngữ của đoạn code; **không có bảo đảm mọi Javadoc output đều tự tô màu như IDE**. CSS/script có thể được thêm theo cấu hình doclet/site.
+Fences can use **three backticks** or **three tildes**. Info string `java` indicates the snippet's language; **there is no guarantee every Javadoc output automatically syntax-colors like an IDE**. CSS/scripts may be added per doclet/site configuration.
 
-### 12.3. JavaDoc tags trong code spans/fences là literal
+### 12.3. JavaDoc Tags Inside Code Spans/Fences Are Literal
 
 ```java
-/// Cú pháp tag chỉ được *hiển thị*, không xử lý:
+/// Tag syntax is *displayed* only, not processed:
 ///
 /// `{@link java.lang.String}`
 ///
@@ -656,29 +656,29 @@ Fences có thể dùng **ba backticks** hoặc **ba tildes**. Info string `java`
 /// @Override
 /// ~~~
 ///
-/// Liên kết thật nằm ngoài code block: [String].
+/// Real link sits outside the code block: [String].
 public void tagLiteral() { }
 ```
 
-Trong Markdown code span hoặc fenced/indented code block, chuỗi `{@link ...}` hay `@Override` **không được nhận như JavaDoc tag**. Đây là lợi thế khi tài liệu hóa ví dụ về chính cú pháp của Javadoc.
+Inside a Markdown code span or fenced/indented code block, `{@link ...}` or `@Override` **is not recognized as a JavaDoc tag**. This is a practical advantage when documenting examples of Javadoc syntax itself.
 
-### 12.4. `{@snippet}` có giá trị riêng
+### 12.4. `{@snippet}` Has Its Own Value
 
-`{@snippet ...}` được chuẩn hóa từ **JDK 18 (JEP 413)** và vẫn dùng được trong cả traditional và Markdown documentation comments. Nó hữu ích nếu cần:
+`{@snippet ...}` was standardized in **JDK 18 (JEP 413)** and remains usable in both traditional and Markdown documentation comments. It helps when needing:
 
-- Liên kết trong code snippet tới API elements.
-- Highlight/regions/replacements.
-- Dùng external snippet source, phù hợp kiểm tra drift với code thực.
-- Trình bày một chương trình ví dụ phức tạp có cấu trúc.
+- Links inside code snippets to API elements.
+- Highlights/regions/replacements.
+- External snippet sources, suited for catching drift against real code.
+- Structured presentation of complex example programs.
 
-Fenced code blocks đơn giản, nhưng **không mặc nhiên được compiler chạy/kiểm chứng**. Không coi một code fence có `java` là một unit test.
+Fenced code blocks are simple, yet **are not automatically compiled/verified by the compiler**. Do not treat a `java` code fence as a unit test.
 
-### 12.5. Dấu `*/` trong ví dụ
+### 12.5. `*/` Sequences in Examples
 
-Traditional block comment bị đóng nếu có nguyên văn chuỗi `*/`. Trong Markdown `///`, vì mỗi dòng là Java line comment, bạn có thể viết:
+A traditional block comment terminates if literal `*/` appears. In Markdown `///`, because each line is a Java line comment, you can write:
 
 ```java
-/// Pattern ví dụ:
+/// Pattern example:
 ///
 /// ~~~text
 /// .*/
@@ -686,99 +686,99 @@ Traditional block comment bị đóng nếu có nguyên văn chuỗi `*/`. Trong
 public void pattern() { }
 ```
 
-Chuỗi `.*/` không làm kết thúc `///`. Đây là ưu điểm thực tế khi tài liệu hóa regex, glob hoặc source snippets chứa comment Java.
+The `.*/` sequence does not close `///`. This is a practical benefit when documenting regexes, globs, or source snippets containing Java comments.
 
-## 13. Escaping và các ranh giới JavaDoc tag parsing
+## 13. Escaping and JavaDoc Tag Parsing Boundaries
 
-### 13.1. Một `@` ở đầu dòng có thể thành block tag
+### 13.1. An `@` at Line Start Can Become a Block Tag
 
-Một block tag như `@param` xuất hiện ở đầu dòng nội dung, sau bỏ comment prefix/whitespace. Nếu muốn viết literal `@something` ở đầu dòng, dùng code fence hoặc HTML entity `&#064;` thay vì trông chờ Javadoc không nhận nó là tag.
+A block tag such as `@param` appears at the start of a content line after stripping the comment prefix/whitespace. To write literal `@something` at the start of a line, use a code fence or HTML entity `&#064;` instead of hoping Javadoc ignores it as a tag.
 
 ```java
-/// Đây là phần mô tả.
+/// This is the description.
 ///
-/// @param user người dùng
-/// @return kết quả
+/// @param user the user
+/// @return result
 public String hello(String user) {
-    return "Xin chào " + user;
+    return "Hello " + user;
 }
 ```
 
-Các dòng mô tả **sau `@return`** tiếp tục phần `@return`, không trở lại main description cho đến hết comment.
+Description lines **after `@return`** continue `@return`'s section rather than returning to the main description before the end of the comment.
 
-### 13.2. Escaping không hoàn toàn giống nhau
+### 13.2. Escaping Is Not Identical
 
-- **Markdown `///`**: CommonMark hỗ trợ escapes cho punctuation, code spans, code fences và HTML entities.
-- **Traditional `/** ... */`**: JavaDoc có những escape sequences ngữ cảnh như `@@`, `@/` và `@*` cho các tình huống đặc biệt.
-- **Cả hai**: có thể dùng HTML entities như `&lt;`, `&gt;`, `&amp;` và `&#064;` khi cần.
-- **Java source**: dù là traditional hay Markdown, tài liệu vẫn phải xuất hiện trong **Java comments hợp lệ**.
+- **Markdown `///`**: CommonMark supports punctuation escapes, code spans, code fences, and HTML entities.
+- **Traditional `/** ... */`**: JavaDoc has contextual escapes such as `@@`, `@/`, and `@*` for special cases.
+- **Both**: can use HTML entities like `&lt;`, `&gt;`, `&amp;`, and `&#064;` when needed.
+- **Java source**: whether traditional or Markdown, documentation must still live inside **valid Java comments**.
 
-Không thay escapes bằng search-and-replace đơn giản nếu không kiểm tra lại parse semantics.
+Do not replace escapes via simple search-and-replace without re-verifying parsing semantics.
 
-### 13.3. HTML và bảo mật tài liệu
+### 13.3. HTML and Documentation Security
 
-Raw HTML có thể hữu ích nhưng cũng làm phát sinh lỗi accessibility/markup hoặc rủi ro khi dữ liệu tài liệu không đáng tin cậy. Standard doclet **không bảo đảm tự làm sạch hoặc tự sửa hoàn toàn** HTML có thể chứa nội dung thực thi. Khi publish public API docs, review việc nhúng scripts/styles/external resources theo chính sách bảo mật của tổ chức.
+Raw HTML is useful yet also introduces accessibility/markup mistakes or risks if doc inputs come from untrusted sources. The standard doclet **does not guarantee automatically sanitizing or fixing** HTML that may contain executable content. When publishing public API docs, review embedded scripts/styles/external resources per your organization's security policy.
 
-## 14. Ví dụ Java độc lập: một class với cả hai phong cách
+## 14. Standalone Java Example: One Class with Both Styles
 
-Tạo **`src/lesson/docs/DocStyles.java`** trong thư mục thực hành:
+Create **`src/lesson/docs/DocStyles.java`** in your practice directory:
 
 ```java
 package lesson.docs;
 
 import java.util.List;
 
-/// # Bộ phép toán số học
+/// # Arithmetic Operations Suite
 ///
-/// Ví dụ class dùng **Markdown Javadoc**.
+/// Example class using **Markdown Javadoc**.
 ///
-/// Xem [List] và [Math#multiplyExact(int, int)].
+/// See [List] and [Math#multiplyExact(int, int)].
 ///
-/// <span class="note">Ghi chú HTML inline.</span>
+/// <span class="note">Inline HTML note.</span>
 public final class DocStyles {
 
     private DocStyles() {
     }
 
     /**
-     * Nhân đôi một số nguyên.
+     * Doubles an integer.
      *
-     * <p>Method này dùng <strong>HTML truyền thống</strong>.</p>
+     * <p>This method uses <strong>traditional HTML</strong>.</p>
      *
-     * @param value số nguyên đầu vào
-     * @return kết quả nhân đôi
-     * @throws ArithmeticException nếu bị tràn số
+     * @param value input integer
+     * @return doubled result
+     * @throws ArithmeticException if overflow occurs
      */
     public static int traditionalDouble(int value) {
         return Math.multiplyExact(value, 2);
     }
 
-    /// Nhân đôi một số nguyên.
+    /// Doubles an integer.
     ///
-    /// Method này dùng **Markdown**, nhưng vẫn có
-    /// [liên kết tới method cũ][#traditionalDouble(int)].
+    /// This method uses **Markdown**, while still having a
+    /// [link to the traditional method][#traditionalDouble(int)].
     ///
-    /// # Ví dụ
+    /// # Example
     ///
     /// ~~~java
     /// int result = DocStyles.markdownDouble(21);
     /// System.out.println(result); // 42
     /// ~~~
     ///
-    /// | Đầu vào | Kết quả |
+    /// | Input | Result |
     /// | --- | --- |
     /// | 21 | 42 |
     ///
-    /// @param value số nguyên đầu vào
-    /// @return kết quả nhân đôi
-    /// @throws ArithmeticException nếu bị tràn số
+    /// @param value input integer
+    /// @return doubled result
+    /// @throws ArithmeticException if overflow occurs
     public static int markdownDouble(int value) {
         return Math.multiplyExact(value, 2);
     }
 
-    /// In kết quả của **hai methods có tài liệu khác kiểu**.
+    /// Prints results of **two differently documented methods**.
     ///
-    /// @param args tham số command-line, không sử dụng
+    /// @param args command-line arguments, unused
     public static void main(String[] args) {
         System.out.println(traditionalDouble(21));
         System.out.println(markdownDouble(21));
@@ -786,20 +786,20 @@ public final class DocStyles {
 }
 ```
 
-Điểm học được:
+Key takeaways:
 
-- Class dùng `///`; method thứ nhất dùng `/** ... */`; method thứ hai dùng `///`.
-- `@param`, `@return` và `@throws` giữ contract như nhau.
-- `[Math#multiplyExact(int, int)]` là JavaDoc symbol link.
-- `[liên kết tới method cũ][#traditionalDouble(int)]` thể hiện alternate link text.
-- `<span>` là inline HTML được phép trong Markdown.
-- `# Ví dụ` là Markdown heading tự được doclet điều chỉnh level.
-- GFM table và code fence nằm trong Markdown method comment, không đòi thêm thư viện.
-- Không cần `--enable-preview` vì đây là JEP 467 đã final.
+- The class uses `///`; the first method uses `/** ... */`; the second uses `///`.
+- `@param`, `@return`, and `@throws` preserve identical contracts.
+- `[Math#multiplyExact(int, int)]` is a JavaDoc symbol link.
+- `[link to the traditional method][#traditionalDouble(int)]` demonstrates alternate link text.
+- `<span>` is valid inline HTML inside Markdown.
+- `# Example` is a Markdown heading whose level is adjusted automatically by the doclet.
+- The GFM table and code fence sit inside the Markdown method comment without extra libraries.
+- No `--enable-preview` needed because JEP 467 is final.
 
-### 14.1. Biên dịch và chạy
+### 14.1. Compile and Run
 
-Với JDK 23 trở lên:
+With JDK 23 or newer:
 
 ```bash
 java --version
@@ -812,16 +812,16 @@ javac --release 23 -d build/classes \
 java -cp build/classes lesson.docs.DocStyles
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 42
 42
 ```
 
-Đường dẫn là ví dụ cho Bash/Linux/macOS; trên Windows PowerShell có thể viết câu lệnh một dòng. `javac --release 23` chọn ngôn ngữ/API/class file theo Java 23, **không phải cờ kích hoạt Markdown**.
+Paths are examples for Bash/Linux/macOS; on Windows PowerShell, put the command on one line. `javac --release 23` selects the Java 23 language/API/class-file target, **not a flag enabling Markdown**.
 
-### 14.2. Sinh HTML Javadoc bằng standard doclet
+### 14.2. Generate Javadoc HTML with the Standard Doclet
 
 ```bash
 javadoc -d build/docs \
@@ -830,46 +830,46 @@ javadoc -d build/docs \
   src/lesson/docs/DocStyles.java
 ```
 
-Sau khi tạo tài liệu, mở trang thường là:
+After generating docs, open the typical page:
 
 ```text
 build/docs/lesson/docs/DocStyles.html
 ```
 
-Hãy kiểm tra bằng mắt:
+Inspect visually:
 
-1. Hai methods đều có mô tả.
-2. `@param`/`@return`/`@throws` xuất hiện dưới đúng method.
-3. Liên kết tới `Math.multiplyExact` và `traditionalDouble` có đích đúng.
-4. Code fence, bảng và paragraphs hiển thị đúng.
-5. Heading Markdown trong method **không bị biến thành HTML `<h1>` cấp trang**.
-6. Inline HTML `<span>` hiển thị hợp lệ.
-7. Không có warnings/errors về JavaDoc tag hoặc link unresolved.
+1. Both methods have descriptions.
+2. `@param`/`@return`/`@throws` appear under the right method.
+3. Links to `Math.multiplyExact` and `traditionalDouble` go to accurate destinations.
+4. The code fence, table, and paragraphs display properly.
+5. The Markdown heading inside the method **did not become a page-level HTML `<h1>`**.
+6. Inline HTML `<span>` renders properly.
+7. Zero warnings/errors for JavaDoc tags or unresolved links.
 
-**Cần phân biệt:** dùng `javadoc` JDK 23+ để đọc `///`; nếu ứng dụng phải chạy trên Java 21, một compiler mới hơn vẫn có thể biên dịch source **`--release 21`** khi source và dependencies chỉ dùng API Java 21. Đây là khả năng **tooling**, không làm Java 23 trở thành runtime minimum bắt buộc chỉ vì tài liệu `///`.
+**Distinction to keep clear:** use JDK 23+ `javadoc` to read `///`; if an application must run on Java 21, a newer compiler can still compile source with **`--release 21`** when source and dependencies only use Java 21 APIs. This is a **tooling** capability, and does not make Java 23 a mandatory minimum runtime just because of `///` docs.
 
-## 15. `package-info.java` và `doc-files/*.md`
+## 15. `package-info.java` and `doc-files/*.md`
 
-Javadoc không chỉ tài liệu hóa class/method. Tài liệu cho package nên đặt ở `package-info.java`, còn tài liệu nhiều trang có thể đặt trong `doc-files`.
+Javadoc does not only document classes and methods. Package documentation belongs in `package-info.java`, while multi-page guides can live in `doc-files`.
 
-### 15.1. Package documentation
+### 15.1. Package Documentation
 
-Tạo file **`src/lesson/docs/package-info.java`**:
+Create **`src/lesson/docs/package-info.java`**:
 
 ```java
-/// # Gói ví dụ
+/// # Example Package
 ///
-/// Cung cấp các phương thức học **JavaDoc Markdown**.
+/// Provides methods for learning **JavaDoc Markdown**.
 ///
-/// Xem [lesson.docs.DocStyles].
+/// See [lesson.docs.DocStyles].
 package lesson.docs;
 ```
 
-Dạng này áp dụng `///` ngay trước package declaration. Không cần trở về `package.html` lịch sử chỉ để có đoạn văn mô tả gói.
+This applies `///` right before the package declaration. No need to go back to historical `package.html` just for a package overview paragraph.
 
-### 15.2. Standalone Markdown page
+### 15.2. Standalone Markdown Page
 
-Cấu trúc ví dụ:
+Example structure:
 
 ```text
 src/
@@ -881,167 +881,167 @@ src/
             └── guide.md
 ```
 
-Nội dung file `guide.md`:
+Contents of `guide.md`:
 
 ```markdown
-# Hướng dẫn sử dụng
+# Usage Guide
 
-Tài liệu này là Markdown độc lập, không cần tiền tố `///`.
+This document is standalone Markdown, needing no `///` prefix.
 
-- Gọi `DocStyles.traditionalDouble(21)`.
-- Gọi `DocStyles.markdownDouble(21)`.
+- Call `DocStyles.traditionalDouble(21)`.
+- Call `DocStyles.markdownDouble(21)`.
 
-Đọc thêm [Javadoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/).
+Read more in [Javadoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/).
 ```
 
-Standard doclet hỗ trợ **`doc-files/*.md` và `doc-files/*.html`**. File Markdown được xử lý như Markdown documentation; **title** được suy từ heading đầu. Các JavaDoc tags có thể được xử lý theo quy tắc doclet ở những file này.
+The standard doclet supports **`doc-files/*.md` and `doc-files/*.html`**. Markdown files are processed as Markdown documentation; the **title** is inferred from the first heading. JavaDoc tags can be processed in these files per doclet rules.
 
-**Không giả định `README.md` ở root tự được import vào Javadoc**. Cần đặt đúng `doc-files` hoặc dùng các option/doclet tương ứng. **YAML front matter kiểu Pandoc không được standard doclet hỗ trợ**.
+**Do not assume a root `README.md` is automatically imported into Javadoc.** Files must sit under `doc-files` or use appropriate options/doclets. **Pandoc-style YAML front matter is not supported by the standard doclet.**
 
-## 16. Quy trình migration từ traditional sang Markdown
+## 16. Migration Workflow from Traditional to Markdown
 
-Không có lý do chuyển toàn bộ source code một lần. Hướng migration nên làm theo từng phần có lợi ích rõ:
+There is no reason to convert all source code at once. Migration should proceed selectively where benefits are clear:
 
-1. Ghi lại **JDK của `javadoc`/IDE/CI**. Muốn dùng `///` phải có support từ JDK 23.
-2. Sinh **baseline HTML** của comment truyền thống trước khi sửa.
-3. Chuyển markup đơn giản: `<p>` → dòng `///` trống, `<em>` → `*...*`, `<strong>` → `**...**`.
-4. Chuyển lists thành Markdown khi không có nested HTML semantics phức tạp.
-5. Giữ `@param`, `@return`, `@throws`, `@implSpec`, `{@inheritDoc}` và những tags quan trọng.
-6. Chuyển API links có chọn lọc: `{@link SomeClass}` → `[SomeClass]` nếu có thể resolve, còn không giữ JavaDoc tag.
-7. Giữ các HTML tables có captions/semantic headers; không nhét GFM table vào `<table>`.
-8. Sửa headings theo **Markdown `#`**, không copy `<h4>` thành `####` máy móc.
-9. Dùng code fences cho ví dụ đơn giản; giữ `{@snippet}` khi cần chức năng riêng.
-10. Kiểm tra escaped HTML entities, raw HTML blocks và các dấu `*/` ở mã ví dụ.
-11. Chạy `javadoc -Xdoclint:all`, xem generated HTML, links, headings, tables, code.
-12. Review các thay đổi theo **những diff nhỏ có thể xác minh**, không trộn với refactor code không cần thiết.
+1. Record the **JDK of `javadoc`/IDE/CI**. Using `///` requires JDK 23+ support.
+2. Generate **baseline HTML** of traditional comments before editing.
+3. Convert simple markup: `<p>` → empty `///` line, `<em>` → `*...*`, `<strong>` → `**...**`.
+4. Convert lists to Markdown when lacking complex nested HTML semantics.
+5. Keep `@param`, `@return`, `@throws`, `@implSpec`, `{@inheritDoc}`, and key tags.
+6. Convert API links selectively: `{@link SomeClass}` → `[SomeClass]` when resolvable, otherwise keep the JavaDoc tag.
+7. Keep HTML tables with captions/semantic headers; do not stuff a GFM table inside `<table>`.
+8. Adjust headings to **Markdown `#`**, without mechanically copying `<h4>` to `####`.
+9. Use code fences for simple examples; keep `{@snippet}` when specialized features are needed.
+10. Verify escaped HTML entities, raw HTML blocks, and `*/` inside example code.
+11. Run `javadoc -Xdoclint:all`, inspect generated HTML, links, headings, tables, and code.
+12. Review changes in **small verifiable diffs**, never mixing with unrelated code refactors.
 
-### 16.1. Khi không nên chuyển
+### 16.1. When Not to Convert
 
-Giữ traditional nếu tài liệu ngắn và đang rõ, nếu dự án còn chạy doclet cũ, hoặc nếu có HTML tables phức tạp cần kiểm soát chặt. **`/** ... */` không deprecated chỉ vì `///` đã tồn tại**. Mục tiêu là tài liệu đúng, dễ bảo trì và có thể kiểm thử, không phải đạt tỷ lệ `///` 100%.
+Keep traditional comments when docs are short and already clear, when the project still runs older doclets, or when tightly controlled complex HTML tables are used. **`/** ... */` is not deprecated just because `///` exists.** The goal is accurate, maintainable, testable documentation—not hitting 100% `///`.
 
-## 17. Kiểm thử chất lượng Javadoc trong CI
+## 17. Testing Javadoc Quality in CI
 
-Một chương trình **compile Java thành công** không chứng minh tài liệu render đúng hoặc link hợp lệ. Nên có các checks:
+**Successful Java compilation** does not prove documentation renders properly or links are valid. Include checks:
 
 ```bash
-# Compiler: phát hiện comment không gắn declaration.
+# Compiler: catch comments not attached to a declaration.
 javac -Xlint:dangling-doc-comments \
   -d build/classes src/lesson/docs/DocStyles.java
 
-# Javadoc: kiểm tra tags và nhiều vấn đề HTML.
+# Javadoc: check tags and many HTML issues.
 javadoc -Xdoclint:all \
   -encoding UTF-8 \
   -d build/docs \
   src/lesson/docs/DocStyles.java
 ```
 
-**Không dùng `-Xdoclint:none` để che warnings rồi coi tài liệu đã đúng**. Nếu công cụ báo lỗi, đọc nguyên nhân và sửa source. Vì Javadoc không kiểm tra được mọi loại HTML/Markdown error, cần thêm **visual review** và accessibility/link checks.
+**Do not use `-Xdoclint:none` to hide warnings and pretend documentation is fine.** When tools report errors, read the cause and fix the source. Since Javadoc does not catch every kind of HTML/Markdown issue, add **visual review** and accessibility/link checks.
 
-| Hạng mục | Cách kiểm | Lý do |
+| Item | How to Check | Why |
 | --- | --- | --- |
-| Doc comment attached | `-Xlint:dangling-doc-comments` và HTML sinh ra. | Comment sai vị trí bị bỏ qua. |
-| Summary and blocks | Kiểm tra đoạn đầu, paragraph/list. | Markdown line breaks khác HTML `<p>`. |
-| Java symbol links | Mở `[Class]`/`{@link}` trong output. | Một tên không resolve được có thể thành broken reference. |
-| HTML block | Xem `<div>`/`<table>` chứa text hay markup. | Markdown không parse trong block HTML. |
-| Headings | Xem hierarchy của type/method/field. | HTML raw levels khác Markdown levels tự dịch. |
-| Tables | GFM vs HTML caption/headers. | Accessibility không giống nhau. |
-| Code samples | Kiểm tra indentation, literal tags và content. | Source snippet có thể được render sai hoặc lỗi thời. |
-| `doc-files/*.md` | Kiểm tra trang được sinh và điều hướng. | Đặt file sai thư mục dẫn đến không có docs. |
-| Raw HTML | HTML 5, IDs và scripts. | Doclet không tự sanitize/sửa mọi lỗi. |
-| Cross-JDK | JDK 23/25/27 nếu dự án yêu cầu. | Output và diagnostics có thể khác theo toolchain. |
+| Doc comment attached | `-Xlint:dangling-doc-comments` and generated HTML. | Misplaced comments are ignored. |
+| Summary and blocks | Check opening sentence, paragraphs/lists. | Markdown line breaks differ from HTML `<p>`. |
+| Java symbol links | Open `[Class]`/`{@link}` in output. | Unresolved names become broken references. |
+| HTML blocks | Check whether `<div>`/`<table>` displays raw text or markup. | Markdown does not parse inside HTML blocks. |
+| Headings | Check hierarchy on types/methods/fields. | Raw HTML levels differ from doclet-adjusted Markdown levels. |
+| Tables | GFM vs. HTML captions/headers. | Accessibility differs. |
+| Code samples | Check indentation, literal tags, and content. | Source snippets can render wrongly or go stale. |
+| `doc-files/*.md` | Check generated pages and navigation. | Wrong directory yields missing docs. |
+| Raw HTML | HTML 5, IDs, and scripts. | Doclet does not auto-sanitize/fix all mistakes. |
+| Cross-JDK | JDK 23/25/27 if project requires. | Output and diagnostics can vary by toolchain. |
 
-Một pipeline có thể dùng **JDK 25 LTS để sinh Markdown Javadoc**, trong khi phần Java code được build bằng **`--release 21`** và chạy kiểm thử trên Java 21. Hãy ghi toolchain version để không nhầm Javadoc capability với class-file target.
+A pipeline can use **JDK 25 LTS to generate Markdown Javadoc** while Java code is built with **`--release 21`** and tested on Java 21. Document toolchain versions so Javadoc capabilities are never confused with class-file targets.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Misconceptions
 
-| Nhận định sai / triệu chứng | Giải thích |
+| Misconception / Symptom | Explanation |
 | --- | --- |
-| “Markdown đã thay thế `/** ... */` trong JDK 23.” | Sai: cả hai được hỗ trợ đến JDK 27. |
-| “Viết `**bold**` trong traditional sẽ thành HTML strong.” | Không tự parse Markdown trong traditional comment. |
-| “`///` chỉ là Java comment thường và Javadoc không nhận.” | Từ JDK 23, chuỗi `///` trước declaration được nhận là Markdown doc comment. |
-| “Dòng trống không có `///` vẫn thuộc cùng doc comment.” | Sai: nó ngắt comment; chỉ comment gần declaration nhất có hiệu lực. |
-| “Hai comments liền nhau được Javadoc cộng dồn.” | Sai: một declaration chỉ nhận một comment gần nhất. |
-| “`@param` không còn cần thiết trong `///`.” | Sai: Javadoc tags vẫn có vai trò contract. |
-| “`{@link}` trong code fence vẫn trở thành link.” | Sai: literal code không parse tags. |
-| “`<div>**bold**</div>` chắc chắn render bold.” | Không; Markdown không parse bên trong HTML block. |
-| “GFM table bọc `<table>` sẽ thành HTML table đúng.” | Sai: Markdown trong HTML block không tự sinh rows. |
-| “GFM table luôn đủ caption và accessibility.” | Không, cần HTML table khi có yêu cầu đó. |
-| “`#` trong method docs sẽ tạo literal HTML `<h1>`.” | Không: Javadoc tự điều chỉnh level. |
-| “`<h4>` được tự chỉnh như Markdown heading.” | Raw HTML heading do tác giả chọn. |
-| “Backticks quanh `String` nghĩa là link tới API.” | Không: đó là code span; dùng `[String]` hoặc `{@link String}`. |
-| “`[String]` luôn resolve ở mọi nơi.” | Symbol resolution tùy import/package/context. |
-| “Có `java` ở code fence đảm bảo syntax highlighting.” | Không bảo đảm; còn tùy styles/scripts/site. |
-| “`{@inheritDoc}` buộc parent và child cùng kiểu comment.” | Không; traditional và Markdown có thể trộn giữa supertype/subtype. |
-| “`README.md` tự xuất hiện trong Javadoc.” | Không; dùng `doc-files/*.md` hoặc options rõ ràng. |
-| “YAML front matter hoạt động trong `doc-files/*.md`.” | Không được standard doclet hỗ trợ. |
-| “Compile pass là HTML Javadoc chắc chắn đúng.” | Cần `javadoc -Xdoclint:all` và review output. |
-| “Markdown Javadoc cần `--enable-preview`.” | Sai: JEP 467 final từ JDK 23. |
-| “Standard doclet sẽ sanitize tất cả HTML untrusted.” | Không có bảo đảm như vậy; phải review. |
+| “Markdown replaced `/** ... */` in JDK 23.” | False: both remain supported through JDK 27. |
+| “Writing `**bold**` in a traditional comment becomes HTML strong.” | Markdown is not automatically parsed inside traditional comments. |
+| “`///` is just an ordinary Java comment ignored by Javadoc.” | Since JDK 23, contiguous `///` before a declaration is a Markdown doc comment. |
+| “A blank line without `///` still belongs to the same doc comment.” | False: it breaks the comment; only the comment closest to the declaration takes effect. |
+| “Two consecutive comments are combined by Javadoc.” | False: each declaration receives only the closest comment. |
+| “`@param` is no longer needed inside `///`.” | False: Javadoc tags retain their contract role. |
+| “`{@link}` inside a code fence still becomes a link.” | False: literal code does not parse tags. |
+| “`<div>**bold**</div>` definitely renders bold.” | No; Markdown does not parse inside an HTML block. |
+| “Wrapping a GFM table in `<table>` builds a valid HTML table.” | False: Markdown inside an HTML block does not generate rows. |
+| “GFM tables always cover captions and accessibility.” | No; use an HTML table when those are required. |
+| “`#` in method docs emits literal HTML `<h1>`.” | No: Javadoc adjusts levels automatically. |
+| “`<h4>` gets adjusted like a Markdown heading.” | Raw HTML heading levels are set directly by the author. |
+| “Backticks around `String` link to the API.” | No: that is a code span; use `[String]` or `{@link String}`. |
+| “`[String]` always resolves everywhere.” | Symbol resolution depends on imports/package/context. |
+| “Putting `java` on a code fence guarantees syntax highlighting.” | Not guaranteed; depends on styles/scripts/site. |
+| “`{@inheritDoc}` forces parent and child to share comment styles.” | No; traditional and Markdown can be mixed between supertype and subtype. |
+| “`README.md` automatically appears in Javadoc.” | No; use `doc-files/*.md` or explicit options. |
+| “YAML front matter works in `doc-files/*.md`.” | Not supported by the standard doclet. |
+| “Passing compilation guarantees Javadoc HTML is accurate.” | Requires `javadoc -Xdoclint:all` and output review. |
+| “Markdown Javadoc requires `--enable-preview`.” | False: JEP 467 is final since JDK 23. |
+| “The standard doclet sanitizes all untrusted HTML.” | No such guarantee; review is mandatory. |
 
-## 19. Bài tập và checklist
+## 19. Exercises and Checklist
 
-### 19.1. Bài tập thực hành
+### 19.1. Practice Exercises
 
-1. Tạo hai methods cùng contract, một traditional và một Markdown, rồi so generated HTML.
-2. Viết `**strong**` trong traditional comment; so với `<strong>`.
-3. Chuyển ba `<p>` truyền thống thành paragraphs Markdown có dòng `///` trống.
-4. Tạo một dòng trắng thuần giữa hai `///` groups và quan sát warning dangling comment.
-5. Thêm `@param`, `@return`, `@throws` vào Markdown method, xác minh doclet nhận đủ.
-6. Đặt `{@link String}` trong code span rồi ngoài code span; kiểm tra literal vs link.
-7. Chuyển `{@link java.util.List}` thành `[java.util.List]` và kiểm tra kết quả.
-8. Tạo link tới `String.copyValueOf(char[])` với escapes trong Markdown reference label.
-9. Đặt `**bold**` trong `<div>` và ngoài HTML block; so cách render.
-10. Chuyển HTML table hai cột sang GFM pipe table, rồi thêm yêu cầu caption để chọn HTML.
-11. So Markdown heading `#` với traditional method heading `<h4>`.
-12. Tạo code fence `~~~java` có ví dụ chứa `*/`.
-13. Viết interface traditional và implementation Markdown dùng `{@inheritDoc}`.
-14. Di chuyển doc comment xuống sau `@Override`, quan sát mất kết nối với declaration.
-15. Tạo `package-info.java` và `doc-files/guide.md`, sinh tài liệu package.
-16. Tạo Markdown reference label ở comment khác, rồi sửa lại cho nằm cùng comment.
-17. So việc dùng code fence với `{@snippet}` trong một đoạn hướng dẫn.
-18. Chạy `javadoc -Xdoclint:all` trên JDK 25 hoặc 27, sửa tất cả diagnostics có ý nghĩa.
-19. Lập kế hoạch migration 100 comments truyền thống: chọn scope, review links/HTML/code và bảo toàn tags.
-20. Đề xuất checklist reviewer cho comment bị thay đổi: vị trí, syntax, links, tags, HTML blocks và accessibility.
+1. Create two methods with the same contract—one traditional and one Markdown—and compare generated HTML.
+2. Write `**strong**` inside a traditional comment; compare against `<strong>`.
+3. Convert three traditional `<p>` tags into Markdown paragraphs using empty `///` lines.
+4. Put a plain blank line between two `///` groups and observe the dangling comment warning.
+5. Add `@param`, `@return`, `@throws` to a Markdown method and verify the doclet processes all of them.
+6. Place `{@link String}` inside a code span and outside a code span; compare literal vs. link.
+7. Convert `{@link java.util.List}` to `[java.util.List]` and inspect the output.
+8. Create a link to `String.copyValueOf(char[])` with escapes inside the Markdown reference label.
+9. Place `**bold**` inside `<div>` vs. outside an HTML block; compare rendering.
+10. Convert a two-column HTML table to a GFM pipe table, then add a caption requirement so HTML is chosen.
+11. Compare Markdown heading `#` against traditional method heading `<h4>`.
+12. Write a `~~~java` code fence containing an example with `*/`.
+13. Write a traditional interface and a Markdown implementation using `{@inheritDoc}`.
+14. Move a doc comment below `@Override` and observe loss of attachment to the declaration.
+15. Create `package-info.java` and `doc-files/guide.md`, then generate package docs.
+16. Put a Markdown reference label definition in another comment, then fix it to sit in the same comment.
+17. Compare using a code fence against `{@snippet}` in a tutorial excerpt.
+18. Run `javadoc -Xdoclint:all` on JDK 25 or 27 and fix every meaningful diagnostic.
+19. Plan migrating 100 traditional comments: pick scope, review links/HTML/code, and preserve tags.
+20. Propose a reviewer checklist for modified comments: placement, syntax, links, tags, HTML blocks, and accessibility.
 
-### 19.2. Checklist trước khi phát hành tài liệu
+### 19.2. Pre-Release Documentation Checklist
 
-- [ ] Tool `javadoc` dùng là JDK **23+** nếu cần `///`.
-- [ ] Hiểu `/** ... */` vẫn được hỗ trợ, không bị loại bỏ.
-- [ ] Không mong Markdown markup trong traditional comment được tự parse.
-- [ ] Chuỗi `///` liền nhau; dòng trắng trong comment viết thành `///`.
-- [ ] Comment trước annotation/modifier của declaration.
-- [ ] Không để hai documentation comments trước một declaration và mong chúng cộng nội dung.
-- [ ] Contract tags `@param`/`@return`/`@throws` đầy đủ, đúng chữ ký.
-- [ ] Phân biệt `[Class]` API link và `Class` code span.
-- [ ] Links và reference definitions ở đúng phạm vi.
-- [ ] Markdown heading dùng `#` và HTML heading dùng level có chủ đích.
-- [ ] Markdown không nằm trong HTML block nếu muốn được parse.
-- [ ] HTML tables có `<caption>`/headers khi yêu cầu accessibility.
-- [ ] Code spans/fences giữ nguyên nội dung literal, không làm tag bị xử lý nhầm.
-- [ ] `doc-files/*.md` đặt đúng vị trí, không dùng YAML front matter.
-- [ ] `javadoc -Xdoclint:all` pass và generated HTML đã được xem.
-- [ ] Tránh raw HTML/script chưa review trong docs công khai.
-- [ ] Không dùng `--enable-preview` cho Javadoc Markdown final từ JDK 23.
+- [ ] `javadoc` tool is JDK **23+** when `///` is used.
+- [ ] Understand `/** ... */` remains supported and is not removed.
+- [ ] Do not expect Markdown inside traditional comments to parse automatically.
+- [ ] `///` sequences are contiguous; internal blank lines are written as `///`.
+- [ ] Comments sit before annotations/modifiers of the declaration.
+- [ ] No two documentation comments precede one declaration expecting combined content.
+- [ ] Contract tags `@param`/`@return`/`@throws` are complete and match signatures.
+- [ ] Distinguished `[Class]` API links from `Class` code spans.
+- [ ] Links and reference definitions are in proper scope.
+- [ ] Markdown headings use `#` and HTML headings use intentional levels.
+- [ ] Markdown is not placed inside HTML blocks when it should be parsed.
+- [ ] HTML tables include `<caption>`/headers when accessibility requires them.
+- [ ] Code spans/fences keep literal content without accidentally triggering tags.
+- [ ] `doc-files/*.md` sit in the right place without YAML front matter.
+- [ ] `javadoc -Xdoclint:all` passes and generated HTML has been reviewed.
+- [ ] Avoid unreviewed raw HTML/scripts in public docs.
+- [ ] Do not use `--enable-preview` for Markdown Javadoc final since JDK 23.
 
-## 20. Nguồn chính thức và ghi nhớ
+## 20. Official Sources and Key Takeaways
 
-### 20.1. Đặc tả và hướng dẫn
+### 20.1. Specifications and Guides
 
 - [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): JDK 23 final.
-- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): hướng dẫn gốc.
-- [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html): hướng dẫn **hiện hành** về `///`, HTML, headings, links, tables, `doc-files`.
-- [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): đối chiếu traditional `/** ... */`, Markdown `///`, JavaDoc tags, parse rules.
-- [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): đối chiếu thời điểm JEP 467 ra đời.
+- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): original guide.
+- [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html): **current** guide on `///`, HTML, headings, links, tables, and `doc-files`.
+- [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): cross-reference for traditional `/** ... */`, Markdown `///`, JavaDoc tags, and parsing rules.
+- [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): reference at the time JEP 467 launched.
 
-### 20.2. Công cụ và cú pháp liên quan
+### 20.2. Related Tools and Syntax
 
-- [Oracle JDK 27 — `javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): standard doclet, doclint và dangling comments.
+- [Oracle JDK 27 — `javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): standard doclet, doclint, and dangling comments.
 - [Oracle JDK 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `-Xlint:dangling-doc-comments`.
-- [OpenJDK JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): `{@snippet}` hỗ trợ ví dụ code.
-- [CommonMark Specification](https://spec.commonmark.org/): HTML blocks, inline syntax, links, whitespace và escapes.
-- [GitHub Flavored Markdown Tables](https://github.github.com/gfm/#tables-extension-): bảng pipe đơn giản.
-- [Oracle JDK 27 — JavaDoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/index.html): tổng quan cách dùng Javadoc hiện hành.
+- [OpenJDK JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): `{@snippet}` support for code examples.
+- [CommonMark Specification](https://spec.commonmark.org/): HTML blocks, inline syntax, links, whitespace, and escapes.
+- [GitHub Flavored Markdown Tables](https://github.github.com/gfm/#tables-extension-): simple pipe tables.
+- [Oracle JDK 27 — JavaDoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/index.html): overview of current Javadoc usage.
 
-### 20.3. Kết luận
+### 20.3. Conclusion
 
-**Ghi nhớ:** Từ **JDK 23**, có thể dùng **`///` Markdown Javadoc** bên cạnh **`/** ... */` traditional Javadoc**. Traditional dùng **HTML + JavaDoc tags**, còn Markdown dùng **CommonMark + GFM pipe tables + HTML + JavaDoc tags**. Hai kiểu có thể **cùng tồn tại trong một Java file**, nhưng **một declaration chỉ nhận comment gần nhất**, không cộng dồn. Dùng Markdown để viết paragraph, lists, code, links và headings dễ đọc; dùng HTML khi cần semantic table/caption hoặc các cấu trúc không có trong Markdown. **Markdown không parse bên trong HTML blocks**; `#` tự điều chỉnh heading level, khác raw HTML `<h4>`. Tags `@param`, `@return`, `@throws` và `{@inheritDoc}` tiếp tục có ý nghĩa. Trên JDK 25 LTS/JDK 27, hãy dùng đúng `javadoc`, chạy `-Xdoclint:all`, xem HTML kết quả và chuyển đổi **có kiểm soát**, không coi traditional comment hay mọi HTML là đã lỗi thời.
+**Remember:** Since **JDK 23**, you can use **`///` Markdown Javadoc** alongside **`/** ... */` traditional Javadoc**. Traditional uses **HTML + JavaDoc tags**, while Markdown uses **CommonMark + GFM pipe tables + HTML + JavaDoc tags**. Both can **coexist in one Java file**, though **a declaration takes only the single closest comment**, never accumulating them. Use Markdown for readable paragraphs, lists, code, links, and headings; use HTML when needing semantic tables/captions or constructs absent from Markdown. **Markdown does not parse inside HTML blocks**; `#` adjusts heading levels automatically, unlike raw HTML `<h4>`. `@param`, `@return`, `@throws`, and `{@inheritDoc}` keep their roles. On JDK 25 LTS / JDK 27, run the right `javadoc`, enable `-Xdoclint:all`, inspect resulting HTML, and migrate **selectively** without treating traditional comments or HTML as obsolete.

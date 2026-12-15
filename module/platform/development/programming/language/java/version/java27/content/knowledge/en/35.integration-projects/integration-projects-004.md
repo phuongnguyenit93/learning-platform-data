@@ -1,22 +1,22 @@
-# Xây dựng tầng JDBC có transaction, timeout và kiểm thử tích hợp
+# Building a JDBC Layer with Transactions, Timeouts, and Integration Testing
 
-Một ứng dụng **Java 27** có thể gửi một lệnh SQL đúng nhưng vẫn xử lý sai nghiệp vụ nếu hai lệnh cập nhật được commit riêng rẽ, kết nối bị kẹt vô thời hạn, hoặc test chỉ giả lập `Connection` mà không kiểm tra database thật. Bài thực hành này xây dựng **tầng JDBC cho thao tác chuyển số dư** giữa hai tài khoản, rồi kiểm chứng commit, rollback, timeout, khóa hàng, idempotency và vòng đời tài nguyên.
+A **Java 27** application can send syntactically valid SQL and still violate business correctness if two updates are committed separately, a connection hangs indefinitely, or tests merely mock `Connection` without exercising a real database. This lab builds a **JDBC layer for balance transfers** between two accounts, then verifies commit, rollback, timeouts, row locking, idempotency, and resource lifecycles.
 
-Bài thuộc chương **Thực hành tích hợp**, phạm vi **Java 27 và các kiến thức liên quan** (`JAVA_VERSION_JAVA27`). Mã dùng các API JDBC ổn định trong `java.sql` và `javax.sql`, PostgreSQL thực tế, JUnit Jupiter cùng Testcontainers. Không sử dụng những kỹ thuật Java đã lỗi thời hoặc các tính năng preview.
+This lesson belongs to the **Integration Projects** chapter, scoped to **Java 27 and Related Topics** (`JAVA_VERSION_JAVA27`). The code uses stable JDBC APIs in `java.sql` and `javax.sql`, a real PostgreSQL database, JUnit Jupiter, and Testcontainers. No deprecated Java techniques or preview features are used.
 
-Sau khi hoàn thành, người học cần giải thích và thực hành được:
+Upon completion, learners should be able to explain and practice:
 
-- Phân biệt đơn vị nghiệp vụ **một transaction** với từng câu lệnh SQL chạy `autoCommit`.
-- Đặt ranh giới transaction tại service; truyền **cùng một `Connection`** qua các thao tác DAO.
-- Dùng `PreparedStatement`, `try`-with-resources, `commit`/`rollback` và bảo toàn nguyên nhân lỗi.
-- Phân biệt **query timeout**, **lock wait**, **login/connect timeout**, **socket/network timeout** và **deadline toàn nghiệp vụ**.
-- Chống update mất dữ liệu và giảm vòng chờ khi nhiều giao dịch cùng sửa hai tài khoản.
-- Không thực hiện lại chuyển tiền do lỗi mạng/commit không rõ trạng thái nhờ **idempotency key**.
-- Viết integration tests chạy trên PostgreSQL có thật, kiểm tra trạng thái **sau commit/rollback**, không chỉ verify method của mock.
+- Distinguishing a **single transaction** business unit from individual SQL statements running under `autoCommit`.
+- Placing transaction boundaries at the service layer; passing the **same `Connection`** across DAO operations.
+- Using `PreparedStatement`, `try`-with-resources, `commit`/`rollback`, and preserving root exception causes.
+- Distinguishing **query timeout**, **lock wait**, **login/connect timeout**, **socket/network timeout**, and **overall business deadline**.
+- Preventing lost updates and reducing lock cycles when concurrent transactions update the same two accounts.
+- Avoiding duplicate transfers caused by network errors or ambiguous commit outcomes using an **idempotency key**.
+- Writing integration tests against a real PostgreSQL instance, verifying database state **after commit/rollback** rather than only verifying mock method calls.
 
-## 1. Đề bài nghiệp vụ và tiêu chí chấp nhận
+## 1. Business Specification and Acceptance Criteria
 
-Hệ thống có bảng `accounts` với số dư nguyên theo **đơn vị nhỏ nhất** (`balance_cents`) và bảng `transfer_requests` ghi ID yêu cầu đã hoàn tất. API nghiệp vụ:
+The system has an `accounts` table storing integer balances in **minor units** (`balance_cents`) and a `transfer_requests` table recording completed request IDs. Business API:
 
 ```java
 boolean transfer(UUID requestId,
@@ -25,68 +25,68 @@ boolean transfer(UUID requestId,
                  long amountCents) throws SQLException;
 ```
 
-Hợp đồng:
+Contract:
 
-1. `requestId` là khóa idempotency của một yêu cầu chuyển tiền.
-2. Hai account ID khác nhau và tồn tại; `amountCents > 0`.
-3. Không được tạo số dư âm; tổng số dư **không đổi** khi chuyển thành công.
-4. Hai lần cập nhật phải **cùng commit** hoặc **cùng rollback**.
-5. Gửi lại **cùng request ID + cùng payload** sau khi giao dịch đã commit thì trả `false`, không trừ tiền lần thứ hai.
-6. Dùng lại request ID nhưng **payload khác** phải bị từ chối.
-7. Khi exception, không để lại một account bị trừ hoặc bản ghi idempotency nửa vời.
-8. Hai transfer đồng thời giữa hai tài khoản không được mất cập nhật; có thứ tự lấy lock thống nhất.
-9. Có **timeout cho từng SQL statement**; caller cần quản lý thêm deadline tổng nếu nghiệp vụ yêu cầu.
-10. Việc test phải đọc **trạng thái database**, không chỉ kiểm tra return value.
+1. `requestId` is the idempotency key for a single transfer request.
+2. Both account IDs are distinct and must exist; `amountCents > 0`.
+3. Negative balances must never be created; total balance remains **unchanged** on a successful transfer.
+4. Both updates must **commit together** or **roll back together**.
+5. Resubmitting the **same request ID + same payload** after a committed transfer returns `false` without debiting a second time.
+6. Reusing a request ID with a **different payload** must be rejected.
+7. On any exception, never leave one account debited or a half-recorded idempotency entry.
+8. Two concurrent transfers between two accounts must not lose updates; row locks are acquired in a consistent order.
+9. Each **SQL statement has a timeout**; callers must manage an overall deadline separately if required by the business.
+10. Tests must inspect **database state**, not merely check return values.
 
-`transfer` trả `true` khi yêu cầu này **mới được commit**; trả `false` khi phát hiện yêu cầu tương đương **đã commit trước đó**. Nó **không** có ý nghĩa “giao dịch chưa bao giờ chạy” khi caller chỉ nhận một lỗi mạng.
+`transfer` returns `true` when this request was **newly committed**; it returns `false` when an equivalent request was found to have **committed previously**. It does **not** mean "the transaction never ran" when a caller only receives a network error.
 
-### Ranh giới của bài
+### Lesson Boundaries
 
-Ví dụ cố ý dùng **PostgreSQL-specific SQL** như `SELECT ... FOR UPDATE` và `INSERT ... ON CONFLICT DO NOTHING` để có hành vi rõ ràng với database được kiểm thử. Các interface JDBC dùng API chuẩn Java, nhưng **SQL dialect, isolation/lock semantics và timeout/cancellation phụ thuộc driver + database**. Không tuyên bố có thể đổi URL sang mọi RDBMS mà code/kiểm thử vẫn giữ nguyên.
+The example intentionally uses **PostgreSQL-specific SQL** such as `SELECT ... FOR UPDATE` and `INSERT ... ON CONFLICT DO NOTHING` to ensure clear behavior against the tested database. JDBC interfaces use standard Java APIs, but **SQL dialects, isolation/lock semantics, and timeout/cancellation behavior depend on the driver and database**. Do not claim you can swap the URL to any RDBMS with unchanged code and tests.
 
-Hệ thống chuyển tiền production còn cần authentication, authorization, durable audit, accounting ledger, reconciliation, phát hiện gian lận, migration schema và điều phối giữa nhiều dịch vụ. Đây là **bài thực hành local transaction**, không phải một hệ thống ngân hàng đầy đủ.
+A production money-transfer system also requires authentication, authorization, durable auditing, an accounting ledger, reconciliation, fraud detection, schema migrations, and cross-service coordination. This is a **local transaction exercise**, not a complete banking system.
 
-## 2. Kiến trúc: transaction do service sở hữu
+## 2. Architecture: Service-Owned Transactions
 
 ```mermaid
 flowchart LR
-    A["API / Job nhận requestId"] --> S["TransferService"]
+    A["API / Job receiving requestId"] --> S["TransferService"]
     S --> D["DataSource"]
-    D --> C["Connection duy nhất / transaction"]
+    D --> C["Single Connection / transaction"]
     C --> P["PreparedStatement + ResultSet"]
     P --> DB[("PostgreSQL")]
     T["JUnit integration tests"] --> S
     TC["Testcontainers"] --> DB
 ```
 
-| Lớp | Trách nhiệm | Không nên làm |
+| Layer | Responsibility | What Not to Do |
 |---|---|---|
-| API/controller | Validate đầu vào ở ranh giới, authentication và trace ID | Tự mở hai connection riêng cho debit và credit |
-| `TransferService` | Bắt đầu/kết thúc transaction, thực thi quy tắc nghiệp vụ | Cho từng helper tự commit |
-| DAO/helper JDBC | SQL tham số hóa và ánh xạ kết quả | Đóng `Connection` không thuộc quyền sở hữu của mình |
-| `DataSource` | Cung cấp connection; production có thể là connection pool | Chia sẻ một `Connection` mutable cho nhiều request |
-| PostgreSQL | Transaction, unique constraints, row locks, dữ liệu bền vững | Bảo đảm tự động mọi business rule nếu schema/service thiếu |
-| Integration tests | Xác nhận commit/rollback/timeout/concurrency trên DB thật | Mock `commit()` rồi kết luận database đúng |
+| API/controller | Boundary input validation, authentication, and trace IDs | Open two separate connections for debit and credit |
+| `TransferService` | Begin/end transaction, enforce business rules | Let individual helpers auto-commit |
+| JDBC DAO/helpers | Parameterized SQL and result mapping | Close a `Connection` it does not own |
+| `DataSource` | Supply connections; in production, typically a connection pool | Share a mutable `Connection` across requests |
+| PostgreSQL | Transactions, unique constraints, row locks, durable storage | Assume DB automatically enforces every business rule if schema/service omits it |
+| Integration tests | Verify commit/rollback/timeouts/concurrency against a real DB | Mock `commit()` and conclude the database is correct |
 
-**Quy tắc sở hữu:** Service mở `Connection` và chịu trách nhiệm commit/rollback/close; các helper chỉ mở/đóng `PreparedStatement`/`ResultSet` được tạo từ connection đó. Không chuyển `Connection` qua nhiều thread, không lưu trong biến static dùng chung.
+**Ownership rule:** The service opens the `Connection` and is responsible for commit/rollback/close; helpers only open/close `PreparedStatement`/`ResultSet` created from that connection. Never pass a `Connection` across threads or store it in a shared static variable.
 
-## 3. Vì sao `autoCommit` mặc định có thể làm sai nghiệp vụ?
+## 3. Why Default `autoCommit` Can Break Business Logic
 
-Theo JDBC, một `Connection` mới thường có `autoCommit = true`. Khi đó, mỗi statement được tự commit khi hoàn tất theo hợp đồng JDBC.
+Per JDBC, a new `Connection` typically starts with `autoCommit = true`. In that mode, each statement is committed individually upon completion per the JDBC contract.
 
-**Sai nếu chuyển tiền bằng hai statement rời rạc:**
+**Wrong when transferring money via two separate statements:**
 
 ```java
-// Minh họa lỗi thiết kế: không dùng trực tiếp trong production.
+// Illustrating a design flaw: do not use directly in production.
 try (Connection c = dataSource.getConnection()) {
-    debit(c, fromId, amount);  // statement thứ nhất có thể auto-commit
-    credit(c, toId, amount);   // nếu lỗi, tiền đã bị trừ trước đó
+    debit(c, fromId, amount);  // first statement may auto-commit
+    credit(c, toId, amount);   // on failure, money has already been debited
 }
 ```
 
-Các helper `debit`/`credit` ở đây chỉ đại diện hành động nghiệp vụ. Lỗi xảy ra sau debit không tự rollback statement đã commit.
+The `debit`/`credit` helpers here simply represent business actions. An error occurring after debit will not automatically roll back an already-committed statement.
 
-**Đúng ở mức transaction:**
+**Correct at the transaction level:**
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -106,37 +106,37 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là skeleton minh họa: production còn phải quản lý isolation, locks, timeout, kiểm tra số dư, result counts và idempotency như phần code đầy đủ bên dưới. Mỗi helper **không được** gọi `commit` hay `close` trên connection của service.
+This is an illustrative skeleton: production code must also manage isolation, locks, timeouts, balance checks, update counts, and idempotency as shown in the complete code below. Individual helpers **must not** call `commit` or `close` on the service's connection.
 
-**Quan trọng:** Đổi `setAutoCommit(true)` khi transaction còn đang mở có thể **tự commit** transaction đó. Đừng “khôi phục autoCommit” trước khi đã commit/rollback xong. Với pooled connection, reset trạng thái cần theo hợp đồng của pool hoặc lớp transaction management đáng tin cậy.
+**Important:** Calling `setAutoCommit(true)` while a transaction is still open can **implicitly commit** that transaction. Do not "restore autoCommit" before commit/rollback has finished. With pooled connections, state reset must follow the pool's contract or a reliable transaction-management layer.
 
-## 4. Lựa chọn công cụ và cấu trúc project
+## 4. Tooling Choices and Project Structure
 
-Bài này dùng:
+This lesson uses:
 
-| Thành phần | Vai trò | Ví dụ phiên bản GA đã kiểm tra 27/11/2026 |
+| Component | Role | Example GA Version Checked 2026-11-27 |
 |---|---|---|
-| Java / JDK | Compile và chạy mã | JDK 27 (bản update theo vendor được phê duyệt) |
-| Gradle | Build Java, dependency resolution và test | Gradle **9.8.2+**, chọn bản đã được phê duyệt |
-| PostgreSQL JDBC driver | JDBC implementation để kết nối PostgreSQL | `org.postgresql:postgresql:42.7.14` |
-| JUnit Jupiter | Framework chạy test | JUnit **6.1.3** |
-| Testcontainers PostgreSQL | Database tạm biệt lập cho integration test | `org.testcontainers:testcontainers-postgresql:2.0.5` |
-| PostgreSQL image | Server thử nghiệm | `postgres:17.6` (image minh họa, pin digest khi dùng thật) |
+| Java / JDK | Compile and run code | JDK 27 (approved vendor update release) |
+| Gradle | Java build, dependency resolution, and testing | Gradle **9.8.2+**, select an approved release |
+| PostgreSQL JDBC driver | JDBC implementation to connect to PostgreSQL | `org.postgresql:postgresql:42.7.14` |
+| JUnit Jupiter | Test execution framework | JUnit **6.1.3** |
+| Testcontainers PostgreSQL | Ephemeral isolated database for integration tests | `org.testcontainers:testcontainers-postgresql:2.0.5` |
+| PostgreSQL image | Test database server | `postgres:17.6` (illustrative image; pin digest in real usage) |
 
-Các version ở bảng nhằm làm ví dụ có thể tái tạo về mặt khai báo, **không** là bảo đảm “an toàn nhất trong tương lai”. JDK/Gradle/plugin/JDBC driver/container image cần được cập nhật theo advisory và tương thích chính thức. Đặc biệt Testcontainers **2.x** dùng artifact `testcontainers-postgresql` và package `org.testcontainers.postgresql`; đừng copy cấu hình `org.testcontainers:postgresql`/package cũ từ ví dụ Testcontainers 1.x.
+The versions in the table are declarative reproducibility examples, **not** a guarantee of being "most secure in the future." JDK/Gradle/plugins/JDBC drivers/container images must be updated according to official advisories and compatibility matrices. Notably, Testcontainers **2.x** uses the `testcontainers-postgresql` artifact and `org.testcontainers.postgresql` package; do not copy old `org.testcontainers:postgresql`/1.x package coordinates from Testcontainers 1.x examples.
 
-Project người học có thể tạo:
+Project layout learners can create:
 
 ```text
 jdbc-transfer/
 ├── settings.gradle.kts
 ├── build.gradle.kts
-├── gradlew / gradlew.bat / gradle/wrapper/...  (tạo bằng Gradle Wrapper)
+├── gradlew / gradlew.bat / gradle/wrapper/...  (generated via Gradle Wrapper)
 ├── src/main/java/example/jdbc/TransferService.java
 └── src/test/java/example/jdbc/TransferServiceTest.java
 ```
 
-**Chỉ lưu một bài Markdown trong nhiệm vụ Worker này**; cây dự án trên là cấu trúc người học tự dựng khi thực hành, không phải yêu cầu tạo thêm file trong workspace Java-learning.
+**Only a single Markdown article is saved in this Worker task**; the project tree above is a structure for learners to set up locally during practice, not a request to create extra files in the Java-learning workspace.
 
 ### `settings.gradle.kts`
 
@@ -168,7 +168,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Artifact và package theo Testcontainers Java 2.x.
+    // Artifact and package coordinates for Testcontainers Java 2.x.
     testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
 }
 
@@ -178,18 +178,18 @@ tasks.test {
 }
 ```
 
-Điều kiện thực hành:
+Prerequisites for practice:
 
-- JDK 27 và Gradle Wrapper có hỗ trợ Java 27 (**Gradle 9.8.0 trở lên** theo compatibility matrix, nhưng nên dùng bản patch đã được phê duyệt).
-- Một **container runtime** mà Testcontainers phát hiện được (Docker/compatible environment); có quyền pull/chạy PostgreSQL image.
-- Network/repository để tải những dependencies được duyệt khi setup.
-- Không yêu cầu database PostgreSQL đã cài sẵn ở host.
+- JDK 27 and a Gradle Wrapper supporting Java 27 (**Gradle 9.8.0 or newer** per the compatibility matrix, preferably an approved patch release).
+- A **container runtime** detectable by Testcontainers (Docker or compatible environment) with permission to pull/run PostgreSQL images.
+- Network/repository access to download approved dependencies during setup.
+- No pre-installed PostgreSQL database required on the host.
 
-**Không chạy Gradle trong bước biên soạn tài liệu này** theo `STEP_4_WORKER_NEW`; các lệnh ở phần sau dành cho người học/CI khi triển khai bài.
+**Do not run Gradle during this documentation-authoring step** per `STEP_4_WORKER_NEW`; the commands shown later are for learners/CI when implementing the exercise.
 
-## 5. Schema PostgreSQL: bất biến ở tầng database
+## 5. PostgreSQL Schema: Invariants at the Database Layer
 
-Hai bảng được tạo trong test setup:
+Two tables are created during test setup:
 
 ```sql
 CREATE TABLE accounts (
@@ -206,22 +206,22 @@ CREATE TABLE transfer_requests (
 );
 ```
 
-Bảng `accounts` đảm bảo một balance không âm. `transfer_requests.request_id` là unique key cho idempotency. Các cột ID nguồn/đích trong bảng request có thể có **foreign keys** nếu chọn schema production tương ứng; ví dụ này cố ý kiểm tra sự tồn tại và khóa cả hai account bằng SQL trước khi ghi record, tránh thay đổi thứ tự khóa do foreign-key row locking trong thí nghiệm concurrency.
+The `accounts` table ensures balances remain non-negative. `transfer_requests.request_id` is the unique key for idempotency. Source/target ID columns in the requests table can carry **foreign keys** in a corresponding production schema; this example intentionally checks existence and locks both accounts in SQL before inserting the request record, avoiding lock-order perturbations from foreign-key row locking in concurrency experiments.
 
-Số tiền dùng **`long` đơn vị cents**, không dùng `double`. Khi cộng vào tài khoản đích, dùng `Math.addExact` để phát hiện tràn số ở Java trước khi UPDATE; CHECK constraint giữ số dư không âm ngay trong DB. Nếu cần xử lý nhiều currency/tỷ giá, cần một model money riêng (`BigDecimal` cùng currency/scale hoặc integer minor units đúng với đồng tiền).
+Monetary amounts use **`long` cents**, never `double`. When crediting the target account, `Math.addExact` detects overflow in Java before the `UPDATE`; the `CHECK` constraint enforces non-negative balances directly inside the DB. To handle multiple currencies/exchange rates, use a dedicated money model (`BigDecimal` with currency/scale, or integer minor units matching each currency).
 
-### Dữ liệu khởi tạo của mỗi test
+### Initial Data for Each Test
 
 ```sql
 INSERT INTO accounts (id, balance_cents)
 VALUES (1, 10000), (2, 10000);
 ```
 
-Mỗi test bắt đầu từ hai account cùng 10.000 cents; cách reset trong JUnit sẽ **DROP/CREATE** hai bảng trong *container test riêng*, không chạy migration phá dữ liệu trên database thật.
+Each test starts with two accounts holding 10,000 cents each; the JUnit reset **DROPs/CREATEs** both tables inside an *isolated test container*, never running destructive resets on a real database.
 
-## 6. `DataSource` và quyền sở hữu kết nối
+## 6. `DataSource` and Connection Ownership
 
-JDBC định nghĩa `javax.sql.DataSource` để tầng nghiệp vụ lấy `Connection` mà không cần biết kết nối đến database nào. Với pgJDBC, `PGSimpleDataSource` là implementation **không có connection pool**; phù hợp để viết test rõ ràng và học vòng đời kết nối.
+JDBC defines `javax.sql.DataSource` so the business layer can obtain a `Connection` without knowing how the database connection is configured. With pgJDBC, `PGSimpleDataSource` is an **unpooled** implementation suited for clean tests and learning connection lifecycles.
 
 ```java
 import org.postgresql.ds.PGSimpleDataSource;
@@ -238,15 +238,15 @@ static DataSource createDataSource(
 }
 ```
 
-Đoạn mã nằm trong một utility/test class tùy dự án; method `createDataSource` không tự chạy riêng. Trong test, `jdbcUrl`, username và password được lấy **động** từ Testcontainers.
+This snippet lives in a project-specific utility/test class; `createDataSource` does not execute standalone. In tests, `jdbcUrl`, username, and password are obtained **dynamically** from Testcontainers.
 
-Trong service thật, nên truyền `DataSource` qua constructor và dùng **pool được quản lý** bởi framework hay thư viện phù hợp; không tạo một pool mới cho mỗi request. Các setting `autoCommit`, isolation, schema, read-only và network timeout có thể bị thay đổi trong một transaction: phải có chính sách **reset trạng thái connection trước khi trả về pool**.
+In real services, inject `DataSource` via constructor and use a **managed pool** provided by an appropriate framework or library; never create a new pool per request. Settings like `autoCommit`, isolation, schema, read-only, and network timeout may change during a transaction: ensure a policy to **reset connection state before returning it to the pool**.
 
-**Không chia sẻ một Connection dùng chung giữa những thread.** JDBC `Connection` mô tả một session/transaction mutable, không phải một singleton stateless service.
+**Do not share a single `Connection` across threads.** A JDBC `Connection` represents a mutable session/transaction, not a stateless singleton service.
 
-## 7. Service hoàn chỉnh: transaction, khóa hàng, rollback và idempotency
+## 7. Complete Service: Transactions, Row Locking, Rollback, and Idempotency
 
-Lưu mã sau tại `src/main/java/example/jdbc/TransferService.java`. Đây là **một class Java độc lập** (sau khi bổ sung dependency/SQL schema ở trên), không phụ thuộc framework transaction bên ngoài:
+Save the following code at `src/main/java/example/jdbc/TransferService.java`. This is **a standalone Java class** (once the dependencies and SQL schema above are added), independent of external transaction frameworks:
 
 ```java
 package example.jdbc;
@@ -272,8 +272,8 @@ public final class TransferService {
     }
 
     /**
-     * true: yêu cầu mới được commit;
-     * false: cùng requestId/payload đã commit trước đó.
+     * true: new request committed;
+     * false: same requestId/payload already committed previously.
      */
     public boolean transfer(
             UUID requestId,
@@ -288,14 +288,14 @@ public final class TransferService {
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Trong demo, PGSimpleDataSource cung cấp connection mới,
-            // không có transaction đang mở.
+            // In the demo, PGSimpleDataSource provides a fresh connection
+            // with no active transaction.
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
 
             try {
-                // Mọi transaction lấy row lock theo một thứ tự toàn cục.
+                // All transactions acquire row locks in a global order.
                 long firstId = Math.min(fromId, toId);
                 long secondId = Math.max(fromId, toId);
                 long firstBalance = lockBalance(connection, firstId);
@@ -306,8 +306,8 @@ public final class TransferService {
                 long toBalance = toId == secondId
                         ? secondBalance : firstBalance;
 
-                // Ghi idempotency key trong CÙNG transaction
-                // với việc cập nhật số dư.
+                // Record idempotency key in the SAME transaction
+                // as the balance updates.
                 if (!insertRequest(connection, requestId,
                         fromId, toId, amountCents)) {
                     verifySameRequest(connection, requestId,
@@ -425,41 +425,41 @@ public final class TransferService {
 }
 ```
 
-### Các điểm đáng chú ý trong code
+### Notable Points in the Code
 
-**Một connection, một transaction.** Hai `UPDATE` và bản ghi idempotency được commit/rollback cùng nhau. Không có trạng thái “đã trừ nhưng chưa cộng” nếu transaction hoàn tất theo hợp đồng PostgreSQL.
+**One connection, one transaction.** Both `UPDATE` statements and the idempotency record commit or roll back together. There is no "debited but not credited" state when the transaction completes under PostgreSQL's contract.
 
-**Thứ tự khóa cố định.** Dù chuyển `1 → 2` hay `2 → 1`, service luôn chạy `SELECT ... FOR UPDATE` với ID nhỏ trước. Điều này ngăn **vòng chờ do việc lấy hai account row locks theo chiều ngược** trong chính service. Nó **không thể** chứng minh toàn database không có deadlock nếu các transaction khác dùng thứ tự khóa khác.
+**Fixed lock ordering.** Whether transferring `1 → 2` or `2 → 1`, the service always runs `SELECT ... FOR UPDATE` on the smaller ID first. This prevents **circular waits caused by acquiring the two account row locks in opposite directions** within this service. It **cannot** prove the entire database is deadlock-free if other transactions use different lock orders.
 
-**Không mất cập nhật.** Mỗi transaction lấy row lock trước khi đọc `balance_cents`, tính số dư mới và ghi lại; các transaction liên quan cùng account phải chờ, không ghi đè dựa trên dữ liệu cũ.
+**No lost updates.** Each transaction acquires row locks before reading `balance_cents`, computing new balances, and writing them back; concurrent transactions touching the same account must wait rather than overwriting based on stale data.
 
-**Không dùng floating point cho tiền.** Số dư là `long` cents; `Math.addExact` phát hiện overflow. Việc dùng Java `long` giả định amount nằm trong phạm vi integer đã chọn và business quy định currency/scale.
+**No floating point for money.** Balances are `long` cents; `Math.addExact` catches overflow. Using Java `long` assumes amounts fit within the chosen integer range and that the business defines currency/scale.
 
-**Idempotency là bản ghi cùng transaction.** Nếu lần đầu commit thành công nhưng response tới caller bị mất, caller có thể gửi lại cùng UUID/payload và nhận `false` thay vì trừ thêm lần nữa. Nếu lần đầu rollback, bản ghi key cũng rollback và retry có thể chạy lại.
+**Idempotency recorded in the same transaction.** If the first attempt commits but the response to the caller is lost, the caller can resend the same UUID/payload and receive `false` instead of debiting a second time. If the first attempt rolls back, the key record also rolls back and a retry can proceed.
 
-**Mọi SQL có timeout cục bộ.** `setQueryTimeout` được áp dụng trước `executeQuery`/`executeUpdate` ở từng `PreparedStatement`, không dùng một thread sleep để mô phỏng timeout của JDBC.
+**Every SQL statement has a local timeout.** `setQueryTimeout` is applied before `executeQuery`/`executeUpdate` on each `PreparedStatement`, rather than using thread sleeps to simulate JDBC timeouts.
 
-**`PreparedStatement` chống SQL injection ở giá trị.** Mọi ID, amount và UUID được bind bằng tham số; không nối input người dùng vào SQL. Tên bảng/cột cố định trong source, không nhận trực tiếp từ request.
+**`PreparedStatement` prevents value-level SQL injection.** Every ID, amount, and UUID is bound as a parameter; user input is never concatenated into SQL. Table/column names are fixed in source, never accepted directly from requests.
 
-**Rollback giữ lỗi gốc.** Nếu `rollback()` cũng ném exception, lỗi rollback được thêm bằng `addSuppressed` thay vì thay thế `failure` chính.
+**Rollback preserves the original failure.** If `rollback()` also throws an exception, the rollback failure is attached via `addSuppressed` instead of replacing the primary `failure`.
 
-**Connection đóng nhờ try-with-resources.** PostgreSQL driver có thể hỏng kết nối sau lỗi network/timeout; scope operation sẽ đóng session. Khi dùng pool, cần đúng chính sách reset/evict unhealthy connections của pool.
+**Connection closes via try-with-resources.** The PostgreSQL driver may leave a connection broken after network/timeout failures; the scoped block closes the session. With a pool, configure proper reset/eviction policies for unhealthy connections.
 
-### Những giới hạn cần hiểu trước khi dùng production
+### Limitations to Understand Before Production Use
 
-- Service giả định `DataSource` cung cấp một connection mới/clean cho mỗi transaction như `PGSimpleDataSource` trong bài. Với connection pool, phải cấu hình reset session state (`autoCommit`, isolation, schema, session variables), theo tài liệu pool.
-- `queryTimeoutSeconds` **không phải** deadline chung của toàn transfer. Có nhiều statements, nên tổng thời gian có thể lớn hơn timeout này.
-- `READ_COMMITTED` và row locks bảo vệ business rule được minh họa; những predicate xuyên nhiều rows, báo cáo tổng hợp hay invariant phức tạp hơn có thể cần isolation khác hoặc ràng buộc DB bổ sung.
-- `ON CONFLICT (request_id) DO NOTHING` là cú pháp PostgreSQL. RDBMS khác cần cú pháp/chiến lược tương đương và integration tests riêng.
-- Nếu `commit()` báo lỗi do network đứt, **không thể suy chắc** server có commit hay chưa. Caller cần tra/retry cùng idempotency key sau khi kết nối được phục hồi, không tự tạo UUID mới rồi chạy lại.
-- Demo này không có cơ chế tự động retry deadlock/serialization failure; nếu bổ sung, **retry cả transaction** có giới hạn, với request ID giữ nguyên, theo hợp đồng business và SQLSTATE của driver.
-- Lỗi hoặc trạng thái timeout không đồng nghĩa tự động rollback ở tất cả RDBMS/driver; hãy chủ động `rollback`/close theo hợp đồng, không tiếp tục dùng transaction đã lỗi như thể bình thường.
+- The service assumes `DataSource` yields a fresh/clean connection per transaction like `PGSimpleDataSource` in the lesson. With a connection pool, configure session-state resets (`autoCommit`, isolation, schema, session variables) per the pool's documentation.
+- `queryTimeoutSeconds` is **not** an overall deadline for the entire transfer. Because multiple statements execute, total elapsed time can exceed this timeout.
+- `READ_COMMITTED` and row locks protect the illustrated business rules; cross-row predicates, aggregate reports, or more complex invariants may require different isolation levels or additional DB constraints.
+- `ON CONFLICT (request_id) DO NOTHING` is PostgreSQL syntax. Other RDBMS engines need equivalent syntax/strategies and dedicated integration tests.
+- If `commit()` fails due to a dropped network connection, **you cannot know for sure** whether the server committed or not. The caller must query/retry with the same idempotency key once connectivity recovers, rather than generating a fresh UUID and retrying.
+- This demo has no automatic retry for deadlock/serialization failures; if added, **retry the entire transaction** a bounded number of times with the same request ID, governed by the business contract and driver SQLSTATEs.
+- An error or timeout does not imply automatic rollback across all RDBMS/drivers; explicitly `rollback`/close per contract and never continue using a failed transaction as if normal.
 
-## 8. Integration test thực sự: PostgreSQL container + JUnit Jupiter
+## 8. Real Integration Tests: PostgreSQL Container + JUnit Jupiter
 
-Một mock `DataSource` chỉ cho biết code đã gọi `commit()` hay `rollback()`, **không** chứng minh PostgreSQL xử lý constraint, transaction visibility, lock wait hoặc SQL dialect đúng. Integration test cần kết nối đến DB thật và kiểm tra dữ liệu sau thao tác.
+A mock `DataSource` only tells you whether code invoked `commit()` or `rollback()`; it **does not** prove PostgreSQL enforces constraints, transaction visibility, lock waits, or SQL dialect rules properly. Integration tests must connect to a real DB and inspect data afterward.
 
-Lưu file tại `src/test/java/example/jdbc/TransferServiceTest.java`. Class này dùng **Testcontainers 2.x** — package `org.testcontainers.postgresql.PostgreSQLContainer` — và **JUnit 6.1.3**:
+Save the file at `src/test/java/example/jdbc/TransferServiceTest.java`. This class uses **Testcontainers 2.x** — package `org.testcontainers.postgresql.PostgreSQLContainer` — and **JUnit 6.1.3**:
 
 ```java
 package example.jdbc;
@@ -511,7 +511,7 @@ class TransferServiceTest {
 
     @BeforeEach
     void resetSchema() throws SQLException {
-        // CHỈ chạy trên PostgreSQL container kiểm thử riêng!
+        // ONLY run against an isolated test PostgreSQL container!
         try (Connection c = dataSource.getConnection();
              Statement s = c.createStatement()) {
             s.execute("DROP TABLE IF EXISTS transfer_requests");
@@ -569,8 +569,8 @@ class TransferServiceTest {
     @Test
     void failureOnSecondUpdateRollsBackFirstUpdate()
             throws SQLException {
-        // Tạo lỗi thật ở UPDATE account đích sau khi account
-        // nguồn đã bị UPDATE trong transaction đang mở.
+        // Force a real failure on the destination account UPDATE
+        // after the source account has been UPDATED in the open transaction.
         try (Connection c = dataSource.getConnection();
              Statement s = c.createStatement()) {
             s.execute("""
@@ -584,7 +584,7 @@ class TransferServiceTest {
         assertThrows(SQLException.class,
                 () -> service.transfer(requestId, 1, 2, 3_000));
 
-        // Nếu không rollback, account 1 có thể còn 7000.
+        // Without rollback, account 1 could remain at 7000.
         assertEquals(10_000L, balance(1));
         assertEquals(10_000L, balance(2));
         assertEquals(0L, requestCount());
@@ -644,7 +644,7 @@ class TransferServiceTest {
              Statement s = c.createStatement()) {
 
             s.setQueryTimeout(1);
-            // pg_sleep là hàm riêng PostgreSQL, dùng có chủ đích.
+            // pg_sleep is a PostgreSQL-specific function, used intentionally.
             SQLException error = assertThrows(SQLException.class,
                     () -> s.execute("SELECT pg_sleep(4)"));
 
@@ -676,35 +676,35 @@ class TransferServiceTest {
 }
 ```
 
-### Kết quả mà test thực sự xác nhận
+### What the Tests Actually Verify
 
-| Test | Trạng thái DB mong đợi | Loại lỗi được bắt |
+| Test | Expected DB State | Failure Type Covered |
 |---|---|---|
-| `commitUpdatesBothAccounts` | 8.500 + 11.500 = 20.000, 1 request | Transaction commit thành công |
-| `insufficientFundsRollsBackEverything` | Hai account giữ 10.000, không có request | Business exception phải rollback |
-| `failureOnSecondUpdateRollsBackFirstUpdate` | Hai account giữ 10.000, không có request | Database CHECK constraint khiến UPDATE thứ hai lỗi |
-| `sameRequestIsAppliedOnlyOnce` | Chuyển 800 đúng một lần | Idempotency sau commit |
-| `sameKeyWithDifferentPayloadIsRejected` | Không có lần chuyển thứ hai | Không tái sử dụng UUID cho payload khác |
-| `concurrentOppositeTransfersKeepConsistentBalances` | 9.900 + 10.100 = 20.000, 2 request | Row locking + concurrent transactions |
-| `queryTimeoutCancelsLongRunningPostgresStatement` | Câu SQL bị driver/server hủy sau timeout; không đổi dữ liệu | JDBC statement timeout theo driver PostgreSQL |
+| `commitUpdatesBothAccounts` | 8,500 + 11,500 = 20,000, 1 request | Successful transaction commit |
+| `insufficientFundsRollsBackEverything` | Both accounts remain 10,000, 0 requests | Business exception must roll back |
+| `failureOnSecondUpdateRollsBackFirstUpdate` | Both accounts remain 10,000, 0 requests | Database CHECK constraint fails second UPDATE |
+| `sameRequestIsAppliedOnlyOnce` | 800 transferred exactly once | Post-commit idempotency |
+| `sameKeyWithDifferentPayloadIsRejected` | No second transfer | Prevents UUID reuse with different payload |
+| `concurrentOppositeTransfersKeepConsistentBalances` | 9,900 + 10,100 = 20,000, 2 requests | Row locking + concurrent transactions |
+| `queryTimeoutCancelsLongRunningPostgresStatement` | SQL cancelled by driver/server on timeout; data unchanged | JDBC statement timeout on PostgreSQL driver |
 
-**Chi tiết quan trọng về phép thử timeout:** PostgreSQL và pgJDBC có thể báo `SQLException` với SQLSTATE dạng cancellation (thường `57014`); **không ép mọi driver phải trả cùng Java exception subtype** hay cùng message. Test chỉ khẳng định có lỗi SQL hợp lệ khi cố chạy câu `pg_sleep(4)` với query timeout 1 giây; cần bổ sung kiểm tra timeout duration/specific SQLSTATE khi đã cố định driver, version và môi trường CI.
+**Important detail on the timeout test:** PostgreSQL and pgJDBC may throw `SQLException` with a cancellation SQLSTATE (typically `57014`); **do not force every driver to return the exact same Java exception subtype** or message. The test only asserts a valid SQL error occurs when running `pg_sleep(4)` with a 1-second query timeout; add duration or specific SQLSTATE assertions once the driver, version, and CI environment are pinned.
 
-Test dùng `@TestInstance(PER_CLASS)` để quản lý một container cho cả class; `@BeforeEach` reset dữ liệu nên mỗi test có trạng thái đầu vào rõ ràng. **Không bật parallel execution cho các test dùng chung schema này**, vì test này đang `DROP/CREATE` bảng trước mỗi lượt. Khi cần chạy test song song, dùng schema/database riêng theo test hoặc cơ chế cô lập tương đương.
+The test class uses `@TestInstance(PER_CLASS)` to manage one container for the class; `@BeforeEach` resets data so each test begins with a clean state. **Do not enable parallel execution for tests sharing this schema**, because `@BeforeEach` runs `DROP/CREATE` before each test. When parallelizing tests, use a separate schema/database per test or equivalent isolation.
 
-### Tại sao gọi là integration test?
+### Why Is It Called an Integration Test?
 
-- Thật sự tạo/kết thúc **session PostgreSQL**.
-- Thật sự chạy `INSERT`, `SELECT ... FOR UPDATE`, `UPDATE` và `COMMIT/ROLLBACK`.
-- Thật sự phát hiện CHECK constraint ngay ở database.
-- Thử isolation/row lock với **hai connections** do `PGSimpleDataSource` cấp.
-- Thử `Statement.setQueryTimeout` cùng driver và database có thật.
+- Actually opens and closes **PostgreSQL sessions**.
+- Actually executes `INSERT`, `SELECT ... FOR UPDATE`, `UPDATE`, and `COMMIT/ROLLBACK`.
+- Actually catches `CHECK` constraints inside the database.
+- Exercises isolation/row locks across **two connections** supplied by `PGSimpleDataSource`.
+- Exercises `Statement.setQueryTimeout` against a real driver and database.
 
-Mock-based unit test vẫn hữu ích cho input validation hoặc policy thuần, nhưng **không thay thế** những kiểm tra nói trên.
+Mock-based unit tests remain useful for input validation or pure policy logic, but **do not replace** the checks above.
 
-## 9. Chạy bộ test tích hợp
+## 9. Running the Integration Test Suite
 
-Với project người học đã tạo đầy đủ file và Gradle Wrapper tương thích Java 27:
+Once all files and a Java 27-compatible Gradle Wrapper are set up in the learner's project:
 
 ```bash
 java --version
@@ -712,43 +712,43 @@ java --version
 ./gradlew test
 ```
 
-Ở Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat test
 ```
 
-Gradle lưu kết quả test dưới `build/test-results/test` và báo cáo HTML dưới `build/reports/tests/test` theo cấu hình mặc định thông thường. Tên file `TransferServiceTest.java` có hậu tố `Test` giúp công cụ test discovery nhận diện; class dùng `@Test` của JUnit Jupiter.
+Gradle stores test results under `build/test-results/test` and HTML reports under `build/reports/tests/test` under standard defaults. The `TransferServiceTest.java` filename with the `Test` suffix lets test discovery detect it; the class uses JUnit Jupiter's `@Test`.
 
-**Đây là lệnh dành cho người học/CI**, không phải lệnh đã được chạy khi biên soạn bài. Theo nhiệm vụ Worker của dự án Java-learning, bước viết này **không tạo project phụ, không chạy Gradle/test và chưa thực hiện vòng Content QA chuyên môn**.
+**These commands are for learners/CI**, not commands executed while authoring this lesson. Per the Java-learning project's Worker task, this authoring step **does not create a side project, run Gradle/tests, or perform the specialist Content QA pass**.
 
-### Khi Testcontainers không chạy được
+### When Testcontainers Fails to Start
 
-Các lỗi thường gặp không liên quan code JDBC:
+Common non-JDBC issues:
 
-- Docker/container runtime không hoạt động hoặc tài khoản không có quyền.
-- Image `postgres:17.6` không pull được do proxy/registry/network.
-- Environment của CI không cho phép Testcontainers truy cập container runtime.
-- Thiếu driver `org.postgresql:postgresql` dù có Testcontainers module.
-- Mismatch Testcontainers 1.x và 2.x artifact hoặc package import.
-- Gradle wrapper quá cũ không hỗ trợ chạy trên JDK 27.
+- Docker/container runtime is not running or the account lacks permissions.
+- Image `postgres:17.6` cannot be pulled due to proxy/registry/network restrictions.
+- The CI environment forbids Testcontainers from accessing the container runtime.
+- Missing `org.postgresql:postgresql` driver despite having the Testcontainers module.
+- Mismatch between Testcontainers 1.x and 2.x artifact coordinates or package imports.
+- Gradle wrapper is too old to run on JDK 27.
 
-**Không tự sửa lỗi Testcontainers bằng cách cho test truy cập DB production.** Tách riêng database test, dùng credentials không có quyền ngoài môi trường thử nghiệm và kiểm soát network/registry. Nếu môi trường build không có container runtime, cần thiết kế môi trường test tương đương được quản trị; không báo “integration test PASS” dựa trên mocks.
+**Never "fix" Testcontainers failures by pointing tests at a production DB.** Keep test databases separate, use credentials restricted strictly to the test environment, and control network/registry access. If a build environment lacks a container runtime, provision a managed equivalent test environment; never report "integration test PASS" based on mocks.
 
-## 10. Timeout JDBC: ít nhất năm lớp khác nhau
+## 10. JDBC Timeouts: At Least Five Distinct Layers
 
-Một request HTTP với deadline 5 giây có thể phải lấy connection, chờ lock, chạy nhiều SQL, commit và serialize response. Chỉ đặt `Statement.setQueryTimeout(3)` chưa bảo đảm cả công việc xong trong 5 giây.
+An HTTP request with a 5-second deadline may need to borrow a connection, wait for locks, execute multiple SQL statements, commit, and serialize a response. Setting `Statement.setQueryTimeout(3)` alone does not guarantee the entire workflow finishes within 5 seconds.
 
-| Loại timeout | API/cấu hình phổ biến | Giới hạn | Khi hết hạn |
+| Timeout Kind | Common API/Config | Scope | When Expired |
 |---|---|---|---|
-| **Pool acquisition timeout** | Cấu hình connection pool | Thời gian chờ mượn một connection rảnh | Pool từ chối/cảnh báo theo implementation |
-| **Login/connect timeout** | `DataSource.setLoginTimeout`, pgJDBC `loginTimeout`/`connectTimeout` | Bắt tay/thiết lập kết nối DB | Lỗi tạo connection; driver-specific |
-| **Query timeout** | `Statement.setQueryTimeout(seconds)` | `execute`/`executeQuery`/`executeUpdate` của từng statement | Driver thử hủy câu SQL, thường `SQLException` |
-| **Server statement/lock timeout** | PostgreSQL `statement_timeout`/`lock_timeout` | Server giới hạn execution hoặc chờ lock | PostgreSQL hủy statement, SQLSTATE phù hợp |
-| **Network/socket timeout** | JDBC `Connection.setNetworkTimeout`, pgJDBC `socketTimeout` | Chờ DB phản hồi ở tầng socket/network | Connection có thể bị đánh dấu hỏng/đóng |
-| **Business deadline** | `Duration`/`System.nanoTime()`, cancellation policy | Toàn bộ workflow, retry, DB và phản hồi caller | Ứng dụng quyết định từ chối/hủy/đối soát |
+| **Pool acquisition timeout** | Connection pool setting | Time waiting to borrow an idle connection | Pool rejects/warns per implementation |
+| **Login/connect timeout** | `DataSource.setLoginTimeout`, pgJDBC `loginTimeout`/`connectTimeout` | DB handshake/connection setup | Connection creation fails; driver-specific |
+| **Query timeout** | `Statement.setQueryTimeout(seconds)` | `execute`/`executeQuery`/`executeUpdate` of a single statement | Driver attempts to cancel SQL, typically `SQLException` |
+| **Server statement/lock timeout** | PostgreSQL `statement_timeout`/`lock_timeout` | Server caps execution or lock waiting | PostgreSQL cancels statement with matching SQLSTATE |
+| **Network/socket timeout** | JDBC `Connection.setNetworkTimeout`, pgJDBC `socketTimeout` | Waiting for DB response at socket/network level | Connection may be marked broken/closed |
+| **Business deadline** | `Duration`/`System.nanoTime()`, cancellation policy | Entire workflow, retries, DB, and caller response | Application decides to reject/cancel/reconcile |
 
-### `Statement.setQueryTimeout` có ý nghĩa cụ thể
+### `Statement.setQueryTimeout` Has Specific Semantics
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -764,34 +764,34 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-- `0` là không đặt giới hạn của **statement**; giá trị âm không hợp lệ.
-- Driver JDBC phải áp query timeout cho các method `execute`/`executeQuery`/`executeUpdate` theo hợp đồng; việc hủy thành công và exception chi tiết phụ thuộc driver và DB.
-- Một số driver còn áp timeout cho đọc `ResultSet`, nhưng **không** được suy rằng mọi driver sẽ làm như vậy.
-- `setQueryTimeout(3)` trên **năm statements liên tiếp** không tương đương deadline **3 giây** cho cả transaction.
-- Nếu timeout xảy ra giữa transaction, cần quy trình rollback/close như code service; đừng tự retry chỉ statement cuối mà bỏ các quyết định SQL trước đó.
+- `0` means no **statement** limit; negative values are invalid.
+- JDBC drivers must apply query timeout to `execute`/`executeQuery`/`executeUpdate` per contract; cancellation success and exact exceptions depend on driver and DB.
+- Some drivers also apply timeouts while reading `ResultSet`, but **never assume** all drivers do so.
+- `setQueryTimeout(3)` across **five consecutive statements** does not equal a **3-second** deadline for the whole transaction.
+- If a timeout hits mid-transaction, follow the rollback/close flow shown in the service; never blindly retry just the last statement while discarding earlier SQL decisions.
 
-### PostgreSQL có timeout tại server
+### PostgreSQL Server-Side Timeouts
 
-Trong transaction của PostgreSQL, có thể áp chính sách riêng:
+Within a PostgreSQL transaction, specific policies can be applied:
 
 ```sql
 SET LOCAL lock_timeout = '800ms';
 SET LOCAL statement_timeout = '3s';
 ```
 
-`SET LOCAL` được dùng **trong transaction** và chỉ có hiệu lực ở phạm vi transaction hiện tại. Với demo, query timeout của JDBC vẫn được áp ở từng statement. Trong production cần xác định **cơ chế nào chịu trách nhiệm** cho mỗi giới hạn: đặt `lock_timeout` ngắn hơn `statement_timeout` nếu muốn phân biệt chờ lock và chạy query. Đừng cấu hình nhiều timeout trái ngược khiến nguyên nhân thất bại khó giải thích.
+`SET LOCAL` is used **inside a transaction** and applies only for the duration of the current transaction. In the demo, JDBC query timeout is still applied per statement. In production, define **which mechanism owns** each bound: set `lock_timeout` shorter than `statement_timeout` if you want to distinguish lock waits from long-running queries. Avoid configuring conflicting timeouts that obscure root causes.
 
-Thời gian `statement_timeout` của PostgreSQL không phải cùng khái niệm với khoảng chờ kết nối từ client hoặc deadline của một workflow nhiều transaction.
+PostgreSQL's `statement_timeout` is not the same concept as client connection-wait time or the deadline of a multi-transaction workflow.
 
-### Network timeout có tác động mạnh hơn
+### Network Timeout Has Stronger Impact
 
-Theo JDBC `Connection.setNetworkTimeout(executor, milliseconds)`, khi network wait vượt giới hạn, driver có thể đánh dấu connection **đã đóng và không còn dùng được**. Đây là cơ chế phòng sự cố network partition kéo dài, không phải lựa chọn thay thế thông thường cho query timeout. Executor được truyền vào phải hoạt động đúng và được quản lý vòng đời.
+Per JDBC `Connection.setNetworkTimeout(executor, milliseconds)`, when network wait exceeds the limit, the driver may mark the connection **closed and unusable**. It is a safeguard against prolonged network partitions, not a routine substitute for query timeouts. The supplied executor must be functional and have a managed lifecycle.
 
-Với pgJDBC, các connection properties `connectTimeout`, `socketTimeout` và `cancelSignalTimeout` còn có mục đích riêng. `socketTimeout` có thể cắt connection; `cancelSignalTimeout` điều khiển việc gửi yêu cầu cancel qua kết nối riêng. Khi cấu hình, nên tham khảo docs của **đúng driver version** đang deploy và test network fault bằng môi trường riêng.
+With pgJDBC, connection properties `connectTimeout`, `socketTimeout`, and `cancelSignalTimeout` serve distinct purposes. `socketTimeout` can sever the connection; `cancelSignalTimeout` governs sending cancel requests over a separate connection. When configuring them, consult the docs for the **exact driver version** deployed and test network faults in an isolated environment.
 
-## 11. Timeout, cancellation và trạng thái commit không chắc chắn
+## 11. Timeouts, Cancellation, and Ambiguous Commit Outcomes
 
-Một yêu cầu chuyển tiền có thể hoàn tất trên server ngay trước khi kết nối mạng bị ngắt. Từ phía caller, chỉ nhìn thấy exception **không đủ để kết luận tiền chưa chuyển**:
+A transfer request may finish on the server right before the network connection drops. From the caller's side, merely seeing an exception is **not enough to conclude the money did not move**:
 
 ```mermaid
 sequenceDiagram
@@ -804,88 +804,88 @@ sequenceDiagram
     D->>D: Transaction committed
     D--xS: Connection lost before acknowledgment
     S-->>C: SQLException / outcome unknown
-    Note over C,D: Retry cùng requestId X, không tạo UUID mới
+    Note over C,D: Retry with same requestId X, do not generate a new UUID
     C->>S: transfer(requestId=X)
     S->>D: Query idempotency record X
     D-->>S: Already applied
-    S-->>C: false (không chuyển tiền hai lần)
+    S-->>C: false (no double transfer)
 ```
 
-Đây là **mô hình minh họa trạng thái commit không rõ ràng**, không phải cam kết mọi server/driver đều có chính xác chuỗi gói tin như sơ đồ. Điểm cần nhớ:
+This is an **illustrative model of ambiguous commit state**, not a guarantee that every server/driver exhibits this exact packet sequence. Key takeaways:
 
-- Timeout hoặc `SQLException` trước khi caller nhận kết quả **không đồng nghĩa** server rollback.
-- Nếu giao dịch đầu tiên commit nhưng acknowledgment mất, tạo **UUID mới** rồi retry là nguy cơ nhân đôi side effect.
-- Giữ `requestId` nhất quán qua retry; lookup/replay qua transaction mới có thể phân biệt trạng thái sau khi hệ thống phục hồi.
-- Với nhiều hệ thống hoặc side effect ngoài DB, idempotency nội DB **chưa đủ**; cần outbox/saga hoặc giao thức điều phối có chủ đích.
-- Không tự động retry mọi `SQLException`. Một số lỗi là dữ liệu không hợp lệ, vi phạm constraint hoặc bug logic cần sửa, không phải lỗi tạm thời.
+- A timeout or `SQLException` before the caller receives a response **does not mean** the server rolled back.
+- If the first transaction committed while the acknowledgment was lost, generating a **new UUID** and retrying risks duplicating side effects.
+- Keep `requestId` consistent across retries; lookup/replay in a fresh transaction can determine state after recovery.
+- Across multiple systems or non-DB side effects, in-DB idempotency alone is **insufficient**; use outbox/saga or purposeful coordination protocols.
+- Never automatically retry every `SQLException`. Some failures indicate invalid input, constraint violations, or logic bugs that must be fixed, not transient faults.
 
-### `Future.cancel(true)` không phải “rollback SQL”
+### `Future.cancel(true)` Is Not "SQL Rollback"
 
-Nếu bọc thao tác JDBC trong `ExecutorService.submit` rồi gọi `future.cancel(true)`, Java có thể **interrupt thread**, nhưng driver/JDBC call đang block **không bắt buộc** phản hồi như `Thread.sleep`. Không dùng trạng thái cancelled của `Future` làm bằng chứng database đã rollback.
+If wrapping a JDBC call in `ExecutorService.submit` and calling `future.cancel(true)`, Java may **interrupt the thread**, yet a blocking driver/JDBC call is **not required** to respond like `Thread.sleep`. Never treat a cancelled `Future` as proof that the database rolled back.
 
-Khi có khả năng cần hủy query từ thread khác, JDBC có `Statement.cancel()`, nhưng driver/DB có thể không hỗ trợ hoặc hủy không tức thời. Cách vận hành bền vững hơn là đặt **query/DB server timeout**, quản lý connection, và có policy rõ với kết quả không xác định sau lỗi mạng.
+When cross-thread query cancellation is needed, JDBC offers `Statement.cancel()`, though the driver/DB may not support it or may not cancel instantaneously. More durable operations rely on **query/DB server timeouts**, connection management, and explicit policies for indeterminate states after network errors.
 
-## 12. Isolation level và giữ bất biến dưới concurrency
+## 12. Isolation Levels and Preserving Invariants Under Concurrency
 
-JDBC `Connection.setTransactionIsolation(...)` hỗ trợ các hằng số như `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` theo khả năng của DB/driver. Hợp đồng cụ thể của isolation và row locks vẫn phụ thuộc database.
+JDBC `Connection.setTransactionIsolation(...)` supports constants such as `READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` depending on DB/driver capabilities. Exact isolation and row-lock contracts still depend on the database.
 
-| Isolation level | Mục tiêu tổng quát | Cần lưu ý |
+| Isolation Level | General Goal | Notes |
 |---|---|---|
-| `READ_COMMITTED` | Không đọc dirty data; PostgreSQL dùng snapshot mới cho mỗi statement | Những thao tác read-modify-write cần locking/atomic update |
-| `REPEATABLE_READ` | Giữ tính nhất quán đọc trong transaction theo cơ chế DB | PostgreSQL có snapshot behavior riêng; có thể gặp serialization failure |
-| `SERIALIZABLE` | DB cố cho kết quả tương đương một lịch tuần tự theo mô hình của DB | Có thể abort transaction bằng SQLSTATE `40001` để caller retry toàn bộ |
-| `READ_UNCOMMITTED` | Theo JDBC có tên level nhưng semantics thực tế DB khác nhau | PostgreSQL xử lý như `READ_COMMITTED`; không dùng để giả định dirty reads |
+| `READ_COMMITTED` | No dirty reads; PostgreSQL acquires a fresh snapshot per statement | Read-modify-write operations need explicit locking/atomic updates |
+| `REPEATABLE_READ` | Keeps read consistency within a transaction per DB rules | PostgreSQL uses specific snapshot semantics; may raise serialization failures |
+| `SERIALIZABLE` | DB strives for results equivalent to a serial schedule under its model | Can abort transactions with SQLSTATE `40001` for full-transaction retry |
+| `READ_UNCOMMITTED` | Constant exists in JDBC, but actual DB semantics vary | PostgreSQL treats it as `READ_COMMITTED`; never assume dirty reads |
 
-Trong `TransferService`, ta chọn **PostgreSQL READ COMMITTED + `SELECT ... FOR UPDATE`** để khóa đúng hai rows. Nếu chỉ làm:
+In `TransferService`, we choose **PostgreSQL READ COMMITTED + `SELECT ... FOR UPDATE`** to lock the two rows directly. Doing only:
 
 ```text
 T1: SELECT balance = 10000
 T2: SELECT balance = 10000
 T1: UPDATE balance = 9000
-T2: UPDATE balance = 9500  <-- ghi đè quyết định của T1
+T2: UPDATE balance = 9500  <-- overwrites T1's decision
 ```
 
-thì kết quả có thể bị mất cập nhật do cả hai tính toán từ snapshot cũ. `SELECT ... FOR UPDATE` giữ row lock trong transaction để lần đọc-ghi sau phải chờ transaction trước.
+can lose updates because both compute from stale snapshots. `SELECT ... FOR UPDATE` holds row locks for the transaction so subsequent read-write transactions wait for the earlier one.
 
-### Thứ tự khóa giảm rủi ro deadlock
+### Lock Ordering Reduces Deadlock Risk
 
-Giả sử hai task:
+Suppose two tasks:
 
-- T1 chuyển `1 → 2`.
-- T2 chuyển `2 → 1`.
+- T1 transfers `1 → 2`.
+- T2 transfers `2 → 1`.
 
-Nếu lấy lock theo chiều chuyển, có thể xảy ra T1 giữ account 1 đợi 2 và T2 giữ account 2 đợi 1. Service luôn lấy `min(ID)` trước `max(ID)` nên tránh vòng chờ **ở cặp account locks**.
+If locks are acquired in transfer direction, T1 may hold account 1 waiting for 2 while T2 holds account 2 waiting for 1. Because the service always locks `min(ID)` before `max(ID)`, it avoids circular waits **across pairs of account locks**.
 
-Đây không phải bảo đảm tuyệt đối chống mọi deadlock trong database: trigger, foreign keys, index locks hoặc transaction khác có thể khóa resource theo thứ tự riêng. Khi gặp PostgreSQL SQLSTATE `40P01`, cần phân tích lock graph và chính sách retry có kiểm soát.
+This is not an absolute guarantee against every database deadlock: triggers, foreign keys, index locks, or unrelated transactions can lock resources in different orders. When encountering PostgreSQL SQLSTATE `40P01`, inspect lock graphs and enforce controlled retry policies.
 
-### Retry serialization/deadlock nên bắt đầu transaction mới
+### Retrying Serialization/Deadlock Failures Must Start a New Transaction
 
-PostgreSQL dùng `40001` cho `serialization_failure` và `40P01` cho `deadlock_detected`. Với các lỗi có thể retry, **không** chỉ lặp lại câu `UPDATE` cuối:
+PostgreSQL uses `40001` for `serialization_failure` and `40P01` for `deadlock_detected`. For retryable errors, **never** repeat only the last `UPDATE`:
 
-1. Rollback transaction thất bại.
-2. Đóng connection hỏng hoặc đưa lại pool theo chính sách.
-3. Mở transaction **mới**.
-4. Đọc lại dữ liệu/lock và chạy lại **toàn bộ logic quyết định**.
-5. Giữ cùng idempotency key.
-6. Có giới hạn số lần retry, backoff/jitter và deadline chung.
+1. Roll back the failed transaction.
+2. Close broken connections or return them to the pool per policy.
+3. Open a **fresh** transaction.
+4. Re-read data/locks and rerun the **entire decision logic**.
+5. Keep the same idempotency key.
+6. Enforce a retry cap, backoff/jitter, and overall deadline.
 
-Không retry `23514` (CHECK violation), `23503` (foreign key), `23505` (unique violation) một cách vô điều kiện; cần phân loại xem đó là lỗi nghiệp vụ, idempotency hay xung đột tạm thời.
+Never unconditionally retry `23514` (CHECK violation), `23503` (foreign key), or `23505` (unique violation); classify whether it is a business error, idempotency hit, or transient conflict.
 
-## 13. Một transaction không được chia qua nhiều connection
+## 13. A Single Transaction Cannot Span Multiple Connections
 
-Sai về cấu trúc:
+Structurally wrong:
 
 ```java
 try (Connection first = dataSource.getConnection();
      Connection second = dataSource.getConnection()) {
-    // Debit và credit trên 2 connections không cùng transaction local.
-    // first.commit() KHÔNG bao phủ statement chạy trên second.
+    // Debit and credit on 2 connections do not share a local transaction.
+    // first.commit() DOES NOT cover statements run on second.
 }
 ```
 
-Kể cả hai connection tới **cùng PostgreSQL server**, chúng là hai database sessions với transaction riêng. `commit`/`rollback` trên session này không tự tác động session kia.
+Even when both connections target the **same PostgreSQL server**, they are two distinct database sessions with independent transactions. `commit`/`rollback` on one session does not affect the other.
 
-Với transaction local:
+With a local transaction:
 
 ```text
 Controller
@@ -896,25 +896,25 @@ Controller
               ├── INSERT transfer_requests
               ├── UPDATE account 1
               ├── UPDATE account 2
-              └── COMMIT hoặc ROLLBACK
+              └── COMMIT or ROLLBACK
 ```
 
-Nếu thiết kế nhiều DAO classes, truyền `Connection c` vào các method nội bộ của repository/DAO, hoặc dùng transaction manager được hỗ trợ; không để từng DAO tự `getConnection()` và tự commit khi chúng phải nằm trong **một** transaction nghiệp vụ.
+When designing multiple DAO classes, pass `Connection c` into internal repository/DAO methods, or use a supported transaction manager; never let individual DAOs call `getConnection()` and commit independently when they must participate in **one** business transaction.
 
-### Không dùng database local transaction như distributed transaction
+### Do Not Treat a Local Database Transaction as a Distributed Transaction
 
-Nếu một thao tác còn gửi email, HTTP hay publish Kafka event, các side effect đó **không tự rollback** theo JDBC. Nếu email gửi thành công rồi DB rollback, hai hệ thống vẫn có thể không nhất quán. Với integration thực tế, cân nhắc transactional outbox, eventual consistency hoặc saga; không gọi HTTP bên ngoài trong lúc giữ row locks nếu có thể tránh.
+If an operation also sends an email, makes an HTTP call, or publishes a Kafka event, those side effects **do not roll back** with JDBC. If the email succeeds and the DB rolls back, the systems diverge. In real integrations, consider transactional outbox, eventual consistency, or sagas; avoid making outbound HTTP calls while holding database row locks whenever possible.
 
-## 14. `SQLException`, SQLSTATE và suppressed exceptions
+## 14. `SQLException`, SQLSTATE, and Suppressed Exceptions
 
-Trong JDBC, `SQLException` có thể mang:
+In JDBC, `SQLException` can carry:
 
-- `getSQLState()`: mã trạng thái chuẩn/đặc thù driver.
+- `getSQLState()`: standard/driver-specific status code.
 - `getErrorCode()`: vendor error code.
-- `getNextException()`: exception liên quan do driver chain.
-- `getCause()` và `getSuppressed()`: nguyên nhân gốc và lỗi phụ của Java.
+- `getNextException()`: chained related exceptions from the driver.
+- `getCause()` and `getSuppressed()`: Java root cause and suppressed errors.
 
-Ví dụ quan sát có kiểm soát:
+Controlled inspection example:
 
 ```java
 static void logSqlException(SQLException error) {
@@ -928,22 +928,22 @@ static void logSqlException(SQLException error) {
 }
 ```
 
-Snippet này dành cho công cụ chẩn đoán, **không log nguyên SQL, password, token hoặc giá trị PII** từ ứng dụng thật. Mã SQLSTATE của PostgreSQL được tài liệu chính thức phân loại thành các nhóm như `08xxx` (connection exception), `23xxx` (integrity constraint), `40xxx` (transaction rollback), `57xxx` (operator intervention/cancellation).
+This snippet is for diagnostic tooling—**never log raw SQL, passwords, tokens, or PII values** from real applications. PostgreSQL's official documentation groups SQLSTATEs into classes such as `08xxx` (connection exceptions), `23xxx` (integrity constraint violations), `40xxx` (transaction rollback), and `57xxx` (operator intervention/cancellation).
 
-| SQLSTATE PostgreSQL thường gặp | Diễn giải | Quyết định sơ bộ |
+| Common PostgreSQL SQLSTATE | Interpretation | Preliminary Action |
 |---|---|---|
-| `23514` | Check violation | Business/schema invalid, không retry ngay |
-| `23505` | Unique violation | Có thể trùng request/khóa khác; cần xác minh |
-| `40001` | Serialization failure | Retry **toàn transaction** khi idempotent |
-| `40P01` | Deadlock detected | Retry toàn transaction có giới hạn khi phù hợp |
-| `57014` | Query cancelled, gồm server query timeout | Xem timeout budget/cancel policy, rollback |
-| `08xxx` | Connection problem | Tình trạng commit có thể không rõ; reconcile theo request ID |
+| `23514` | Check violation | Business/schema invalid; do not retry immediately |
+| `23505` | Unique violation | May be duplicate request/key; verify |
+| `40001` | Serialization failure | Retry **entire transaction** if idempotent |
+| `40P01` | Deadlock detected | Bounded whole-transaction retry when appropriate |
+| `57014` | Query cancelled, including server query timeout | Check timeout budget/cancel policy, roll back |
+| `08xxx` | Connection problem | Commit state may be unknown; reconcile by request ID |
 
-Không chỉ dựa vào **message text** vì có thể khác locale, driver version và database. Mặt khác, cũng không coi riêng SQLSTATE đủ để quyết định retry mọi nghiệp vụ; cần thêm loại thao tác và tính idempotent.
+Do not rely solely on **message text**, which varies by locale, driver version, and database. Conversely, do not treat SQLSTATE alone as sufficient for every retry decision; consider operation type and idempotency as well.
 
-### Rollback có thể thất bại — giữ lỗi ban đầu
+### Rollback Can Fail — Preserve the Initial Error
 
-Nếu SQL lỗi khiến transaction abort nhưng đường mạng cũng đứt trước khi `rollback()`, rollback có thể ném thêm `SQLException`. Mẫu trong service:
+If SQL fails and aborts the transaction while the network also drops before `rollback()`, rollback itself may throw `SQLException`. Pattern in the service:
 
 ```java
 catch (SQLException | RuntimeException failure) {
@@ -956,104 +956,104 @@ catch (SQLException | RuntimeException failure) {
 }
 ```
 
-Caller vẫn thấy **nguyên nhân đầu tiên**, nhưng không mất dấu lỗi rollback khi debug. Đóng connection bằng try-with-resources cũng có thể thêm lỗi đóng dưới dạng suppressed exception nếu đang ném exception chính.
+The caller still sees the **initial cause**, while debugging retains the rollback failure. Closing the connection via try-with-resources can also attach close errors as suppressed exceptions if a primary exception is already propagating.
 
-Nếu `commit()` ném exception, việc gọi `rollback()` sau đó **không xác minh** commit đã thất bại: trạng thái ở server có thể không xác định. Vì vậy phải có chiến lược idempotency/reconciliation thay vì giả định "rollback success" nghĩa là chưa bao giờ commit.
+If `commit()` throws an exception, calling `rollback()` afterward **does not verify** that commit failed: server state may be indeterminate. Hence, an idempotency/reconciliation strategy is essential rather than assuming "rollback succeeded" means commit never happened.
 
-## 15. Connection pool: hiệu năng, quyền sở hữu và transaction leakage
+## 15. Connection Pools: Performance, Ownership, and Transaction Leakage
 
-`PGSimpleDataSource` mở connection mới theo lần gọi; điều này hợp lý cho bài học và integration test nhưng không phải lựa chọn tối ưu cho một API có hàng trăm yêu cầu đồng thời. Một production service thường dùng **một `DataSource` dạng pool** do framework hoặc thư viện đã được bảo trì quản lý.
+`PGSimpleDataSource` opens a new connection per call; this is appropriate for learning and integration tests, but suboptimal for an API serving hundreds of concurrent requests. A production service typically uses a **pooled `DataSource`** managed by a framework or maintained library.
 
-Khi dùng pool, cần quản lý:
+When using a pool, manage:
 
-| Thiết lập | Ý nghĩa | Nguy cơ cấu hình sai |
+| Setting | Meaning | Misconfiguration Risk |
 |---|---|---|
-| Maximum pool size | Số physical connections DB tối đa | Quá lớn làm DB quá tải; quá nhỏ làm queue dài |
-| Connection acquisition timeout | Thời gian caller chờ pool trả connection | Request bị giữ lâu dù SQL nhanh |
-| Idle/max lifetime | Tái sử dụng và thay connection không còn phù hợp | Giữ session stale, kết nối đóng bất ngờ |
-| Validation | Kiểm tra connection còn dùng được | Mượn connection đã bị server/network đóng |
-| Auto-commit reset | Trả session về trạng thái mặc định sau giao dịch | Request sau vô tình tham gia transaction sai |
-| Isolation/schema/read-only reset | Loại ảnh hưởng từ request trước | Đọc dữ liệu sai schema hoặc isolation ngoài dự kiến |
-| Leak detection/metrics | Phát hiện connection không trả về pool | Pool cạn và toàn bộ request bị chờ |
+| Maximum pool size | Maximum physical DB connections | Too large overwhelms DB; too small lengthens queues |
+| Connection acquisition timeout | Time caller waits to borrow a connection | Requests stall even when SQL is fast |
+| Idle/max lifetime | Reuse and rotate aging connections | Stale sessions, unexpected closed sockets |
+| Validation | Verify connection is still usable | Borrowing connections already closed by server/network |
+| Auto-commit reset | Restore default session state after transaction | Next request accidentally joins wrong transaction |
+| Isolation/schema/read-only reset | Clear side effects from previous request | Reading wrong schema or unexpected isolation |
+| Leak detection/metrics | Detect unreturned connections | Pool exhaustion stalls all requests |
 
-**Không** tạo một pool mới cho mỗi lần transfer. Dùng chung `DataSource` đã cấu hình và mỗi request chỉ mượn `Connection` trong phạm vi ngắn, rồi đóng (trả về pool) trong `finally`/try-with-resources.
+**Never** create a new pool per transfer. Share the configured `DataSource`, and have each request borrow a `Connection` briefly and close (return) it in `finally`/try-with-resources.
 
-### Transaction ownership có quyết định trực tiếp tới reset state
+### Transaction Ownership Directly Drives State Reset
 
-Trong ví dụ `TransferService`, ta gọi `connection.setTransactionIsolation(...)` và `setAutoCommit(false)`. Với `PGSimpleDataSource`, một physical connection mới được tạo cho mỗi thao tác rồi đóng. Nếu thay bằng pool, phải đảm bảo pool **biết và hoàn nguyên trạng thái phiên làm việc**, hoặc áp transaction-manager pattern đúng cách để:
+In `TransferService`, we call `connection.setTransactionIsolation(...)` and `setAutoCommit(false)`. With `PGSimpleDataSource`, a new physical connection is created per operation and closed afterward. If replaced by a pool, ensure the pool **knows about and resets session state**, or apply a proper transaction-manager pattern to:
 
-1. Không để transaction còn mở khi trả về pool.
-2. Không để `autoCommit=false` của caller trước ảnh hưởng caller sau.
-3. Reset isolation, schema, read-only và những session properties đã thay.
-4. Loại bỏ connection đã gãy/không thể rollback an toàn.
-5. Không trả connection có state không rõ ràng cho request tiếp theo.
+1. Never return a connection with an open transaction to the pool.
+2. Never let a previous caller's `autoCommit=false` affect the next caller.
+3. Reset isolation, schema, read-only, and modified session properties.
+4. Evict connections that are broken or cannot be rolled back safely.
+5. Never hand out a connection in an unknown state to the next request.
 
-Không tự gọi `setAutoCommit(true)` trong `finally` nếu chưa biết transaction đã kết thúc: theo JDBC, chuyển từ false sang true có thể **commit transaction đang hoạt động**. Đây là anti-pattern nghiêm trọng khi đang cố cleanup một lỗi.
+Never blindly call `setAutoCommit(true)` in `finally` unless you know the transaction has already ended: per JDBC, switching from false to true can **commit an active transaction**. That is a serious anti-pattern when cleaning up an error.
 
-## 16. Security: SQL injection, secrets và quyền database
+## 16. Security: SQL Injection, Secrets, and Database Privileges
 
-`PreparedStatement` với parameters giúp tránh SQL injection qua **giá trị**:
+`PreparedStatement` with parameters prevents SQL injection through **values**:
 
 ```java
 String sql = "SELECT balance_cents FROM accounts WHERE id = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, accountId);
-    // execute và dùng ResultSet như trong service.
+    // execute and consume ResultSet as in the service.
 }
 ```
 
-Đừng viết:
+Do not write:
 
 ```java
-// Sai: nối input người dùng vào SQL.
+// Wrong: concatenating user input into SQL.
 String sql = "SELECT * FROM accounts WHERE id = " + userInput;
 ```
 
-Bài này chỉ dùng SQL identifiers cố định; nếu một công cụ cần tạo tên bảng/cột động, `?` placeholders **không thể** đại diện identifiers. Khi đó phải dùng **allowlist cấu trúc** và quoting phù hợp dialect, không nối tùy tiện đầu vào.
+This lesson uses only fixed SQL identifiers; if a tool must construct dynamic table/column names, `?` placeholders **cannot** represent identifiers. Use a **structural allowlist** and dialect-appropriate quoting rather than raw input concatenation.
 
-Các kiểm soát quan trọng khác:
+Other vital controls:
 
-- Dùng database user **ít quyền nhất**: CRUD trên bảng cần thiết, không cấp `SUPERUSER`/DDL cho runtime account.
-- Tách user **schema migration** khỏi user chạy ứng dụng.
-- Không log raw SQL có chứa dữ liệu nhạy cảm, password hoặc JDBC URL có embedded credentials.
-- Lấy secret từ vault hoặc cấu hình deployment được bảo vệ; không hardcode password production vào source/test fixtures.
-- Dùng TLS và xác minh danh tính PostgreSQL server phù hợp chính sách (không dùng `sslmode=disable` để “chữa” lỗi môi trường thật).
-- Áp dụng authorization cấp nghiệp vụ: người gọi có quyền chuyển tiền từ account này hay không? `requestId` **không phải credential**.
-- Với dịch vụ nhiều tenant, thêm tenant ID trong khóa truy vấn/điều kiện và schema để tránh chuyển tiền giữa các tenant ngoài quyền.
-- Áp limit/monitor số lượng transaction, query load, amount và tần suất retry; pooling/virtual threads không tự bảo vệ database khỏi overload.
+- Use a **least-privilege** database user: CRUD on required tables only; do not grant `SUPERUSER`/DDL to the runtime account.
+- Separate the **schema migration** user from the application runtime user.
+- Never log raw SQL containing sensitive data, passwords, or JDBC URLs with embedded credentials.
+- Retrieve secrets from a vault or protected deployment config; never hardcode production passwords in source or test fixtures.
+- Enable TLS and verify the PostgreSQL server identity per policy (never use `sslmode=disable` to "fix" real-environment issues).
+- Enforce business-level authorization: is the caller permitted to debit this account? `requestId` is **not a credential**.
+- For multi-tenant services, include tenant ID in query predicates/keys and schemas to prevent cross-tenant transfers.
+- Limit and monitor transaction rates, query load, amounts, and retry frequency; connection pooling and virtual threads do not automatically shield the database from overload.
 
-Trong bài, test database và credentials do Testcontainers cấp nằm trong môi trường cô lập; **không** có lý do để chạy `resetSchema()` trên một database không phải test.
+In this lesson, the test database and credentials provisioned by Testcontainers live in an isolated environment; there is **no reason** to run `resetSchema()` against a non-test database.
 
-## 17. Schema migration và sự khác nhau giữa demo với production
+## 17. Schema Migrations and Differences Between Demo and Production
 
-Trong integration test, `@BeforeEach` dùng `DROP TABLE`/`CREATE TABLE` để tạo trạng thái sạch trên container riêng. Trong production, **không** gọi kiểu reset này ở startup của service.
+In the integration test, `@BeforeEach` runs `DROP TABLE`/`CREATE TABLE` to establish a clean state on an isolated container. In production, **never** invoke this kind of reset on service startup.
 
-Thay vào đó dùng công cụ migration đang được bảo trì (ví dụ Flyway hoặc Liquibase khi phù hợp), với các nguyên tắc:
+Instead, use a maintained migration tool (such as Flyway or Liquibase where appropriate), following these principles:
 
-1. Migration có version, review và kiểm tra tương thích.
-2. Tách quyền chạy DDL khỏi quyền runtime ứng dụng.
-3. Chạy migration trong quy trình phát hành, không đua nhau giữa nhiều app instances.
-4. Thiết kế schema rollout cho phiên bản app cũ và mới cùng tồn tại (expand/migrate/contract).
-5. Kiểm thử migration trên bản sao dữ liệu có cấu trúc đại diện và kế hoạch rollback hợp lý.
-6. Theo dõi index/constraint thời gian tạo, locking của DDL và tác động tới production.
-7. Khi thêm unique key để hỗ trợ idempotency, phải hiểu dữ liệu cũ, duplicate keys và xử lý chuyển tiếp.
+1. Version, review, and compatibility-check all migrations.
+2. Separate DDL execution privileges from application runtime privileges.
+3. Run migrations as part of the release workflow, not racing across multiple app instances.
+4. Design schema rollouts so old and new app versions can coexist (expand/migrate/contract).
+5. Test migrations against representative data copies with a sound rollback plan.
+6. Account for index/constraint build times, DDL locking, and production impact.
+7. When adding a unique key for idempotency, account for historical data, existing duplicates, and transition handling.
 
-**Không** dùng schema demo làm ledger kế toán hoàn chỉnh: bảng `transfer_requests` hiện lưu request ID và payload để ngăn chạy lại, chưa thay thế sổ cái double-entry có audit bất biến. Thiết kế production cần thêm transaction IDs, business status, timestamps, reconciliation, event/outbox và quyền truy cập phù hợp.
+**Do not** use the demo schema as a complete accounting ledger: the `transfer_requests` table currently stores request IDs and payloads to prevent replay, not an immutable double-entry audit ledger. Production designs need transaction IDs, business statuses, timestamps, reconciliation, events/outbox, and strict access controls.
 
-## 18. Observability: biết transaction đã làm gì mà không lộ dữ liệu
+## 18. Observability: Knowing What Transactions Did Without Leaking Data
 
-Đo lường nên tách rõ:
+Instrumentation should separate:
 
-- **Connection acquisition latency**: chờ DataSource/pool.
-- **Transaction duration**: từ lúc bắt đầu transaction đến commit/rollback.
-- **Query/lock wait duration**: từng statement và thời gian bị blocking.
+- **Connection acquisition latency**: waiting on the DataSource/pool.
+- **Transaction duration**: from transaction start to commit/rollback.
+- **Query/lock wait duration**: per statement and blocking time.
 - **Outcome**: newly committed / already applied / business rejected / DB failure / retryable failure / outcome unknown.
-- **SQLSTATE**: chỉ dùng mã trạng thái và phân loại, hạn chế lưu SQL chứa input.
-- **Rollback failures**: lưu suppressed exception và connection state khi có thể.
-- **Pool usage**: active, idle, pending, timeout, leaks.
+- **SQLSTATE**: record status codes and categories, avoiding raw SQL containing input.
+- **Rollback failures**: record suppressed exceptions and connection state where possible.
+- **Pool usage**: active, idle, pending, timeouts, leaks.
 - **DB indicators**: deadlocks, long-running transactions, slow queries, WAL/disk, connection count.
 
-Ví dụ đo thời gian **từ phía caller**:
+Measuring duration **from the caller's side**:
 
 ```java
 long startedNanos = System.nanoTime();
@@ -1069,15 +1069,15 @@ try {
 }
 ```
 
-`service` và các tham số trong snippet này đã được cấu hình ở caller. Không dùng `System.currentTimeMillis()` để đo khoảng thời gian trong cùng process khi cần chính xác trước sự thay đổi của đồng hồ hệ thống. `System.nanoTime()` phù hợp để đo elapsed durations.
+`service` and parameters in this snippet are already configured at the caller. Do not use `System.currentTimeMillis()` to measure durations within a process when immunity to wall-clock adjustments is needed. `System.nanoTime()` is suited for measuring elapsed durations.
 
-**Không ghi số tài khoản thực, token hoặc UUID request ID của khách hàng ra log công khai**. Khi muốn trace giữa các dịch vụ, dùng correlation ID/trace context với quyền truy cập và thời hạn lưu trữ phù hợp; request ID có thể vẫn là dữ liệu cần bảo vệ.
+**Never log real account numbers, tokens, or customer UUID request IDs to public logs.** When tracing across services, use correlation IDs/trace contexts governed by appropriate access controls and retention limits; request IDs themselves may still be protected data.
 
-## 19. Bảo vệ deadline toàn nghiệp vụ
+## 19. Protecting the Overall Business Deadline
 
-`Statement.setQueryTimeout(3)` đảm bảo một giới hạn cho **mỗi** statement theo hợp đồng JDBC; transaction có thể chạy 5 statements và kéo dài hơn 3 giây. Với API có SLA, cần chính sách tổng.
+`Statement.setQueryTimeout(3)` enforces a cap per **individual** statement per the JDBC contract; a transaction executing 5 statements can take longer than 3 seconds. APIs with SLAs need an overall budget policy.
 
-Một cách đơn giản là tính **remaining budget** từ đồng hồ monotonic:
+A simple approach computes **remaining budget** from a monotonic clock:
 
 ```java
 long started = System.nanoTime();
@@ -1092,134 +1092,134 @@ if (remainingNanos <= 0) {
 }
 ```
 
-Đây là **mẫu đo budget**, chưa phải bản sửa `TransferService`. Trong phiên bản nâng cao:
+This is a **budget-measurement pattern**, not a full rewrite of `TransferService`. In an advanced version:
 
-- Caller truyền deadline/budget tường minh.
-- Trước mỗi điểm chặn, tính remaining time (tránh round lên quá mức).
-- Pool acquire, DB statement và retry phải dùng phần ngân sách còn lại.
-- Đừng mở giao dịch mới nếu deadline đã hết.
-- Khi timeout, rollback/close vẫn phải được xử lý an toàn, kể cả nếu vượt budget ban đầu.
-- Nếu side effect đã commit mà response hết deadline, trả trạng thái không chắc chắn và reconcile bằng request ID, không giả định chưa chạy.
+- Callers pass an explicit deadline/budget.
+- Before each blocking operation, compute remaining time (avoiding excessive rounding up).
+- Pool acquisition, DB statements, and retries must draw from the remaining budget.
+- Never start a new transaction if the deadline has already expired.
+- On timeout, rollback/close must still run safely, even if slightly exceeding the initial budget.
+- If side effects committed while the response timed out, return an indeterminate status and reconcile via request ID rather than assuming it never ran.
 
-**Deadline Java không tự hủy SQL đang chạy.** Cần kết hợp query/server/network timeout của DB với cơ chế cancel có hỗ trợ, thay vì chỉ thêm điều kiện `if (elapsed > budget)` sau khi câu SQL đã block vô hạn.
+**A Java deadline does not automatically cancel running SQL.** Combine DB query/server/network timeouts with supported cancellation mechanisms rather than merely checking `if (elapsed > budget)` after a SQL call has already blocked indefinitely.
 
-## 20. Bẫy thường gặp khi test JDBC
+## 20. Common Pitfalls When Testing JDBC
 
-### 20.1. Chỉ kiểm tra mock `Connection.commit()`
+### 20.1. Only Checking Mock `Connection.commit()`
 
-Mock xác nhận method được gọi, không chứng minh DB constraint, transaction atomicity hoặc row lock. Dùng unit test cho logic thuần và integration test trên DB thật cho hành vi database.
+Mocks verify a method was invoked; they do not prove DB constraints, transaction atomicity, or row locks. Use unit tests for pure logic and integration tests against a real DB for database behavior.
 
-### 20.2. Mỗi DAO tự mở và đóng connection
+### 20.2. Each DAO Opening and Closing Its Own Connection
 
-Các statement tưởng cùng một transaction thực chất chạy ở hai session khác nhau. Đặt transaction boundary tại service/transaction manager và truyền cùng connection.
+Statements thought to share a transaction actually run on separate sessions. Place the transaction boundary at the service/transaction manager and pass the same connection.
 
-### 20.3. Bỏ quên `setAutoCommit(false)`
+### 20.3. Forgetting `setAutoCommit(false)`
 
-Hai `UPDATE` có thể được commit riêng rẽ, làm mất bất biến nếu statement thứ hai lỗi.
+Two `UPDATE` statements may commit independently, breaking invariants if the second statement fails.
 
-### 20.4. Chỉ bắt `SQLException` và quên runtime exception
+### 20.4. Catching Only `SQLException` and Missing Runtime Exceptions
 
-Business validation, `Math.addExact` hoặc mapper có thể ném runtime exception giữa transaction. Mẫu demo bắt `SQLException | RuntimeException` để rollback.
+Business validation, `Math.addExact`, or mappers can throw runtime exceptions mid-transaction. The demo catches `SQLException | RuntimeException` to trigger rollback.
 
-### 20.5. Rollback thất bại che mất exception ban đầu
+### 20.5. Rollback Failure Masking the Original Exception
 
-Dùng `addSuppressed`, đồng thời bảo đảm connection đóng/được pool loại bỏ nếu session không khỏe.
+Use `addSuppressed`, while ensuring the connection is closed or evicted by the pool if the session is unhealthy.
 
-### 20.6. Dùng `double` cho số tiền
+### 20.6. Using `double` for Money
 
-Floating-point nhị phân có sai số đối với nhiều giá trị thập phân. Dùng integer minor units theo currency hoặc `BigDecimal` có scale/rounding policy rõ.
+Binary floating-point introduces rounding errors on many decimal values. Use integer minor units per currency or `BigDecimal` with explicit scale/rounding policies.
 
-### 20.7. Dùng `Statement.setQueryTimeout` như timeout toàn transaction
+### 20.7. Treating `Statement.setQueryTimeout` as a Whole-Transaction Timeout
 
-Mỗi statement có giới hạn riêng. Caller và DB server cần deadline/timeout khác cho workflow nhiều statements.
+Each statement has its own cap. Callers and DB servers need separate deadlines/timeouts for multi-statement workflows.
 
-### 20.8. Nhầm JDBC `setNetworkTimeout` với query timeout
+### 20.8. Confusing JDBC `setNetworkTimeout` with Query Timeout
 
-Network timeout có thể làm đóng connection. Cần đặt nó đủ cao và phối hợp với pool, driver, query timeout; không tùy tiện dùng làm giới hạn nghiệp vụ chính.
+Network timeout can close the connection. Set it generously and coordinate it with pool, driver, and query timeouts; do not arbitrarily use it as the primary business limit.
 
-### 20.9. Bắt exception rồi retry bằng UUID mới
+### 20.9. Catching an Exception and Retrying with a New UUID
 
-Nếu commit lần đầu đã thành công nhưng client mất acknowledgment, retry với key mới có thể trừ tiền lần hai.
+If the initial commit succeeded while the client lost the acknowledgment, retrying with a new key can debit money twice.
 
-### 20.10. Retry chỉ câu SQL cuối của transaction đã lỗi
+### 20.10. Retrying Only the Last SQL Statement of a Failed Transaction
 
-Với serialization/deadlock, cần **rollback và lặp lại toàn logic transaction**, với dữ liệu mới và giới hạn retry.
+For serialization/deadlock failures, **roll back and rerun the entire transaction logic** with fresh reads and a retry cap.
 
-### 20.11. Dùng một `Connection` từ hai virtual threads
+### 20.11. Sharing One `Connection` Across Two Virtual Threads
 
-Virtual threads nhẹ không khiến JDBC connection trở thành thread-safe; một connection mutable dùng chung có thể trộn transaction/session state. Mỗi task mượn connection riêng.
+Lightweight virtual threads do not make a JDBC connection thread-safe; a shared mutable connection can scramble transaction/session state. Each task must borrow its own connection.
 
-### 20.12. Chạy `DROP TABLE` của integration test trên DB thật
+### 20.12. Running Integration-Test `DROP TABLE` Against a Real DB
 
-Cách reset này chỉ dùng cho test container riêng được quản lý. Production cần migration/versioning và tài khoản runtime không có quyền DDL.
+This reset technique is strictly for isolated, managed test containers. Production requires versioned migrations and runtime accounts without DDL privileges.
 
-### 20.13. Chạy test song song trên cùng schema reset
+### 20.13. Running Tests in Parallel Against the Same Reset Schema
 
-Các test có thể xóa bảng của nhau khi `@BeforeEach` cùng chạy. Tách schema/database mỗi test hoặc cấu hình không parallel trong scope demo.
+Tests can drop each other's tables when `@BeforeEach` runs concurrently. Isolate schemas/databases per test or disable parallelism in the demo scope.
 
-### 20.14. Tin rằng test H2 in-memory thay thế PostgreSQL
+### 20.14. Assuming In-Memory H2 Tests Substitute for PostgreSQL
 
-H2 hữu ích để kiểm thử nhanh một số SQL, nhưng PostgreSQL có riêng `ON CONFLICT`, `FOR UPDATE`, SQLSTATE, isolation và lock behavior. Integration test release phải bao gồm **đúng RDBMS/dialect** đang triển khai.
+H2 is useful for fast SQL checks, yet PostgreSQL has distinct `ON CONFLICT`, `FOR UPDATE`, SQLSTATE, isolation, and locking behavior. Release integration tests must include the **actual target RDBMS/dialect**.
 
-### 20.15. Xóa `PreparedStatement` parameterization để “dễ debug”
+### 20.15. Dropping `PreparedStatement` Parameterization for "Easier Debugging"
 
-Nối SQL từ input mở đường SQL injection, còn khiến SQL/parser/caching khó kiểm soát. Giữ parameters và log metadata an toàn.
+Concatenating SQL from input opens SQL injection risks and hurts query parsing/plan caching. Keep parameters and log safe metadata instead.
 
-## 21. Ma trận các trường hợp cần kiểm tra
+## 21. Test Case Coverage Matrix
 
-| Case | Kỳ vọng | Tham chiếu |
+| Case | Expected Result | Reference |
 |---|---|---|
-| Chuyển 1.500 cents | A=8.500, B=11.500; 1 request | `commitUpdatesBothAccounts` |
-| Chuyển vượt số dư | A/B không đổi; 0 request | `insufficientFundsRollsBackEverything` |
-| DB constraint thất bại ở UPDATE thứ hai | UPDATE thứ nhất cũng rollback; 0 request | `failureOnSecondUpdateRollsBackFirstUpdate` |
-| Gửi lại cùng UUID và payload | Lần hai trả false, số dư không đổi thêm | `sameRequestIsAppliedOnlyOnce` |
-| Cùng UUID, payload khác | Từ chối, không chuyển tiếp | `sameKeyWithDifferentPayloadIsRejected` |
-| Chuyển hai chiều đồng thời | Không mất cập nhật, tổng bảo toàn | `concurrentOppositeTransfersKeepConsistentBalances` |
-| `pg_sleep(4)` với query timeout 1 giây | Có lỗi SQL/cancellation phù hợp | `queryTimeoutCancelsLongRunningPostgresStatement` |
-| Account ID không tồn tại | Thất bại và rollback | Bài tập bổ sung |
-| Overflow `long` ở account đích | Exception và rollback | Bài tập bổ sung |
-| Mất kết nối khi commit | Outcome unknown; retry/reconcile cùng UUID | Fault-injection test nâng cao |
-| Serialization failure `40001` | Rollback và bounded whole-transaction retry | Fault-injection test nâng cao |
-| Deadlock `40P01` | Ghi nhận/rollback và retry có kiểm soát | Test nhiều transaction/script |
-| Pool hết connection | Bounded waiting và thông báo lỗi rõ | Stress test riêng |
-| Test chạy lặp lại | Schema/data độc lập, không còn state từ test khác | `@BeforeEach` reset |
-| CI không có container runtime | Test không chạy; **không báo PASS giả** | Kiểm tra environment CI |
+| Transfer 1,500 cents | A=8,500, B=11,500; 1 request | `commitUpdatesBothAccounts` |
+| Transfer exceeding balance | A/B unchanged; 0 requests | `insufficientFundsRollsBackEverything` |
+| DB constraint fails on second UPDATE | First UPDATE also rolled back; 0 requests | `failureOnSecondUpdateRollsBackFirstUpdate` |
+| Resend same UUID and payload | Second call returns false, balances unchanged | `sameRequestIsAppliedOnlyOnce` |
+| Same UUID, different payload | Rejected, no second transfer | `sameKeyWithDifferentPayloadIsRejected` |
+| Concurrent bidirectional transfers | No lost updates, total conserved | `concurrentOppositeTransfersKeepConsistentBalances` |
+| `pg_sleep(4)` with 1-second query timeout | Appropriate SQL/cancellation error | `queryTimeoutCancelsLongRunningPostgresStatement` |
+| Non-existent account ID | Fails and rolls back | Extension exercise |
+| `long` overflow on target account | Exception and rollback | Extension exercise |
+| Connection lost during commit | Outcome unknown; retry/reconcile with same UUID | Advanced fault-injection test |
+| Serialization failure `40001` | Rollback and bounded whole-transaction retry | Advanced fault-injection test |
+| Deadlock `40P01` | Recorded/rolled back and controlled retry | Multi-transaction/scripted test |
+| Pool exhausted | Bounded wait and clear error message | Dedicated stress test |
+| Repeated test runs | Independent schema/data, no leaked state | `@BeforeEach` reset |
+| CI lacks container runtime | Tests do not run; **no false PASS** | CI environment check |
 
-Không nhất thiết phải nhét mọi fault-injection scenario vào class demo duy nhất. Các test phá network, giết database process hoặc gây deadlock cần fixture riêng và cơ chế teardown/deadline tránh làm treo test runner.
+You do not need to cram every fault-injection scenario into a single demo class. Tests that break networks, kill database processes, or provoke deadlocks need separate fixtures and teardown/deadline guards so the test runner never hangs.
 
-## 22. Bài tập mở rộng
+## 22. Extension Exercises
 
-**Bài 1 — Chuyển tiền thành công.** Dựng project Gradle, tạo `TransferService.java` và `TransferServiceTest.java` như các phần trên. Chạy test trên PostgreSQL Testcontainers, sau đó sửa số tiền chuyển và tự tính lại cả hai số dư.
+**Exercise 1 — Successful transfer.** Set up the Gradle project, create `TransferService.java` and `TransferServiceTest.java` as shown above. Run the tests on Testcontainers PostgreSQL, then adjust the transfer amount and verify both balances.
 
-**Bài 2 — Ranh giới transaction.** Cố tình bật `autoCommit=true` và chạy một tình huống lỗi ở UPDATE thứ hai trong database **chỉ dành cho test**. Ghi nhận tại sao `rollback()` không thể khôi phục một statement đã commit. Khôi phục thiết kế đúng.
+**Exercise 2 — Transaction boundaries.** Intentionally set `autoCommit=true` and trigger a failure on the second UPDATE in a **test-only** database. Observe why `rollback()` cannot undo an already-committed statement. Restore the proper design.
 
-**Bài 3 — Account không tồn tại.** Thêm integration test chuyển từ ID 999 sang 2 và ngược lại. Khẳng định không có số dư nào bị sửa, không tạo `transfer_requests`. Phân tích loại lỗi nên trả về qua API.
+**Exercise 3 — Missing account.** Add an integration test transferring from ID 999 to 2 and vice versa. Assert no balances change and no `transfer_requests` row is inserted. Analyze what error type should surface through an API.
 
-**Bài 4 — Integer overflow.** Tạo account đích với số dư gần `Long.MAX_VALUE` trong test. Gọi transfer làm vượt miền `long`, quan sát `Math.addExact` ném `ArithmeticException` và xác nhận rollback. Nhớ schema `CHECK` không đủ để phát hiện tràn ở Java nếu bỏ kiểm soát.
+**Exercise 4 — Integer overflow.** Seed a target account near `Long.MAX_VALUE` in a test. Invoke a transfer overflowing `long`, observe `Math.addExact` throwing `ArithmeticException`, and verify rollback. Note that schema `CHECK` constraints alone do not catch Java-side overflow if checks are omitted.
 
-**Bài 5 — Idempotency dưới concurrency.** Nộp hai task đồng thời với **cùng UUID và cùng payload**. Một lần chuyển phải commit, lần còn lại phải nhận kết quả đã áp dụng; tổng số dư không đổi ngoài một lần chuyển. Thử tiếp trường hợp cùng UUID nhưng payload khác.
+**Exercise 5 — Idempotency under concurrency.** Submit two concurrent tasks with the **same UUID and same payload**. One transfer must commit while the other sees it was already applied; total balance changes by only one transfer. Next, test same UUID with a different payload.
 
-**Bài 6 — Query timeout.** Thay thời gian `pg_sleep` và `setQueryTimeout` trong test, ghi nhận `SQLException`/SQLSTATE và đo thời gian thực tế. Giải thích vì sao không nên test chính xác “phải xong trong 1000 ms” trên CI bận.
+**Exercise 6 — Query timeout.** Vary `pg_sleep` and `setQueryTimeout` in tests, record `SQLException`/SQLSTATE, and measure actual elapsed time. Explain why asserting "must finish in exactly 1000 ms" on busy CI runners is fragile.
 
-**Bài 7 — Server lock timeout.** Trong một transaction test, dùng `SELECT ... FOR UPDATE` giữ row lock; trong transaction khác thực hiện `SET LOCAL lock_timeout = '500ms'` và thử khóa cùng row. Đảm bảo cả hai transaction được teardown và không treo runner.
+**Exercise 7 — Server lock timeout.** In one test transaction, hold a row lock with `SELECT ... FOR UPDATE`; in another transaction, run `SET LOCAL lock_timeout = '500ms'` and attempt to lock the same row. Ensure both transactions tear down cleanly without hanging the runner.
 
-**Bài 8 — Tăng isolation.** So sánh `READ_COMMITTED` và `SERIALIZABLE` trong PostgreSQL trên một tình huống tranh chấp predicate phức tạp. Thiết kế bounded retry khi gặp SQLSTATE `40001`, chạy lại toàn logic và giữ idempotency key.
+**Exercise 8 — Raising isolation.** Compare `READ_COMMITTED` and `SERIALIZABLE` in PostgreSQL under a complex predicate contention scenario. Design a bounded retry on SQLSTATE `40001`, rerunning full logic while preserving the idempotency key.
 
-**Bài 9 — Transaction manager.** Tách `TransferService` thành service và DAO nhưng bảo đảm **cùng `Connection`** xuyên suốt một transaction. Viết test chứng minh hai DAO không commit riêng.
+**Exercise 9 — Transaction manager.** Split `TransferService` into a service and DAOs while ensuring the **same `Connection`** spans the entire transaction. Write a test proving the two DAOs do not commit separately.
 
-**Bài 10 — Pooling.** Thay `PGSimpleDataSource` bằng một connection pool được phê duyệt. Cấu hình maximum pool size, acquisition timeout, validation và state reset. Viết test mượn-trả nhiều lần và xác nhận auto-commit/isolation không bị rò giữa request.
+**Exercise 10 — Pooling.** Replace `PGSimpleDataSource` with an approved connection pool. Configure max pool size, acquisition timeout, validation, and state reset. Write a test borrowing and returning connections repeatedly to verify auto-commit/isolation state does not leak across requests.
 
-**Bài 11 — Fault injection.** Giả lập mất kết nối sau khi DB có thể đã commit bằng công cụ/network test cách ly. Mô tả vì sao outcome unknown, và cách retry/reconcile **cùng UUID** mà không chuyển tiền hai lần.
+**Exercise 11 — Fault injection.** Simulate a dropped connection after the DB may have committed using an isolated network-fault test tool. Explain why the outcome is unknown, and how retrying/reconciling with the **same UUID** avoids double transfers.
 
-**Bài 12 — Audit/outbox.** Thêm bảng `outbox_events` và insert event **cùng transaction** với hai UPDATE. Sau commit, một worker riêng publish event theo idempotency key, xử lý khả năng publish lại. Giải thích vì sao gọi HTTP trực tiếp trong lúc giữ row locks là rủi ro.
+**Exercise 12 — Audit/outbox.** Add an `outbox_events` table and insert an event in the **same transaction** as both UPDATEs. Post-commit, have a separate worker publish events using an idempotency key, handling redelivery. Explain why calling HTTP directly while holding row locks is risky.
 
-**Bài 13 — Tenant isolation.** Bổ sung tenant ID vào bảng và mọi câu SQL, thêm authorization ở API boundary. Viết negative test đảm bảo account từ hai tenant không được chuyển tiền xuyên quyền.
+**Exercise 13 — Tenant isolation.** Add a tenant ID column to tables and all SQL queries, plus authorization at the API boundary. Write negative tests proving accounts from two tenants cannot transfer across tenant boundaries.
 
-**Bài 14 — CI gate.** Thiết kế pipeline chạy Testcontainers trên runner phù hợp, lưu kết quả JUnit và không cho deploy khi test rollback/idempotency/concurrency thất bại. Thêm trường hợp runner không có container runtime để xác minh pipeline **không báo giả** tất cả tests PASS.
+**Exercise 14 — CI gate.** Design a pipeline running Testcontainers on a capable runner, archiving JUnit results, and blocking deployment whenever rollback/idempotency/concurrency tests fail. Add a case where the runner lacks a container runtime to confirm the pipeline **never falsely reports** all tests PASSED.
 
-## 23. Gợi ý cấu trúc dự án khi mở rộng
+## 23. Suggested Project Structure When Scaling Up
 
-Sau khi thí nghiệm nền tảng hoạt động, có thể tách mã thành các vai trò:
+Once the foundational lab works, code can be separated by responsibility:
 
 ```text
 example.jdbc
@@ -1237,97 +1237,97 @@ example.jdbc
     └── DatabaseMigrations.java
 ```
 
-Đây là **kiến trúc gợi ý**, không phải những file đã được tạo trong bài Worker. Khi tách thành các class riêng:
+This is a **suggested architecture**, not files created in this Worker task. When splitting into separate classes:
 
-- Giữ business transaction boundary ở **application service** hoặc transaction runner.
-- Repository nhận `Connection` do runner cung cấp, **không tự commit/rollback/close**.
-- Trả ra dữ liệu domain/DTO, không đưa `ResultSet` hoặc `Connection` ra ngoài scope.
-- Phân loại exception rõ: business rejection khác SQL failure, SQL failure khác outcome unknown.
-- Đặt timeout/retry policy ở ranh giới caller/service, không để mỗi DAO tự retry SQL theo cách khác nhau.
-- Sử dụng resource pool và migration tool được bảo trì khi chuyển sang production.
-- Có integration tests cho phần transaction thật ngay cả khi viết unit tests với test doubles cho logic thuần.
+- Keep the business transaction boundary in the **application service** or transaction runner.
+- Repositories accept the `Connection` provided by the runner and **never commit/rollback/close it**.
+- Return domain/DTO data; never leak `ResultSet` or `Connection` outside the scope.
+- Classify exceptions cleanly: business rejections vs. SQL failures vs. unknown outcomes.
+- Define timeout/retry policies at the caller/service boundary rather than letting each DAO retry SQL differently.
+- Adopt a maintained connection pool and migration tool when moving to production.
+- Keep real transaction integration tests even when writing unit tests with test doubles for pure logic.
 
-### Một endpoint API sẽ xử lý kết quả thế nào?
+### How Should an API Endpoint Handle Results?
 
-| Kết quả service | Hành vi API có thể áp dụng | Lưu ý |
+| Service Result | Possible API Behavior | Notes |
 |---|---|---|
-| `true` | Phản hồi lần đầu được commit | Log/audit an toàn và trả transaction identifier |
-| `false` | Trả kết quả “đã xử lý” theo cùng idempotency key | Không trả nghĩa “bị từ chối” khi thực tế đã commit trước |
-| Input/business exception | Trả lỗi validation/insufficient funds phù hợp | Không lộ SQL/schema details |
-| `SQLException` có thể retry | Trả trạng thái tạm thời/đặt retry có budget | Giữ request ID, không retry vô hạn |
-| `SQLException` tại commit với network failure | Outcome unknown và tra lại trạng thái | Không khẳng định chưa chuyển tiền |
-| Database constraint violation | Phân loại rủi ro/invariant, alert khi bất thường | Không coi mọi CHECK violation là lỗi do user |
+| `true` | Return newly committed response | Log/audit safely and return transaction identifier |
+| `false` | Return "already processed" for the same idempotency key | Do not return "rejected" when it actually committed earlier |
+| Input/business exception | Return appropriate validation/insufficient-funds error | Do not leak SQL/schema details |
+| Retryable `SQLException` | Return temporary status / schedule budgeted retry | Keep request ID, never retry indefinitely |
+| `SQLException` on commit with network failure | Outcome unknown; query status again | Do not claim the transfer did not happen |
+| Database constraint violation | Classify risk/invariant, alert on anomalies | Do not assume every CHECK violation is user error |
 
-Bảng API trên chỉ gợi ý cách **dịch kết quả**, chưa định nghĩa một HTTP API chuẩn bắt buộc. Khi triển khai thật, hệ thống cần phân biệt status codes, correlation IDs, kiểm soát quyền và dữ liệu trả về theo hợp đồng đã được đội ngũ phê duyệt.
+The API table above only suggests how to **translate outcomes**; it does not prescribe a mandatory standard HTTP API. In real deployments, distinguish status codes, correlation IDs, authorization checks, and response payloads per your team's approved contract.
 
-## 24. Checklist hoàn thành bài thực hành
+## 24. Practice Completion Checklist
 
-### Transaction và tính đúng đắn
+### Transactions and Correctness
 
-- [ ] Một transaction nghiệp vụ dùng đúng **một `Connection`**?
-- [ ] `setAutoCommit(false)` được gọi trước khi chạy các statement thuộc transaction?
-- [ ] `commit()` chỉ xảy ra khi **tất cả** validation và SQL thành công?
-- [ ] `rollback()` được gọi khi SQL hoặc runtime exception giữa transaction?
-- [ ] Nếu rollback cũng lỗi, nguyên nhân chính vẫn được giữ?
-- [ ] `PreparedStatement` bind mọi giá trị đầu vào?
-- [ ] `ResultSet`/`Statement`/`Connection` được đóng đúng ownership?
-- [ ] Hai account được khóa và cập nhật theo thứ tự cố định?
-- [ ] Các phép tính tiền dùng integer/decimal chính xác, có kiểm soát overflow?
-- [ ] Idempotency key và các cập nhật được commit/rollback **cùng nhau**?
-- [ ] Có phân biệt duplicate cùng payload với UUID bị dùng lại cho payload khác?
+- [ ] Does one business transaction use exactly **one `Connection`**?
+- [ ] Is `setAutoCommit(false)` called before executing transaction statements?
+- [ ] Does `commit()` run only after **all** validation and SQL succeed?
+- [ ] Is `rollback()` called on SQL or runtime exceptions mid-transaction?
+- [ ] If rollback also fails, is the primary cause preserved?
+- [ ] Does `PreparedStatement` bind every input parameter?
+- [ ] Are `ResultSet`/`Statement`/`Connection` closed according to ownership?
+- [ ] Are both accounts locked and updated in a fixed order?
+- [ ] Does money arithmetic use exact integer/decimal math with overflow protection?
+- [ ] Are the idempotency key and updates committed/rolled back **together**?
+- [ ] Are duplicate same-payload retries distinguished from UUID reuse with a different payload?
 
-### Timeout, retry và kết nối
+### Timeouts, Retries, and Connections
 
-- [ ] Đã đặt query timeout cho những statement có thể chạy lâu?
-- [ ] Có hiểu query timeout **không** phải transaction/business deadline?
-- [ ] Đã có chính sách pool acquisition, login/connect và network timeout khi dùng production?
-- [ ] Khi SQL timeout, connection/transaction được xử lý theo driver/DB contract?
-- [ ] Khi commit acknowledgment bị mất, **không** retry bằng request ID mới?
-- [ ] Nếu retry serialization/deadlock, có retry **toàn transaction** với giới hạn?
-- [ ] Production pool có cleanup/reset session state và evict connection hỏng?
-- [ ] Không gọi HTTP ngoài trong khi đang giữ database row locks nếu có thể tránh?
+- [ ] Are query timeouts set on statements that could run long?
+- [ ] Is it understood that query timeout is **not** a transaction/business deadline?
+- [ ] Are pool acquisition, login/connect, and network timeouts planned for production?
+- [ ] On SQL timeout, are connections/transactions handled per driver/DB contract?
+- [ ] When a commit acknowledgment is lost, do you avoid retrying with a **new** request ID?
+- [ ] When retrying serialization/deadlock failures, is the **entire transaction** retried with a bound?
+- [ ] Does the production pool reset session state and evict broken connections?
+- [ ] Are outbound HTTP calls avoided while holding database row locks wherever possible?
 
-### Test, vận hành và bảo mật
+### Testing, Operations, and Security
 
-- [ ] Integration tests chạy trên **PostgreSQL thật**, không chỉ mocks/H2?
-- [ ] Có test commit, rollback vì business failure và rollback vì DB constraint?
-- [ ] Có test idempotency, concurrent transfers và timeout?
-- [ ] Test database và credentials được cách ly tuyệt đối khỏi production?
-- [ ] Test dùng schema sạch và không đua khi chạy parallel?
-- [ ] JDK/Gradle/JUnit/Testcontainers/driver versions còn được hỗ trợ và được pin?
-- [ ] CI không coi “không chạy được container” là một kết quả test PASS?
-- [ ] Application DB account có quyền tối thiểu và không có quyền migration DDL?
-- [ ] Có metrics cho transaction duration, timeout, lock wait, pool và SQLSTATE?
-- [ ] Có migration, audit/outbox, reconciliation và security review nếu phát triển thành production?
+- [ ] Do integration tests run against **real PostgreSQL**, not solely mocks/H2?
+- [ ] Are commit, business-failure rollback, and DB-constraint rollback tested?
+- [ ] Are idempotency, concurrent transfers, and timeouts tested?
+- [ ] Are test databases and credentials strictly isolated from production?
+- [ ] Do tests use clean schemas without racing under parallel runs?
+- [ ] Are JDK/Gradle/JUnit/Testcontainers/driver versions still supported and pinned?
+- [ ] Does CI avoid treating "container failed to run" as a PASS test result?
+- [ ] Does the application DB account have least privilege and no DDL migration rights?
+- [ ] Are metrics collected for transaction duration, timeouts, lock waits, pool, and SQLSTATE?
+- [ ] Are migrations, audit/outbox, reconciliation, and security reviews planned before production?
 
-## 25. Nguồn tham khảo chính thức
+## 25. Official References
 
 ### JDBC — Java SE 27
 
-- [`java.sql.Connection` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html): `setAutoCommit`, `commit`, `rollback`, isolation, `setNetworkTimeout` và vòng đời session.
-- [`java.sql.Statement` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout`, `cancel`, execute semantics và SQL timeout.
-- [`java.sql.PreparedStatement` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): bind tham số, thực thi câu SQL và xử lý statement.
-- [`java.sql.ResultSet` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSet.html): đọc dữ liệu và quản lý vòng đời cursor.
-- [`java.sql.SQLException` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): SQLSTATE, vendor code và exception chaining.
-- [`javax.sql.DataSource` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html): nguồn kết nối chuẩn JDBC, login timeout.
-- [`java.util.concurrent.Executors` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): virtual-thread-per-task executor dùng trong concurrency test.
+- [`java.sql.Connection` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html): `setAutoCommit`, `commit`, `rollback`, isolation, `setNetworkTimeout`, and session lifecycle.
+- [`java.sql.Statement` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout`, `cancel`, execute semantics, and SQL timeouts.
+- [`java.sql.PreparedStatement` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding, SQL execution, and statement handling.
+- [`java.sql.ResultSet` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSet.html): reading rows and cursor lifecycle management.
+- [`java.sql.SQLException` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): SQLSTATE, vendor codes, and exception chaining.
+- [`javax.sql.DataSource` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html): standard JDBC connection source, login timeout.
+- [`java.util.concurrent.Executors` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): virtual-thread-per-task executor used in concurrency tests.
 
-### PostgreSQL và JDBC driver
+### PostgreSQL and JDBC Driver
 
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): mức isolation và visibility/locking.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `FOR UPDATE`, row/table locks và deadlocks.
-- [PostgreSQL — Serialization Failure Handling](https://www.postgresql.org/docs/current/mvcc-serialization-failure-handling.html): retry nguyên transaction với `40001`, cân nhắc `40P01`.
-- [PostgreSQL — Runtime Configuration: Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html): `statement_timeout`, `lock_timeout` và related settings.
-- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE, đặc biệt `23514`, `23505`, `40001`, `40P01`, `57014`.
-- [pgJDBC — Using the Driver](https://jdbc.postgresql.org/documentation/use/): `connectTimeout`, `loginTimeout`, `socketTimeout`, `queryTimeout` và cancellation.
-- [pgJDBC — Connection Pools and Data Sources](https://jdbc.postgresql.org/documentation/datasource/): `PGSimpleDataSource`, quản lý DataSource và pooling.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation levels and visibility/locking.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `FOR UPDATE`, row/table locks, and deadlocks.
+- [PostgreSQL — Serialization Failure Handling](https://www.postgresql.org/docs/current/mvcc-serialization-failure-handling.html): whole-transaction retry for `40001`, considerations for `40P01`.
+- [PostgreSQL — Runtime Configuration: Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html): `statement_timeout`, `lock_timeout`, and related settings.
+- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATEs, especially `23514`, `23505`, `40001`, `40P01`, `57014`.
+- [pgJDBC — Using the Driver](https://jdbc.postgresql.org/documentation/use/): `connectTimeout`, `loginTimeout`, `socketTimeout`, `queryTimeout`, and cancellation.
+- [pgJDBC — Connection Pools and Data Sources](https://jdbc.postgresql.org/documentation/datasource/): `PGSimpleDataSource`, DataSource management, and pooling.
 
-### Kiểm thử và build Java 27
+### Testing and Building on Java 27
 
-- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): `PostgreSQLContainer`, dependency artifact 2.x và cách dùng.
-- [Testcontainers — JUnit 5 / Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): vòng đời container trong test; ví dụ bài dùng manual lifecycle.
-- [JUnit — User Guide](https://docs.junit.org/current/user-guide/): `@Test`, `@BeforeAll`, `@BeforeEach` và assertions.
-- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, test reports và JUnit Platform.
-- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): phiên bản Gradle hỗ trợ chạy/build với Java 27.
+- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): `PostgreSQLContainer`, 2.x artifact coordinates, and usage.
+- [Testcontainers — JUnit 5 / Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle in tests; the lesson uses manual lifecycle management.
+- [JUnit — User Guide](https://docs.junit.org/current/user-guide/): `@Test`, `@BeforeAll`, `@BeforeEach`, and assertions.
+- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, test reports, and JUnit Platform.
+- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle versions supporting running/building with Java 27.
 
-**Kết luận:** Một tầng JDBC đáng tin cậy trong Java 27 không chỉ cần chạy đúng `SELECT`/`UPDATE`. Nó cần **transaction boundary rõ**, một connection cho toàn bộ thao tác, **commit/rollback có xử lý lỗi**, tham số hóa SQL, kiểm soát concurrency bằng locks/isolation và **idempotency** cho trạng thái commit không xác định. Timeout phải được phân lớp theo kết nối, statement, network và deadline nghiệp vụ; không phải một flag duy nhất. Quan trọng nhất, **integration tests phải xác minh trạng thái database thật** sau commit, rollback, lỗi constraint, timeout và giao dịch đồng thời. Đó là nền tảng để phát triển từ bài thực hành thành tầng truy cập dữ liệu có thể vận hành và kiểm chứng được.
+**Conclusion:** a reliable JDBC layer in Java 27 needs more than working `SELECT`/`UPDATE` queries. It requires **explicit transaction boundaries**, a single connection per unit of work, **error-safe commit/rollback**, parameterized SQL, concurrency control via locks/isolation, and **idempotency** for indeterminate commit outcomes. Timeouts must be layered across connection, statement, network, and business deadlines rather than relying on one flag. Above all, **integration tests must verify real database state** after commit, rollback, constraint violations, timeouts, and concurrent transactions. That forms the foundation for evolving an exercise into a verifiable, production-grade data access layer.

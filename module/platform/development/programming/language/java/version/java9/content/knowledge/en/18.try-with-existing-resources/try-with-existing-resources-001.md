@@ -1,27 +1,27 @@
-# Dùng biến final hoặc effectively final trong try-with-resources
+# Using final or effectively final Variables in try-with-resources
 
-## Mục tiêu
+## Objective
 
-Từ Java 9, câu lệnh try-with-resources có thể nhận một biến tài nguyên đã được khai báo và khởi tạo ở bên ngoài:
+Starting in Java 9, the try-with-resources statement can accept a resource variable that was already declared and initialized outside:
 
 ~~~java
 BufferedReader reader = createReader();
 
 try (reader) {
-    // Đọc dữ liệu
+    // Read data
 }
 ~~~
 
-Cách viết này hữu ích khi tài nguyên cần được chuẩn bị trước khối try, được truyền vào từ một nơi khác, hoặc cần được kiểm tra trước khi mở. Biến được đặt trong phần khai báo tài nguyên phải là final hoặc effectively final và kiểu của nó phải triển khai AutoCloseable.
+This style is useful when a resource needs to be prepared before the try block, passed in from elsewhere, or checked before opening. A variable placed in the resource specification must be final or effectively final, and its type must implement AutoCloseable.
 
-## 1. final và effectively final
+## 1. final and effectively final
 
-Hai khái niệm này mô tả việc một biến có bị gán lại hay không.
+These two concepts describe whether a variable is reassigned or not.
 
-- **final:** biến được khai báo với từ khóa final. Sau khi được gán giá trị, biến không thể trỏ sang đối tượng khác.
-- **Effectively final:** biến không có từ khóa final, nhưng được sử dụng như một biến final: sau lần khởi tạo hoặc lần gán duy nhất hợp lệ, không có phép gán lại và không có thao tác tăng hoặc giảm giá trị của chính biến đó.
+- **final:** a variable declared with the final keyword. Once assigned a value, the variable cannot point to a different object.
+- **Effectively final:** a variable without the final keyword, but used like a final variable: after its initialization or single definite assignment, there is no reassignment and no increment or decrement operation on the variable itself.
 
-Ví dụ:
+Example:
 
 ~~~java
 final BufferedReader fixedReader =
@@ -31,7 +31,7 @@ BufferedReader effectiveReader =
         new BufferedReader(new StringReader("effective"));
 ~~~
 
-Cả hai biến đều có thể được dùng trực tiếp trong phần tài nguyên:
+Both variables can be used directly in the resource header:
 
 ~~~java
 try (fixedReader) {
@@ -43,9 +43,9 @@ try (effectiveReader) {
 }
 ~~~
 
-fixedReader là biến final tường minh. effectiveReader là biến effectively final vì không được gán lại sau khi khởi tạo.
+fixedReader is an explicit final variable. effectiveReader is an effectively final variable because it is not reassigned after initialization.
 
-Một biến khai báo trước rồi được gán đúng một lần cũng có thể là effectively final, miễn là biến đã được gán chắc chắn trước khi dùng:
+A variable declared first and assigned exactly once can also be effectively final, provided it is definitely assigned before use:
 
 ~~~java
 BufferedReader reader;
@@ -56,11 +56,11 @@ try (reader) {
 }
 ~~~
 
-Từ khóa final không làm cho đối tượng trở nên bất biến. Nó chỉ ngăn việc gán lại biến để biến tham chiếu sang một đối tượng khác. Các thao tác làm thay đổi trạng thái bên trong đối tượng vẫn có thể thực hiện được. Ví dụ, gọi reader.readLine() làm thay đổi vị trí đọc của BufferedReader, nhưng không gán lại biến reader.
+The final keyword does not make an object immutable. It only prevents reassigning the variable so that it references a different object. Operations that mutate the internal state of the object can still be performed. For example, calling reader.readLine() changes the read position of the BufferedReader, but does not reassign the reader variable.
 
-## 2. Dùng biến đã có trong try-with-resources
+## 2. Using an Existing Variable in try-with-resources
 
-Cú pháp cơ bản là đặt tên biến tài nguyên trong cặp ngoặc của try:
+The basic syntax places the resource variable name inside the parentheses of try:
 
 ~~~java
 BufferedReader reader =
@@ -72,18 +72,18 @@ try (reader) {
 }
 ~~~
 
-Khi biên dịch, Java kiểm tra các điều kiện sau:
+At compile time, Java checks the following conditions:
 
-1. Biến đã được khởi tạo chắc chắn tại vị trí bắt đầu câu lệnh try.
-2. Biến là final hoặc effectively final.
-3. Kiểu của biến triển khai AutoCloseable. Closeable kế thừa AutoCloseable, vì vậy các lớp như BufferedReader cũng đáp ứng điều kiện này.
-4. Phần tài nguyên tham chiếu đến biến hiện có, chẳng hạn try (reader).
+1. The variable is definitely initialized at the start of the try statement.
+2. The variable is final or effectively final.
+3. The type of the variable implements AutoCloseable. Closeable extends AutoCloseable, so classes such as BufferedReader also satisfy this condition.
+4. The resource specification references an existing variable, such as try (reader).
 
-Khi khối try kết thúc, Java tự động gọi close() trên tài nguyên. Biến được khai báo bên ngoài vẫn nằm trong phạm vi truy cập sau khối try, nhưng đối tượng mà nó tham chiếu đã được đóng. Không tiếp tục dùng tài nguyên đó như thể nó vẫn đang mở.
+When the try block finishes, Java automatically calls close() on the resource. The variable declared outside remains in scope after the try block, but the object it references has already been closed. Do not continue using that resource as if it were still open.
 
-## 3. Ví dụ hoàn chỉnh có thể chạy
+## 3. Complete Runnable Example
 
-Tệp TryWithResourcesVariables.java:
+File TryWithResourcesVariables.java:
 
 ~~~java
 import java.io.BufferedReader;
@@ -109,25 +109,25 @@ public class TryWithResourcesVariables {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 TryWithResourcesVariables.java
 java TryWithResourcesVariables
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 explicit final
 effectively final
 ~~~
 
-Ví dụ minh họa hai cách đáp ứng cùng một quy tắc: khai báo final tường minh hoặc để biến trở thành effectively final. Cả hai tài nguyên đều được đóng tự động khi khối tương ứng kết thúc.
+The example illustrates two ways to satisfy the same rule: declaring final explicitly or letting the variable be effectively final. Both resources are closed automatically when their respective blocks end.
 
-## 4. Sử dụng nhiều biến tài nguyên
+## 4. Using Multiple Resource Variables
 
-Có thể liệt kê nhiều biến đã được khai báo bên ngoài, phân tách bằng dấu chấm phẩy:
+Multiple externally declared variables can be listed, separated by semicolons:
 
 ~~~java
 BufferedReader reader =
@@ -141,47 +141,47 @@ try (reader; writer) {
 System.out.println(writer.toString());
 ~~~
 
-Mỗi biến được dùng làm tài nguyên phải đáp ứng điều kiện final hoặc effectively final và có kiểu triển khai AutoCloseable. Java đóng các tài nguyên theo thứ tự ngược với thứ tự liệt kê: writer được đóng trước, sau đó đến reader.
+Each variable used as a resource must satisfy the final or effectively final requirement and have a type that implements AutoCloseable. Java closes the resources in the reverse order in which they are listed: writer is closed first, followed by reader.
 
-## 5. Khi nào biến không còn effectively final?
+## 5. When Is a Variable No Longer Effectively Final?
 
-Một biến không còn effectively final nếu có phép gán lại sau khi khởi tạo. Ví dụ, sau khi thực hiện reader = anotherReader, không thể dùng reader trong try (reader) vì biến đã bị gán lại.
+A variable is no longer effectively final if there is a reassignment after initialization. For example, after executing reader = anotherReader, reader cannot be used in try (reader) because the variable has been reassigned.
 
-Các thao tác tăng hoặc giảm trực tiếp biến, như count++, ++count, count-- hoặc --count, cũng không phù hợp với quy tắc effectively final. Phép gán kết hợp như count += 1 cũng là phép gán lại.
+Operations that directly increment or decrement a variable, such as count++, ++count, count--, or --count, are also incompatible with the effectively final rule. A compound assignment such as count += 1 is also a reassignment.
 
-Hãy phân biệt hai tình huống:
+Distinguish between these two situations:
 
-- reader.readLine() hoặc reader.close() gọi phương thức trên đối tượng; chúng không gán lại biến tham chiếu.
-- reader = anotherReader thay đổi đối tượng mà biến tham chiếu; thao tác này làm mất tính effectively final.
+- reader.readLine() or reader.close() invokes a method on the object; they do not reassign the reference variable.
+- reader = anotherReader changes the object that the variable references; this operation breaks effectively final.
 
-Nếu cần thay tài nguyên bằng một đối tượng khác, hãy dùng một biến mới phù hợp với vòng đời tài nguyên đó. Nếu biến phải được bảo vệ rõ ràng khỏi việc gán lại, khai báo nó với final.
+If a resource needs to be replaced with a different object, use a new variable appropriate for that resource's lifecycle. If a variable must be explicitly protected from reassignment, declare it with final.
 
-## 6. Vòng đời và xử lý ngoại lệ
+## 6. Lifecycle and Exception Handling
 
-Try-with-resources tự đóng tài nguyên khi khối try kết thúc, kể cả khi khối phát sinh ngoại lệ hoặc kết thúc bằng return, break hay continue. Với nhiều tài nguyên, việc đóng diễn ra theo thứ tự ngược với thứ tự khai báo hoặc liệt kê.
+Try-with-resources automatically closes resources when the try block finishes, even if the block throws an exception or exits via return, break, or continue. With multiple resources, closing occurs in the reverse order of declaration or listing.
 
-Nếu phần thân try phát sinh ngoại lệ và close() cũng phát sinh ngoại lệ, ngoại lệ từ phần thân vẫn là ngoại lệ chính. Ngoại lệ phát sinh khi đóng được lưu dưới dạng suppressed exception và có thể lấy bằng getSuppressed() trên ngoại lệ chính. Nếu phần thân không phát sinh ngoại lệ nhưng close() thất bại, ngoại lệ từ thao tác đóng được truyền ra ngoài.
+If the try body throws an exception and close() also throws an exception, the exception from the body remains the primary exception. The exception thrown while closing is recorded as a suppressed exception and can be retrieved with getSuppressed() on the primary exception. If the body does not throw an exception but close() fails, the exception from the closing operation is propagated.
 
-Quy tắc final hoặc effectively final chỉ kiểm soát việc gán lại biến tài nguyên. Nó không thay đổi cơ chế tự đóng tài nguyên và xử lý ngoại lệ của try-with-resources.
+The final or effectively final rule only controls reassignment of the resource variable. It does not change the automatic resource closing and exception-handling mechanism of try-with-resources.
 
-## 7. Lỗi thường gặp
+## 7. Common Errors
 
-| Tình huống | Kết quả hoặc cách xử lý |
+| Situation | Result or Resolution |
 |---|---|
-| Dùng try (reader) nhưng biến đã bị gán lại | Không biên dịch vì biến không còn effectively final. |
-| Nghĩ rằng đối tượng không được phép thay đổi trạng thái | Hiểu sai. Có thể gọi phương thức làm thay đổi trạng thái đối tượng; chỉ việc gán lại biến mới bị ngăn. |
-| Dùng biến sau khi khối try kết thúc | Biến có thể vẫn truy cập được, nhưng tài nguyên đã đóng. |
-| Dùng kiểu không triển khai AutoCloseable | Không thể dùng kiểu đó làm tài nguyên của try-with-resources. |
-| Dùng biến chưa được khởi tạo chắc chắn | Không biên dịch vì tài nguyên chưa có giá trị tại điểm sử dụng. |
+| Using try (reader) when the variable has been reassigned | Does not compile because the variable is no longer effectively final. |
+| Thinking the object cannot mutate its state | Misconception. Methods that mutate object state can be called; only variable reassignment is prevented. |
+| Using the variable after the try block finishes | The variable may still be accessible, but the resource is already closed. |
+| Using a type that does not implement AutoCloseable | That type cannot be used as a try-with-resources resource. |
+| Using a variable that is not definitely initialized | Does not compile because the resource has no value at the point of use. |
 
-## 8. Checklist khi áp dụng
+## 8. Implementation Checklist
 
-Trước khi dùng một biến đã khai báo bên ngoài trong try-with-resources, hãy xác nhận:
+Before using an externally declared variable in try-with-resources, verify that:
 
-- Biến đã được khởi tạo chắc chắn trước câu lệnh try.
-- Biến được khai báo final hoặc không bị gán lại nên là effectively final.
-- Kiểu của đối tượng triển khai AutoCloseable.
-- Không còn đoạn mã nào cần sử dụng tài nguyên sau khi khối try đã đóng nó.
-- Nếu liệt kê nhiều tài nguyên, thứ tự đóng ngược có phù hợp với quan hệ phụ thuộc giữa chúng hay không.
+- The variable is definitely initialized before the try statement.
+- The variable is declared final or is not reassigned, making it effectively final.
+- The object's type implements AutoCloseable.
+- No code needs to use the resource after the try block has closed it.
+- If multiple resources are listed, the reverse closing order matches the dependency relationships among them.
 
-Cú pháp try (resourceVariable) giúp quản lý vòng đời của tài nguyên đã được chuẩn bị ở bên ngoài khối try, đồng thời giữ nguyên cơ chế đóng tự động và xử lý ngoại lệ của try-with-resources.
+The try (resourceVariable) syntax helps manage the lifecycle of a resource prepared outside the try block while preserving the automatic closing and exception-handling mechanisms of try-with-resources.

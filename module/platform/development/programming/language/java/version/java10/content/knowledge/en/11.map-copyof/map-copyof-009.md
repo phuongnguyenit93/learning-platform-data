@@ -1,10 +1,10 @@
-# Giới hạn thay giá trị qua `Map.Entry` khi dùng `Map.copyOf` (Java 10+)
+# Restrictions on Changing Values Through `Map.Entry` When Using `Map.copyOf` (Java 10+)
 
-## 1. Mục tiêu và quy tắc cốt lõi
+## 1. Objective and Core Rule
 
-`Map.copyOf(Map<? extends K, ? extends V>)` được bổ sung trong **Java 10** để tạo một `Map` **không cho sửa các ánh xạ khóa–giá trị** (*unmodifiable map*). Hạn chế này không chỉ áp dụng cho `map.put(...)`, `map.remove(...)` hay `map.replace(...)`, mà còn áp dụng khi cố **thay giá trị qua một `Map.Entry` lấy từ `entrySet()`**.
+`Map.copyOf(Map<? extends K, ? extends V>)` was added in **Java 10** to create a `Map` whose **key–value mappings cannot be modified** (*unmodifiable map*). This restriction applies not only to `map.put(...)`, `map.remove(...)`, or `map.replace(...)`, but also when attempting to **change a value through a `Map.Entry` obtained from `entrySet()`**.
 
-Điểm cần ghi nhớ:
+Point to remember:
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -16,26 +16,26 @@ Map.Entry<String, Integer> entry = frozen.entrySet().iterator().next();
 System.out.println(entry.getKey());   // Java
 System.out.println(entry.getValue()); // 10
 
-// entry.setValue(99); // Biên dịch được, nhưng khi chạy:
+// entry.setValue(99); // Compiles, but at runtime:
 // UnsupportedOperationException.
 ~~~
 
-Đoạn mã là minh họa đặt trong phương thức, cần import `java.util.Map` và `java.util.HashMap`. Tập chỉ có một entry để kết quả không phụ thuộc thứ tự duyệt. Chương trình Java 17+ độc lập nằm ở mục 8.
+The snippet is illustrative and placed inside a method, requiring `import java.util.Map` and `import java.util.HashMap`. The set has only one entry so the result does not depend on iteration order. A standalone Java 17+ program is in section 8.
 
-**Vì sao vẫn biên dịch?** `Map.Entry<K,V>` định nghĩa phương thức `V setValue(V newValue)`, nhưng đây là **thao tác tùy chọn**. Kiểu tĩnh `Map.Entry<String,Integer>` cho phép gọi phương thức đó; implementation của entry trả về từ `Map.copyOf` từ chối việc thay thế mapping khi thực thi bằng `UnsupportedOperationException`.
+**Why does it still compile?** `Map.Entry<K,V>` defines the method `V setValue(V newValue)`, yet this is an **optional operation**. The static type `Map.Entry<String,Integer>` allows calling that method; the entry implementation returned from `Map.copyOf` rejects replacing the mapping at runtime with `UnsupportedOperationException`.
 
-Sau bài này, bạn sẽ:
-- Phân biệt **`getKey()`/`getValue()` để đọc** với **`setValue()` để thay ánh xạ**.
-- Hiểu vì sao `Map.copyOf` chặn cả thay đổi **đi vòng qua `entrySet()`**.
-- Đối chiếu với `Map.Entry` của một `HashMap` có thể sửa, và với `Collections.unmodifiableMap(...)`.
-- Phân biệt thay **tham chiếu value trong map** với sửa **trạng thái bên trong một object value mutable**.
-- Biết cách tạo bản sao mutable khi cần cập nhật và cách công bố dữ liệu an toàn.
+After this lesson, you will:
+- Distinguish **`getKey()`/`getValue()` for reading** from **`setValue()` for replacing a mapping**.
+- Understand why `Map.copyOf` also blocks modifications **going around via `entrySet()`**.
+- Contrast with `Map.Entry` of a modifiable `HashMap`, and with `Collections.unmodifiableMap(...)`.
+- Distinguish replacing a **value reference in the map** from mutating the **internal state of a mutable value object**.
+- Know how to create a mutable copy when updates are needed and how to publish data safely.
 
-Các quy tắc vẫn áp dụng trong Java hiện đại. Ví dụ thực hành sử dụng JDK 17+ và phân biệt rõ tính năng riêng của JDK 17.
+The rules remain applicable in modern Java. The practical example uses JDK 17+ and clearly notes features specific to JDK 17.
 
-## 2. `Map.Entry` biểu diễn gì?
+## 2. What does `Map.Entry` represent?
 
-Mỗi entry biểu diễn **một cặp ánh xạ khóa–giá trị** trong `Map<K,V>`:
+Each entry represents **one key–value mapping pair** in `Map<K,V>`:
 
 ~~~java
 Map<String, Integer> scores = new HashMap<>();
@@ -49,31 +49,31 @@ for (Map.Entry<String, Integer> entry : scores.entrySet()) {
 }
 ~~~
 
-Trong `Map.Entry<K,V>`, những phương thức quan trọng là:
+In `Map.Entry<K,V>`, the important methods are:
 
-| Phương thức | Mục đích | Với entry của `Map.copyOf` |
+| Method | Purpose | On an entry of `Map.copyOf` |
 | --- | --- | --- |
-| `K getKey()` | Đọc khóa của entry | Được phép |
-| `V getValue()` | Đọc value đang được entry biểu diễn | Được phép |
-| `V setValue(V newValue)` | Thử thay value ứng với khóa; nếu hỗ trợ thì trả về value cũ | **Không hỗ trợ; ném `UnsupportedOperationException`** |
-| `equals` / `hashCode` | So sánh entry theo hợp đồng của `Map.Entry` | Dùng được; không thay mapping |
+| `K getKey()` | Reads the entry's key | Allowed |
+| `V getValue()` | Reads the value currently represented by the entry | Allowed |
+| `V setValue(V newValue)` | Attempts to replace the value for the key; if supported, returns the old value | **Unsupported; throws `UnsupportedOperationException`** |
+| `equals` / `hashCode` | Compares entries per the `Map.Entry` contract | Usable; does not change mappings |
 
-Một `Map.Entry` **không mặc nhiên cho phép sửa** chỉ vì interface có phương thức `setValue`. Một entry có thể:
-1. Kết nối với một `Map` mutable và hỗ trợ ghi lại value;
-2. Kết nối với unmodifiable map, không cho ghi;
-3. Là một đối tượng key–value độc lập, không liên kết với map nào, có thể mutable hoặc unmodifiable tùy cách tạo.
+A `Map.Entry` **is not automatically modifiable** simply because the interface declares `setValue`. An entry can be:
+1. Connected to a mutable `Map` and support writing back a value;
+2. Connected to an unmodifiable map, disallowing writes;
+3. A standalone key–value object, unassociated with any map, either mutable or unmodifiable depending on how it was created.
 
-Khả năng sửa không phụ thuộc riêng vào generic `K,V`; nó phụ thuộc **hợp đồng và implementation cụ thể**. Cũng không nên coi `Map.Entry` như “địa chỉ một ô trong map” có thể tùy ý thao tác ngoài vòng đời iterator: với entry lấy từ view của một map mutable, API chỉ bảo đảm liên hệ với backing map trong phạm vi duyệt và theo các điều kiện được tài liệu quy định.
+Modifiability does not depend solely on generics `K,V`; it depends on the **specific contract and implementation**. Nor should you treat `Map.Entry` as "a cell address in the map" that can be manipulated arbitrarily outside an iterator's lifetime: for entries obtained from a mutable map's view, the API only guarantees a connection to the backing map during iteration and under documented conditions.
 
-## 3. `Map.copyOf`: không thể sửa ánh xạ bằng đường vòng qua `entrySet()`
+## 3. `Map.copyOf`: Cannot Modify Mappings via `entrySet()`
 
-Tạo một map không cho sửa:
+Create an unmodifiable map:
 
 ~~~java
 Map<String, Integer> snapshot = Map.copyOf(source);
 ~~~
 
-`snapshot` không cho thêm, xóa, thay value hoặc đổi cấu trúc mapping qua API của nó. Do đó những thao tác sau không được hỗ trợ:
+`snapshot` does not allow adding, removing, replacing values, or altering the mapping structure through its API. Thus the following operations are unsupported:
 
 ~~~java
 // snapshot.put("An", 20);       // UnsupportedOperationException
@@ -82,30 +82,30 @@ Map<String, Integer> snapshot = Map.copyOf(source);
 // snapshot.clear();             // UnsupportedOperationException
 ~~~
 
-Dấu comment trong các ví dụ này nhằm giữ mã hợp lệ khi ghép vào chương trình; nếu bỏ comment, lệnh có thể **biên dịch**, nhưng phương thức thay đổi dữ liệu sẽ bị từ chối khi chạy.
+Comments in these examples keep the code valid when assembled into a program; if uncommented, the statements **compile**, yet data-mutating methods are rejected at runtime.
 
-Bất biến tương tự cần được giữ khi duyệt `entrySet()`:
+The same immutability must hold when iterating `entrySet()`:
 
 ~~~java
 for (var entry : snapshot.entrySet()) {
-    System.out.println(entry.getKey() + "=" + entry.getValue()); // Đọc hợp lệ
-    // entry.setValue(99); // Ném UnsupportedOperationException
+    System.out.println(entry.getKey() + "=" + entry.getValue()); // Valid read
+    // entry.setValue(99); // Throws UnsupportedOperationException
 }
 ~~~
 
-Vì sao? Nếu `entry.setValue(99)` được phép cập nhật ánh xạ trong `snapshot`, người dùng có thể phá vỡ hợp đồng unmodifiable map **mặc dù không gọi `snapshot.put`**. Vì thế, các entry do `entrySet()` của map này cung cấp không cho phép thay value qua `setValue`.
+Why? If `entry.setValue(99)` were allowed to update the mapping in `snapshot`, users could break the unmodifiable map contract **even without calling `snapshot.put`**. Therefore, entries provided by `entrySet()` of this map disallow value replacement via `setValue`.
 
-Còn các đường chỉnh sửa khác qua view?
-- `snapshot.entrySet()` không hỗ trợ loại bỏ entry để gián tiếp xóa mapping.
-- `snapshot.keySet()` không thể được dùng để xóa khóa trong snapshot.
-- `snapshot.values()` không thể được dùng để xóa value nhằm sửa ánh xạ trong snapshot.
-- Các phương thức mutator của map như `put`, `putAll`, `replace`, `compute`, `merge` không biến một map từ `Map.copyOf` thành có thể sửa.
+What about other modification paths through views?
+- `snapshot.entrySet()` does not support removing entries to indirectly delete mappings.
+- `snapshot.keySet()` cannot be used to delete keys in the snapshot.
+- `snapshot.values()` cannot be used to delete values in order to modify mappings in the snapshot.
+- Map mutator methods such as `put`, `putAll`, `replace`, `compute`, `merge` cannot turn a map from `Map.copyOf` into a modifiable one.
 
-**Phân biệt biên dịch và runtime:** Java vẫn cho phép viết `entry.setValue(v)` vì kiểu tĩnh là `Map.Entry<K,V>`. Lỗi runtime là do operation tùy chọn không được implementation hỗ trợ, không phải do `setValue` biến mất khỏi interface.
+**Distinguishing compile time and runtime:** Java still allows writing `entry.setValue(v)` because the static type is `Map.Entry<K,V>`. The runtime error occurs because an optional operation is unsupported by the implementation, not because `setValue` disappeared from the interface.
 
-## 4. Đối chiếu với `Map.Entry` của `HashMap` mutable
+## 4. Contrasting with `Map.Entry` of a Mutable `HashMap`
 
-Với `HashMap` thông thường, entry lấy trong quá trình duyệt `entrySet()` **hỗ trợ `setValue`**, và thay đổi đó **ghi ngược về map nguồn**:
+For an ordinary `HashMap`, entries obtained while iterating `entrySet()` **support `setValue`**, and that change **writes back to the source map**:
 
 ~~~java
 Map<String, Integer> mutable = new HashMap<>();
@@ -118,33 +118,33 @@ for (var entry : mutable.entrySet()) {
 System.out.println(mutable.get("An")); // 15
 ~~~
 
-Trong vòng lặp:
-- `entry.getKey()` là `"An"`.
-- `entry.getValue()` ban đầu là `10`.
-- `entry.setValue(15)` được `HashMap` hỗ trợ, trả về value cũ là `10`.
-- `mutable.get("An")` sau đó là `15`.
+Inside the loop:
+- `entry.getKey()` is `"An"`.
+- `entry.getValue()` is initially `10`.
+- `entry.setValue(15)` is supported by `HashMap` and returns the old value `10`.
+- `mutable.get("An")` afterward is `15`.
 
-Nhưng nếu cùng logic này được chạy trên kết quả `Map.copyOf(mutable)`, thì `entry.setValue(15)` **không được hỗ trợ**.
+However, if this same logic is executed on the result of `Map.copyOf(mutable)`, `entry.setValue(15)` is **unsupported**.
 
-### Không giữ entry của map mutable rồi sử dụng tùy tiện sau khi map đổi
+### Do not retain an entry of a mutable map and use it arbitrarily after the map changes
 
-Tài liệu `Map.Entry` quy định kết nối giữa entry lấy từ `entrySet()` và map nền chỉ đáng tin trong phạm vi iteration; nếu map đã bị sửa sau khi lấy entry (ngoại trừ chính `setValue` theo hợp đồng), hành vi liên quan đến entry ấy có thể không xác định theo đặc tả.
+The `Map.Entry` documentation specifies that the connection between an entry obtained from `entrySet()` and its backing map is only reliable during iteration; if the map has been modified after obtaining the entry (other than via `setValue` itself per contract), behavior involving that entry may be undefined per the specification.
 
-Vì vậy hãy ưu tiên:
+Therefore prefer:
 
 ~~~java
 for (var entry : mutable.entrySet()) {
     if (entry.getKey().equals("An")) {
-        entry.setValue(15); // Khi implementation cho phép
+        entry.setValue(15); // When the implementation allows
     }
 }
 ~~~
 
-Tránh lưu entry vào cache lâu dài rồi mong nó cập nhật đồng bộ theo mọi thay đổi của map. Nếu cần lưu một cặp khóa–giá trị độc lập, xem `Map.entry(...)` hoặc `Map.Entry.copyOf(...)` (lưu ý mốc phiên bản ở mục 10).
+Avoid caching an entry long-term and expecting it to stay synchronized across every map change. If you need to store a standalone key–value pair, see `Map.entry(...)` or `Map.Entry.copyOf(...)` (note version milestones in section 10).
 
-## 5. `Map.copyOf` và `Collections.unmodifiableMap` có giống nhau không?
+## 5. Are `Map.copyOf` and `Collections.unmodifiableMap` the Same?
 
-Hai cách đều chặn cập nhật thông qua map hoặc entry mà chúng trả về, nhưng **quan hệ với dữ liệu nguồn khác nhau**.
+Both block updates through the map or entries they return, but their **relationship to the source data differs**.
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -159,40 +159,40 @@ System.out.println(snapshot.get("An")); // 10
 System.out.println(view.get("An"));     // 20
 ~~~
 
-*Giả sử import `Map`, `HashMap`, `Collections`. Đây là đoạn minh họa trong phương thức.*
+*Assume imports for `Map`, `HashMap`, `Collections`. This is an illustrative snippet inside a method.*
 
-- **`Map.copyOf(source)`**: với `source` là `HashMap` mutable thông thường, trả map unmodifiable chứa các ánh xạ lúc gọi. `source.put("An",20)` sau đó không cập nhật mapping trong snapshot.
-- **`Collections.unmodifiableMap(source)`**: tạo một **view** bọc map nguồn. Code không được thay đổi qua view, nhưng khi nguồn đổi, việc đọc qua view phản ánh mapping mới.
-- **Entry của cả hai kết quả**: không được dùng `entry.setValue(...)` để thay mapping qua các kết quả unmodifiable.
-- **Source**: vẫn có thể thay đổi qua biến `source` nếu implementation gốc hỗ trợ.
+- **`Map.copyOf(source)`**: when `source` is an ordinary mutable `HashMap`, returns an unmodifiable map containing the mappings at call time. `source.put("An",20)` afterward does not update mappings in the snapshot.
+- **`Collections.unmodifiableMap(source)`**: creates a **view** wrapping the source map. Code cannot modify through the view, yet when the source changes, reads through the view reflect the new mappings.
+- **Entries of both results**: `entry.setValue(...)` cannot be used to replace mappings through either unmodifiable result.
+- **Source**: can still be modified via the `source` variable if the underlying implementation supports it.
 
-Bảng nhanh:
+Quick table:
 
-| Đối tượng | `put("An",30)` qua đối tượng đó | `entry.setValue(30)` qua `entrySet` của nó | `source.put(...)` có phản ánh ở đối tượng đó? |
+| Object | `put("An",30)` via that object | `entry.setValue(30)` via its `entrySet` | Does `source.put(...)` reflect in that object? |
 | --- | --- | --- | --- |
-| `source` là `HashMap` mutable | Có | Có, khi dùng entry trong iteration hợp lệ | Có |
-| `Map.copyOf(source)` | Không | Không | Không, với nguồn mutable thông thường |
-| `Collections.unmodifiableMap(source)` | Không | Không | Có, vì là view |
-| `new HashMap<>(snapshot)` | Có | Có, với entry của bản sao `HashMap` | Không |
+| `source` is mutable `HashMap` | Yes | Yes, when using entry in a valid iteration | Yes |
+| `Map.copyOf(source)` | No | No | No, for ordinary mutable sources |
+| `Collections.unmodifiableMap(source)` | No | No | Yes, because it is a view |
+| `new HashMap<>(snapshot)` | Yes | Yes, with entries of the `HashMap` copy | No |
 
-Bất kể map có cập nhật mapping hay không, một **object value có trạng thái mutable** vẫn có thể bị thay đổi; mục 7 giải thích sự khác nhau.
+Regardless of whether a map updates its mappings, a **value object with mutable state** can still be mutated; section 7 explains the difference.
 
-## 6. Nếu thực sự cần thay value, làm cách nào?
+## 6. If You Truly Need to Change Values, How Should You Do It?
 
-### 6.1. Tạo bản sao mutable
+### 6.1. Create a mutable copy
 
-Thay vì tìm đường vượt qua `Map.copyOf`, hãy tạo một map mới có thể sửa từ snapshot:
+Instead of trying to bypass `Map.copyOf`, create a new modifiable map from the snapshot:
 
 ~~~java
 Map<String, Integer> frozen = Map.of("An", 10);
 Map<String, Integer> editable = new HashMap<>(frozen);
 
-editable.put("An", 20);   // Được phép
+editable.put("An", 20);   // Allowed
 System.out.println(frozen.get("An"));   // 10
 System.out.println(editable.get("An")); // 20
 ~~~
 
-Nếu muốn dùng `entry.setValue`, duyệt **`editable.entrySet()`**:
+If you want to use `entry.setValue`, iterate **`editable.entrySet()`**:
 
 ~~~java
 for (var entry : editable.entrySet()) {
@@ -204,9 +204,9 @@ System.out.println(editable.get("An")); // 30
 System.out.println(frozen.get("An"));   // 10
 ~~~
 
-Hai câu lệnh tạo map có thể sửa và chỉnh entry **không ảnh hưởng snapshot cũ**. Đây là hai đoạn minh họa có thể đặt liên tiếp trong một phương thức, với các import tương ứng.
+Creating a modifiable map and editing entries **does not affect the old snapshot**. These are two illustrative snippets that can be placed consecutively in a method, with corresponding imports.
 
-Khi nghiệp vụ cần trả một map mới sau khi chỉnh sửa:
+When business logic needs to return a new map after editing:
 
 ~~~java
 Map<String, Integer> modified = new HashMap<>(frozen);
@@ -214,11 +214,11 @@ modified.put("An", 99);
 Map<String, Integer> newSnapshot = Map.copyOf(modified);
 ~~~
 
-`newSnapshot` là bản chụp ánh xạ mới và không cho sửa qua API map. `frozen` vẫn chứa ánh xạ cũ. Lưu ý `new HashMap<>(frozen)` tạo **bản sao nông** của các đối tượng khóa và value; nếu value mutable, các map có thể dùng chung object ấy.
+`newSnapshot` is a new mapping snapshot and disallows edits through the map API. `frozen` still holds the old mapping. Note that `new HashMap<>(frozen)` creates a **shallow copy** of key and value objects; if values are mutable, the maps may share those objects.
 
-### 6.2. Dùng `replaceAll` / `compute` ở đúng nơi
+### 6.2. Use `replaceAll` / `compute` in the right place
 
-Nếu cần tính value mới cho nhiều khóa, hãy thực hiện trên map mutable trước khi tạo snapshot:
+If you need to compute new values for multiple keys, do so on a mutable map before creating the snapshot:
 
 ~~~java
 var editable = new HashMap<String, Integer>();
@@ -232,21 +232,21 @@ System.out.println(result.get("An")); // 15
 System.out.println(result.get("Binh")); // 25
 ~~~
 
-Không gọi `snapshot.replaceAll` hoặc `snapshot.compute` với kỳ vọng chúng có quyền sửa vì đang dùng callback. Các lời gọi này vẫn nhằm cập nhật mapping và không được phép trên map unmodifiable.
+Do not call `snapshot.replaceAll` or `snapshot.compute` expecting them to have edit permission because they use callbacks. These calls still aim to update mappings and are forbidden on an unmodifiable map.
 
-### 6.3. Không ép kiểu để đoán lớp implementation
+### 6.3. Do not cast to guess the implementation class
 
 ~~~java
 // HashMap<String, Integer> mutable = (HashMap<String, Integer>) frozen;
 ~~~
 
-Không được giả định rằng một map trả về từ `Map.copyOf` là `HashMap` hoặc có thể bị “mở khóa” nhờ cast. Cast sai có thể ném `ClassCastException` và cũng không thay đổi hợp đồng unmodifiable.
+Do not assume a map returned by `Map.copyOf` is a `HashMap` or can be "unlocked" via casting. An invalid cast can throw `ClassCastException` and does not change the unmodifiable contract.
 
-## 7. `setValue` bị cấm nhưng object value vẫn có thể mutable
+## 7. `setValue` Is Forbidden, Yet Value Objects May Still Be Mutable
 
-Đây là khác biệt quan trọng giữa **thay tham chiếu value của ánh xạ** và **sửa trạng thái của object value**.
+This is a critical distinction between **replacing a mapping's value reference** and **mutating a value object's state**.
 
-Giả sử `Counter` có phương thức `increase()`:
+Suppose `Counter` has an `increase()` method:
 
 ~~~java
 final class Counter {
@@ -266,7 +266,7 @@ final class Counter {
 }
 ~~~
 
-*Đây là kiểu minh họa. Chương trình hoàn chỉnh ở mục 8 có định nghĩa tương ứng.*
+*This is an illustrative type. The complete program in section 8 has a corresponding definition.*
 
 ~~~java
 var counter = new Counter(5);
@@ -280,15 +280,15 @@ System.out.println(source.get("visits").get()); // 6
 System.out.println(frozen.get("visits").get()); // 6
 ~~~
 
-Ở đây `source.get("visits")` và `frozen.get("visits")` đang trỏ tới **cùng object `Counter`**. `Map.copyOf` sao chép ánh xạ theo tham chiếu nhưng **không deep-copy từng value**.
+Here `source.get("visits")` and `frozen.get("visits")` point to the **same `Counter` object**. `Map.copyOf` copies mappings by reference, yet **does not deep-copy each value**.
 
-Vì thế, đoạn sau cũng có thể hợp lệ:
+Thus, the following can also succeed:
 
 ~~~java
-frozen.get("visits").increase(); // Sửa Counter, không sửa mapping
+frozen.get("visits").increase(); // Mutates Counter, not the mapping
 ~~~
 
-Nhưng các cách thay thế *toàn bộ value* lại bị cấm:
+Whereas ways of replacing the *entire value* are blocked:
 
 ~~~java
 // frozen.put("visits", new Counter(100)); // UnsupportedOperationException
@@ -298,15 +298,15 @@ Nhưng các cách thay thế *toàn bộ value* lại bị cấm:
 // }
 ~~~
 
-Sau khi snapshot được tạo, `source.put("visits", new Counter(100))` thay tham chiếu value của **nguồn**; snapshot vẫn trỏ đến object `Counter` cũ. Hành vi này khác với việc sửa trực tiếp state của `Counter` cũ được chia sẻ giữa hai map.
+After the snapshot is created, `source.put("visits", new Counter(100))` changes the **source's** value reference; the snapshot still points to the old `Counter` object. This behavior differs from directly mutating the state of the old `Counter` shared between both maps.
 
-**Lưu ý với key mutable:** Sửa các field của key mà `equals()` hoặc `hashCode()` phụ thuộc vào có thể làm việc tra cứu không còn đáng tin cậy trong các map sử dụng hashing. Một unmodifiable map không tự làm key hoặc value trở thành bất biến sâu; dùng key có equality/hashCode ổn định.
+**Note on mutable keys:** Mutating key fields that `equals()` or `hashCode()` depend on can make lookups unreliable in hash-using maps. An unmodifiable map does not automatically make keys or values deeply immutable; use keys with stable equality/`hashCode`.
 
-Nếu API yêu cầu dữ liệu không thay đổi từ bên ngoài, đừng chỉ dựa vào `Map.copyOf`; hãy chọn các value object immutable, hoặc làm **defensive/deep copy** của phần trạng thái mutable cần tách trước khi công bố map.
+If the API requires externally unchangeable data, do not rely solely on `Map.copyOf`; choose immutable value objects, or make a **defensive/deep copy** of the mutable state needing isolation before publishing the map.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: kiểm chứng các giới hạn
+## 8. Complete Java 17+ Example: Verifying the Restrictions
 
-Tạo tệp **MapCopyOfEntryDemo.java**:
+Create the file **MapCopyOfEntryDemo.java**:
 
 ~~~java
 import java.util.Collections;
@@ -340,7 +340,7 @@ public class MapCopyOfEntryDemo {
         Map<String, Integer> snapshot = Map.copyOf(source);
         Map<String, Integer> view = Collections.unmodifiableMap(source);
 
-        // Entry của snapshot chỉ cho đọc, không cho thay value.
+        // Snapshot entries only allow reading, not replacing values.
         for (var entry : snapshot.entrySet()) {
             if (entry.getKey().equals("basic")) {
                 System.out.println("snapshot entry = "
@@ -354,7 +354,7 @@ public class MapCopyOfEntryDemo {
         }
         System.out.println("snapshot basic = " + snapshot.get("basic"));
 
-        // Source thay mapping; snapshot không đổi, view phản ánh nguồn.
+        // Source updates mappings; snapshot is unchanged, view reflects source.
         source.put("basic", 11);
         source.put("new", 30);
         source.remove("pro");
@@ -366,7 +366,7 @@ public class MapCopyOfEntryDemo {
         System.out.println("snapshot has new = "
                 + snapshot.containsKey("new"));
 
-        // Entry của mutable LinkedHashMap hỗ trợ setValue.
+        // Entries of mutable LinkedHashMap support setValue.
         for (var entry : source.entrySet()) {
             if (entry.getKey().equals("basic")) {
                 int previous = entry.setValue(12);
@@ -378,7 +378,7 @@ public class MapCopyOfEntryDemo {
         System.out.println("snapshot basic after entry update = "
                 + snapshot.get("basic"));
 
-        // View unmodifiable cũng phải chặn đường sửa qua entry.
+        // Unmodifiable view must also block edits through entry.
         for (var entry : view.entrySet()) {
             if (entry.getKey().equals("basic")) {
                 try {
@@ -389,7 +389,7 @@ public class MapCopyOfEntryDemo {
             }
         }
 
-        // Không xóa được mapping qua iterator của snapshot.entrySet().
+        // Cannot remove mappings via iterator of snapshot.entrySet().
         Iterator<Map.Entry<String, Integer>> iterator =
                 snapshot.entrySet().iterator();
         iterator.next();
@@ -399,7 +399,7 @@ public class MapCopyOfEntryDemo {
             System.out.println("snapshot iterator.remove = blocked");
         }
 
-        // Tạo bản sao mutable và sửa qua Entry của bản sao đó.
+        // Create mutable copy and edit via Entry of that copy.
         Map<String, Integer> editable = new HashMap<>(snapshot);
         for (var entry : editable.entrySet()) {
             if (entry.getKey().equals("basic")) {
@@ -411,7 +411,7 @@ public class MapCopyOfEntryDemo {
         System.out.println("snapshot basic after editable update = "
                 + snapshot.get("basic"));
 
-        // Map unmodifiable vẫn chia sẻ một object value mutable.
+        // Unmodifiable map still shares a mutable value object.
         var counter = new Counter(5);
         Map<String, Counter> counterSource = new HashMap<>();
         counterSource.put("visits", counter);
@@ -441,7 +441,7 @@ public class MapCopyOfEntryDemo {
         System.out.println("counter snapshot after replacement = "
                 + counterSnapshot.get("visits").get());
 
-        // JDK 17+: Map.Entry.copyOf tạo entry độc lập, không liên kết nguồn.
+        // JDK 17+: Map.Entry.copyOf creates an independent entry, unlinked from source.
         Map<String, Integer> one = new HashMap<>();
         one.put("score", 3);
         Map.Entry<String, Integer> independent =
@@ -459,14 +459,14 @@ public class MapCopyOfEntryDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp bằng **JDK 17 trở lên**:
+Compile and run in the directory containing the file using **JDK 17 or later**:
 
 ~~~bash
 javac MapCopyOfEntryDemo.java
 java MapCopyOfEntryDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 snapshot entry = basic:10
@@ -495,70 +495,70 @@ source entry value = 4
 independent entry.setValue = blocked
 ~~~
 
-### Tại sao kết quả đáng tin?
+### Why is the output reliable?
 
-1. `snapshot.entrySet()` có thể duyệt theo thứ tự bất kỳ; chương trình **tìm entry có khóa `basic`** trước khi in, không dự đoán thứ tự của `Map.copyOf`.
-2. `snapshot.entry.setValue(99)` bị chặn. Giá trị của `snapshot.get("basic")` vẫn là `10`.
-3. `source.put/remove` và `entry.setValue` của `LinkedHashMap` chỉ ảnh hưởng nguồn; snapshot vẫn giữ các mapping ban đầu.
-4. View `Collections.unmodifiableMap(source)` chặn ghi qua entry dù bản thân nguồn là mutable; quyền ghi vẫn có thể thực hiện qua biến `source`.
-5. Iterator của `snapshot.entrySet()` không hỗ trợ `remove()`, bảo vệ mapping khỏi đường sửa gián tiếp.
-6. `editable` là `HashMap` mới, nên entry của `editable` cho phép `setValue` trong vòng lặp, trong khi `snapshot` không đổi.
-7. `Counter` là object mutable được chia sẻ: gọi `add(2)` thông qua `counterSnapshot.get` sửa **state object**, không sửa mapping. Do đó cả hai map cùng thấy số `7`.
-8. `counterSource.put(..., new Counter(100))` đổi **tham chiếu value ở nguồn**, không đổi tham chiếu mà snapshot đã giữ.
-9. `Map.Entry.copyOf` ở cuối là một tính năng **Java 17**, không phải tính năng giới thiệu trong Java 10. Nó tạo entry không liên kết với map nguồn; sửa nguồn từ `3` thành `4` không sửa `independent`, và `setValue` trên entry độc lập cũng bị chặn.
+1. `snapshot.entrySet()` can iterate in any order; the program **finds the entry with key `basic`** before printing, without predicting `Map.copyOf`'s order.
+2. `snapshot.entry.setValue(99)` is blocked. The value of `snapshot.get("basic")` stays `10`.
+3. `source.put/remove` and `entry.setValue` of `LinkedHashMap` only affect the source; the snapshot keeps the initial mappings.
+4. The `Collections.unmodifiableMap(source)` view blocks writing through entries even though the source itself is mutable; writes can still happen via `source`.
+5. The iterator of `snapshot.entrySet()` does not support `remove()`, protecting mappings from indirect deletion.
+6. `editable` is a new `HashMap`, so `editable`'s entries allow `setValue` inside the loop while `snapshot` remains unchanged.
+7. `Counter` is a shared mutable object: calling `add(2)` via `counterSnapshot.get` mutates **object state**, not the mapping. Hence both maps see `7`.
+8. `counterSource.put(..., new Counter(100))` changes the **value reference in the source**, without changing the reference held by the snapshot.
+9. `Map.Entry.copyOf` at the end is a **Java 17** feature, not a feature introduced in Java 10. It creates an entry decoupled from the source map; changing the source from `3` to `4` does not change `independent`, and `setValue` on the independent entry is also blocked.
 
-Không dùng thư viện bên ngoài; stdout không phụ thuộc thứ tự duyệt `HashMap` hoặc `Map.copyOf`.
+No external libraries are used; stdout does not depend on the iteration order of `HashMap` or `Map.copyOf`.
 
-## 9. `Map.entry`, `Map.Entry.copyOf`, `SimpleEntry`: đừng nhầm với entry của `Map.copyOf`
+## 9. `Map.entry`, `Map.Entry.copyOf`, `SimpleEntry`: Do Not Confuse with `Map.copyOf` Entries
 
-Những API này đều tạo hoặc biểu diễn cặp khóa–giá trị nhưng có hợp đồng khác nhau:
+These APIs all create or represent key–value pairs, yet have different contracts:
 
-| API/cách tạo | Nguồn gốc | `setValue` được phép? | Có ghi ngược vào map đang dùng? |
+| API / creation method | Origin | Is `setValue` allowed? | Writes back to the map in use? |
 | --- | --- | --- | --- |
-| `snapshot.entrySet()` với `snapshot = Map.copyOf(source)` | Entry của map unmodifiable | Không | Không |
-| `mutable.entrySet()` với `mutable` là `HashMap` | Entry trong view của map mutable | Có, trong điều kiện hợp lệ | Có |
-| `Collections.unmodifiableMap(source).entrySet()` | Entry của unmodifiable view | Không | Không qua view |
-| `Map.entry(key, value)` (Java 9+) | Entry độc lập, unmodifiable | Không | Không |
-| `Map.Entry.copyOf(entry)` (Java 17+) | Bản sao entry độc lập, unmodifiable | Không | Không |
-| `new AbstractMap.SimpleEntry<>(key,value)` | Entry độc lập, mutable | Có | Không, trừ khi code tự sử dụng kết quả để cập nhật map |
-| `new AbstractMap.SimpleImmutableEntry<>(key,value)` | Entry độc lập, unmodifiable | Không | Không |
+| `snapshot.entrySet()` with `snapshot = Map.copyOf(source)` | Entry of an unmodifiable map | No | No |
+| `mutable.entrySet()` with `mutable` as `HashMap` | Entry in a mutable map's view | Yes, under valid conditions | Yes |
+| `Collections.unmodifiableMap(source).entrySet()` | Entry of an unmodifiable view | No | Not through the view |
+| `Map.entry(key, value)` (Java 9+) | Standalone, unmodifiable entry | No | No |
+| `Map.Entry.copyOf(entry)` (Java 17+) | Standalone, unmodifiable entry copy | No | No |
+| `new AbstractMap.SimpleEntry<>(key,value)` | Standalone, mutable entry | Yes | No, unless code uses the result itself to update a map |
+| `new AbstractMap.SimpleImmutableEntry<>(key,value)` | Standalone, unmodifiable entry | No | No |
 
-**Quan trọng:** `AbstractMap.SimpleEntry` dù cho phép `setValue`, vẫn chỉ thay **đối tượng entry độc lập**; nó không làm thay đổi một `HashMap` ngẫu nhiên có cùng cặp khóa–giá trị. Còn entry lấy từ `mutable.entrySet()` trong lúc duyệt, nếu implementation hỗ trợ, có thể **write-through** về map gốc.
+**Important:** even though `AbstractMap.SimpleEntry` allows `setValue`, it only mutates **the standalone entry object**; it does not alter a random `HashMap` having the same key–value pair. Meanwhile, an entry obtained from `mutable.entrySet()` during iteration, if supported by the implementation, can **write through** to the original map.
 
-### Ví dụ nhỏ: `Map.entry` so với `SimpleEntry`
+### Small example: `Map.entry` vs. `SimpleEntry`
 
 ~~~java
 Map.Entry<String, Integer> fixed = Map.entry("An", 10);
 // fixed.setValue(20); // UnsupportedOperationException
 
 var local = new AbstractMap.SimpleEntry<>("An", 10);
-int old = local.setValue(20); // Trả về 10
+int old = local.setValue(20); // Returns 10
 System.out.println(old);               // 10
 System.out.println(local.getValue());  // 20
 ~~~
 
-Đoạn minh họa cần import `java.util.Map`, `java.util.AbstractMap`. `local` không phải entry được lấy từ một map cụ thể; cập nhật `local` không tự cập nhật các map khác.
+The illustrative snippet requires `import java.util.Map`, `java.util.AbstractMap`. `local` is not an entry obtained from a specific map; updating `local` does not automatically update other maps.
 
-## 10. Điều gì khác giữa khóa, value và mapping?
+## 10. What Differs Between Key, Value, and Mapping?
 
-Với một `Map<String, Counter>`, hãy tách rõ ba lớp dữ liệu:
+With a `Map<String, Counter>`, clearly separate three data layers:
 
 ~~~text
 Map:
   "visits"  ───────► Counter(count=5)
       |                    |
-    khóa               object value
+     key              value object
       \____________________/
              mapping
 ~~~
 
-- **Thay mapping:** gán `"visits"` tới một `Counter` khác. Trên map mutable, dùng `put`, `replace`, hoặc `entry.setValue` khi được hỗ trợ. Trên `Map.copyOf`, việc này bị cấm.
-- **Sửa object value hiện có:** gọi `get("visits").add(2)` để đổi `count` trên cùng object. Có thể hợp lệ dù map unmodifiable, nếu object value cho phép sửa và người gọi có quyền truy cập.
-- **Sửa key mutable:** đặc biệt nguy hiểm nếu ảnh hưởng `equals`/`hashCode`. Map unmodifiable cũng không tự bảo vệ key object.
+- **Replacing a mapping:** associating `"visits"` with a different `Counter`. On a mutable map, use `put`, `replace`, or `entry.setValue` when supported. On `Map.copyOf`, this is prohibited.
+- **Mutating the existing value object:** calling `get("visits").add(2)` to change `count` on the same object. This can succeed despite an unmodifiable map, if the value object permits mutation and the caller has access.
+- **Mutating a mutable key:** especially dangerous if it affects `equals`/`hashCode`. An unmodifiable map does not protect key objects either.
 
-Sự bất biến của **mối quan hệ khóa–value** không đồng nghĩa với tính bất biến sâu của **những object được tham chiếu**. Vì vậy không nên tuyên bố `Map.copyOf` là *deep immutable* nếu value là các entity có setter.
+Immutability of **key–value relationships** does not imply deep immutability of **referenced objects**. Therefore, do not declare `Map.copyOf` to be *deeply immutable* if values are entities with setters.
 
-Nếu cần snapshot giá trị thực sự độc lập, dùng immutable value object hoặc defensive copy. Ví dụ với `Counter` có phương thức `get()`:
+If a truly independent value snapshot is needed, use immutable value objects or defensive copies. For instance, with `Counter` having a `get()` method:
 
 ~~~java
 Map<String, Integer> numericSnapshot = new HashMap<>();
@@ -568,82 +568,82 @@ sourceCounters.forEach((key, counter) ->
 Map<String, Integer> published = Map.copyOf(numericSnapshot);
 ~~~
 
-Đây là **đoạn minh họa** giả sử `sourceCounters` có kiểu `Map<String, Counter>`, và các khóa là `String`. Giá trị `Integer` là bất biến, nên thay đổi state `Counter` gốc sau khi snapshot được tạo không tự đổi các số đã công bố. Nếu nguồn đang được thay đổi đồng thời, cần cơ chế đồng bộ hoặc snapshot nhất quán riêng; `Map.copyOf` không phải giao dịch thread-safe của toàn bộ object graph.
+This is an **illustrative snippet** assuming `sourceCounters` has type `Map<String, Counter>`, and keys are `String`. `Integer` values are immutable, so mutating the original `Counter` state after creating the snapshot does not automatically change the published numbers. If the source is being modified concurrently, separate synchronization or a consistent snapshot mechanism is needed; `Map.copyOf` is not a thread-safe transaction over an entire object graph.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Sai lầm 1 — “`Map.Entry` luôn có `setValue`, vậy map không cho sửa vẫn sửa được qua entry.”**  
-Không. `setValue` là thao tác **tùy chọn**. Với entry của `Map.copyOf`, nó bị chặn bằng `UnsupportedOperationException`.
+**Mistake 1 — "`Map.Entry` always has `setValue`, so an unmodifiable map can still be edited through an entry."**  
+No. `setValue` is an **optional** operation. On entries of `Map.copyOf`, it is blocked with `UnsupportedOperationException`.
 
-**Sai lầm 2 — “`snapshot.put` bị cấm nhưng `snapshot.entrySet().iterator().next().setValue` sẽ thành công.”**  
-Không. Mọi đường cập nhật mapping qua API được trả về phải tuân theo hợp đồng unmodifiable của snapshot.
+**Mistake 2 — "`snapshot.put` is blocked, yet `snapshot.entrySet().iterator().next().setValue` will succeed."**  
+No. Every mapping update path through the returned API must uphold the snapshot's unmodifiable contract.
 
-**Sai lầm 3 — “`Collections.unmodifiableMap(source)` là bản sao snapshot.”**  
-Không. Đó là view của nguồn; map nguồn đổi thì kết quả view có thể phản ánh các mapping mới. Tuy nhiên entry trong view vẫn không được dùng để ghi ngược qua view.
+**Mistake 3 — "`Collections.unmodifiableMap(source)` is a snapshot copy."**  
+No. It is a view of the source; when the source map changes, reads through the view can reflect the new mappings. However, entries in the view still cannot be used to write back through the view.
 
-**Sai lầm 4 — “`Map.copyOf` luôn sao chép sâu value.”**  
-Không. Nó lưu tham chiếu tới các object key/value đã có; nếu value mutable, thay đổi state có thể được nhìn thấy qua snapshot.
+**Mistake 4 — "`Map.copyOf` always deep-copies values."**  
+No. It stores references to existing key/value objects; if a value is mutable, state changes can be observed through the snapshot.
 
-**Sai lầm 5 — “`new HashMap<>(snapshot)` làm value mutable trở nên độc lập.”**  
-Không. Nó tạo cấu trúc map mới nhưng có thể chia sẻ cùng object value. Nếu cần tách state phải copy phần tử mutable, không chỉ copy map.
+**Mistake 5 — "`new HashMap<>(snapshot)` makes mutable values independent."**  
+No. It creates a new map structure, yet still shares the same value objects. If state isolation is required, you must copy the mutable elements, not just copy the map.
 
-**Sai lầm 6 — “`Map.Entry.copyOf` là tính năng Java 10 như `Map.copyOf`.”**  
-Không. `Map.Entry.copyOf` có từ **Java 17**. Khi viết code mục tiêu Java 10, không dùng API này; có thể dùng `Map.entry(k,v)` để tạo một entry unmodifiable độc lập (Java 9+) nếu phù hợp.
+**Mistake 6 — "`Map.Entry.copyOf` is a Java 10 feature like `Map.copyOf`."**  
+No. `Map.Entry.copyOf` was introduced in **Java 17**. When writing code targeting Java 10, do not use this API; you can use `Map.entry(k,v)` to create a standalone unmodifiable entry (Java 9+) if appropriate.
 
-**Sai lầm 7 — “`Map.copyOf` cho phép key hoặc value `null` như `HashMap`.”**  
-Không. `Map.copyOf` từ chối `null` key/value, ném `NullPointerException`. Cần kiểm tra dữ liệu đầu vào và chọn cách biểu diễn trạng thái thiếu.
+**Mistake 7 — "`Map.copyOf` allows `null` keys or values like `HashMap`."**  
+No. `Map.copyOf` rejects `null` keys/values, throwing `NullPointerException`. Validate input data and choose how to represent missing state.
 
-**Sai lầm 8 — “Có thể dựa vào thứ tự entries trong `snapshot.entrySet()`.”**  
-Không. `Map.copyOf` không cam kết thứ tự duyệt. Nếu ví dụ hoặc thuật toán cần thứ tự, nên truy cập theo khóa hoặc sắp xếp thông qua một cấu trúc có hợp đồng thứ tự phù hợp.
+**Mistake 8 — "You can rely on the order of entries in `snapshot.entrySet()`."**  
+No. `Map.copyOf` makes no commitment to iteration order. If an example or algorithm needs order, access by key or sort via a structure with an appropriate ordering contract.
 
-**Sai lầm 9 — “Map unmodifiable đảm bảo thread safety cho mọi value mutable.”**  
-Không. Unmodifiable mapping và an toàn khi nhiều thread cùng truy cập/ghi các object value là những tính chất khác nhau. Hãy dùng thiết kế dữ liệu immutable hoặc cơ chế đồng bộ phù hợp với yêu cầu.
+**Mistake 9 — "An unmodifiable map guarantees thread safety for all mutable values."**  
+No. Unmodifiable mappings and safety when multiple threads concurrently read/write value objects are different properties. Use immutable data design or synchronization mechanisms matching your requirements.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Cho `Map<String,Integer> frozen = Map.copyOf(source);`. `frozen.entrySet().iterator().next().setValue(99)` có biên dịch được không? Có chạy thành công không?**
+**1. Given `Map<String,Integer> frozen = Map.copyOf(source);`. Does `frozen.entrySet().iterator().next().setValue(99)` compile? Does it run successfully?**
 
-Có thể **biên dịch**, vì `Map.Entry` khai báo `setValue`. Nhưng entry trả về từ map unmodifiable **không hỗ trợ** thay value; khi gọi sẽ ném `UnsupportedOperationException`.
+It **compiles**, because `Map.Entry` declares `setValue`. However, entries returned from an unmodifiable map **do not support** replacing values; calling it throws `UnsupportedOperationException`.
 
-**2. Vì sao `HashMap.entrySet()` có thể cho dùng `setValue` nhưng `Map.copyOf(...).entrySet()` không?**
+**2. Why can `HashMap.entrySet()` allow `setValue` while `Map.copyOf(...).entrySet()` does not?**
 
-Khả năng ghi qua `setValue` phụ thuộc implementation/backing map. Entry của `HashMap` mutable hỗ trợ write-through trong iteration hợp lệ; entry của `Map.copyOf` phải bảo toàn hợp đồng map không cho sửa.
+Writing through `setValue` depends on the implementation/backing map. Entries of a mutable `HashMap` support write-through during valid iteration; entries of `Map.copyOf` must preserve the unmodifiable map contract.
 
-**3. Nếu sửa `source.put("An",20)` sau khi gọi `Map.copyOf(source)` với nguồn `HashMap` mutable thì snapshot có đổi thành `20` không?**
+**3. If `source.put("An",20)` is modified after calling `Map.copyOf(source)` on a mutable `HashMap` source, does the snapshot change to `20`?**
 
-Không. Snapshot giữ mapping tại thời điểm tạo, không phải view theo dõi những thay đổi sau đó ở nguồn.
+No. The snapshot retains the mappings at creation time, not a view tracking later changes in the source.
 
-**4. Nếu dùng `Collections.unmodifiableMap(source)` thì có thể sửa value qua `view.entrySet()` không?**
+**4. If using `Collections.unmodifiableMap(source)`, can you modify values through `view.entrySet()`?**
 
-Không. Unmodifiable view chặn thay đổi qua entry, nhưng người giữ nguồn vẫn có thể gọi `source.put(...)`, và view sẽ thấy mapping mới.
+No. The unmodifiable view blocks changes through entries, yet the holder of `source` can still call `source.put(...)`, and the view will see the new mapping.
 
-**5. Vì sao `frozen.get("visits").add(2)` có thể hợp lệ dù `entry.setValue(new Counter(...))` không hợp lệ?**
+**5. Why can `frozen.get("visits").add(2)` succeed even though `entry.setValue(new Counter(...))` fails?**
 
-Lệnh đầu sửa **trạng thái object `Counter`** được tham chiếu, không thay ánh xạ trong map. Lệnh sau cố thay object value được gắn với khóa, vi phạm hợp đồng unmodifiable.
+The first statement mutates the **state of the referenced `Counter` object**, without replacing the mapping in the map. The second attempts to replace the value object bound to the key, violating the unmodifiable contract.
 
-**6. Làm sao cho phép sửa dữ liệu mà không thay đổi snapshot cũ?**
+**6. How can you allow editing data without changing the old snapshot?**
 
-Tạo một map mutable mới, chẳng hạn `new HashMap<>(snapshot)`, chỉnh các mapping của map mới, sau đó có thể gọi `Map.copyOf(newMap)` để công bố snapshot mới. Nếu object value mutable cần độc lập, phải sao chép sâu những value đó.
+Create a new mutable map, such as `new HashMap<>(snapshot)`, edit the new map's mappings, and then optionally call `Map.copyOf(newMap)` to publish a new snapshot. If mutable value objects must be isolated, deep-copy those values as well.
 
-**7. `Map.entry(k,v)`, `Map.Entry.copyOf(e)`, `new AbstractMap.SimpleEntry<>(k,v)` khác nhau gì?**
+**7. How do `Map.entry(k,v)`, `Map.Entry.copyOf(e)`, and `new AbstractMap.SimpleEntry<>(k,v)` differ?**
 
-Hai cách đầu tạo entry độc lập **unmodifiable** (`Map.Entry.copyOf` cần Java 17+). `SimpleEntry` tạo entry độc lập **mutable**. Chúng không tự ghi ngược vào một map chỉ vì cặp key–value giống nhau.
+The first two create standalone **unmodifiable** entries (`Map.Entry.copyOf` requires Java 17+). `SimpleEntry` creates a standalone **mutable** entry. They do not automatically write back to any map simply because the key–value pair matches.
 
-**8. Vì sao không nên giữ một entry của `HashMap.entrySet()` lâu sau khi sửa map gốc?**
+**8. Why should you not keep an entry from `HashMap.entrySet()` long after modifying the original map?**
 
-Hợp đồng `Map.Entry` chỉ bảo đảm kết nối với backing map trong phạm vi iteration và có các giới hạn khi map đã được sửa ngoài `setValue`. Không nên coi entry đó như một handle bền vững cho map.
+The `Map.Entry` contract only guarantees connection to the backing map during iteration and has restrictions once the map has been modified outside `setValue`. Do not treat that entry as a durable handle into the map.
 
-## 13. Ghi nhớ cuối bài
+## 13. Lesson Takeaways
 
-1. **`Map.copyOf` (Java 10+) tạo map unmodifiable**, không thể thay mapping qua `put`, `replace` **hoặc `Map.Entry.setValue`**.
-2. **`Map.Entry.setValue` là thao tác tùy chọn**: có ở interface không đồng nghĩa mọi entry đều hỗ trợ.
-3. Entry từ `HashMap.entrySet()` mutable có thể write-through trong quá trình duyệt hợp lệ; entry từ `Map.copyOf` không thể.
-4. **`Collections.unmodifiableMap` là view**, cũng chặn `setValue` qua entry nhưng phản ánh thay đổi thực hiện qua map nguồn.
-5. **Unmodifiable mapping không đồng nghĩa immutable value**: state của object value mutable được chia sẻ vẫn có thể thay đổi.
-6. Khi cần chỉnh sửa, **tạo bản sao map mutable**; khi cần tách biệt trạng thái hoặc công bố dữ liệu an toàn, dùng defensive copy hoặc immutable value objects.
+1. **`Map.copyOf` (Java 10+) creates an unmodifiable map**, whose mappings cannot be changed via `put`, `replace`, **or `Map.Entry.setValue`**.
+2. **`Map.Entry.setValue` is an optional operation**: existing on the interface does not mean every entry supports it.
+3. Entries from a mutable `HashMap.entrySet()` can write through during valid iteration; entries from `Map.copyOf` cannot.
+4. **`Collections.unmodifiableMap` is a view**, which also blocks `setValue` via entries yet reflects changes made through the source map.
+5. **Unmodifiable mappings do not mean immutable values**: state of shared mutable value objects can still change.
+6. When edits are needed, **create a mutable map copy**; when state isolation or safe data publication is needed, use defensive copies or immutable value objects.
 
-**Tài liệu tham khảo còn áp dụng:**
-- [Java SE 17 — `Map.copyOf(Map)` và Unmodifiable Maps](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)).
-- [Java SE 17 — `Map.Entry.setValue(V)` và `Map.Entry.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.Entry.html).
+**Applicable official references:**
+- [Java SE 17 — `Map.copyOf(Map)` and Unmodifiable Maps](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)).
+- [Java SE 17 — `Map.Entry.setValue(V)` and `Map.Entry.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.Entry.html).
 - [Java SE 17 — `Collections.unmodifiableMap(Map)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)).
 - [Java SE 17 — `AbstractMap.SimpleEntry`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/AbstractMap.SimpleEntry.html).

@@ -1,62 +1,62 @@
-# Phân biệt phiên bản công cụ biên dịch, mức --release và hành vi của JVM chạy chương trình
+# Distinguishing Compiler Version, `--release` Level, and JVM Runtime Behavior
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Hiểu rõ ba phiên bản có thể khác nhau trong một dự án Java: phiên bản của `javac`, phiên bản nền tảng được chọn khi biên dịch bằng `--release` và phiên bản JVM thực sự chạy chương trình. Biết cách chọn đúng mức tương thích, đọc class file, kiểm tra API theo phiên bản và kiểm thử hành vi runtime của các thay đổi Java 18 trên JDK hiện đại.
+> **Goal:** Clearly understand three versions that can differ in a Java project: the `javac` compiler version, the target platform version selected during compilation via `--release`, and the JVM version actually running the program. Learn how to pick the right compatibility level, inspect class files, check APIs by version, and test runtime behavior of Java 18 changes on modern JDKs.
 
-## 1. Ba câu hỏi khác nhau thường bị gộp thành một
+## 1. Three Different Questions Commonly Collapsed Into One
 
-Một dự án có thể được biên dịch bởi JDK 27, nhắm API và class file Java 18, rồi chạy trên JVM Java 25. Điều này hoàn toàn có thể là chủ đích hợp lệ.
+A project can be compiled by JDK 27, target Java 18 APIs and class files, and then run on a Java 25 JVM. This can be a completely valid intentional setup.
 
-Cần tách ba câu hỏi:
+Separate three questions:
 
-1. **Compiler nào biên dịch mã?** Trả lời bằng `javac --version`, đường dẫn executable, vendor và build.
-2. **Mã được biên dịch theo nền tảng Java nào?** Trả lời bằng `javac --release N` và kiểm tra class file/API.
-3. **JVM nào thực sự thực thi chương trình?** Trả lời bằng `java --version`, `java.home` và runtime properties.
+1. **Which compiler compiled the code?** Answer with `javac --version`, executable path, vendor, and build.
+2. **Against which Java platform was the code compiled?** Answer with `javac --release N` and class file/API checks.
+3. **Which JVM actually executes the program?** Answer with `java --version`, `java.home`, and runtime properties.
 
-Ví dụ:
+Example:
 
 ~~~text
-JDK dùng để build:       27
-javac:                   27.0.x
---release:               18
+JDK used to build:        27
+javac:                    27.0.x
+--release:                18
 Class file major version: 62
-JVM chạy ứng dụng:       25.0.x
+JVM running the app:      25.0.x
 ~~~
 
-Diễn giải đúng:
+Proper interpretation:
 
-- Compiler là javac 27.
-- Source được kiểm tra theo quy tắc ngôn ngữ Java 18, tham chiếu API nền tảng Java 18 và sinh class file tương thích mức Java 18.
-- Chương trình được thực thi bởi JVM 25; runtime behavior là behavior của JDK 25, không phải một bản JVM 18 được mô phỏng.
+- The compiler is javac 27.
+- Source code is checked against Java 18 language rules, references Java 18 platform APIs, and produces Java 18-compatible class files.
+- The program is executed by JVM 25; runtime behavior is JDK 25's behavior, not an emulated Java 18 JVM.
 
-**`--release 18` không cài Java 18, không đổi `java -version`, không chọn JVM chạy và không giả lập toàn bộ hành vi runtime của Java 18.**
+**`--release 18` does not install Java 18, does not change `java -version`, does not select the running JVM, and does not emulate all Java 18 runtime behavior.**
 
-Điều này đặc biệt quan trọng khi học các thay đổi của Java 18:
+This is especially important when studying Java 18 changes:
 
-| Chủ đề | Thành phần quyết định |
+| Topic | Deciding component |
 |---|---|
-| Cú pháp và quy tắc biên dịch | Compiler cùng source/release level |
-| API có được tham chiếu lúc compile hay không | API platform được chọn qua `--release` |
-| Phiên bản định dạng class file | Compiler target/release level |
-| Default charset UTF-8 (JEP 400) | JVM/runtime thực thi |
-| Simple Web Server (JEP 408) | Bộ JDK cung cấp và chạy `jwebserver` |
-| `{@snippet}` trong Javadoc (JEP 413) | Bộ JDK cung cấp và chạy `javadoc`/standard doclet |
-| Resolver SPI (JEP 418) | API có trong nền tảng biên dịch và resolver được khởi tạo ở JVM runtime |
-| Core reflection dùng MethodHandle (JEP 416) | Cách triển khai reflection của JDK runtime; API public vẫn theo đặc tả |
+| Syntax and compilation rules | Compiler together with source/release level |
+| Whether an API may be referenced at compile time | Platform APIs selected via `--release` |
+| Class file format version | Compiler target/release level |
+| UTF-8 default charset (JEP 400) | Executing JVM/runtime |
+| Simple Web Server (JEP 408) | JDK distribution providing and running `jwebserver` |
+| `{@snippet}` in Javadoc (JEP 413) | JDK distribution providing and running `javadoc`/standard doclet |
+| Resolver SPI (JEP 418) | API present in compile platform and resolver initialized in runtime JVM |
+| Core reflection using MethodHandle (JEP 416) | Runtime JDK's reflection implementation; public API remains per specification |
 
-## 2. Phiên bản compiler và runtime có thể khác nhau
+## 2. Compiler and Runtime Versions Can Differ
 
-### 2.1. `javac --version` không phải `java --version`
+### 2.1. `javac --version` Is Not `java --version`
 
-`javac` là compiler, còn `java` là launcher khởi chạy JVM. Hai lệnh có thể đến từ các JDK khác nhau nếu PATH, JAVA_HOME, IDE hoặc build tool được cấu hình không đồng bộ.
+`javac` is the compiler, while `java` is the launcher that starts the JVM. The two commands can come from different JDKs if `PATH`, `JAVA_HOME`, IDE settings, or build tools are out of sync.
 
 ~~~shell
 javac --version
 java --version
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 javac 27.0.x
@@ -65,25 +65,25 @@ OpenJDK Runtime Environment ...
 OpenJDK 64-Bit Server VM ...
 ~~~
 
-Kết quả này có thể có nghĩa compiler là JDK 27 trong khi runtime mặc định là JDK 25. Nó không tự động là lỗi. Cần xác định dự án có chủ ý dùng toolchain khác nhau hay đang vô tình lấy executable từ hai bộ cài.
+This output can mean the compiler is JDK 27 while the default runtime is JDK 25. It is not automatically an error. Determine whether the project intentionally uses different toolchains or accidentally picks executables from two installations.
 
-Để biết runtime thực tế mà JVM đang dùng:
+To see the actual runtime used by the JVM:
 
 ~~~shell
 java -XshowSettings:properties -version
 ~~~
 
-Các property quan trọng:
+Key properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `java.version` | Phiên bản Java runtime |
-| `java.runtime.version` | Phiên bản runtime đầy đủ, thường gồm patch/build |
-| `java.vendor` | Nhà cung cấp runtime |
-| `java.home` | Runtime home của JVM đang chạy |
-| `os.arch` | Kiến trúc được runtime báo cáo |
+| `java.version` | Java runtime version |
+| `java.runtime.version` | Full runtime version, usually including patch/build |
+| `java.vendor` | Runtime vendor |
+| `java.home` | Runtime home of the running JVM |
+| `os.arch` | Architecture reported by the runtime |
 
-Có thể in các giá trị này ngay trong chương trình:
+You can print these values right inside a program:
 
 ~~~java
 public class RuntimeIdentity {
@@ -100,78 +100,78 @@ public class RuntimeIdentity {
 }
 ~~~
 
-Đoạn mã này cho biết **JVM đã chạy class**. Nó không cho biết compiler nào đã tạo class file; muốn biết điều đó cần xem log build, version của javac và bytecode output.
+This code tells you **which JVM ran the class**. It does not tell you which compiler produced the class file; to know that, inspect build logs, `javac` version, and bytecode output.
 
-### 2.2. Vì sao không nên chỉ nhìn số major version?
+### 2.2. Why Not Look Only at the Major Version Number?
 
-Một compiler mới có thể tạo class file cho release cũ. Ngược lại, một compiler cũ không thể tự động hiểu mọi cú pháp hoặc API mới chỉ vì runtime máy khác đã được nâng cấp.
+A newer compiler can produce class files for an older release. Conversely, an older compiler cannot automatically understand newer syntax or APIs just because another machine's runtime was upgraded.
 
-| Compiler | Mức biên dịch | Runtime | Kết quả có thể có |
+| Compiler | Compilation level | Runtime | Possible outcome |
 |---|---|---|---|
-| JDK 27 | Mặc định Java 27 | JDK 27 | Biên dịch và chạy theo nền tảng hiện tại |
-| JDK 27 | `--release 18` | JDK 25 | Có thể chạy nếu code/dependency không yêu cầu runtime mới hơn Java 25 và không vi phạm điều kiện khác |
-| JDK 27 | `--release 18` | JDK 18 | Class file/API nhắm Java 18; runtime 18 có thể chạy, nhưng không nên dùng làm môi trường cập nhật thường ngày vì dòng 18 đã hết hỗ trợ thông thường |
-| JDK 25 | `--release 18` | JDK 25 | Mô hình phù hợp để build và chạy ứng dụng nhắm API Java 18 trên runtime LTS hiện đại |
-| JDK 25 | Mặc định Java 25 | JDK 18 | Không chạy được nếu class file có major version mới hơn JVM 18 hỗ trợ |
+| JDK 27 | Default Java 27 | JDK 27 | Compiles and runs on the current platform |
+| JDK 27 | `--release 18` | JDK 25 | Runs if code/dependencies do not require a runtime newer than Java 25 and satisfy other constraints |
+| JDK 27 | `--release 18` | JDK 18 | Class file/API target Java 18; runtime 18 can run it, but should not be used as a regularly patched daily environment since line 18 is end-of-support |
+| JDK 25 | `--release 18` | JDK 25 | Suitable model for building and running apps targeting Java 18 APIs on a modern LTS runtime |
+| JDK 25 | Default Java 25 | JDK 18 | Cannot run if class files have a major version newer than JVM 18 supports |
 
-Khi nâng cấp, hãy ghi rõ **compiler version**, **release target** và **runtime version** trong log CI. Nếu chỉ ghi “project dùng Java 18”, người review không biết bạn đang nói về compiler, API baseline, class file hay runtime.
+When upgrading, record **compiler version**, **release target**, and **runtime version** separately in CI logs. Simply writing "project uses Java 18" leaves reviewers unsure whether you mean compiler, API baseline, class files, or runtime.
 
-## 3. Phân biệt `--source`, `--target` và `--release`
+## 3. Distinguishing `--source`, `--target`, and `--release`
 
-Đây là phần quan trọng nhất khi cấu hình tương thích.
+This is the most important part of compatibility configuration.
 
-### 3.1. `--source`: quy tắc ngôn ngữ được chấp nhận
+### 3.1. `--source`: Accepted Language Rules
 
-`--source N` yêu cầu compiler phân tích và kiểm tra mã nguồn theo quy tắc ngôn ngữ của release N. Nó kiểm soát các tính năng cú pháp và ngữ nghĩa ngôn ngữ ở mức source.
+`--source N` tells the compiler to parse and check source code according to the language rules of release N. It controls syntax and source-level language semantics.
 
-Ví dụ, compiler mới có thể nhận mã Java 18:
+For example, a modern compiler can accept Java 18 source:
 
 ~~~shell
 javac --source 18 Example.java
 ~~~
 
-Tùy chọn này **không tự giới hạn API thư viện** mà compiler nhìn thấy. Nếu compiler chạy trên JDK 27, mặc định nó vẫn có thể nhìn thấy API của JDK 27.
+This option **does not automatically restrict library APIs** visible to the compiler. If the compiler runs on JDK 27, by default it can still see JDK 27 APIs.
 
-### 3.2. `--target`: định dạng class file được sinh ra
+### 3.2. `--target`: Generated Class File Format
 
-`--target N` yêu cầu compiler sinh class file phù hợp với release N:
+`--target N` tells the compiler to emit class files compatible with release N:
 
 ~~~shell
 javac --target 18 Example.java
 ~~~
 
-Nó không tự chọn bộ API Java 18. Class file có thể mang version 18 nhưng vẫn chứa tham chiếu tới phương thức chỉ xuất hiện ở Java 21 hoặc 27 nếu compiler đã biên dịch dựa trên API của JDK mới.
+It does not automatically pick the Java 18 API set. A class file can carry version 18 while still referencing a method introduced only in Java 21 or 27 if the compiler compiled against the newer JDK's APIs.
 
-Khi dùng `--source` và `--target` cho release 9 trở lên, tài liệu javac yêu cầu cung cấp platform classes phù hợp bằng tùy chọn `--system`. Nếu không, compiler có thể sử dụng API của JDK đang cài và tạo ra class file không chạy được trên nền tảng đích.
+When using `--source` and `--target` for release 9 or later, `javac` documentation requires supplying appropriate platform classes via `--system`. Otherwise, the compiler can compile against the installed JDK's APIs and produce class files that fail on the target platform.
 
-### 3.3. `--release`: chọn đồng thời source, class file và API platform
+### 3.3. `--release`: Selecting Source, Class File, and Platform APIs Together
 
-`--release N` là cách được khuyến nghị khi muốn biên dịch cho một release Java cụ thể:
+`--release N` is the recommended way to compile for a specific Java release:
 
 ~~~shell
 javac --release 18 Example.java
 ~~~
 
-Theo tool specification của javac, compiler:
+Per the `javac` tool specification, the compiler:
 
-- Áp dụng quy tắc ngôn ngữ Java của release được chỉ định.
-- Sinh class file nhắm release đó.
-- Biên dịch với API Java SE và JDK API được export của release đó.
+- Applies Java language rules of the specified release.
+- Generates class files targeting that release.
+- Compiles against the exported Java SE and JDK APIs of that release.
 
-Vì vậy, `--release` giải quyết vấn đề mà chỉ ghép `--source` với `--target` không tự giải quyết: **không cho mã vô tình tham chiếu API mới hơn release đích**.
+Thus, `--release` solves the problem that combining `--source` and `--target` alone does not: **preventing code from accidentally referencing APIs newer than the target release**.
 
-| Tùy chọn | Kiểm soát source language | Kiểm soát class file | Giới hạn API nền tảng theo release |
+| Option | Controls source language | Controls class file | Constrains platform APIs by release |
 |---|---:|---:|---:|
-| `--source N` | Có | Không | Không, nếu dùng độc lập |
-| `--target N` | Không | Có | Không |
-| `--source N --target N` | Có | Có | Không tự giới hạn; phải cung cấp platform classes phù hợp |
-| `--release N` | Có | Có | Có, theo API của release N |
+| `--source N` | Yes | No | No, if used standalone |
+| `--target N` | No | Yes | No |
+| `--source N --target N` | Yes | Yes | Not automatically; must supply matching platform classes |
+| `--release N` | Yes | Yes | Yes, per release N APIs |
 
-Không kết hợp `--release` với `--source`/`-source` hoặc `--target`/`-target` trong cùng lệnh javac.
+Do not combine `--release` with `--source`/`-source` or `--target`/`-target` in the same `javac` invocation.
 
-### 3.4. Ví dụ về một cấu hình sai dễ lọt qua compile
+### 3.4. Example of a Misconfiguration That Slips Past Compilation
 
-Giả sử dùng JDK 27 để biên dịch, nhưng ứng dụng cần chạy trên Java 18. Phương thức `List.getFirst()` chỉ có từ Java 21:
+Suppose you compile with JDK 27, yet the application must run on Java 18. The method `List.getFirst()` only exists starting in Java 21:
 
 ~~~java
 import java.util.List;
@@ -184,27 +184,27 @@ public class UsesJava21Api {
 }
 ~~~
 
-Nếu chỉ dùng source/target 18 trên compiler mới:
+If you only use source/target 18 on a newer compiler:
 
 ~~~shell
 javac --source 18 --target 18 UsesJava21Api.java
 ~~~
 
-Compiler có thể chấp nhận vì API `List.getFirst()` hiện diện trong JDK 27 mà compiler đang dùng. Class file được sinh ra vẫn nhắm version 18. Nếu chạy trên Java 18, JVM có thể nạp class file nhưng lúc liên kết/lời gọi phương thức không có trong `List` của Java 18 sẽ gặp `NoSuchMethodError`.
+The compiler may accept it because `List.getFirst()` is present in the JDK 27 the compiler uses. The generated class file still targets version 18. If run on Java 18, the JVM can load the class file, yet when linking/invoking the method absent from Java 18's `List`, it will throw `NoSuchMethodError`.
 
-Nếu dùng đúng mức release:
+If you use the proper release level:
 
 ~~~shell
 javac --release 18 UsesJava21Api.java
 ~~~
 
-Compiler từ chối vì API `List.getFirst()` không thuộc nền tảng Java 18. Đây là lỗi được phát hiện sớm, ngay trong bước build.
+The compiler rejects it because `List.getFirst()` does not belong to the Java 18 platform. The bug is caught early, right during the build step.
 
-**Kết luận:** Class file target cũ không đồng nghĩa API tương thích cũ. Dùng `--release` để giới hạn cả source, bytecode và API platform.
+**Conclusion:** An older class file target does not mean older API compatibility. Use `--release` to constrain source, bytecode, and platform APIs together.
 
-## 4. Chứng minh API được giới thiệu từ Java 18
+## 4. Proving an API Was Introduced in Java 18
 
-`java.net.spi.InetAddressResolverProvider` là API được đưa vào Java 18 qua JEP 418. Ví dụ tối thiểu:
+`java.net.spi.InetAddressResolverProvider` was added in Java 18 via JEP 418. Minimal example:
 
 ~~~java
 import java.net.spi.InetAddressResolverProvider;
@@ -217,39 +217,39 @@ public class ResolverApiSince18 {
 }
 ~~~
 
-Trên JDK mới, thử hai mức biên dịch:
+On a modern JDK, try two compilation levels:
 
 ~~~shell
 javac --release 17 ResolverApiSince18.java
 javac --release 18 ResolverApiSince18.java
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Lệnh | Kết quả | Giải thích |
+| Command | Result | Explanation |
 |---|---|---|
-| `javac --release 17` | Compile thất bại | API chưa tồn tại trong Java 17 |
-| `javac --release 18` | Compile thành công | API có trong Java 18 và compiler hỗ trợ release 18 |
+| `javac --release 17` | Compile fails | The API did not exist in Java 17 |
+| `javac --release 18` | Compile succeeds | The API exists in Java 18 and the compiler supports release 18 |
 
-Nếu compile bằng `--release 18`, class file nhắm major version 62. JVM Java 17 chỉ hỗ trợ tối đa major 61, nên khi chạy bằng Java 17, chương trình sẽ bị từ chối với `UnsupportedClassVersionError` trước khi thực thi logic.
+When compiled with `--release 18`, the class file targets major version 62. A Java 17 JVM supports at most major 61, so running it on Java 17 will be rejected with `UnsupportedClassVersionError` before any logic executes.
 
-Trên JVM Java 21/25/27, class file version 62 được hỗ trợ. Tuy nhiên, nếu ứng dụng có dependency hoặc cấu hình đòi hỏi tính năng runtime mới hơn, việc class file được chấp nhận không bảo đảm toàn bộ ứng dụng chạy thành công.
+On Java 21/25/27 JVMs, class file version 62 is supported. However, if the application has dependencies or configurations requiring newer runtime features, class file acceptance alone does not guarantee the entire application will succeed.
 
-### 4.1. Kiểm tra class file bằng `javap`
+### 4.1. Inspecting Class Files With `javap`
 
-Sau khi compile thành công:
+After compiling successfully:
 
 ~~~shell
 javap -verbose ResolverApiSince18
 ~~~
 
-Tìm dòng:
+Look for the line:
 
 ~~~text
 major version: 62
 ~~~
 
-Bảng đối chiếu thường dùng:
+Common reference table:
 
 | Java release | Class file major version |
 |---|---:|
@@ -259,60 +259,60 @@ Bảng đối chiếu thường dùng:
 | Java 25 | 69 |
 | Java 27 | 71 |
 
-Class file version là một phần của định dạng bytecode được JVMS quy định. JVM có thể từ chối class file có major version cao hơn mức nó hỗ trợ. Ngược lại, class file cũ hơn thường có thể được JVM mới hơn chấp nhận, nhưng điều đó không bảo đảm các API mà class file tham chiếu vẫn tồn tại hoặc mọi hành vi runtime không đổi.
+The class file version is part of the bytecode format specified by the JVMS. A JVM can reject class files with a major version higher than it supports. Conversely, older class files can normally be accepted by newer JVMs, though that does not guarantee referenced APIs still exist or that every runtime behavior is unchanged.
 
-## 5. Class file tương thích không đồng nghĩa runtime tương thích hoàn toàn
+## 5. Class File Compatibility Does Not Mean Full Runtime Compatibility
 
-Có ít nhất ba lớp tương thích cần kiểm tra:
+There are at least three compatibility layers to check:
 
-### 5.1. Tương thích định dạng bytecode
+### 5.1. Bytecode Format Compatibility
 
-JVM phải hiểu major/minor version của class file. Ví dụ:
+The JVM must understand the class file's major/minor version. For example:
 
-- Java 18 sinh class file major 62.
-- Java 17 không hỗ trợ major 62.
-- Java 21 trở lên hỗ trợ major 62.
+- Java 18 produces class file major 62.
+- Java 17 does not support major 62.
+- Java 21 and later support major 62.
 
-Nếu class file quá mới, lỗi thường xuất hiện ngay khi JVM tải lớp:
+If a class file is too new, an error typically happens immediately during class loading:
 
 ~~~text
 UnsupportedClassVersionError
 ~~~
 
-Đây là vấn đề **class file version**, chưa phải lỗi API hay logic ứng dụng.
+This is a **class file version** issue, not yet an API or application-logic bug.
 
-### 5.2. Tương thích API khi liên kết
+### 5.2. API Compatibility at Linkage Time
 
-Một class file có thể mang version phù hợp với JVM nhưng vẫn tham chiếu phương thức hoặc lớp không có trên runtime đó.
+A class file can carry a version supported by the JVM while still referencing a method or class missing on that runtime.
 
-Ví dụ `List.getFirst()`:
+Example with `List.getFirst()`:
 
-- Class file target 18 có thể được tạo khi compiler mới nhìn thấy API Java 21.
-- JVM 18 chấp nhận class file major 62.
-- Khi lời gọi tới `List.getFirst()` được liên kết/thực thi, runtime 18 không có phương thức ấy.
-- Chương trình gặp `NoSuchMethodError`.
+- A target-18 class file can be generated when a newer compiler sees Java 21 APIs.
+- JVM 18 accepts class file major 62.
+- When the call to `List.getFirst()` is linked/executed, runtime 18 lacks that method.
+- The program fails with `NoSuchMethodError`.
 
-Tương tự, tham chiếu đến lớp API không tồn tại có thể gây `NoClassDefFoundError`. Đó là lý do kiểm tra API bằng `--release` quan trọng hơn việc chỉ hạ class file target.
+Similarly, referencing a missing API class can cause `NoClassDefFoundError`. That is why constraining APIs with `--release` matters more than merely lowering the class file target.
 
-### 5.3. Hành vi runtime
+### 5.3. Runtime Behavior
 
-Ngay cả khi bytecode và API đều tương thích, hành vi vẫn được quyết định bởi runtime đang thực thi, cấu hình JVM, hệ điều hành và môi trường.
+Even when both bytecode and APIs are compatible, behavior is still determined by the executing runtime, JVM options, OS, and environment.
 
-Một số thay đổi từ Java 18 minh họa rõ:
+Several Java 18 changes illustrate this clearly:
 
-| Thay đổi | Compiler/release có quyết định không? | Runtime/tool có quyết định không? |
+| Change | Does compiler/release decide? | Does runtime/tool decide? |
 |---|---|---|
-| JEP 400 — default charset | Không; `--release 18` không đổi charset của JVM | Có; `Charset.defaultCharset()` và cấu hình runtime quyết định |
-| JEP 408 — Simple Web Server | Không; compiler release không chọn tool | Có; `jwebserver` được gọi từ JDK nào và module nào có mặt |
-| JEP 413 — Javadoc snippet | Không; compile release không chọn doclet | Có; phiên bản `javadoc`/standard doclet xử lý comment |
-| JEP 418 — resolver SPI | Có; API có/không có trong API platform của release | Có; provider được đăng ký, lựa chọn và sử dụng trong JVM |
-| JEP 416 — core reflection | Không tạo API mới cho source | Có; runtime JDK quyết định triển khai core reflection bên trong |
+| JEP 400 — default charset | No; `--release 18` does not change JVM charset | Yes; `Charset.defaultCharset()` and runtime config decide |
+| JEP 408 — Simple Web Server | No; compiler release does not pick the tool | Yes; which JDK runs `jwebserver` and which modules are present |
+| JEP 413 — Javadoc snippets | No; compile release does not pick the doclet | Yes; the `javadoc`/standard doclet version processing comments |
+| JEP 418 — resolver SPI | Yes; whether the API exists in the release's platform APIs | Yes; which provider is registered, selected, and used in the JVM |
+| JEP 416 — core reflection | Introduces no new source API | Yes; the runtime JDK determines internal core reflection implementation |
 
-Vì thế, `javac --release 18` không có nghĩa “mọi hành vi chương trình sẽ giống hệt Java 18”. Nó chỉ tạo **giới hạn tương thích ở compile time** theo hợp đồng mà tùy chọn này quy định.
+Therefore, `javac --release 18` does not mean "every program behavior will match Java 18 identically." It creates only a **compile-time compatibility boundary** per the option's documented contract.
 
-## 6. Ví dụ: cùng bytecode, default charset phụ thuộc JVM runtime
+## 6. Example: Same Bytecode, Default Charset Depends on Runtime JVM
 
-JEP 400 đưa default charset về UTF-8 trên cấu hình mặc định từ Java 18. Đây là hành vi runtime. Có thể minh họa bằng một class không gọi API mới:
+JEP 400 sets the default charset to UTF-8 in default configurations starting in Java 18. This is runtime behavior. It can be shown with a class that calls no new APIs:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -326,63 +326,63 @@ public class RuntimeCharset {
 }
 ~~~
 
-Biên dịch bằng compiler mới nhưng nhắm API Java 17:
+Compile with a modern compiler targeting Java 17 APIs:
 
 ~~~shell
 javac -encoding UTF-8 --release 17 RuntimeCharset.java
 ~~~
 
-Sau đó chạy class file bằng hai JVM khác nhau:
+Then run the class file on two different JVMs:
 
 ~~~shell
 /path/to/jdk-17/bin/java RuntimeCharset
 /path/to/jdk-25/bin/java RuntimeCharset
 ~~~
 
-Trong cấu hình Java 17 thông thường, default charset phụ thuộc môi trường. Trên JDK 18 trở lên, default charset thông thường là UTF-8, trừ khi có cấu hình tương thích được hỗ trợ. Vì vậy cùng một class file có thể in ra giá trị charset khác nhau khi chạy trên các runtime khác nhau.
+In a typical Java 17 configuration, the default charset depends on the environment. On JDK 18 and later, the default charset is normally UTF-8 unless a supported compatibility configuration is set. Thus, the exact same class file can print different charset values when run on different runtimes.
 
-Phép thử dùng `Arrays.toString` để quan sát byte, tránh phụ thuộc việc terminal hiển thị ký tự có dấu thế nào. Kết quả Java 17 cụ thể phụ thuộc hệ điều hành/locale; không mặc định mọi máy Java 17 đều dùng Windows-1252 hoặc một charset cố định khác.
+The test uses `Arrays.toString` to observe bytes, avoiding dependence on how a terminal renders accented characters. The specific Java 17 output depends on OS/locale; do not assume every Java 17 machine uses Windows-1252 or another fixed charset.
 
-**Điều được chứng minh:** `--release 17` không mô phỏng hành vi default charset của Java 17. JVM đang chạy mới là nơi quyết định.
+**What this proves:** `--release 17` does not emulate Java 17's default charset behavior. The running JVM decides.
 
-## 7. Runtime version quyết định triển khai JDK của reflection
+## 7. Runtime Version Determines the JDK's Reflection Implementation
 
-JEP 416 tái triển khai core reflection dựa trên method handles trong JDK 18. Tuy nhiên:
+JEP 416 reimplemented core reflection on top of method handles in JDK 18. However:
 
-- `Method` và `Method.invoke` đã có từ trước Java 18.
-- `MethodHandle` đã có từ Java 7.
-- Hợp đồng public của `Method.invoke` vẫn trả `Object` và bọc ngoại lệ từ phương thức đích trong `InvocationTargetException`.
-- Việc JDK dùng MethodHandle bên trong là chi tiết triển khai của runtime.
+- `Method` and `Method.invoke` existed before Java 18.
+- `MethodHandle` existed since Java 7.
+- `Method.invoke`'s public contract still returns `Object` and wraps target exceptions in `InvocationTargetException`.
+- The JDK using `MethodHandle` internally is a runtime implementation detail.
 
-Nếu build trên JDK 27 với `--release 18`, class file vẫn có thể gọi `Method.invoke` theo hợp đồng. Khi chạy trên JDK 25, phần triển khai core reflection là của JDK 25. Compiler không thể buộc runtime quay về nội bộ Java 18.
+If you build on JDK 27 with `--release 18`, the class file can still call `Method.invoke` per contract. When running on JDK 25, the core reflection implementation is JDK 25's. The compiler cannot force the runtime back to Java 18 internals.
 
-Không dùng cờ lịch sử `-Djdk.reflect.useDirectMethodHandle=false` để yêu cầu JDK hiện đại chạy triển khai reflection cũ: từ JDK 22, triển khai cũ đã bị loại bỏ và cờ đó không còn tác dụng. Khi debug, tập trung vào hợp đồng public, quyền truy cập module và runtime thực tế.
+Do not use the historical flag `-Djdk.reflect.useDirectMethodHandle=false` to ask a modern JDK to run the old reflection implementation: starting in JDK 22, the old implementation was removed and that flag has no effect. When debugging, focus on the public contract, module access rights, and the actual runtime.
 
-## 8. Preview features là trường hợp đặc biệt, không phải compatibility baseline
+## 8. Preview Features Are a Special Case, Not a Compatibility Baseline
 
-Preview feature có vòng đời khác API ổn định:
+Preview features follow a different lifecycle than stable APIs:
 
-- Cần bật rõ ràng khi compile và runtime.
-- Gắn với release cụ thể.
-- Có thể thay đổi, được hoàn thiện hoặc bị loại bỏ.
-- Class file phụ thuộc preview của một release không phải artefact tương thích chung cho mọi JDK mới hơn.
+- Must be explicitly enabled at both compile time and runtime.
+- Tied to a specific release.
+- May change, become finalized, or be removed.
+- Class files depending on one release's preview are not a general compatibility artifact for newer JDKs.
 
-Ví dụ trên JDK 27, nếu thực sự học một preview feature của chính Java 27:
+For example, on JDK 27, if genuinely studying a preview feature of Java 27 itself:
 
 ~~~shell
 javac --enable-preview --release 27 PreviewExample.java
 java --enable-preview PreviewExample
 ~~~
 
-Cả compiler lẫn runtime phải hỗ trợ preview của cùng release. Không lấy class file preview Java 21 rồi kỳ vọng chạy trên JVM Java 25 chỉ vì runtime mới hơn. Đặc tả JVMS quy định class file có minor version `65535` phụ thuộc preview bị ràng buộc với release tương ứng.
+Both compiler and runtime must support preview for the exact same release. Do not take a Java 21 preview class file and expect it to run on a Java 25 JVM simply because the runtime is newer. The JVMS specifies that class files with minor version `65535` depending on preview are bound to their corresponding release.
 
-Với module này, ưu tiên các thay đổi Java 18 đã được phát hành ổn định và còn áp dụng. Không lấy các ví dụ preview/incubator lịch sử của một release cũ làm kiến thức nền bắt buộc cho JDK hiện đại.
+For this module, prioritize Java 18 changes that were released stably and still apply. Do not treat historical preview/incubator examples from an old release as required foundational knowledge for modern JDKs.
 
-## 9. Chọn đúng mức biên dịch trong Maven và Gradle
+## 9. Choosing the Right Compilation Level in Maven and Gradle
 
 ### 9.1. Maven Compiler Plugin
 
-Khi dự án cần API baseline Java 18 nhưng dùng JDK mới để build, cấu hình release:
+When a project requires a Java 18 API baseline while building with a newer JDK, configure `release`:
 
 ~~~xml
 <properties>
@@ -391,20 +391,20 @@ Khi dự án cần API baseline Java 18 nhưng dùng JDK mới để build, cấ
 </properties>
 ~~~
 
-`maven.compiler.release` yêu cầu Maven Compiler Plugin chuyển mức release phù hợp cho compiler. Cần dùng phiên bản plugin hỗ trợ JDK/compiler hiện tại và kiểm tra log build để biết compiler thực tế. Nếu dùng Maven Toolchains, toolchain có thể chọn JDK compiler khác với JVM chạy Maven.
+`maven.compiler.release` instructs the Maven Compiler Plugin to pass the corresponding release level to the compiler. Use a plugin version supporting your current JDK/compiler and check build logs to confirm the actual compiler used. If using Maven Toolchains, the toolchain can pick a compiler JDK different from the JVM running Maven.
 
-Kiểm tra:
+Check with:
 
 ~~~shell
 mvn -version
 mvn -X compile
 ~~~
 
-Output debug giúp nhận diện compiler, toolchain và tham số được truyền. Không cần dùng `maven.compiler.source` và `maven.compiler.target` riêng lẻ nếu mục tiêu là giới hạn API platform; ưu tiên `maven.compiler.release`.
+Debug output helps identify the compiler, toolchain, and passed arguments. You do not need `maven.compiler.source` and `maven.compiler.target` separately when the goal is constraining platform APIs; prefer `maven.compiler.release`.
 
-### 9.2. Gradle Java Toolchain và release
+### 9.2. Gradle Java Toolchain and `release`
 
-Ví dụ Groovy DSL với JDK 25 làm toolchain, nhưng API baseline Java 18:
+Groovy DSL example using JDK 25 as the toolchain with a Java 18 API baseline:
 
 ~~~groovy
 java {
@@ -418,26 +418,26 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Hai cấu hình có vai trò khác nhau:
+The two settings serve different roles:
 
-- `toolchain.languageVersion` chọn JDK compiler/toolchain.
-- `options.release` chọn nền tảng đích mà compiler phải tuân theo.
+- `toolchain.languageVersion` selects the compiler/toolchain JDK.
+- `options.release` selects the target platform the compiler must obey.
 
-Kiểm tra phiên bản Gradle có hỗ trợ JDK toolchain đã chọn và xem:
+Verify your Gradle version supports the chosen JDK toolchain and inspect:
 
 ~~~shell
 ./gradlew --version
 ./gradlew compileJava --info
 ~~~
 
-Không chỉ đặt `sourceCompatibility`/`targetCompatibility` rồi cho rằng API đã bị giới hạn theo release. Hãy dùng `options.release` khi cần đảm bảo code không gọi API mới hơn baseline.
+Do not set only `sourceCompatibility`/`targetCompatibility` and assume APIs are constrained to that release. Use `options.release` when you need to guarantee code does not call APIs newer than your baseline.
 
-### 9.3. Build JVM và runtime JVM của ứng dụng
+### 9.3. Build JVM vs. Application Runtime JVM
 
-Maven hoặc Gradle có thể chạy trên một JDK, dùng toolchain khác để compile, rồi ứng dụng được deploy trên một JDK thứ ba. Đây là các vai trò khác nhau:
+Maven or Gradle can run on one JDK, use another toolchain to compile, and deploy the application on a third JDK. These are distinct roles:
 
 ~~~text
-JDK chạy Maven/Gradle
+JDK running Maven/Gradle
         |
         v
 Toolchain javac 27
@@ -447,128 +447,128 @@ Toolchain javac 27
 Class file major 62 + API baseline 18
         |
         v
-Ứng dụng được chạy bởi JVM 25
+Application run by JVM 25
         |
         v
-Runtime behavior của JDK 25
+Runtime behavior of JDK 25
 ~~~
 
-Cấu hình này hợp lệ nếu dependency, plugin, bytecode và runtime đều tương thích. Nếu build tool tự chạy trên JDK 17 nhưng compiler toolchain là JDK 27, đó cũng có thể là thiết kế hợp lệ; cần kiểm tra yêu cầu của build tool và plugin.
+This configuration is valid if dependencies, plugins, bytecode, and runtime are all compatible. If the build tool runs on JDK 17 while the compiler toolchain is JDK 27, that can also be valid; verify build tool and plugin requirements.
 
-## 10. Kiểm thử ma trận compile/runtime
+## 10. Testing the Compile/Runtime Matrix
 
-Một dự án nhắm Java 18 nhưng triển khai trên nhiều runtime nên kiểm tra ít nhất hai chiều:
+A project targeting Java 18 while deploying across multiple runtimes should check at least two dimensions:
 
-| Chiều | Cần kiểm tra | Cách thực hiện |
+| Dimension | What to check | How to execute |
 |---|---|---|
-| Compile baseline | Không tham chiếu API mới hơn Java 18 | `javac --release 18` |
-| Class file | Bytecode đúng mức 18 | `javap -verbose`, major version 62 |
-| Runtime hiện đại chính | Chạy đúng trên LTS của dự án | Smoke/integration tests trên JDK 21/25 |
-| Runtime feature mới | Phát hiện thay đổi sớm | Job bổ sung trên JDK feature release nếu cần |
-| JDK tool | Javadoc và Simple Web Server đúng bộ JDK dự kiến | `javadoc --version`, `jwebserver --version` |
-| Runtime behavior | Charset, resolver, reflection theo JVM thật | Test trên đúng runtime và cấu hình mục tiêu |
+| Compile baseline | Does not reference APIs newer than Java 18 | `javac --release 18` |
+| Class file | Bytecode at level 18 | `javap -verbose`, major version 62 |
+| Primary modern runtime | Runs cleanly on the project's LTS | Smoke/integration tests on JDK 21/25 |
+| New feature runtime | Catch changes early | Optional job on a feature-release JDK if needed |
+| JDK tools | Javadoc and Simple Web Server from the expected JDK | `javadoc --version`, `jwebserver --version` |
+| Runtime behavior | Charset, resolver, reflection on the actual JVM | Test on the exact target runtime and configuration |
 
-Một ma trận mẫu:
+Sample matrix:
 
 ~~~text
 Compiler: JDK 27
 Compile API/source/class target: --release 18
 Primary runtime: JDK 25 LTS
-Additional runtime: JDK 21 LTS (nếu dự án còn hỗ trợ)
+Additional runtime: JDK 21 LTS (if project still supports it)
 Optional early compatibility: JDK 27
-Javadoc tool: ghi version riêng
-jwebserver tool: ghi version riêng
-Preview features: không dùng trong baseline
+Javadoc tool: record version separately
+jwebserver tool: record version separately
+Preview features: not used in baseline
 ~~~
 
-Không nhất thiết chạy mọi test trên mọi major JDK nếu chi phí lớn. Nhưng phải chạy ít nhất trên runtime production chính và có test tương thích cho những nền tảng còn cam kết hỗ trợ. Nếu code sử dụng API Java 18 như resolver SPI, không tuyên bố hỗ trợ runtime Java 17.
+You do not necessarily have to run every test on every major JDK if costs are high. However, you must run tests at least on the primary production runtime and keep compatibility tests for platforms you commit to supporting. If code uses a Java 18 API such as the resolver SPI, do not claim support for a Java 17 runtime.
 
-## 11. Lỗi thường gặp và cách phân loại
+## 11. Common Errors and How to Classify Them
 
-| Lỗi | Thời điểm | Nguyên nhân thường gặp | Cách xử lý |
+| Error | Phase | Common cause | Resolution |
 |---|---|---|---|
-| Compiler báo `cannot find symbol` cho API Java 18 khi dùng `--release 17` | Compile time | API chưa có trong release 17 | Dùng baseline từ Java 18 nếu dự án yêu cầu API đó |
-| `UnsupportedClassVersionError` | Class loading | Class file mới hơn mức JVM hỗ trợ | Chọn runtime đủ mới hoặc biên dịch target thấp hơn bằng `--release` |
-| `NoSuchMethodError` | Linkage/runtime | Bytecode tham chiếu method không có trong runtime | Kiểm tra API baseline; thay source/target bằng `--release` |
-| `NoClassDefFoundError` | Loading/linkage | Lớp không có trong runtime/module path/classpath | Kiểm tra API availability, module và dependency |
-| Code compile được nhưng charset khác khi chạy | Runtime | JVM runtime khác nhau, JEP 400 hoặc cấu hình charset | Kiểm tra `Charset.defaultCharset()` và dùng charset tường minh ở ranh giới dữ liệu |
-| Snippet không render như mong đợi | Javadoc tool | `javadoc` quá cũ hoặc dùng doclet khác | Kiểm tra JDK/tool version và standard doclet |
-| `jwebserver` không tìm thấy | Tool/runtime image | Gọi sai JDK hoặc image thiếu `jdk.httpserver` | Kiểm tra đường dẫn tool, module và JDK đầy đủ |
-| Reflection có hành vi nội bộ khác sau nâng cấp | Runtime | Triển khai core reflection thay đổi theo JDK | Dựa vào hợp đồng `java.lang.reflect`, không phụ thuộc implementation detail |
-| Preview class không chạy trên JDK khác | Class loading | Preview class file bị gắn với release đã biên dịch | Dùng API ổn định hoặc compile/run preview trên đúng release |
+| Compiler reports `cannot find symbol` for a Java 18 API under `--release 17` | Compile time | API did not exist in release 17 | Use a Java 18+ baseline if the project requires that API |
+| `UnsupportedClassVersionError` | Class loading | Class file is newer than the JVM supports | Pick a newer runtime or compile to a lower target with `--release` |
+| `NoSuchMethodError` | Linkage/runtime | Bytecode references a method absent in runtime | Check API baseline; replace source/target with `--release` |
+| `NoClassDefFoundError` | Loading/linkage | Class missing from runtime/module path/classpath | Check API availability, modules, and dependencies |
+| Code compiles, yet charset differs at runtime | Runtime | Different JVM runtime, JEP 400, or charset config | Check `Charset.defaultCharset()` and use explicit charsets at data boundaries |
+| Snippets do not render as expected | Javadoc tool | `javadoc` is too old or using a different doclet | Check JDK/tool version and standard doclet |
+| `jwebserver` not found | Tool/runtime image | Wrong JDK invoked or image lacks `jdk.httpserver` | Check tool path, module, and full JDK |
+| Internal reflection behavior differs after upgrade | Runtime | Core reflection implementation varies by JDK | Rely on `java.lang.reflect` contract, not implementation details |
+| Preview class does not run on another JDK | Class loading | Preview class file is tied to the release it was compiled for | Use stable APIs or compile/run preview on the exact same release |
 
-Cần phân loại lỗi trước khi sửa. Không giải quyết lỗi API bằng cách chỉ hạ class file target; cũng không đổi JVM runtime khi chưa xác định ứng dụng thực sự yêu cầu API hay hành vi nào.
+Classify an error before fixing it. Do not fix an API error merely by lowering the class file target; nor switch JVM runtimes before identifying which API or behavior the application actually requires.
 
-## 12. Quy trình chẩn đoán một dự án “Java 18” đang chạy sai
+## 12. Diagnostic Workflow for a Misbehaving "Java 18" Project
 
-Khi một ứng dụng báo lỗi trên máy dev hoặc production, thu thập các thông tin sau theo thứ tự:
+When an application fails on dev or production machines, collect the following in order:
 
-1. `javac --version` và đường dẫn compiler thực tế.
-2. Lệnh build đầy đủ, đặc biệt `--release`, `--source`, `--target` và `--enable-preview`.
-3. `javap -verbose` của class gây lỗi để xem major/minor version.
-4. `java --version` và `java.home` của tiến trình đang chạy.
-5. API/method/class bị lỗi thuộc release nào; đối chiếu Javadoc của baseline.
-6. Classpath/module path và version của dependency.
-7. Nếu lỗi thuộc hành vi runtime, kiểm tra vendor, patch, JVM option, OS/locale và cấu hình.
+1. `javac --version` and actual compiler path.
+2. Full build command, especially `--release`, `--source`, `--target`, and `--enable-preview`.
+3. `javap -verbose` on the failing class to check major/minor version.
+4. `java --version` and `java.home` of the running process.
+5. Which release introduced the failing API/method/class; cross-check the baseline Javadoc.
+6. Classpath/module path and dependency versions.
+7. If the failure involves runtime behavior, inspect vendor, patch, JVM options, OS/locale, and configuration.
 
-Ví dụ kết luận có căn cứ:
+Example of a well-grounded conclusion:
 
-> “Mã được compile bởi javac 27 với `--source 18 --target 18`, nên class file có major 62. Tuy nhiên source tham chiếu `List.getFirst()`, một API từ Java 21. JVM 18 chấp nhận major 62 nhưng không có phương thức đó, vì vậy phát sinh `NoSuchMethodError`. Cần chuyển sang `--release 18` và thay lời gọi bằng API thuộc baseline.”
+> "The code was compiled by javac 27 with `--source 18 --target 18`, giving the class file major version 62. However, the source references `List.getFirst()`, an API from Java 21. JVM 18 accepts major 62 yet lacks that method, causing `NoSuchMethodError`. Switch to `--release 18` and replace the call with an API from the baseline."
 
-Cách kết luận này chỉ rõ **compiler**, **target**, **API** và **runtime**, thay vì nói chung rằng “Java 18 không tương thích”.
+This conclusion pinpoints **compiler**, **target**, **API**, and **runtime**, instead of vaguely saying "Java 18 is incompatible."
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Xác định ba phiên bản
+### Exercise 1 — Identify Three Versions
 
-Trên máy có JDK mới, chạy `javac --version`, `java --version` và chương trình `RuntimeIdentity`. Ghi lại compiler version, runtime version, vendor và `java.home`.
+On a machine with a modern JDK, run `javac --version`, `java --version`, and `RuntimeIdentity`. Record compiler version, runtime version, vendor, and `java.home`.
 
-**Tiêu chí đạt:** Phân biệt được compiler và runtime; giải thích được vì sao hai phiên bản có thể khác nhau.
+**Passing criteria:** Distinguish compiler from runtime; explain why the two versions can differ.
 
-### Bài 2 — So sánh `--source`/`--target` với `--release`
+### Exercise 2 — Compare `--source`/`--target` With `--release`
 
-Dùng `UsesJava21Api.java` ở phần 3.4, biên dịch bằng compiler mới với:
+Using `UsesJava21Api.java` from Section 3.4, compile with a newer compiler using:
 
 ~~~shell
 javac --source 18 --target 18 UsesJava21Api.java
 javac --release 18 UsesJava21Api.java
 ~~~
 
-Ghi lại lệnh nào compile được và lệnh nào từ chối API mới.
+Record which command compiles and which rejects the newer API.
 
-**Tiêu chí đạt:** Giải thích được vì sao class file target cũ không tự giới hạn API; hiểu vai trò của `--release`.
+**Passing criteria:** Explain why an older class file target does not automatically restrict APIs; understand the role of `--release`.
 
-### Bài 3 — Đọc class file version
+### Exercise 3 — Read the Class File Version
 
-Biên dịch `ResolverApiSince18.java` với `--release 18`. Dùng `javap -verbose` để xác nhận major version 62. Thử biên dịch với `--release 17`.
+Compile `ResolverApiSince18.java` with `--release 18`. Use `javap -verbose` to confirm major version 62. Try compiling with `--release 17`.
 
-**Tiêu chí đạt:** Phân biệt lỗi API ở compile time với lỗi class file version khi chạy JVM cũ.
+**Passing criteria:** Distinguish a compile-time API error from a class file version error when running on an older JVM.
 
-### Bài 4 — Chứng minh runtime quyết định default charset
+### Exercise 4 — Prove the Runtime Decides Default Charset
 
-Compile `RuntimeCharset.java` với `--release 17`. Chạy cùng class trên một runtime trước Java 18 nếu có môi trường kiểm thử phù hợp và một runtime Java 18+ được hỗ trợ.
+Compile `RuntimeCharset.java` with `--release 17`. Run the same class file on a pre-Java 18 runtime if an appropriate test environment is available, and on a supported Java 18+ runtime.
 
-**Tiêu chí đạt:** Giải thích vì sao byte output có thể thay đổi theo JVM mặc dù class file không đổi; không suy ra charset của mọi API chỉ từ một phép thử.
+**Passing criteria:** Explain why byte output can vary across JVMs even though the class file did not change; do not infer every API's charset from a single test.
 
-### Bài 5 — Kiểm tra công cụ build
+### Exercise 5 — Check Build Tools
 
-Cấu hình Maven hoặc Gradle dùng JDK toolchain mới nhưng đặt release baseline 18. Ghi compiler version, tham số release, runtime test version và JDK của `javadoc`/`jwebserver`.
+Configure Maven or Gradle to use a modern JDK toolchain while setting release baseline 18. Record compiler version, release parameter, test runtime version, and the JDK of `javadoc`/`jwebserver`.
 
-**Tiêu chí đạt:** Không nhầm toolchain với target; biết kiểm tra version của từng công cụ và JVM runtime riêng.
+**Passing criteria:** Do not confuse toolchain with target; know how to check the version of each tool and JVM runtime separately.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-1. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): mô tả `--release`, `--source`, `--target`, `--system` và `--enable-preview`.
-2. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): runtime launcher và các tùy chọn thực thi.
-3. [The Java Virtual Machine Specification — Java SE 27, Chapter 1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): quan hệ giữa Java SE release và class file version.
-4. [The Java Virtual Machine Specification — Java SE 27, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): định dạng class file, major/minor version và điều kiện JVM chấp nhận.
-5. [Java SE 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): hằng số class file version, bao gồm `JAVA_18_VERSION` và `PREVIEW_MINOR_VERSION`.
-6. [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): bối cảnh thiết kế tùy chọn `--release`.
-7. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): ví dụ về hành vi runtime thay đổi từ Java 18.
-8. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): công cụ JDK có version riêng.
-9. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): standard doclet và Javadoc.
-10. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): API được giới thiệu từ Java 18.
-11. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai reflection, không phải thay đổi source/target level.
-12. [Preview Features — JDK 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): điều kiện compile/run và vòng đời preview.
+1. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): describes `--release`, `--source`, `--target`, `--system`, and `--enable-preview`.
+2. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): runtime launcher and execution options.
+3. [The Java Virtual Machine Specification — Java SE 27, Chapter 1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): relationship between Java SE releases and class file versions.
+4. [The Java Virtual Machine Specification — Java SE 27, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): class file format, major/minor versions, and JVM acceptance rules.
+5. [Java SE 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): class file version constants, including `JAVA_18_VERSION` and `PREVIEW_MINOR_VERSION`.
+6. [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): design background of the `--release` option.
+7. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): example of runtime behavior changed starting in Java 18.
+8. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): JDK tool with its own version.
+9. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): standard doclet and Javadoc.
+10. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): API introduced in Java 18.
+11. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): reflection implementation change, not a source/target level change.
+12. [Preview Features — JDK 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): compile/run conditions and preview lifecycle.
 
-**Kết quả học tập cần đạt:** Khi một dự án nói “Java 18”, bạn phải hỏi rõ đang nói về compiler, API baseline, class file hay runtime. Dùng `--release 18` để giới hạn source, bytecode và API nền tảng; dùng JVM hiện đại được hỗ trợ để thực thi và kiểm thử hành vi runtime. Ghi riêng các phiên bản compiler, toolchain và runtime để kết quả build có thể tái hiện và lỗi tương thích có thể được phân loại chính xác.
+**Learning outcome to achieve:** Whenever a project says "Java 18," ask whether it means compiler, API baseline, class file, or runtime. Use `--release 18` to constrain source, bytecode, and platform APIs; use a modern supported JVM to execute and test runtime behavior. Record compiler, toolchain, and runtime versions separately so builds are reproducible and compatibility errors can be classified accurately.

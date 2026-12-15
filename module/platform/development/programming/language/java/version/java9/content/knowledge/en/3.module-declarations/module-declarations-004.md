@@ -1,57 +1,57 @@
-# Khai báo open module và phạm vi mở phản chiếu
+# Declaring open module and Reflection Opening Scope
 
-JPMS kiểm soát hai loại truy cập khác nhau: truy cập API thông thường giữa các module và truy cập sâu bằng reflection. `exports` công bố package để mã ở module khác dùng các kiểu public; `opens` cho phép mã ở module được chỉ định truy cập sâu qua reflection vào package. Nếu mở toàn bộ module bằng `open module`, mọi package trong module đều được mở cho reflection.
+JPMS controls two distinct types of access: normal API access between modules and deep access via reflection. `exports` exposes a package so code in other modules can use public types; `opens` allows code in specified modules to perform deep access via reflection into a package. If an entire module is opened using `open module`, every package in the module is opened for reflection.
 
-Việc chọn phạm vi mở cần bám theo nhu cầu thực tế của framework hoặc thành phần phản chiếu. Mở đúng package và đúng module giúp giữ phần triển khai kín, giảm phụ thuộc vào chi tiết nội bộ và duy trì ranh giới JPMS rõ ràng.
+Choosing the opening scope should follow the actual needs of the framework or reflective component. Opening only the exact packages and target modules keeps implementations encapsulated, reduces coupling to internal details, and maintains clear JPMS boundaries.
 
-Nội dung dưới đây tập trung vào cú pháp và hành vi JPMS hiện hành. Ví dụ chạy được bằng Java 17 trở lên.
+The content below focuses on current JPMS syntax and behavior. Examples can run with Java 17 or later.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mục đích của `open module` và directive `opens`.
-- Phân biệt `opens` với `exports` và hiểu vì sao mở package không đồng nghĩa với công bố API.
-- Chọn giữa `opens package;`, `opens package to module;` và `open module`.
-- Hiểu cách reflection dùng `trySetAccessible()`, constructor và field trong module.
-- Sử dụng `--add-opens` đúng mục đích khi cần cấu hình runtime.
-- Kiểm tra lỗi truy cập phản chiếu và giới hạn phạm vi mở một cách có kiểm soát.
+- Explain the purpose of `open module` and the `opens` directive.
+- Distinguish `opens` from `exports` and understand why opening a package does not mean exposing an API.
+- Choose between `opens package;`, `opens package to module;`, and `open module`.
+- Understand how reflection uses `trySetAccessible()`, constructors, and fields across modules.
+- Use `--add-opens` appropriately when runtime configuration is needed.
+- Inspect reflective access errors and restrict opening scope in a controlled manner.
 
-## 1. Vì sao JPMS cần cơ chế mở reflection?
+## 1. Why does JPMS need a reflection-opening mechanism?
 
-### 1.1. Đóng gói mạnh và reflection
+### 1.1. Strong encapsulation and reflection
 
-Một module thường giữ class triển khai trong package không export. Điều này ngăn module khác truy cập trực tiếp các kiểu trong package đó theo quy tắc truy cập Java thông thường.
+A module typically keeps implementation classes in non-exported packages. This prevents other modules from directly accessing types in those packages under normal Java access rules.
 
-Tuy nhiên, một số thư viện cần reflection để thực hiện công việc của chúng. Ví dụ, một thư viện ánh xạ JSON có thể cần đọc field, một dependency injection container có thể cần gọi constructor, hoặc một ORM có thể cần tạo đối tượng và đọc trạng thái thông qua metadata.
+However, some libraries require reflection to perform their work. For example, a JSON mapping library may need to read fields, a dependency injection container may need to invoke constructors, or an ORM may need to instantiate objects and read state through metadata.
 
-Nếu package chỉ được giữ kín, module khác có thể không truy cập sâu vào thành viên private. JPMS cung cấp `opens` để module chủ động cho phép loại truy cập phản chiếu này.
+If a package is kept strictly encapsulated, other modules may be unable to perform deep access on non-public members. JPMS provides `opens` so a module can explicitly permit this type of reflective access.
 
-### 1.2. Truy cập API và truy cập sâu là hai nhu cầu khác nhau
+### 1.2. API access and deep access are two distinct needs
 
-Hãy phân biệt:
+Distinguish between:
 
-- Ứng dụng gọi một method public đã được module công bố: đây là sử dụng API.
-- Framework tìm private field, private constructor hoặc method nội bộ qua reflection: đây là truy cập sâu.
-- Ứng dụng muốn import một class trong package không export: đây là truy cập mã thông thường và không được cấp chỉ vì package đã được mở.
+- An application calling a public method exposed by a module: this is API usage.
+- A framework looking up a private field, private constructor, or internal method via reflection: this is deep access.
+- An application trying to import a class in a non-exported package: this is normal code access and is not granted merely because the package is open.
 
-`opens` phục vụ nhu cầu thứ hai. Nó không biến package thành API công khai và không thay thế `exports`.
+`opens` serves the second need. It does not turn a package into a public API and does not replace `exports`.
 
-## 2. Phân biệt exports và opens
+## 2. Distinguishing exports and opens
 
-| Khả năng | `exports` | `opens` |
+| Capability | `exports` | `opens` |
 | --- | --- | --- |
-| Cho module khác dùng kiểu public trong package theo cách thông thường | Có | Không |
-| Cho phép truy cập public API qua biên module | Có | Không tự cấp quyền này |
-| Cho phép reflection sâu vào thành viên không public | Không, chỉ export là chưa đủ | Có, theo phạm vi được mở |
-| Dùng để công bố hợp đồng API | Có | Không |
-| Có thể giới hạn cho module đích | Có, qualified exports | Có, qualified opens |
+| Allow other modules to use public types in the package normally | Yes | No |
+| Allow public API access across module boundaries | Yes | Does not grant this permission |
+| Allow deep reflection into non-public members | No, exporting alone is insufficient | Yes, according to opened scope |
+| Used to publish an API contract | Yes | No |
+| Can be restricted to target modules | Yes, qualified exports | Yes, qualified opens |
 
-Một package có thể vừa được export vừa được open nếu nó có cả hai nhu cầu. Ví dụ, package API cần được ứng dụng gọi bình thường và một framework cụ thể cần truy cập sâu. Trong trường hợp đó, hai directive diễn đạt hai quyền riêng biệt.
+A package can be both exported and opened if it serves both needs. For example, an API package may need normal invocation by an application and deep access by a specific framework. In that case, the two directives express two separate permissions.
 
 ### 2.1. exports
 
-Ví dụ:
+Example:
 
 ~~~java
 module customer.api {
@@ -59,9 +59,9 @@ module customer.api {
 }
 ~~~
 
-Module khác có thể khai báo `requires customer.api;` và sử dụng các kiểu public thuộc package đã export. Các thành viên private vẫn được bảo vệ; `exports` không tự cho phép framework đọc hoặc sửa field private bằng reflection sâu.
+Other modules can declare `requires customer.api;` and use public types belonging to the exported package. Private members remain protected; `exports` does not automatically allow a framework to read or modify private fields via deep reflection.
 
-Có thể giới hạn export cho một hoặc một số module:
+Exports can be restricted to one or more modules:
 
 ~~~java
 module customer.api {
@@ -69,11 +69,11 @@ module customer.api {
 }
 ~~~
 
-Đây là qualified exports. Nó giới hạn module được truy cập API theo cách thông thường.
+This is a qualified export. It restricts which modules can access the API in the normal way.
 
 ### 2.2. opens
 
-Mở một package cho tất cả module ở thời điểm chạy:
+Open a package to all modules at runtime:
 
 ~~~java
 module customer.model {
@@ -81,7 +81,7 @@ module customer.model {
 }
 ~~~
 
-Mở package cho một module cụ thể:
+Open a package to a specific module:
 
 ~~~java
 module customer.model {
@@ -89,21 +89,21 @@ module customer.model {
 }
 ~~~
 
-Directive thứ hai là qualified opens. Chỉ module `customer.mapper` được cấp quyền truy cập sâu bằng reflection vào package đó.
+The second directive is a qualified opens. Only module `customer.mapper` is granted deep reflective access into that package.
 
-Mở package không export package cho mã Java thông thường. Nếu `customer.app` cần import một kiểu public trong package, module vẫn phải export package đó theo cách phù hợp.
+Opening a package does not export it for normal Java code. If `customer.app` needs to import a public type in the package, the module must still export that package appropriately.
 
-### 2.3. Phạm vi của qualified opens
+### 2.3. Scope of qualified opens
 
-Qualified opens là lựa chọn nên cân nhắc khi biết rõ module nào cần reflection. Nó giúp giới hạn quyền truy cập vào package và tránh mở toàn bộ nội bộ cho mọi module.
+Qualified opens is the option to consider when you know exactly which module needs reflection. It limits access to the package and avoids opening internals to every module.
 
-Tên module đích phải khớp với tên module trong module descriptor của thành phần sử dụng. Nếu framework chạy trong unnamed module trên classpath, có thể dùng `ALL-UNNAMED` với tùy chọn dòng lệnh `--add-opens`; module descriptor không khai báo `ALL-UNNAMED` như một tên module thông thường.
+The target module name must match the module name in the consumer's module descriptor. If a framework runs in the unnamed module on the classpath, `ALL-UNNAMED` can be used with the `--add-opens` command-line option; module descriptors do not declare `ALL-UNNAMED` as a normal module name.
 
-## 3. open module: mở toàn bộ package
+## 3. open module: opening all packages
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
-Một module có thể được khai báo là open:
+A module can be declared as open:
 
 ~~~java
 open module customer.model {
@@ -112,67 +112,67 @@ open module customer.model {
 }
 ~~~
 
-Từ khóa `open` ở đầu module declaration làm cho tất cả package trong module được mở cho deep reflection từ các module khác. Điều này áp dụng cả package hiện tại lẫn package được thêm về sau.
+The `open` keyword at the beginning of the module declaration makes all packages in the module open for deep reflection from other modules. This applies to both existing packages and packages added later.
 
-Một open module vẫn có thể dùng `exports` để công bố API thông thường. Hai cơ chế vẫn khác nhau: `open` mở reflection trên toàn bộ package; `exports` cho phép truy cập kiểu public theo quy tắc module.
+An open module can still use `exports` to expose a normal API. The two mechanisms remain distinct: `open` opens reflection across all packages; `exports` allows access to public types under module rules.
 
-### 3.2. open module không có nghĩa là export mọi package
+### 3.2. open module does not mean exporting every package
 
-Đây là điểm dễ nhầm:
+This is an easy point to misunderstand:
 
-- Mọi package của open module được mở cho reflection.
-- Package không tự động được export.
-- Module khác vẫn không thể import kiểu trong package không export như API thông thường.
-- Module vẫn khai báo dependency bằng `requires`, và có thể khai báo `uses` hoặc `provides` khi cần.
+- Every package of an open module is opened for reflection.
+- Packages are not automatically exported.
+- Other modules still cannot import types in non-exported packages as normal API.
+- The module still declares dependencies with `requires`, and can declare `uses` or `provides` when needed.
 
-Open module không nên được dùng chỉ để "làm cho mọi lỗi truy cập biến mất". Nó mở phạm vi reflection rất rộng và làm giảm lợi ích đóng gói mạnh của JPMS.
+An open module should not be used merely to "make all access errors disappear". It opens a very broad reflection scope and diminishes the strong encapsulation benefits of JPMS.
 
-### 3.3. Giới hạn của open module
+### 3.3. Limitations of open module
 
-Khi module đã dùng từ khóa `open`, không khai báo thêm các directive `opens` riêng lẻ trong module descriptor. Tất cả package đã được mở bởi chính khai báo module; nếu cần chọn package hoặc module đích, hãy dùng một module thông thường với các directive `opens` cụ thể.
+When a module already uses the `open` keyword, do not declare additional individual `opens` directives in the module descriptor. All packages are already opened by the module declaration itself; if you need to select specific packages or target modules, use a regular module with targeted `opens` directives.
 
-Dùng open module khi gần như mọi package trong module thực sự cần được framework hoặc thành phần phản chiếu truy cập sâu. Nếu chỉ một vài package cần reflection, qualified opens thường diễn đạt ý định chính xác hơn.
+Use an open module when nearly every package in the module genuinely requires deep access from frameworks or reflective components. If only a few packages require reflection, qualified opens usually expresses intent much more accurately.
 
-## 4. Reflection hoạt động thế nào với opens?
+## 4. How does reflection work with opens?
 
-### 4.1. Lấy metadata và truy cập thành viên là hai bước khác nhau
+### 4.1. Retrieving metadata and accessing members are two separate steps
 
-Reflection có thể tìm class, constructor, method hoặc field bằng các API như:
+Reflection can look up classes, constructors, methods, or fields via APIs such as:
 
 - `Class.forName(...)`
 - `getDeclaredConstructor(...)`
 - `getDeclaredMethod(...)`
 - `getDeclaredField(...)`
 
-Việc lấy metadata không đồng nghĩa với việc được phép truy cập sâu vào thành viên. Trước khi gọi constructor hoặc đọc field không public qua ranh giới module, mã phản chiếu cần có quyền phù hợp.
+Retrieving metadata does not mean deep access to the member is permitted. Before invoking a non-public constructor or reading a non-public field across module boundaries, reflective code needs the appropriate permission.
 
-Từ Java 9, `AccessibleObject.trySetAccessible()` cho phép thử bật quyền truy cập. Nó trả về `true` khi quyền truy cập có thể được bật; nếu package không được mở phù hợp, nó trả về `false`. `setAccessible(true)` có thể ném `InaccessibleObjectException` khi không thể vượt qua kiểm tra module.
+Since Java 9, `AccessibleObject.trySetAccessible()` lets code attempt to enable access. It returns `true` when access can be enabled; if the package is not appropriately opened, it returns `false`. `setAccessible(true)` can throw `InaccessibleObjectException` when module checks cannot be satisfied.
 
-### 4.2. Điều kiện để reflection truy cập sâu
+### 4.2. Conditions for deep reflection access
 
-Với một package thuộc named module khác, deep reflection cần package đó được mở cho module đang thực hiện reflection. Việc mở có thể đến từ:
+For a package belonging to another named module, deep reflection requires that package to be opened to the module performing reflection. The opening can come from:
 
-- `opens package;` trong module descriptor.
-- `opens package to target.module;` nếu module gọi là target được chỉ định.
-- `open module ...` nếu toàn module được mở.
-- Tùy chọn runtime `--add-opens` khi khởi chạy.
+- `opens package;` in the module descriptor.
+- `opens package to target.module;` if the calling module is the specified target.
+- `open module ...` if the whole module is open.
+- Runtime option `--add-opens` at launch.
 
-Ngoài quyền mở package, ứng dụng vẫn cần một cách tìm và sử dụng đối tượng phù hợp. `opens` không tự tạo instance, không thay thế dependency injection, và không làm cho một module khác tự động trở thành dependency ở cấp kiến trúc.
+Beyond package-opening permission, the application still needs a way to locate and use the appropriate object. `opens` does not instantiate objects on its own, does not replace dependency injection, and does not automatically make another module an architectural dependency.
 
-### 4.3. Ví dụ lỗi truy cập
+### 4.3. Access error example
 
-Giả sử module `model.module` có class `Person` với field private. Nếu package không được mở cho module gọi, `trySetAccessible()` không thể cấp quyền truy cập sâu vào field đó. Khi dùng `setAccessible(true)`, chương trình có thể nhận `InaccessibleObjectException`.
+Suppose module `model.module` has a `Person` class with a private field. If the package is not opened to the calling module, `trySetAccessible()` cannot enable deep access to that field. When calling `setAccessible(true)`, the program may receive `InaccessibleObjectException`.
 
-Cách xử lý đúng là xác định module thực sự cần reflection và mở package cần thiết cho module đó, sau khi cân nhắc API có thể thay thế việc truy cập sâu hay không.
+The right fix is to identify the module that truly needs reflection and open the necessary package to that module, after considering whether an API can replace deep access.
 
-## 5. Ví dụ chạy được: qualified opens cho một module cụ thể
+## 5. Runnable example: qualified opens for a specific module
 
-Ví dụ có hai module:
+The example has two modules:
 
-- `model.module`: chứa class Person trong package nội bộ, không export package.
-- `inspector.app`: dùng reflection để tạo Person và đọc field private.
+- `model.module`: contains the Person class in an internal package, without exporting the package.
+- `inspector.app`: uses reflection to instantiate Person and read a private field.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -194,7 +194,7 @@ module model.module {
 }
 ~~~
 
-Package được mở cho riêng `inspector.app`. Nó không được export, vì vậy package vẫn là chi tiết nội bộ khi xét truy cập Java thông thường.
+The package is opened exclusively to `inspector.app`. It is not exported, so the package remains an internal detail with respect to normal Java access.
 
 File `src/model.module/com/acme/model/internal/Person.java`:
 
@@ -222,7 +222,7 @@ module inspector.app {
 }
 ~~~
 
-Ứng dụng khai báo dependency vào module chứa class. Nó không import Person vì package nội bộ không export.
+The application declares a dependency on the module containing the class. It does not import Person because the internal package is not exported.
 
 File `src/inspector.app/com/acme/inspector/Main.java`:
 
@@ -259,105 +259,105 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng tìm class bằng tên, bật quyền truy cập cho constructor và field, rồi đọc giá trị. Việc này thành công vì package được mở có mục tiêu cho `inspector.app`.
+The application looks up the class by name, enables access on the constructor and field, and reads the value. This succeeds because the package is specifically opened to `inspector.app`.
 
-### 5.3. Biên dịch và chạy bằng Java 17+
+### 5.3. Compiling and running with Java 17+
 
-Từ thư mục chứa `src`:
+From the directory containing `src`:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m model.module,inspector.app
 java --module-path out -m inspector.app/com.acme.inspector.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 private name=An
 model module=model.module
 ~~~
 
-Nếu bỏ directive `opens com.acme.model.internal to inspector.app;`, `trySetAccessible()` không thể bật truy cập sâu vào constructor và field trong ví dụ này. Package không được export cũng có nghĩa là ứng dụng không thể dùng Person như một kiểu API thông thường.
+If the `opens com.acme.model.internal to inspector.app;` directive is removed, `trySetAccessible()` cannot enable deep access to the constructor and field in this example. Because the package is not exported either, the application cannot use Person as a normal API type.
 
-## 6. So sánh ba cách mở package
+## 6. Comparing the three ways to open packages
 
-| Cách khai báo | Phạm vi | Khi phù hợp |
+| Declaration | Scope | When appropriate |
 | --- | --- | --- |
-| `opens p;` | Mọi module được reflection vào package p | Nhiều module thực sự cần truy cập sâu cùng package |
-| `opens p to m;` | Chỉ module m được reflection vào package p | Biết chính xác framework hoặc module gọi |
-| `open module m { }` | Mọi package của module được mở cho mọi module | Hầu hết package đều cần deep reflection |
+| `opens p;` | All modules get reflection access to package p | Multiple modules genuinely need deep access to the same package |
+| `opens p to m;` | Only module m gets reflection access to package p | The exact framework or calling module is known |
+| `open module m { }` | All packages of the module are opened to all modules | Most packages require deep reflection |
 
-Khi thiết kế module, hãy bắt đầu từ package và module đích cần quyền truy cập. Chỉ tăng phạm vi khi có yêu cầu cụ thể mà cách mở hẹp hơn không đáp ứng.
+When designing a module, start from the specific packages and target modules needing access. Only widen the scope when a concrete requirement cannot be met by a narrower opening.
 
-## 7. --add-opens khi cần cấu hình lúc khởi chạy
+## 7. --add-opens when launch-time configuration is needed
 
-### 7.1. Cú pháp
+### 7.1. Syntax
 
-Tùy chọn `--add-opens` có thể mở một package trong một lần chạy mà không sửa module descriptor:
+The `--add-opens` option can open a package for a single launch without editing the module descriptor:
 
 ~~~bash
 java --add-opens model.module/com.acme.model.internal=inspector.app --module-path out -m inspector.app/com.acme.inspector.Main
 ~~~
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~text
 --add-opens source.module/package=target.module
 ~~~
 
-Có thể chỉ định nhiều module đích theo cú pháp của tùy chọn. `ALL-UNNAMED` là đích đặc biệt khi code gọi nằm trong unnamed module, thường là code chạy trên classpath.
+Multiple target modules can be specified according to the option's syntax. `ALL-UNNAMED` is a special target when the calling code resides in the unnamed module, typically code running on the classpath.
 
-### 7.2. Khi nào dùng?
+### 7.2. When to use?
 
-`--add-opens` phù hợp để:
+`--add-opens` is suitable for:
 
-- Xác nhận một framework cần mở package nào.
-- Hỗ trợ chuyển đổi một ứng dụng cũ sang JPMS trong lúc chưa thể sửa module descriptor của thư viện.
-- Cấu hình một môi trường chạy cụ thể khi thành phần tích hợp có yêu cầu reflection đã biết.
+- Confirming which packages a framework needs opened.
+- Supporting migration of a legacy application to JPMS when a library's module descriptor cannot yet be modified.
+- Configuring a specific runtime environment when an integrated component has known reflection requirements.
 
-Với ứng dụng do mình kiểm soát, hãy ưu tiên khai báo `opens` rõ trong module descriptor của module sở hữu package. Tùy chọn dòng lệnh là cấu hình của lần khởi chạy, cần được quản lý trong script hoặc cấu hình triển khai.
+For applications under your own control, prefer declaring `opens` explicitly in the module descriptor of the package-owning module. Command-line options are launch-specific configuration and need to be managed in scripts or deployment configurations.
 
-### 7.3. Những gì --add-opens không làm
+### 7.3. What --add-opens does not do
 
-- Không thêm dependency `requires`.
-- Không export package cho truy cập Java thông thường.
-- Không thay đổi mã nguồn hoặc module descriptor.
-- Không tự sửa một API được thiết kế sai.
-- Không nên được thêm rộng cho nhiều package nếu chưa xác định nhu cầu.
+- Does not add a `requires` dependency.
+- Does not export the package for normal Java access.
+- Does not modify source code or the module descriptor.
+- Does not fix a poorly designed API.
+- Should not be added broadly across many packages without identifying actual needs.
 
-## 8. Cách chọn phạm vi mở trong dự án thực tế
+## 8. Choosing the opening scope in real projects
 
-1. Xác định framework hoặc module nào thực hiện reflection.
-2. Xác định package cụ thể mà framework cần truy cập.
-3. Kiểm tra liệu framework có thể dùng constructor, accessor hoặc API công khai thay cho field private hay không.
-4. Nếu cần deep reflection, ưu tiên qualified opens cho module đích.
-5. Chỉ dùng `opens p;` khi nhiều module cần truy cập sâu vào cùng package.
-6. Chỉ dùng `open module` khi phần lớn hoặc toàn bộ package đều cần được mở.
-7. Nếu chưa thể sửa module descriptor, thử `--add-opens` ở môi trường chạy có kiểm soát.
-8. Sau khi cấu hình, kiểm thử trên đúng JDK và phiên bản framework dùng trong triển khai.
+1. Identify which framework or module performs reflection.
+2. Identify the specific packages the framework needs to access.
+3. Check whether the framework can use constructors, accessors, or public APIs instead of private fields.
+4. If deep reflection is required, prefer qualified opens for the target module.
+5. Only use `opens p;` when multiple modules need deep access to the same package.
+6. Only use `open module` when most or all packages need to be opened.
+7. If the module descriptor cannot be modified yet, test `--add-opens` in a controlled runtime environment.
+8. After configuring, test on the exact JDK and framework versions used in deployment.
 
-Mỗi directive mở nên có lý do rõ ràng. Khi framework hoặc tính năng reflection không còn cần một package, hãy thu hẹp hoặc bỏ directive tương ứng.
+Every opening directive should have a clear rationale. When a framework or reflection feature no longer needs a package, narrow or remove the corresponding directive.
 
-## 9. Lỗi thường gặp
+## 9. Common mistakes
 
-- **Dùng exports để giải quyết lỗi truy cập private:** export chỉ công bố API public; hãy dùng opens nếu thật sự cần deep reflection.
-- **Nghĩ rằng opens cho phép import package:** opens không thay thế exports.
-- **Mở toàn bộ module vì một field private:** dùng qualified opens cho package và module đích cụ thể.
-- **Quên khai báo requires của ứng dụng:** opens không thay thế dependency module.
-- **Không kiểm tra kết quả trySetAccessible():** hãy xử lý trường hợp trả về false trước khi đọc hoặc gọi thành viên.
-- **Dùng setAccessible(true) rồi bỏ qua lỗi:** InaccessibleObjectException cho biết ranh giới module chưa cho phép truy cập sâu.
-- **Đưa quá nhiều --add-opens vào lệnh chạy:** phạm vi rộng làm giảm tính đóng gói và che giấu dependency phản chiếu.
-- **Mở package API và package nội bộ cùng lúc mà không có lý do:** chỉ mở những package thực sự cần framework truy cập sâu.
+- **Using exports to fix private access errors:** export only exposes public APIs; use opens if deep reflection is truly needed.
+- **Assuming opens allows importing a package:** opens does not replace exports.
+- **Opening the entire module for a single private field:** use qualified opens for the specific package and target module.
+- **Forgetting the application's requires declaration:** opens does not replace module dependencies.
+- **Not checking the return value of trySetAccessible():** handle the false case before reading or invoking a member.
+- **Calling setAccessible(true) and ignoring the error:** InaccessibleObjectException indicates that the module boundary does not allow deep access.
+- **Adding too many --add-opens flags to launch commands:** overly broad scope weakens encapsulation and hides reflective dependencies.
+- **Opening both API and internal packages simultaneously without reason:** open only the packages frameworks genuinely need to deeply access.
 
-## 10. Checklist tự đánh giá
+## 10. Self-assessment checklist
 
-- [ ] Giải thích được sự khác nhau giữa exports và opens.
-- [ ] Viết được directive `opens package;` và qualified opens.
-- [ ] Giải thích được open module mở tất cả package cho deep reflection.
-- [ ] Hiểu rằng open module không tự export package.
-- [ ] Biết giới hạn của opens trong open module declaration.
-- [ ] Dùng được `trySetAccessible()` và xử lý khi kết quả là false.
-- [ ] Hiểu vì sao reflection cần package được mở cho module gọi.
-- [ ] Biên dịch và chạy được ví dụ hai module.
-- [ ] Biết dùng `--add-opens` như cấu hình runtime có phạm vi rõ.
-- [ ] Chọn phạm vi mở nhỏ nhất đáp ứng yêu cầu framework.
+- [ ] Can explain the difference between exports and opens.
+- [ ] Can write an `opens package;` directive and a qualified opens directive.
+- [ ] Can explain that open module opens all packages for deep reflection.
+- [ ] Understand that open module does not automatically export packages.
+- [ ] Know the restriction on opens inside an open module declaration.
+- [ ] Can use `trySetAccessible()` and handle when it returns false.
+- [ ] Understand why reflection requires a package to be opened to the calling module.
+- [ ] Can compile and run the two-module example.
+- [ ] Know how to use `--add-opens` as a clearly scoped runtime configuration.
+- [ ] Choose the narrowest opening scope that satisfies framework requirements.

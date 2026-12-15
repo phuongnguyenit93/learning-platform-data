@@ -1,12 +1,12 @@
-# InvocationHandler.invokeDefault và hỗ trợ default method từ Java 16
+# InvocationHandler.invokeDefault and default method support from Java 16
 
-Java 16 bổ sung `InvocationHandler.invokeDefault`, một API chính thức để gọi phần thân của một `default method` trên đối tượng Java dynamic proxy. API này vẫn có trong các JDK hiện đại, vì vậy có thể dùng trực tiếp khi ứng dụng chạy trên JDK 16 trở lên.
+Java 16 added `InvocationHandler.invokeDefault`, an official API to invoke the body of a `default method` on a Java dynamic proxy object. This API remains available in modern JDKs, so it can be used directly when an application runs on JDK 16 or later.
 
-Điểm cần nhớ là lời gọi phương thức trên một dynamic proxy luôn được chuyển đến `InvocationHandler`. Kể cả khi phương thức đó có phần triển khai mặc định trong interface, proxy cũng không tự chạy phần thân ấy. Handler cần quyết định có gọi default method hay xử lý theo logic riêng.
+The key point to remember is that method calls on a dynamic proxy are always dispatched to the `InvocationHandler`. Even when the method has a default implementation in the interface, the proxy does not run that body automatically. The handler must decide whether to invoke the default method or handle it with custom logic.
 
-## 1. Vì sao cần gọi default method từ InvocationHandler?
+## 1. Why invoke default methods from InvocationHandler?
 
-Interface có thể khai báo phương thức trừu tượng và phương thức mặc định. Phương thức mặc định có phần thân dùng chung, còn lớp triển khai có thể kế thừa hoặc ghi đè phần thân đó.
+An interface can declare abstract methods and default methods. A default method has a shared body, and an implementing class can inherit or override that body.
 
 ```java
 public interface GreetingService {
@@ -18,21 +18,21 @@ public interface GreetingService {
 }
 ```
 
-Khi gọi `greet` trên một đối tượng triển khai trực tiếp `GreetingService`, phần thân mặc định được thực thi như một phương thức thông thường. Nhưng nếu đối tượng là dynamic proxy được tạo bằng `Proxy.newProxyInstance`, lời gọi được chuyển đến `InvocationHandler.invoke`.
+When calling `greet` on an object that directly implements `GreetingService`, the default body executes like a normal method. However, if the object is a dynamic proxy created with `Proxy.newProxyInstance`, the call is dispatched to `InvocationHandler.invoke`.
 
-Trong handler, tham số `method` mô tả phương thức vừa được gọi. Có thể dùng `method.isDefault()` để nhận biết đây là một default method. Nếu handler chỉ trả về kết quả cho các phương thức trừu tượng mà không xử lý trường hợp này, default method sẽ không tự chạy; handler có thể trả về sai kiểu, trả về `null` hoặc ném ngoại lệ tùy cách triển khai.
+In the handler, the `method` parameter describes the method that was just invoked. You can use `method.isDefault()` to detect that this is a default method. If the handler only returns results for abstract methods without handling this case, the default method will not run automatically; the handler might return the wrong type, return `null`, or throw an exception depending on its implementation.
 
-Java 16 giải quyết trường hợp đó bằng lời gọi:
+Java 16 solves this case with the call:
 
 ```java
 InvocationHandler.invokeDefault(proxy, method, args);
 ```
 
-Phương thức tĩnh này yêu cầu proxy thực thi phần thân default method được chỉ ra bởi đối tượng `Method`.
+This static method instructs the proxy to execute the default method body specified by the `Method` object.
 
-## 2. Gọi default method trong proxy
+## 2. Invoking a default method in a proxy
 
-Ví dụ sau tạo một proxy cho `GreetingService`. Handler chuyển các default method về phần triển khai trong interface và tự xử lý phương thức trừu tượng `findMessage`.
+The following example creates a proxy for `GreetingService`. The handler delegates default methods to their interface implementations and handles the abstract method `findMessage` itself.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -50,7 +50,7 @@ public class ProxyDefaultMethodDemo {
 
     public static void main(String[] args) {
         InvocationHandler handler = (proxy, method, arguments) -> {
-            // Xử lý các phương thức khai báo bởi Object.
+            // Handle methods declared by Object.
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
                     case "toString" -> "GreetingService proxy";
@@ -61,7 +61,7 @@ public class ProxyDefaultMethodDemo {
                 };
             }
 
-            // Chạy phần thân default method trên chính proxy.
+            // Run the default method body on the proxy itself.
             if (method.isDefault()) {
                 Object[] actualArguments = arguments == null
                         ? new Object[0]
@@ -70,7 +70,7 @@ public class ProxyDefaultMethodDemo {
                         proxy, method, actualArguments);
             }
 
-            // Xử lý phương thức trừu tượng theo quy tắc của ứng dụng.
+            // Handle the abstract method according to application rules.
             if (method.getName().equals("findMessage")) {
                 return "người dùng " + arguments[0];
             }
@@ -89,26 +89,26 @@ public class ProxyDefaultMethodDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào người dùng An
 người dùng Bình
 ```
 
-Khi `service.greet("An")` được gọi, luồng xử lý diễn ra như sau:
+When `service.greet("An")` is called, the processing flow proceeds as follows:
 
-1. Proxy chuyển lời gọi đến `handler.invoke` với `method` tương ứng `greet`.
-2. `method.isDefault()` trả về `true`, nên handler gọi `InvocationHandler.invokeDefault`.
-3. Phần thân `GreetingService.greet` chạy với đối tượng nhận lời gọi là proxy.
-4. Bên trong `greet`, lời gọi `findMessage(name)` tiếp tục đi qua proxy và quay lại `handler.invoke`.
-5. Handler xử lý `findMessage` rồi trả kết quả cho `greet`.
+1. The proxy dispatches the call to `handler.invoke` with `method` corresponding to `greet`.
+2. `method.isDefault()` returns `true`, so the handler calls `InvocationHandler.invokeDefault`.
+3. The body of `GreetingService.greet` runs with the proxy as the receiver object.
+4. Inside `greet`, the call `findMessage(name)` goes through the proxy again and returns to `handler.invoke`.
+5. The handler processes `findMessage` and returns the result to `greet`.
 
-Ví dụ này cho thấy default method có thể phối hợp với các phương thức trừu tượng do handler cung cấp. `this` bên trong default method chính là proxy; những lời gọi phương thức tiếp theo trên `this` vẫn được proxy chuyển đến handler.
+This example shows that a default method can cooperate with abstract methods provided by the handler. `this` inside a default method is the proxy itself; subsequent method calls on `this` are still dispatched by the proxy to the handler.
 
-## 3. Chọn default method khi interface có quan hệ kế thừa
+## 3. Selecting a default method when interfaces have an inheritance relationship
 
-Tham số `method` quyết định chính xác phần thân default method nào sẽ được gọi. Điều này hữu ích khi một interface con ghi đè default method của interface cha.
+The `method` parameter determines the exact default method body that will be invoked. This is useful when a subinterface overrides a superinterface's default method.
 
 ```java
 public interface BaseLabel {
@@ -125,42 +125,42 @@ public interface PremiumLabel extends BaseLabel {
 }
 ```
 
-Nếu proxy triển khai `PremiumLabel`, lời gọi `label()` thông thường đi vào default method của `PremiumLabel`. Trong handler, ứng dụng vẫn có thể chủ động chọn phần thân của `BaseLabel` bằng cách lấy đúng đối tượng `Method`:
+If a proxy implements `PremiumLabel`, a normal `label()` call enters the default method of `PremiumLabel`. In the handler, the application can still explicitly select the body of `BaseLabel` by obtaining the corresponding `Method` object:
 
 ```java
 Method baseLabel = BaseLabel.class.getMethod("label");
 Object result = InvocationHandler.invokeDefault(proxy, baseLabel);
 ```
 
-`BaseLabel` là interface cha của interface mà proxy triển khai, nên default method này có thể được gọi trên proxy. Cách chọn tường minh này cũng hữu ích khi proxy triển khai nhiều interface có default method cùng chữ ký và ứng dụng cần quyết định phần triển khai nào sẽ chạy.
+`BaseLabel` is a superinterface of the interface implemented by the proxy, so this default method can be invoked on the proxy. This explicit selection is also useful when a proxy implements multiple interfaces that have default methods with the same signature and the application needs to decide which implementation to run.
 
-Không nên chỉ dựa vào tên phương thức để chọn default method trong trường hợp có overload. Hãy lấy `Method` từ đúng interface và truyền đúng đối số tương ứng với chữ ký đó.
+Do not rely solely on the method name to select a default method when overloads exist. Retrieve the `Method` from the exact interface and pass the arguments matching that signature.
 
-## 4. Điều kiện và cách xử lý lỗi
+## 4. Requirements and error handling
 
-`InvocationHandler.invokeDefault` có từ Java 16. Ứng dụng cần chạy bằng JDK 16 trở lên để sử dụng API này; mã nguồn dùng API này không thể chạy nguyên trạng trên JDK 8 hoặc JDK 11.
+`InvocationHandler.invokeDefault` has been available since Java 16. An application must run on JDK 16 or later to use this API; source code using this API cannot run as-is on JDK 8 or JDK 11.
 
-Các điều kiện chính khi gọi:
+Main requirements when calling:
 
-- `proxy` phải là một đối tượng dynamic proxy.
-- `method` phải là default method của một interface mà proxy triển khai, trực tiếp hoặc thông qua kế thừa.
-- Các đối số phải phù hợp với tham số của phương thức được chọn.
-- Giá trị trả về của handler phải phù hợp với kiểu trả về mà phương thức proxy khai báo.
+- `proxy` must be a dynamic proxy instance.
+- `method` must be a default method of an interface that the proxy implements, directly or through inheritance.
+- The arguments must match the parameters of the selected method.
+- The handler's return value must be compatible with the return type declared by the proxy method.
 
-Nếu `method` không phải default method hoặc interface khai báo nó không thuộc hệ interface của proxy, lời gọi không hợp lệ và có thể ném `IllegalArgumentException`. Vì `InvocationHandler.invoke` cho phép ném `Throwable`, handler có thể chuyển tiếp ngoại lệ phát sinh từ default method. Tuy nhiên, nếu ngoại lệ checked không nằm trong `throws` của phương thức interface, cơ chế dynamic proxy có thể bọc nó trong `UndeclaredThrowableException`.
+If `method` is not a default method or its declaring interface is not part of the proxy's interface hierarchy, the call is invalid and may throw `IllegalArgumentException`. Because `InvocationHandler.invoke` allows throwing `Throwable`, the handler can propagate exceptions thrown by the default method. However, if a checked exception is not in the `throws` clause of the interface method, the dynamic proxy mechanism may wrap it in `UndeclaredThrowableException`.
 
-Đối với phương thức không có tham số, `InvocationHandler.invoke` có thể nhận `arguments == null`. Ví dụ trên chuyển trường hợp này thành mảng rỗng trước khi gọi `invokeDefault`, giúp thể hiện rõ rằng phương thức không có đối số và tránh truyền nhầm một tham chiếu mảng `null` vào tham số varargs.
+For methods with no parameters, `InvocationHandler.invoke` may receive `arguments == null`. The example above converts this case into an empty array before calling `invokeDefault`, making it explicit that the method has no arguments and avoiding accidentally passing a `null` array reference to the varargs parameter.
 
-## 5. Khi nào nên dùng?
+## 5. When to use it
 
-`InvocationHandler.invokeDefault` phù hợp khi handler cần giữ lại hành vi mặc định của interface trong khi bổ sung xử lý cho proxy, chẳng hạn:
+`InvocationHandler.invokeDefault` is suitable when a handler needs to preserve the interface's default behavior while adding proxy processing, such as:
 
-- Ghi log hoặc đo thời gian thực thi rồi tiếp tục chạy default method.
-- Dùng default method làm hành vi dự phòng cho một số lời gọi.
-- Cho phép các default method dùng chung logic được cung cấp bởi những phương thức trừu tượng mà handler xử lý.
-- Chọn rõ default method của interface cha khi interface con ghi đè hoặc nhiều interface có phương thức trùng chữ ký.
+- Logging or measuring execution time before continuing to run the default method.
+- Using a default method as fallback behavior for certain calls.
+- Allowing default methods to share logic provided by abstract methods handled by the handler.
+- Explicitly selecting a superinterface's default method when a subinterface overrides it or multiple interfaces have methods with matching signatures.
 
-Một handler có thể áp dụng chính sách chung cho default method:
+A handler can apply a common policy to default methods:
 
 ```java
 if (method.isDefault()) {
@@ -177,16 +177,16 @@ if (method.isDefault()) {
 }
 ```
 
-Hãy chú ý đến việc default method có thể gọi ngược các phương thức khác trên proxy. Những lời gọi đó lại đi qua handler, vì vậy chính sách ghi log, kiểm tra quyền hoặc đo thời gian có thể được áp dụng nhiều lần trong một chuỗi gọi. Handler cần thiết kế điều kiện xử lý phù hợp để tránh lặp vô hạn hoặc thực hiện cùng một tác vụ ngoài ý muốn.
+Keep in mind that a default method can call back into other methods on the proxy. Those calls go through the handler again, so logging, authorization, or timing policies may be applied multiple times in a single call chain. The handler must be designed with appropriate handling conditions to avoid infinite loops or unintended repeated execution of the same task.
 
-Nếu proxy đại diện cho một đối tượng đích, handler cũng cần quyết định rõ phương thức nào được chuyển đến đối tượng đích và phương thức default nào được chạy trên proxy. `invokeDefault` chạy phần thân interface với proxy làm đối tượng nhận lời gọi; nó không tự tìm hay gọi một đối tượng đích khác.
+If the proxy fronts a target object, the handler also needs to clearly decide which methods are forwarded to the target object and which default methods are executed on the proxy. `invokeDefault` runs the interface body with the proxy as the receiver; it does not look up or invoke another target object on its own.
 
-## 6. Ghi nhớ
+## 6. Key takeaways
 
-- Dynamic proxy chuyển lời gọi phương thức đến `InvocationHandler`, kể cả khi phương thức có phần thân mặc định.
-- `Method.isDefault()` giúp nhận biết default method.
-- Từ Java 16, `InvocationHandler.invokeDefault(proxy, method, args)` là API chuẩn để chạy default method trên proxy.
-- Đối tượng `Method` xác định interface và phần thân cụ thể sẽ được gọi; có thể chọn default method của interface cha nếu interface đó thuộc hệ kế thừa của proxy.
-- Lời gọi phương thức bên trong default method vẫn có thể quay lại handler vì `this` là proxy.
+- A dynamic proxy dispatches method calls to `InvocationHandler`, even when the method has a default body.
+- `Method.isDefault()` helps identify default methods.
+- From Java 16 onward, `InvocationHandler.invokeDefault(proxy, method, args)` is the standard API to run a default method on a proxy.
+- The `Method` object identifies the specific interface and body to invoke; a superinterface's default method can be selected if that interface belongs to the proxy's inheritance hierarchy.
+- Method calls inside a default method can still route back to the handler because `this` is the proxy.
 
-Khi xây dựng dynamic proxy trên JDK hiện đại, hãy xử lý default method một cách tường minh trong `InvocationHandler`. Cách này giúp giữ hành vi mặc định của interface và vẫn cho phép handler kiểm soát các lời gọi qua proxy.
+When building dynamic proxies on modern JDKs, handle default methods explicitly in `InvocationHandler`. This preserves the interface's default behavior while still letting the handler control calls going through the proxy.

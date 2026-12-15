@@ -1,82 +1,82 @@
-# Phân biệt ký tự thật trong dữ liệu với ký hiệu escape của Java text block
+# Distinguishing Literal Data Characters from Escape Sequences in Java Text Blocks
 
-> **Ngữ cảnh:** Java 15 chuẩn hóa text block (JEP 378). Kiến thức về escape và dữ liệu chuỗi trong bài này vẫn áp dụng cho Java 17+ và các JDK hiện đại. Điều quan trọng nhất: **ký tự xuất hiện trong mã nguồn Java không nhất thiết là ký tự nằm trong `String` khi chạy**.
+> **Context:** Java 15 standardized text blocks (JEP 378). Knowledge of escapes and string data in this lesson still applies to Java 17+ and modern JDKs. Most importantly: **the characters shown in Java source code are not necessarily the characters held in the `String` at runtime**.
 
-## 1. Hai cấp độ phải đọc riêng: mã nguồn và giá trị của chuỗi
+## 1. Two Levels to Read Separately: Source Code and String Value
 
-Giả sử trong trình soạn thảo ta nhìn thấy `\n`. Có ít nhất hai cách hiểu rất khác nhau:
+Suppose we see `\n` in an editor. There are at least two very different interpretations:
 
-- **Ký hiệu escape ở mã nguồn Java:** `\n` trong một string literal hoặc text block biểu diễn **một ký tự xuống dòng LF**, có mã Unicode **U+000A**. Dấu gạch chéo ngược và chữ `n` chỉ là cách *viết* ký tự này trong source.
-- **Hai ký tự dữ liệu thật:** một dấu gạch chéo ngược `\` (U+005C), tiếp theo là chữ `n` (U+006E). Muốn có đúng hai ký tự đó trong một literal Java, thông thường phải viết `\\n`.
+- **Escape sequence in Java source:** `\n` inside a string literal or text block represents **one line feed character LF**, with Unicode code point **U+000A**. The backslash and letter `n` are merely how this character is *written* in source.
+- **Two literal data characters:** a backslash `\` (U+005C) followed by the letter `n` (U+006E). To hold those exact two characters in a Java literal, you ordinarily write `\\n`.
 
-Dấu xuống dòng **thực sự giữa hai dòng** trong phần nội dung text block cũng trở thành ký tự LF của `String` (sau chuẩn hóa dòng). Vì vậy, ký tự LF được tạo bởi hai cách viết khác nhau:
+An **actual line break between two lines** inside a text block's content also becomes an LF character in the `String` (after line normalization). Thus, an LF character can be produced by two different ways of writing it:
 
 ~~~java
-// Hai đoạn minh họa bên trong phương thức; dấu đóng đặt cùng dòng cuối.
+// Two illustrative snippets inside a method; closing delimiter on the final line.
 String physicalLine = """
         A
         B""";
 String escapeLine = "A\nB";
 ~~~
 
-Hai chuỗi trên **bằng nhau**: mỗi chuỗi gồm `'A'`, LF, `'B'`, tổng cộng **3 UTF-16 code units**. Ngược lại:
+These two strings are **equal**: each consists of `'A'`, LF, `'B'`, totaling **3 UTF-16 code units**. By contrast:
 
 ~~~java
 String literalSlashN = "A\\nB";
 ~~~
 
-`literalSlashN` gồm `'A'`, `'\\'`, `'n'`, `'B'`: **4 UTF-16 code units**; không có xuống dòng giữa A và B.
+`literalSlashN` consists of `'A'`, `'\\'`, `'n'`, `'B'`: **4 UTF-16 code units**; there is no line break between A and B.
 
-Bảng so sánh chính xác:
+Exact comparison table:
 
-| Viết trong mã nguồn Java | Giá trị lúc chạy | `length()` |
+| Written in Java source | Runtime value | `length()` |
 | --- | --- | ---: |
-| `"A\nB"` | Chữ A, **LF**, chữ B | 3 |
-| `"A\\nB"` | Chữ A, **backslash**, chữ n, chữ B | 4 |
-| Text block có A và B trên **hai dòng nguồn**, dấu đóng sau B | Chữ A, **LF**, chữ B | 3 |
+| `"A\nB"` | Letter A, **LF**, letter B | 3 |
+| `"A\\nB"` | Letter A, **backslash**, letter n, letter B | 4 |
+| Text block with A and B on **two source lines**, closing delimiter after B | Letter A, **LF**, letter B | 3 |
 | `"A\tB"` | A, **tab** (U+0009), B | 3 |
-| `"A\\tB"` | A, **backslash**, chữ t, B | 4 |
+| `"A\\tB"` | A, **backslash**, letter t, B | 4 |
 | `"A\sB"` | A, **space** (U+0020), B | 3 |
 
-**Lưu ý:** bảng biểu diễn *source* trong code span, không phải một hệ thống escape riêng của Markdown. Đặc biệt, nhìn thấy hai ký tự `\` + `n` khi hiển thị có thể chỉ là cách một logger/JSON serializer *biểu diễn* LF. Hãy xem giá trị thực hoặc mã ký tự để phân biệt.
+**Note:** the table shows *source* inside code spans, not a separate Markdown escaping system. In particular, seeing two characters `\` + `n` in output might just be how a logger or JSON serializer *renders* an LF. Inspect the actual value or character codes to tell them apart.
 
-## 2. Escape hoạt động trong text block như thế nào?
+## 2. How Do Escapes Work Inside Text Blocks?
 
-Text block được mở bằng ba dấu nháy kép `"""`, bắt buộc có dấu xuống dòng sau dấu mở, và tạo ra một `String` như literal `"..."` thông thường.
+A text block opens with three double quotes `"""`, requires a line break after the opening delimiter, and produces a `String` just like an ordinary `"..."` literal.
 
-Quy trình biên dịch nội dung text block cần hiểu theo đúng thứ tự:
+The compilation pipeline for text block content must be understood in its exact order:
 
-1. **Chuẩn hóa line terminator** trong phần nội dung về LF (`\n`), bất kể file nguồn được lưu với CRLF hay LF.
-2. **Loại bỏ incidental indentation**: phần thụt lề phụ do text block được đặt sâu trong file Java, và phần trailing whitespace không được bảo vệ.
-3. **Diễn giải escape sequence**: những tổ hợp như `\n`, `\t`, `\s`, `\\`, `\"` hoặc dấu `\` ngay trước một line terminator được chuyển thành ký tự/hiệu ứng tương ứng.
+1. **Line-terminator normalization** in the content to LF (`\n`), regardless of whether the source file is saved with CRLF or LF.
+2. **Incidental whitespace removal**: extra indentation caused by the text block's nesting in the Java file, along with unprotected trailing whitespace.
+3. **Escape sequence translation**: combinations such as `\n`, `\t`, `\s`, `\\`, `\"`, or `\` right before a line terminator are converted into their corresponding characters or effects.
 
-Thứ tự này rất quan trọng. Ví dụ, `\s` được giải mã **sau khi** Java loại trailing whitespace, nhờ đó có thể bảo toàn một dấu cách cuối dòng mà compiler sẽ loại nếu viết trực tiếp.
+This order matters greatly. For instance, `\s` is decoded **after** Java strips trailing whitespace, allowing it to preserve a trailing space that the compiler would drop if typed directly.
 
-### Escape thông dụng, còn hợp lệ trên JDK hiện đại
+### Common Escapes Still Valid on Modern JDKs
 
-| Escape trong source | Giá trị tạo ra | Trường hợp sử dụng |
+| Escape in source | Value produced | Use case |
 | --- | --- | --- |
-| `\n` | LF, U+000A | Xuống dòng do người viết biểu diễn bằng escape |
-| `\r` | CR, U+000D | Dữ liệu thực sự đòi carriage return |
-| `\t` | Tab ngang, U+0009 | Dữ liệu có tab |
-| `\b` | Backspace, U+0008 | Ký tự điều khiển khi thật sự cần |
-| `\f` | Form feed, U+000C | Ký tự điều khiển khi thật sự cần |
-| `\"` | Dấu nháy kép `"` | Escape dấu nháy kép khi cần, đặc biệt khi có chuỗi dấu nháy liên tục |
-| `\'` | Dấu nháy đơn `'` | Cho phép, nhưng thường không cần trong text block |
-| `\\` | Một dấu gạch chéo ngược `\` | Đường dẫn, regex, JSON có escape |
-| `\s` | Một dấu cách U+0020 | Giữ khoảng trắng cuối dòng có chủ ý |
-| Dấu `\` ngay trước line terminator | **Không có** ký tự newline ở ranh giới đó | Nối các dòng nguồn thành một dòng dữ liệu |
-| Một số dạng escape bát phân như `\040` | Ký tự ứng với giá trị bát phân | Có hỗ trợ; với nhu cầu giữ dấu cách, `\s` thường dễ hiểu hơn |
+| `\n` | LF, U+000A | Newline written explicitly by the author via escape |
+| `\r` | CR, U+000D | Data specifically requiring carriage return |
+| `\t` | Horizontal tab, U+0009 | Data containing tabs |
+| `\b` | Backspace, U+0008 | Control character when genuinely needed |
+| `\f` | Form feed, U+000C | Control character when genuinely needed |
+| `\"` | Double quote `"` | Escaping a quote when needed, especially with consecutive quote sequences |
+| `\'` | Single quote `'` | Allowed, though usually unnecessary in text blocks |
+| `\\` | One backslash `\` | File paths, regex, escaped JSON |
+| `\s` | One space U+0020 | Preserving intentional trailing whitespace |
+| `\` right before a line terminator | **No** newline character at that boundary | Joining source lines into a single data line |
+| Certain octal escapes such as `\040` | Character for the octal value | Supported; for preserving spaces, `\s` is usually clearer |
 
-Không phải mọi tổ hợp gạch chéo ngược đều được chấp nhận: `\q` không phải escape hợp lệ trong Java và gây **lỗi biên dịch**. Việc text block chứa nhiều dòng không biến nó thành **raw string**.
+Not every backslash combination is accepted: `\q` is not a valid Java escape and causes a **compile-time error**. Supporting multiple lines does not turn a text block into a **raw string**.
 
-### Ngoại lệ đáng nhớ: Unicode escape
+### Important Exception: Unicode Escapes
 
-Chuỗi ký tự dạng `\uXXXX` là cơ chế **Unicode escape ở bước xử lý nguồn Java trước khi phân tích token**, khác với các escape kể trên. Ví dụ, không nên dùng `\u000a` như một cách thay thế `\n` bên trong string literal: nó có thể biến thành dấu xuống dòng ở bước tiền xử lý nguồn và làm cú pháp Java sai. Khi cần LF trong dữ liệu chuỗi, dùng `\n` hoặc dòng thật trong text block. Khi dữ liệu đòi các ký tự `\`, `u`, `0`, ..., hãy xây dựng/escape chuỗi theo đúng hợp đồng của định dạng đích; đừng suy đoán từ cách nhìn trong IDE.
+Sequences of the form `\uXXXX` belong to Java's **source-level Unicode escape mechanism prior to tokenization**, which differs from the escapes listed above. For example, never use `\u000a` as a substitute for `\n` inside a string literal: it can become a real line break during source preprocessing and break Java syntax. When you need an LF in string data, use `\n` or an actual line in a text block. When data requires the literal characters `\`, `u`, `0`, ..., construct/escape the string according to the target format's contract rather than guessing from how it looks in an IDE.
 
-## 3. Một ký tự xuống dòng có thể được biểu diễn theo nhiều cách
+## 3. A Single Newline Can Be Represented in Multiple Ways
 
-Đặt cả hai đoạn dưới trong một phương thức Java:
+Put both snippets inside a Java method:
 
 ~~~java
 String sourceLine = """
@@ -87,9 +87,9 @@ String escapeLine = "first\nsecond";
 boolean same = sourceLine.equals(escapeLine); // true
 ~~~
 
-Ký tự LF trong `sourceLine` xuất phát từ **ranh giới dòng vật lý** của text block; LF trong `escapeLine` xuất phát từ **ký hiệu `\n`** trong mã nguồn. Nhưng giá trị cuối cùng bằng nhau.
+The LF character in `sourceLine` comes from the **physical line boundary** of the text block; the LF in `escapeLine` comes from the **`\n` notation** in source code. Yet the final values are equal.
 
-Text block với dấu đóng trên **dòng riêng** thường có thêm LF cuối:
+A text block with its closing delimiter on **its own line** normally includes an additional trailing LF:
 
 ~~~java
 String withFinalLf = """
@@ -100,25 +100,25 @@ String withFinalLf = """
 boolean exact = withFinalLf.equals("first\nsecond\n"); // true
 ~~~
 
-Dấu đóng ngay sau chữ `second` sẽ không thêm LF cuối dòng. Khi xác minh chuỗi, hãy luôn xem xét **LF giữa hai dòng** và **LF ở cuối** như hai điều kiện riêng.
+Placing the closing delimiter right after `second` does not add a trailing LF. When verifying strings, always check **the LF between lines** and **the trailing LF at the end** as two separate conditions.
 
-### “Nhìn thấy `\n` trên console” chưa nói lên dữ liệu thật
+### "Seeing `\n` on the Console" Does Not Reveal the Real Data
 
-Ví dụ:
+Example:
 
 ~~~java
 String actualLf = "A\nB";
 String writtenSlashN = "A\\nB";
 ~~~
 
-- `System.out.println(actualLf)` sẽ in A và B trên **hai dòng**.
-- `System.out.println(writtenSlashN)` sẽ in **một dòng** có chữ `A\nB`.
+- `System.out.println(actualLf)` prints A and B on **two lines**.
+- `System.out.println(writtenSlashN)` prints **one line** showing `A\nB`.
 
-Tuy nhiên, một API log hoặc trình xem JSON có thể *escape lại* LF thành chuỗi nhìn thấy `\n` để dễ đọc, dù dữ liệu ban đầu chứa ký tự LF thật. Muốn kiểm tra chắc chắn, đo `length()` và đọc `charAt`/`codePointAt` hoặc dùng một biểu diễn đã quy ước, thay vì tin hình thức hiển thị.
+However, a logging API or JSON viewer may *re-escape* LF into the visible sequence `\n` for readability, even when the underlying data holds an actual LF character. To verify with certainty, measure `length()` and check `charAt`/`codePointAt` or use a defined visible representation rather than trusting visual appearance.
 
-## 4. Backslash trong text block: viết gì để giá trị chứa đúng dấu `\`?
+## 4. Backslashes in Text Blocks: What to Write to Keep Literal `\`?
 
-Đối chiếu ba đoạn (đặt trong một phương thức):
+Compare three snippets (placed inside a method):
 
 ~~~java
 String newline = """
@@ -132,77 +132,77 @@ String physicalNewline = """
         B""";
 ~~~
 
-Kết quả:
+Results:
 
-- `newline` và `physicalNewline` đều là ba ký tự `A`, LF, `B`.
-- `rawSlashN` chứa bốn ký tự `A`, backslash, `n`, `B`.
-- `newline.equals(physicalNewline)` trả về `true`.
-- `newline.equals(rawSlashN)` trả về `false`.
+- `newline` and `physicalNewline` both consist of the three characters `A`, LF, `B`.
+- `rawSlashN` contains four characters: `A`, backslash, `n`, `B`.
+- `newline.equals(physicalNewline)` returns `true`.
+- `newline.equals(rawSlashN)` returns `false`.
 
-**Quy tắc thực hành:** muốn chèn một backslash **thật** vào chuỗi Java, hãy dùng `\\` trong mã nguồn, kể cả khi viết text block. Điều này đặc biệt quan trọng với đường dẫn Windows, regex, JSON escape và mã nguồn khác được nhúng dưới dạng văn bản.
+**Practical rule:** to insert a **literal** backslash into a Java string, write `\\` in source code, even inside a text block. This is especially important for Windows paths, regexes, JSON escapes, and embedded source code stored as text.
 
-Ví dụ đường dẫn Windows:
+Windows path example:
 
 ~~~java
 String path = """
         C:\\work\\data.txt""";
 ~~~
 
-Giá trị chứa các dấu `\` thực trước `work` và `data.txt`. Nếu viết `C:\work\data.txt`, một số tổ hợp có thể là escape Java hợp lệ với ý nghĩa khác, hoặc là escape không hợp lệ gây lỗi biên dịch.
+The value contains literal `\` characters before `work` and `data.txt`. If you wrote `C:\work\data.txt`, some combinations might be valid Java escapes with different meanings, or invalid escapes that cause compile errors.
 
-## 5. JSON: dữ liệu escape qua **hai ngôn ngữ**
+## 5. JSON: Escaped Data Across **Two Languages**
 
-JSON và Java đều có quy tắc escape riêng, nhưng chúng xử lý ở **hai giai đoạn khác nhau**.
+Both JSON and Java have their own escape rules, and they are processed at **two different stages**.
 
-Mục tiêu: tạo một *văn bản JSON hợp lệ* chứa chuỗi JSON `"line1\nline2"`, trong đó JSON dùng hai ký tự `\` và `n` để biểu diễn newline trong giá trị trường.
+Goal: create *valid JSON text* containing the JSON string `"line1\nline2"`, where JSON uses the two characters `\` and `n` to represent a newline in the field value.
 
 ~~~java
 String jsonText = """
         {"message":"line1\\nline2"}""";
 ~~~
 
-Giải thích theo hai tầng:
+Two-layer explanation:
 
-1. **Java biên dịch text block:** `\\` của Java trở thành **một backslash thật**. Giá trị `jsonText` là các ký tự của JSON text, trong đó còn tổ hợp `\n` **hai ký tự** ở vị trí giữa `line1` và `line2`.
-2. **JSON parser xử lý văn bản JSON:** bên trong một JSON string, `\n` được hiểu là một ký tự newline trong **giá trị dữ liệu đã parse**.
+1. **Java compiles the text block:** Java's `\\` becomes **one literal backslash**. The value of `jsonText` is the characters of the JSON text, still containing the **two-character** `\n` sequence between `line1` and `line2`.
+2. **The JSON parser processes the JSON text:** inside a JSON string, `\n` is interpreted as a newline character in the **parsed data value**.
 
-Vì vậy, `jsonText.contains("\\n")` là `true`, nhưng `jsonText.contains("\n")` là `false` (ví dụ đặt dấu đóng cùng dòng, không có LF cuối).
+Thus, `jsonText.contains("\\n")` is `true`, while `jsonText.contains("\n")` is `false` (for example, when placing the closing delimiter on the same line with no trailing LF).
 
-### Sai khác gây JSON không hợp lệ
+### Subtle Difference That Produces Invalid JSON
 
 ~~~java
 String invalidJson = """
         {"message":"line1\nline2"}""";
 ~~~
 
-Lúc này Java đã thay `\n` thành **LF thật bên trong cặp nháy JSON**. Theo cú pháp JSON, dấu xuống dòng điều khiển không được viết trực tiếp bên trong JSON string; văn bản này **không hợp lệ**.
+Here Java replaced `\n` with a **real LF inside the JSON quotes**. Under JSON syntax, unescaped control newlines cannot appear directly inside a JSON string; this text is **invalid**.
 
-### Khi nào nên dùng JSON serializer?
+### When Should You Use a JSON Serializer?
 
-Text block phù hợp cho **JSON tĩnh** hoặc mẫu phục vụ học/test. Nếu dữ liệu đến từ người dùng hoặc chứa dấu nháy, backslash, ký tự điều khiển, **đừng ghép trực tiếp** thành JSON bằng `+` hay `formatted` mà không escape. Hãy dùng thư viện serializer JSON để nó thực hiện escaping theo đặc tả JSON. Escape của Java và escape của JSON không thay thế được nhau.
+Text blocks are great for **static JSON** or templates for learning/testing. If data comes from users or may contain quotes, backslashes, or control characters, **do not concatenate it directly** into JSON with `+` or `formatted` without escaping. Use a JSON serializer library so escaping follows the JSON specification. Java escapes and JSON escapes do not substitute for one another.
 
-## 6. HTML, regex và source code có yêu cầu khác nhau
+## 6. HTML, Regex, and Source Code Have Different Requirements
 
-Một số ví dụ đối chiếu:
+A few side-by-side examples:
 
-| Dữ liệu mong muốn lúc chạy | Viết trong Java text block | Lý do |
+| Desired runtime data | Written in Java text block | Reason |
 | --- | --- | --- |
-| Hai ký tự backslash và n | `\\n` | Java cần escape backslash |
-| Một dấu tab thật | `\t` hoặc tab thật trong nội dung | Cả hai tạo U+0009, nhưng tab thật gây khó kiểm tra thụt lề |
-| Ba ký tự `\`, `d`, `+` để đưa vào regex engine | `\\d+` | Java giữ lại backslash; regex engine mới hiểu `\d` |
-| Dấu nháy kép `"` trong HTML/JSON | `"` | Dấu nháy kép đơn thường dùng trực tiếp trong text block |
-| Chuỗi dấu nháy có thể tạo `"""` trong nội dung | Escape một dấu phù hợp, chẳng hạn `\"""` | Tránh bị parser coi là dấu kết thúc text block |
-| Dấu cách ở cuối dòng có chủ ý | `\s` sau ký tự cuối | Được thêm sau bước Java loại trailing whitespace |
+| Two characters: backslash and `n` | `\\n` | Java requires escaping the backslash |
+| One literal tab | `\t` or an actual tab in content | Both yield U+0009, though literal tabs make indentation hard to verify |
+| Three characters `\`, `d`, `+` passed to regex engine | `\\d+` | Java keeps the backslash; the regex engine interprets `\d` |
+| Double quote `"` in HTML/JSON | `"` | Single double quotes can usually be written directly in a text block |
+| Sequence of quotes that could form `"""` in content | Escape an appropriate quote, e.g. `\"""` | Prevents the parser from treating it as the closing text block delimiter |
+| Intentional space at the end of a line | `\s` after the last character | Added after Java strips trailing whitespace |
 
-Một thắc mắc thường gặp: HTML **không có** quy tắc “backslash trong Java text block tự thành HTML escape”. Ví dụ `&lt;` là HTML entity được xử lý theo quy tắc HTML; nó không phải escape của Java. Dữ liệu phải đi qua đúng parser ở đúng lớp.
+A common question: HTML has **no** rule where "a backslash in a Java text block automatically becomes an HTML escape." For example, `&lt;` is an HTML entity processed by HTML rules; it is not a Java escape. Data must pass through the right parser at the right layer.
 
-Với regex, ngược lại, một dấu backslash ở runtime thường cần thiết vì regex engine dùng nó làm meta syntax; để có được dấu đó trong literal Java, mã nguồn phải escape thêm một tầng.
+With regex, conversely, a backslash at runtime is often needed because the regex engine uses it as metasyntax; to get that character into a Java literal, source code must escape one extra layer.
 
-## 7. `\s`, khoảng trắng cuối dòng và nối dòng bằng `\`
+## 7. `\s`, Trailing Whitespace, and Line Continuation with `\`
 
-### 7.1. Giữ dấu cách cuối dòng có chủ ý
+### 7.1. Preserving Intentional Trailing Spaces
 
-Thông thường, trailing spaces trong phần text block sẽ bị loại khi compiler xử lý incidental whitespace. Muốn giữ một dấu cách ở cuối dòng, có thể dùng `\s`:
+Normally, trailing spaces in a text block are stripped when the compiler removes incidental whitespace. To preserve a space at the end of a line, use `\s`:
 
 ~~~java
 String value = """
@@ -212,11 +212,11 @@ String value = """
 boolean correct = value.equals("A \nB"); // true
 ~~~
 
-Dấu cách sau A không “vô tình còn sót” trong source; chính `\s` tạo ra một **ký tự space thật** sau khi bước strip trailing whitespace kết thúc. Điều này hữu ích trong dữ liệu có yêu cầu chính xác về độ rộng dòng. Không lạm dụng trailing spaces vì người đọc khó nhận ra chúng và nhiều công cụ sẽ tự xóa.
+The space after `A` is not "accidentally left over" in the source; `\s` itself creates a **real space character** after trailing-whitespace stripping completes. This is helpful for data with exact line-width requirements. Do not overuse trailing spaces, as readers struggle to see them and many tools strip them automatically.
 
-### 7.2. Nối hai dòng nguồn thành một dòng dữ liệu
+### 7.2. Joining Two Source Lines into One Data Line
 
-Đặt `\` **ngay trước dấu kết thúc một dòng nguồn** để không đưa line terminator đó vào chuỗi:
+Place `\` **immediately before a source line's terminator** to omit that line terminator from the string:
 
 ~~~java
 String joined = """
@@ -226,22 +226,22 @@ String joined = """
 boolean exact = joined.equals("HelloWorld"); // true
 ~~~
 
-Đây là cú pháp escape ở mức Java: editor hiển thị **hai dòng**, nhưng giá trị chuỗi chỉ có **một dòng** và không tự thêm dấu cách. Nếu cần dấu cách giữa hai từ, hãy cung cấp ký tự space một cách có chủ đích. Đừng nhầm với ký hiệu `\n`, vì `\n` **tạo** LF, còn `\` trước line terminator **loại** LF.
+This is Java-level escape syntax: the editor shows **two lines**, yet the string value has only **one line** and no space is inserted automatically. If you want a space between the two words, provide the space character deliberately. Do not confuse this with `\n`, since `\n` **creates** an LF while `\` before a line terminator **removes** the LF.
 
-### 7.3. Dấu nháy kép
+### 7.3. Double Quotes
 
-Trong text block:
+Inside a text block:
 
 ~~~java
 String html = """
         <a href="https://example.org">Link</a>""";
 ~~~
 
-Không cần escape những dấu `"` đơn lẻ. Nếu cần biểu diễn ba dấu nháy kép liên tục để tạo mã nguồn có text block bên trong, phải escape phù hợp để chúng không kết thúc text block ngoài. Quy tắc này vẫn là quy tắc của **mã nguồn Java**, không phải HTML hoặc JSON.
+There is no need to escape isolated `"` characters. If you need to represent three consecutive double quotes to generate source code containing a text block, escape appropriately so they do not terminate the outer text block. This remains a **Java source code** rule, not an HTML or JSON rule.
 
-## 8. Chương trình Java chạy được: nhìn thấy các ký tự thật
+## 8. Runnable Java Program: Observing Actual Characters
 
-Lưu mã sau thành file **`EscapeDataDemo.java`**:
+Save the following code as **`EscapeDataDemo.java`**:
 
 ~~~java
 public class EscapeDataDemo {
@@ -282,14 +282,14 @@ public class EscapeDataDemo {
 }
 ~~~
 
-Chạy bằng JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac EscapeDataDemo.java
 java EscapeDataDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 equal LF: true
@@ -305,54 +305,54 @@ JSON has real LF: false
 translateEscapes length: 1
 ~~~
 
-Những con số then chốt:
+Key numbers:
 
-- **10** là mã thập phân của LF (U+000A).
-- **92** là mã thập phân của backslash (U+005C).
-- `translateEscapes()` là API của `String` (có từ Java 15) dùng để dịch một số escape nằm trong **dữ liệu chuỗi lúc chạy**. Nó **không phải** lệnh bật text block hay cơ chế tự động của mọi `String`. Với `"\\n"`, chuỗi lúc chạy dài 2; gọi `translateEscapes()` biến nó thành ký tự LF dài 1. Phương thức có thể ném ngoại lệ nếu escape text không hợp lệ, nên không dùng vô điều kiện trên dữ liệu người dùng.
+- **10** is the decimal code of LF (U+000A).
+- **92** is the decimal code of backslash (U+005C).
+- `translateEscapes()` is a `String` API (introduced in Java 15) for translating certain escapes in **runtime string data**. It is **not** a switch that enables text blocks or an automatic behavior on every `String`. For `"\\n"`, the runtime string has length 2; calling `translateEscapes()` turns it into a single LF character of length 1. The method can throw an exception if the escape text is invalid, so never call it unconditionally on user data.
 
-Có thể kiểm tra biên dịch ở mức Java 15 bằng JDK còn hỗ trợ `--release 15`:
+You can verify compilation at the Java 15 language level using a JDK that supports `--release 15`:
 
 ~~~bash
 javac --release 15 EscapeDataDemo.java
 ~~~
 
-Bài này không dùng tính năng preview và không phụ thuộc API đã lỗi thời.
+This lesson uses no preview features and relies on no deprecated APIs.
 
-## 9. Cách kiểm tra chuỗi khi debugger, log hoặc JSON hiển thị khác nhau
+## 9. How to Inspect Strings When Debuggers, Logs, or JSON Display Differently
 
-Giả sử một log ghi:
+Suppose a log prints:
 
 ~~~text
 A\nB
 ~~~
 
-Không thể kết luận ngay giá trị Java thật có LF hay có hai ký tự `\`, `n`. Hãy thực hiện:
+You cannot immediately conclude whether the real Java value contains an LF or the two characters `\`, `n`. Follow these steps:
 
-1. **Xác định lớp biểu diễn:** đây là nội dung trong source code, giá trị `String` lúc chạy, chuỗi JSON trên mạng hay màn hình log đã escape?
-2. **Đếm và đọc mã ký tự:** `length()`, `charAt(i)`, `codePointAt(i)` (khi cần Unicode đầy đủ) giúp xác nhận byte/character theo mục tiêu. Với LF, giá trị số thường được dùng để kiểm tra là 10.
-3. **So sánh với literal chính xác:** `value.equals("A\nB")` so với `value.equals("A\\nB")`.
-4. **Kiểm tra parser thứ hai:** nếu string còn được đưa cho JSON parser, regex engine, SQL engine hoặc template engine, cần thêm một tầng diễn giải.
-5. **Kiểm soát charset khi xét byte:** `String` là dữ liệu ký tự UTF-16 ở mức API; byte thực khi ghi file/truyền mạng phụ thuộc charset, ví dụ `getBytes(StandardCharsets.UTF_8)`. Không nhầm `String.length()` với kích thước byte UTF-8, đặc biệt với tiếng Việt hoặc emoji.
+1. **Identify the representation layer:** is this source code content, runtime `String` value, JSON over the wire, or an escaped log display?
+2. **Count and read character codes:** `length()`, `charAt(i)`, and `codePointAt(i)` (for full Unicode) confirm the target bytes/characters. For LF, the numeric code to check is 10.
+3. **Compare against exact literals:** `value.equals("A\nB")` versus `value.equals("A\\nB")`.
+4. **Check downstream parsers:** if the string is passed to a JSON parser, regex engine, SQL engine, or template engine, there is an additional interpretation layer.
+5. **Account for charsets when checking bytes:** `String` holds UTF-16 character data at the API level; actual bytes when writing files or sending over the network depend on the charset, such as `getBytes(StandardCharsets.UTF_8)`. Do not confuse `String.length()` with UTF-8 byte length, especially with Vietnamese text or emojis.
 
-Một hàm hỗ trợ tự viết có thể hiển thị code point dưới dạng số/hex mà không phụ thuộc vào console đang escape như thế nào; tuy nhiên với các ví dụ ASCII và LF trong bài, `charAt` đã đủ để phân biệt.
+A custom helper can display code points in decimal/hex independently of how the console escapes characters; however, for the ASCII and LF examples here, `charAt` is enough to distinguish them.
 
-## 10. Lỗi phổ biến và cách khắc phục
+## 10. Common Mistakes and Fixes
 
-| Nhầm lẫn | Hệ quả | Cách sửa |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `\n` trong nguồn Java là hai ký tự lúc chạy | So sánh, độ dài và newline sai | Phân biệt source notation với runtime character; đo `length()` |
-| Nghĩ text block là raw string | Backslash bị xử lý ngoài ý muốn | Dùng `\\` nếu muốn giữ một backslash thật |
-| Nghĩ cứ nhìn thấy `\n` trong JSON log nghĩa là dữ liệu không xuống dòng | Đánh giá sai payload | Xác định tầng serialize/escape; kiểm tra dữ liệu trước hoặc sau khi parse |
-| Viết `\n` của Java trực tiếp bên trong một JSON string rồi cho là JSON hợp lệ | LF thật khiến JSON string không hợp lệ | Viết `\\n` trong nguồn Java hoặc dùng JSON serializer |
-| Trộn `\n` và dấu xuống dòng thực mà không tính LF cuối | Dư/thừa newline làm hỏng snapshot | Quyết định vị trí dấu đóng `"""` và test chuỗi chính xác |
-| Giữ khoảng trắng cuối dòng bằng space vô hình | Compiler strip mất | Dùng `\s` khi thực sự cần trailing space |
-| Dùng `\u000a` để tạo newline trong literal | Unicode escape xảy ra quá sớm, có thể phá source | Dùng `\n` hoặc line terminator thực trong text block |
-| Nhầm `translateEscapes()` với cách đọc raw/JSON chuẩn | Dịch dữ liệu không có chủ đích hoặc gặp escape lỗi | Chỉ gọi khi hợp đồng dữ liệu thực sự yêu cầu cú pháp escape của Java |
+| Thinking `\n` in Java source is two characters at runtime | Wrong comparisons, lengths, and newlines | Distinguish source notation from runtime characters; check `length()` |
+| Thinking a text block is a raw string | Backslashes are processed unexpectedly | Use `\\` if you want to keep a literal backslash |
+| Thinking seeing `\n` in a JSON log means there is no newline | Misjudging payload contents | Identify the serialization/escape layer; inspect data before or after parsing |
+| Writing Java's `\n` directly inside a JSON string thinking it is valid JSON | Real LF makes the JSON string invalid | Write `\\n` in Java source or use a JSON serializer |
+| Mixing `\n` and physical line breaks without counting trailing LF | Extra newlines break snapshots | Decide closing `"""` placement and test exact string values |
+| Preserving trailing spaces with invisible spaces | Stripped by the compiler | Use `\s` when trailing spaces are genuinely needed |
+| Using `\u000a` to create a newline in a literal | Unicode escapes run too early and can break source | Use `\n` or a physical line break in a text block |
+| Confusing `translateEscapes()` with reading raw/JSON data | Translates unintended data or fails on invalid escapes | Call only when the data contract actually requires Java escape syntax |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Xác định độ dài:
+**Exercise 1.** Determine the lengths:
 
 ~~~java
 String a = "\n";
@@ -362,29 +362,29 @@ String c = """
         Y""";
 ~~~
 
-**Đáp án:** `a.length() == 1`; `b.length() == 2`; `c.length() == 3`.
+**Answer:** `a.length() == 1`; `b.length() == 2`; `c.length() == 3`.
 
-**Bài 2.** Vì sao `"A\nB"` và text block chứa A, B trên hai dòng có thể bằng nhau?
+**Exercise 2.** Why can `"A\nB"` and a text block with A and B on two lines be equal?
 
-**Đáp án:** cả hai có cùng dữ liệu ký tự `A`, LF, `B`. Ký hiệu escape của source và ký tự thực ở dòng text block dẫn tới cùng giá trị `String`.
+**Answer:** Both contain the same character data `A`, LF, `B`. Source escape notation and a physical line in a text block produce the same `String` value.
 
-**Bài 3.** Muốn một JSON parser nhận `{"message":"A\nB"}` dưới dạng **văn bản JSON có backslash+n** ở vị trí giữa A và B, mã nguồn Java text block cần viết mấy backslash?
+**Exercise 3.** To pass `{"message":"A\nB"}` to a JSON parser as **JSON text containing backslash+n** between A and B, how many backslashes must be written in the Java text block source?
 
-**Đáp án:** viết `\\n` trong source Java (hai backslash). Bước Java chuyển thành một backslash thật; bước JSON parser mới hiểu escape `\n`.
+**Answer:** Write `\\n` in Java source (two backslashes). Java's step produces one literal backslash; the JSON parser then interprets the `\n` escape.
 
-**Bài 4.** Hai câu sau có tương đương không: “`\n` tạo newline” và “`\` ở cuối dòng loại newline”?
+**Exercise 4.** Are these two statements equivalent: "`\n` creates a newline" and "`\` at the end of a line removes a newline"?
 
-**Đáp án:** **Không**. `\n` ở mã nguồn tạo ký tự LF trong giá trị; `\` ngay trước line terminator của text block nối hai dòng nguồn mà không đưa LF đó vào giá trị.
+**Answer:** **No**. `\n` in source creates an LF character in the value; `\` right before a text block's line terminator joins two source lines without adding that LF to the value.
 
-**Bài 5.** Một chuỗi được in bởi `System.out.print` nhưng debugger cho thấy `\\n`. Nó có newline thật không?
+**Exercise 5.** A string is printed with `System.out.print`, yet the debugger shows `\\n`. Does it contain a real newline?
 
-**Đáp án:** chưa đủ dữ kiện; debugger có thể đang hiển thị *biểu diễn escape*. Kiểm tra ký tự/mã số tại vị trí đó hoặc đối chiếu với literal mong đợi.
+**Answer:** Not enough information; the debugger may be showing an *escaped representation*. Inspect the character/code point at that index or compare against the expected literal.
 
-## 12. Tài liệu chuẩn có thể dùng lâu dài
+## 12. Long-Term Reference Documentation
 
-- **JEP 378 — Text Blocks (hoàn thiện trong Java 15):** https://openjdk.org/jeps/378
+- **JEP 378 — Text Blocks (finalized in Java 15):** https://openjdk.org/jeps/378
 - **Oracle — Programmer's Guide to Text Blocks:** https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
 - **Java Language Specification — Text Blocks & Escape Sequences:** https://docs.oracle.com/javase/specs/
 - **Java SE API — `String.translateEscapes()`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html
 
-**Nguyên tắc:** luôn phân biệt ba thứ — **cách viết trong file `.java`**, **các ký tự thực trong `String`**, và **cách một hệ thống khác serialize/hiển thị `String`**. Escape là cách biểu diễn ở một tầng; kết quả ở tầng sau phải được kiểm tra như dữ liệu thật.
+**Rule of thumb:** always distinguish three things — **what is written in the `.java` file**, **the actual characters in `String`**, and **how another system serializes/displays that `String`**. Escapes are a representation at one layer; the result at the next layer must be verified as real data.

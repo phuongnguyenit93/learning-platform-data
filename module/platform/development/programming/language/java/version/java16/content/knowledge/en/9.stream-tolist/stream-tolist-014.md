@@ -1,12 +1,12 @@
-# Chi phí vật chất hóa toàn bộ Stream và giới hạn kích thước dữ liệu
+# The Cost of Materializing an Entire Stream and Limiting Data Size
 
-`Stream.toList()` là terminal operation: khi được gọi, pipeline bắt đầu xử lý dữ liệu và phương thức chỉ trả về sau khi đã thu thập các phần tử kết quả vào một `List`. Vì vậy, đây là thao tác **vật chất hóa toàn bộ kết quả** (*materialization*), không phải một view lazy đọc dữ liệu khi caller truy cập.
+`Stream.toList()` is a terminal operation: when invoked, the pipeline begins processing data and the method returns only after collecting the resulting elements into a `List`. Therefore, it is a full **materialization** operation, not a lazy view that reads data on demand when the caller accesses it.
 
-Với `n` phần tử đầu ra, danh sách phải giữ tham chiếu tới `n` phần tử, nên bộ nhớ dành cho kết quả tăng theo `O(n)`, chưa tính các object do pipeline tạo ra và bộ nhớ tạm của một số operation. Nếu nguồn rất lớn hoặc không giới hạn, `toList()` có thể tiêu thụ nhiều heap, làm tăng áp lực garbage collector hoặc khiến ứng dụng hết bộ nhớ. Chỉ dùng nó khi kích thước kết quả có giới hạn phù hợp và chương trình thực sự cần giữ toàn bộ kết quả.
+For `n` output elements, the list must hold references to `n` elements, so memory for the result grows as `O(n)`, excluding objects created by the pipeline and temporary memory used by certain operations. If the source is very large or unbounded, `toList()` can consume substantial heap, increase garbage collector pressure, or cause the application to run out of memory. Use it only when the result size has an appropriate bound and the program genuinely needs to hold the entire result.
 
-## 1. `toList()` tiêu thụ stream và giữ toàn bộ kết quả
+## 1. `toList()` consumes the stream and retains the full result
 
-Các intermediate operation như `filter`, `map` và `peek` thường mô tả pipeline; chúng không tự chạy toàn bộ dữ liệu ngay tại dòng khai báo. Terminal operation như `toList()` kích hoạt quá trình duyệt nguồn:
+Intermediate operations like `filter`, `map`, and `peek` generally describe the pipeline; they do not run across all data at the declaration line. A terminal operation like `toList()` triggers source traversal:
 
 ```java
 import java.util.List;
@@ -17,25 +17,25 @@ List<String> names = List.of("An", "Bình", "Chi").stream()
     .toList();
 ```
 
-Khi `toList()` hoàn tất:
+When `toList()` finishes:
 
-- Nguồn đã được tiêu thụ theo pipeline.
-- Các phần tử đầu ra được giữ trong danh sách kết quả.
-- Caller nhận được danh sách để có thể duyệt nhiều lần.
-- Stream nguồn đã dùng không thể tiếp tục gọi một terminal operation khác.
+- The source has been consumed according to the pipeline.
+- Output elements are retained in the resulting list.
+- Callers receive a list they can iterate over multiple times.
+- The consumed source stream cannot be used to invoke another terminal operation.
 
-Danh sách kết quả là unmodifiable theo hợp đồng API. Tuy nhiên, tính unmodifiable không làm giảm yêu cầu phải giữ các phần tử trong bộ nhớ. Nếu pipeline tạo ra một triệu phần tử, danh sách vẫn phải giữ một triệu phần tử đó để caller có thể truy cập sau khi phương thức trả về.
+The resulting list is unmodifiable per the API contract. However, being unmodifiable does not reduce the requirement to hold elements in memory. If the pipeline produces one million elements, the list must still hold those one million elements so callers can access them after the method returns.
 
-## 2. Chi phí bộ nhớ tăng theo số phần tử
+## 2. Memory cost grows with the number of elements
 
-Với một kết quả gồm `n` phần tử, có thể hình dung chi phí bộ nhớ gồm:
+For a result containing `n` elements, memory costs include:
 
-- Cấu trúc lưu trữ danh sách và các tham chiếu tới phần tử.
-- Object phần tử nếu pipeline tạo object mới, chẳng hạn qua `map()` tạo DTO.
-- Trạng thái hoặc bộ đệm của intermediate operation có trạng thái như `sorted()` và `distinct()`.
-- Bộ nhớ tạm phục vụ xử lý song song và kết hợp kết quả, tùy implementation và pipeline.
+- The list storage structure and references to elements.
+- Element objects if the pipeline creates new objects, such as via `map()` creating DTOs.
+- State or buffers of stateful intermediate operations like `sorted()` and `distinct()`.
+- Temporary memory for parallel processing and result combining, depending on the implementation and pipeline.
 
-Ví dụ sau tạo một object mới cho mỗi dòng và giữ tất cả object đó trong kết quả:
+The following example creates a new object per row and keeps all of those objects in the result:
 
 ```java
 import java.util.List;
@@ -49,24 +49,24 @@ List<UserSummary> summaries = source.stream()
     .toList();
 ```
 
-Ngoài cấu trúc danh sách, pipeline còn tạo các `UserSummary`. Nếu caller chỉ cần đếm số dòng hợp lệ hoặc tính tổng, tạo và giữ toàn bộ DTO là công việc không cần thiết.
+Beyond the list structure, the pipeline also allocates `UserSummary` instances. If the caller only needs to count valid rows or compute a sum, creating and retaining all DTOs is unnecessary work.
 
-Không có một con số byte cố định cho mỗi phần tử mà chương trình có thể dựa vào. Dung lượng phụ thuộc loại phần tử, kích thước object, implementation JDK, trạng thái pipeline và cách heap được quản lý. Hãy đo bằng dữ liệu gần với tải thực tế nếu cần lập ngân sách bộ nhớ.
+There is no fixed per-element byte count a program can rely on. Footprint depends on element types, object sizes, JDK implementation, pipeline state, and heap management. Measure with data close to realistic load if you need memory budgeting.
 
-## 3. Nguồn vô hạn có thể khiến `toList()` không bao giờ trả về
+## 3. Unbounded sources can prevent `toList()` from ever returning
 
-Một số stream được thiết kế để sinh dữ liệu không giới hạn, chẳng hạn `Stream.iterate()` hoặc `Stream.generate()` không có điều kiện dừng. Nếu gọi `toList()` trực tiếp trên nguồn như vậy, pipeline không có điểm kết thúc tự nhiên:
+Some streams are designed to generate unbounded data, such as `Stream.iterate()` or `Stream.generate()` without a termination condition. Calling `toList()` directly on such a source gives the pipeline no natural stopping point:
 
 ```java
 import java.util.stream.Stream;
 
 var numbers = Stream.iterate(1, number -> number + 1)
-    .toList(); // Không hoàn tất với nguồn vô hạn
+    .toList(); // Never finishes with an unbounded source
 ```
 
-Terminal operation phải chờ stream kết thúc để trả danh sách. Với nguồn vô hạn, nó tiếp tục yêu cầu phần tử và giữ kết quả ngày càng lớn, cuối cùng có thể làm cạn heap hoặc không bao giờ trả về.
+A terminal operation must wait for the stream to end to return the list. With an unbounded source, it keeps requesting elements and holding an ever-growing result, eventually exhausting heap or never returning.
 
-Nếu chỉ cần một số lượng phần tử xác định, hãy giới hạn trước khi thu thập:
+If only a fixed number of elements is needed, limit before collecting:
 
 ```java
 import java.util.List;
@@ -79,11 +79,11 @@ List<Integer> firstHundred = Stream.iterate(1, number -> number + 1)
 System.out.println(firstHundred.size()); // 100
 ```
 
-`limit(100)` làm pipeline chỉ phát ra tối đa 100 phần tử, nên danh sách kết quả có giới hạn kích thước. Cách này phù hợp khi nghiệp vụ thực sự chỉ cần một prefix hoặc một trang dữ liệu có số phần tử xác định.
+`limit(100)` restricts the pipeline to emitting at most 100 elements, keeping the resulting list bounded in size. This approach fits when business logic genuinely needs a prefix or a page of data with a known element count.
 
-## 4. `limit()` giới hạn số phần tử, không biến danh sách thành lazy
+## 4. `limit()` bounds element count; it does not make the list lazy
 
-`limit(n)` giúp giới hạn số phần tử đầu ra của pipeline. Nhưng sau khi gọi `toList()`, toàn bộ tối đa `n` phần tử đó vẫn được giữ trong danh sách:
+`limit(n)` bounds the number of elements emitted by the pipeline. After calling `toList()`, all up to `n` elements are still held in the list:
 
 ```java
 import java.util.List;
@@ -100,24 +100,24 @@ List<Event> recentEvents = eventStream
     .toList();
 ```
 
-Đây vẫn là materialization, chỉ là materialization có giới hạn 500 phần tử. Nếu `n` rất lớn, bộ nhớ vẫn tăng theo số phần tử được giữ.
+This is still materialization, merely materialization bounded to 500 elements. If `n` is very large, memory still scales with the retained elements.
 
-Các operation khác không thay thế giới hạn số lượng:
+Other operations do not substitute for a count limit:
 
-| Operation | Tác động khi kết hợp với `toList()` |
+| Operation | Impact when combined with `toList()` |
 | --- | --- |
-| `filter(predicate)` | Bỏ phần tử không đạt điều kiện, nhưng không bảo đảm số phần tử còn lại có giới hạn. |
-| `skip(n)` | Bỏ qua `n` phần tử đầu, sau đó vẫn thu thập toàn bộ phần còn lại. |
-| `distinct()` | Loại trùng lặp, nhưng phải theo dõi phần tử đã gặp; số giá trị duy nhất vẫn có thể rất lớn. |
-| `sorted()` | Sắp xếp kết quả; thường cần giữ dữ liệu để xác định thứ tự trước khi phát ra. |
-| `limit(n)` | Giới hạn tối đa số phần tử đầu ra còn `n`. |
-| `takeWhile(predicate)` | Với stream có encounter order, lấy prefix liên tiếp cho tới phần tử đầu tiên không đạt điều kiện. |
+| `filter(predicate)` | Drops elements failing the condition, but does not guarantee remaining elements are bounded. |
+| `skip(n)` | Skips the first `n` elements, then still collects all remaining elements. |
+| `distinct()` | Deduplicates, yet must track seen elements; the count of unique values can still be very large. |
+| `sorted()` | Sorts results; typically must retain data to determine order before emitting. |
+| `limit(n)` | Caps output elements at most `n`. |
+| `takeWhile(predicate)` | For an ordered stream, takes a contiguous prefix up to the first element failing the condition. |
 
-Đừng cho rằng `filter()` hoặc `distinct()` tự làm dữ liệu nhỏ. Chúng có thể giảm kích thước kết quả trong một số trường hợp, nhưng không đặt ra một giới hạn trên cố định.
+Do not assume `filter()` or `distinct()` automatically make data small. They can shrink result size in some cases, but impose no fixed upper bound.
 
-## 5. Phân biệt terminal operation có short-circuit với `toList()`
+## 5. Distinguishing short-circuiting terminal operations from `toList()`
 
-Một số terminal operation có thể dừng sớm khi đã biết kết quả. Chúng hữu ích khi không cần giữ toàn bộ phần tử:
+Some terminal operations can stop early once the answer is known. They are useful when you do not need to keep all elements:
 
 ```java
 import java.util.List;
@@ -140,26 +140,26 @@ var firstInvalidRecord = records.stream()
     .findFirst();
 ```
 
-`anyMatch()` có thể dừng khi tìm thấy phần tử thỏa điều kiện. `findFirst()` có thể dừng khi tìm được phần tử đầu tiên theo encounter order. Trái lại, `toList()` cần thu thập tất cả phần tử mà pipeline phát ra trước khi trả về.
+`anyMatch()` can stop as soon as it finds a matching element. `findFirst()` can stop as soon as it finds the first element in encounter order. In contrast, `toList()` must collect every element emitted by the pipeline before returning.
 
-Một số operation hữu ích khác khi không cần danh sách:
+Other useful operations when a list is not needed:
 
-| Nhu cầu | Operation phù hợp | Kết quả |
+| Need | Suitable operation | Result |
 | --- | --- | --- |
-| Kiểm tra có phần tử nào thỏa điều kiện | `anyMatch()` | `boolean` |
-| Kiểm tra mọi phần tử đều thỏa điều kiện | `allMatch()` | `boolean` |
-| Kiểm tra không có phần tử nào thỏa điều kiện | `noneMatch()` | `boolean` |
-| Lấy một phần tử đầu tiên | `findFirst()` | `Optional<T>` |
-| Lấy một phần tử bất kỳ | `findAny()` | `Optional<T>` |
-| Tính số lượng | `count()` | `long` |
-| Tính tổng số nguyên | `sum()` trên primitive stream | Giá trị số nguyên |
-| Tính thống kê số | `summaryStatistics()` | Đối tượng thống kê |
+| Check whether any element matches a condition | `anyMatch()` | `boolean` |
+| Check whether all elements match a condition | `allMatch()` | `boolean` |
+| Check whether no element matches a condition | `noneMatch()` | `boolean` |
+| Get the first element | `findFirst()` | `Optional<T>` |
+| Get any element | `findAny()` | `Optional<T>` |
+| Count elements | `count()` | `long` |
+| Sum integers | `sum()` on a primitive stream | Integer value |
+| Compute numeric statistics | `summaryStatistics()` | Statistics object |
 
-Các operation như `count()`, `min()` hoặc `max()` thường vẫn cần xét toàn bộ phần tử về mặt logic; chúng tránh tạo danh sách nhưng không nhất thiết dừng sớm. Một số pipeline có nguồn đã biết kích thước cho phép implementation tối ưu `count()` mà không duyệt từng phần tử, nên không nên dựa vào side effect trong intermediate operation để buộc chúng chạy. Short-circuiting là đặc tính riêng của từng operation, không phải terminal operation nào trả một giá trị nhỏ cũng tự động dừng sớm.
+Operations like `count()`, `min()`, or `max()` logically still need to examine all elements; they avoid creating a list, though they do not necessarily stop early. Some pipelines with sized sources let implementations optimize `count()` without traversing every element, so do not rely on side effects in intermediate operations to force execution. Short-circuiting is a specific property of individual operations, not an automatic behavior of every terminal operation returning a small value.
 
-## 6. Chỉ xử lý từng phần tử khi không cần giữ toàn bộ kết quả
+## 6. Process element by element when you do not need to retain all results
 
-Nếu mục tiêu là ghi log, gửi dữ liệu, cập nhật một hệ thống khác hoặc thực hiện một hành động cho từng phần tử, có thể xử lý trực tiếp trong terminal operation:
+If the goal is logging, sending data, updating another system, or performing an action per element, process directly in a terminal operation:
 
 ```java
 import java.util.List;
@@ -179,9 +179,9 @@ records.stream()
     .forEach(System.out::println);
 ```
 
-Ví dụ này không tạo một `List` chứa mọi record hợp lệ. Pipeline xử lý từng phần tử theo thứ tự của stream tuần tự và không giữ toàn bộ kết quả chỉ để duyệt sau đó.
+This example does not create a `List` containing every valid record. The pipeline processes each element in the sequential stream's order without holding the full result just to iterate over it afterward.
 
-Nếu action cần chạy theo encounter order, đặc biệt với parallel stream, dùng `forEachOrdered()`:
+If the action must run in encounter order, especially with a parallel stream, use `forEachOrdered()`:
 
 ```java
 import java.util.List;
@@ -201,13 +201,13 @@ records.parallelStream()
     .forEachOrdered(System.out::println);
 ```
 
-`forEach()` trên parallel stream không bảo đảm thứ tự action. `forEachOrdered()` bảo đảm thứ tự encounter nhưng có thể hạn chế khả năng song song. Cả hai đều không tự tích lũy kết quả thành một danh sách; tuy nhiên, action của bạn không nên tự giữ toàn bộ phần tử ở một collection khác nếu mục tiêu là giới hạn bộ nhớ.
+`forEach()` on a parallel stream does not guarantee action order. `forEachOrdered()` guarantees encounter order, though it can limit parallelism. Neither accumulates results into a list automatically; however, your action should not store all elements in another collection if the goal is limiting memory.
 
-Không dùng side effect để thay thế một pipeline thuần túy nếu có thể biểu đạt bằng `map`, `filter` hoặc `reduce`. Hãy dùng `forEach` khi mục tiêu thực sự là thực hiện một hành động cho từng phần tử.
+Do not use side effects to replace a pure pipeline when it can be expressed with `map`, `filter`, or `reduce`. Use `forEach` when the goal is genuinely performing an action for each element.
 
-## 7. Xử lý dữ liệu lớn theo từng batch
+## 7. Processing large data in batches
 
-Khi cần ghi dữ liệu theo lô, hãy giới hạn số phần tử giữ trong bộ nhớ cùng lúc. Ví dụ sau đọc file theo stream và gom tối đa 500 dòng vào một batch:
+When data must be written in batches, limit the number of elements held in memory at once. The following example streams a file and groups up to 500 lines per batch:
 
 ```java
 import java.io.IOException;
@@ -243,18 +243,18 @@ class BatchFileImporter {
     }
 
     private static void processBatch(List<String> batch) {
-        // Ghi batch vào database hoặc xử lý đồng bộ tại đây.
+        // Write batch to database or process synchronously here.
     }
 }
 ```
 
-Ở đây, chương trình chỉ giữ tối đa 500 dòng trong `batch` tại một thời điểm, cộng với bộ đệm đọc file và dữ liệu đang được `processBatch()` xử lý. Sau khi xử lý xong, `clear()` giải phóng các tham chiếu trong batch để chúng có thể được garbage collector thu hồi nếu không còn nơi nào giữ chúng.
+Here, the program holds at most 500 lines in `batch` at a time, plus file-reading buffers and data currently handled by `processBatch()`. After processing, `clear()` releases references in the batch so the garbage collector can reclaim them if nothing else retains them.
 
-Nếu `processBatch()` chuyển batch sang xử lý bất đồng bộ hoặc giữ lại tham chiếu, không được xóa rồi tái sử dụng list ngay. Khi đó hãy chuyển quyền sở hữu rõ ràng, hoặc truyền một bản sao cho tác vụ bất đồng bộ. Giới hạn batch chỉ có tác dụng khi consumer xử lý và giải phóng dữ liệu theo đúng vòng đời.
+If `processBatch()` hands the batch off to asynchronous processing or retains a reference, do not clear and reuse the list immediately. Transfer ownership explicitly or pass a copy to the asynchronous task. Batching limits only work when consumers process and release data according to the proper lifecycle.
 
-## 8. Đóng stream gắn với tài nguyên bên ngoài
+## 8. Closing streams tied to external resources
 
-Một số stream được tạo từ tài nguyên cần đóng, ví dụ `Files.lines()` và `Files.walk()`. Hãy dùng try-with-resources để bảo đảm tài nguyên được đóng khi pipeline kết thúc hoặc khi có exception:
+Some streams are backed by resources that must be closed, such as `Files.lines()` and `Files.walk()`. Use try-with-resources to ensure resources are closed when the pipeline finishes or when an exception occurs:
 
 ```java
 import java.io.IOException;
@@ -276,7 +276,7 @@ class FileLineProcessor {
 }
 ```
 
-Nếu dùng `toList()` trên file lớn:
+If using `toList()` on a large file:
 
 ```java
 import java.io.IOException;
@@ -295,16 +295,16 @@ class WholeFileProcessor {
     }
 
     private static void processAll(List<String> lines) {
-        System.out.println("Số dòng: " + lines.size());
+        System.out.println("Line count: " + lines.size());
     }
 }
 ```
 
-Toàn bộ dòng vẫn được giữ trong `allLines` sau khi stream đã đóng. Đóng stream giải phóng tài nguyên file; nó không giải phóng danh sách đang được caller giữ. Nếu không cần xử lý toàn bộ nội dung cùng lúc, hãy xử lý tuần tự hoặc theo batch như phần trước.
+All lines remain in `allLines` after the stream closes. Closing the stream releases the file resource; it does not release the list retained by the caller. If you do not need to process all contents at once, process sequentially or in batches as shown previously.
 
-## 9. Primitive stream và chi phí boxing
+## 9. Primitive streams and boxing overhead
 
-`IntStream`, `LongStream` và `DoubleStream` cung cấp operation chuyên biệt cho dữ liệu số nguyên thủy. Các primitive stream không có phương thức `toList()`; muốn tạo `List<Integer>`, cần chuyển sang `Stream<Integer>` bằng `boxed()`. Nếu chỉ cần tính toán, hãy giữ dữ liệu ở primitive stream thay vì chuyển thành object rồi thu vào `List`:
+`IntStream`, `LongStream`, and `DoubleStream` provide specialized operations for primitive numeric data. Primitive streams do not have a `toList()` method; to create a `List<Integer>`, you must convert to `Stream<Integer>` using `boxed()`. If you only need calculations, keep data in a primitive stream rather than boxing into objects and collecting into a `List`:
 
 ```java
 import java.util.IntSummaryStatistics;
@@ -317,7 +317,7 @@ IntSummaryStatistics statistics = IntStream.range(0, 1_000_000)
     .summaryStatistics();
 ```
 
-Nếu gọi `.boxed().toList()`, các giá trị primitive được boxing thành `Integer` trong `Stream<Integer>` và danh sách phải giữ các phần tử đó:
+If you call `.boxed().toList()`, primitive values are boxed into `Integer` objects in `Stream<Integer>` and the list must hold all those elements:
 
 ```java
 import java.util.List;
@@ -328,40 +328,40 @@ List<Integer> values = IntStream.range(0, 1_000_000)
     .toList();
 ```
 
-Chỉ chuyển sang object collection khi API hoặc nghiệp vụ cần danh sách object. Nếu mục tiêu là tính tổng, trung bình hoặc thống kê, dùng operation của primitive stream để tránh boxing và không cần vật chất hóa danh sách.
+Convert to an object collection only when an API or business requirement needs a list of objects. If the goal is computing a sum, average, or statistics, use primitive stream operations to avoid boxing and avoid materializing a list.
 
-## 10. Parallel stream có thể cần thêm bộ nhớ tạm
+## 10. Parallel streams may require extra temporary memory
 
-Parallel stream chia công việc thành nhiều phần. Với terminal operation thu thập kết quả, implementation có thể sử dụng các container trung gian hoặc bộ đệm rồi kết hợp chúng. Vì thế, không nên lập ngân sách bộ nhớ chỉ dựa trên kích thước danh sách cuối cùng.
+Parallel streams split work into multiple parts. With collecting terminal operations, the implementation may use intermediate containers or buffers and then combine them. Therefore, do not budget memory solely from the final list size.
 
-Các lưu ý thực tế:
+Practical notes:
 
-- `parallelStream().toList()` vẫn phải giữ toàn bộ kết quả cuối cùng.
-- Pipeline có operation trạng thái như `sorted()` có thể cần bộ nhớ để giữ dữ liệu trước khi phát kết quả.
-- Kết hợp nhiều phần kết quả có thể làm tăng bộ nhớ tạm trong quá trình thực thi.
-- Parallel stream không phải giải pháp để xử lý dữ liệu lớn vượt quá heap.
-- Chỉ dùng parallel khi workload và phép đo cho thấy lợi ích; cân nhắc cả chi phí chia nhỏ, kết hợp, cấp phát và đồng bộ.
+- `parallelStream().toList()` still has to retain the entire final result.
+- Pipelines with stateful operations like `sorted()` may need memory to hold data before emitting results.
+- Combining multiple partial results can increase temporary memory usage during execution.
+- Parallel streams are not a solution for processing large datasets that exceed heap capacity.
+- Use parallel only when workload and measurements show a benefit; weigh splitting, combining, allocation, and synchronization costs.
 
-Nếu dữ liệu vượt quá khả năng giữ trong heap, hãy thay đổi chiến lược xử lý: streaming từng phần tử, batch, ghi kết quả ra file/database hoặc dùng một hệ thống xử lý dữ liệu có khả năng phân trang/phân vùng phù hợp.
+If data exceeds what can fit in heap, change the processing strategy: stream element by element, batch, write results to a file/database, or use a data-processing system with appropriate pagination or partitioning.
 
-## 11. Cách quyết định có nên gọi `toList()`
+## 11. How to decide whether to call `toList()`
 
-| Câu hỏi | Nếu câu trả lời là có | Hướng xử lý |
+| Question | If yes | Recommended approach |
 | --- | --- | --- |
-| Có cần duyệt kết quả nhiều lần hoặc truy cập theo vị trí sau pipeline không? | Có thể cần giữ danh sách. | Dùng `toList()` nếu số phần tử có giới hạn phù hợp. |
-| Nguồn có kích thước không giới hạn hoặc chưa biết? | Không thể giả định materialization an toàn. | Đặt `limit`, phân trang hoặc xử lý từng phần. |
-| Chỉ cần kiểm tra điều kiện hoặc lấy một phần tử? | Không cần giữ toàn bộ kết quả. | Dùng `anyMatch`, `findFirst`, `findAny` hoặc operation phù hợp. |
-| Chỉ cần tổng, đếm hoặc thống kê? | Không cần danh sách. | Dùng `sum`, `count`, `summaryStatistics` hoặc `reduce`. |
-| Cần thực hiện hành động trên từng phần tử? | Không cần giữ danh sách nếu consumer xử lý ngay. | Dùng `forEach`/`forEachOrdered` với side effect được kiểm soát. |
-| Cần xử lý theo lô? | Giữ toàn bộ dữ liệu là lãng phí. | Thu thập batch có kích thước cố định rồi giải phóng. |
-| Dữ liệu số chỉ dùng để tính toán? | Không cần wrapper object. | Giữ `IntStream`, `LongStream` hoặc `DoubleStream`. |
+| Do you need to iterate multiple times or access by position after the pipeline? | Retaining a list may be necessary. | Use `toList()` if element count has an appropriate bound. |
+| Is the source unbounded or of unknown size? | Materialization cannot be assumed safe. | Apply `limit`, paginate, or process piece by piece. |
+| Only need to test a condition or get one element? | No need to keep all results. | Use `anyMatch`, `findFirst`, `findAny`, or a suitable operation. |
+| Only need a sum, count, or statistics? | No list needed. | Use `sum`, `count`, `summaryStatistics`, or `reduce`. |
+| Need to perform an action on each element? | No need to keep a list if the consumer processes immediately. | Use `forEach`/`forEachOrdered` with controlled side effects. |
+| Need batch processing? | Holding all data is wasteful. | Collect fixed-size batches and release them. |
+| Numeric data used only for computation? | No wrapper objects needed. | Keep `IntStream`, `LongStream`, or `DoubleStream`. |
 
-`toList()` là lựa chọn tốt khi kết quả hữu hạn, có kích thước phù hợp với bộ nhớ và chương trình cần một snapshot danh sách để đọc nhiều lần. Với nguồn lớn hoặc vô hạn, hãy giới hạn, xử lý từng phần hoặc chỉ tính toán giá trị cần thiết. Điều quan trọng là xác định rõ chương trình cần **toàn bộ danh sách** hay chỉ cần **xử lý dữ liệu khi nó đi qua pipeline**.
+`toList()` is a good choice when the result is finite, fits comfortably in memory, and the program needs a list snapshot to read multiple times. For large or infinite sources, bound the stream, process piece by piece, or compute only the needed values. The key is clarifying whether the program needs **the entire list** or simply needs to **process data as it flows through the pipeline**.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
-- [Stream – Java SE 26 API: lazy evaluation và short-circuiting](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
+- [Stream – Java SE 26 API: lazy evaluation and short-circuiting](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
 - [BaseStream – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/BaseStream.html)
 - [IntStream – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html)
 - [Files.lines() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path,java.nio.charset.Charset))

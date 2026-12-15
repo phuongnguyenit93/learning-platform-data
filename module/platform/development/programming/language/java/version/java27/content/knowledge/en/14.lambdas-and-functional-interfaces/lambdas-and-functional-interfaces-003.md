@@ -1,27 +1,27 @@
-# Method reference và constructor reference
+# Method References and Constructor References
 
-Trong Java 27, **method reference** (tham chiếu phương thức) và **constructor reference** (tham chiếu constructor) là những cú pháp giúp truyền hành vi hoặc cách tạo đối tượng vào nơi đang cần một **functional interface**. Chúng thường giúp mã ngắn gọn hơn lambda khi công việc cần thực hiện đã có sẵn dưới dạng một phương thức hoặc constructor phù hợp.
+In Java 27, **method references** and **constructor references** are syntax constructs that pass behavior or object creation logic wherever a **functional interface** is expected. They often make code more concise than a lambda when the work to be performed already exists as a matching method or constructor.
 
-Ví dụ, thay vì viết:
+For example, instead of writing:
 
 ~~~java
 List<String> names = List.of("Lan", "Minh", "An");
 names.forEach(name -> System.out.println(name));
 ~~~
 
-có thể viết:
+you can write:
 
 ~~~java
 names.forEach(System.out::println);
 ~~~
 
-Cả hai ví dụ đều gọi **println(...)** cho từng tên. Biểu thức **System.out::println** là một method reference, không phải lời gọi **println(...)** ngay tại nơi khai báo.
+Both examples invoke **println(...)** for each name. The expression **System.out::println** is a method reference, not an immediate invocation of **println(...)** at the declaration site.
 
-Bài viết giải thích các loại method reference, constructor reference, cách Java suy luận chữ ký, sự khác biệt với lambda, những lỗi thường gặp và cách dùng trong API Java hiện đại. Các ví dụ sử dụng cú pháp và API đang áp dụng trong Java 27, không phụ thuộc tính năng preview hoặc API legacy.
+This article explains the kinds of method references, constructor references, how Java infers signatures, differences from lambdas, common errors, and usage in modern Java APIs. The examples use syntax and APIs current in Java 27, without relying on preview features or legacy APIs.
 
-## 1. Ôn lại functional interface và lambda
+## 1. Reviewing functional interfaces and lambdas
 
-**Functional interface** là interface có đúng một phương thức trừu tượng cần được triển khai, xét theo các quy tắc functional interface của Java. Interface vẫn có thể chứa default method, static method và các khai báo phù hợp khác. Annotation **@FunctionalInterface** giúp trình biên dịch kiểm tra ý định của người khai báo.
+A **functional interface** is an interface with exactly one abstract method to be implemented, according to Java's functional interface rules. The interface can still contain default methods, static methods, and other compatible declarations. The **@FunctionalInterface** annotation lets the compiler check the author's intent.
 
 ~~~java
 @FunctionalInterface
@@ -30,7 +30,7 @@ interface TextTransformer {
 }
 ~~~
 
-Ta có thể triển khai hợp đồng bằng lambda:
+You can implement the contract with a lambda:
 
 ~~~java
 TextTransformer transformer = text -> text.strip();
@@ -38,7 +38,7 @@ TextTransformer transformer = text -> text.strip();
 System.out.println(transformer.transform("  Java  ")); // Java
 ~~~
 
-Nếu chỉ đơn giản gọi một method đã tồn tại, có thể dùng method reference:
+If you are simply calling an existing method, you can use a method reference:
 
 ~~~java
 TextTransformer transformer = String::strip;
@@ -46,49 +46,49 @@ TextTransformer transformer = String::strip;
 System.out.println(transformer.transform("  Java  ")); // Java
 ~~~
 
-**String::strip** tương thích với hợp đồng **String transform(String)**: đối số **text** trở thành đối tượng nhận lời gọi **strip()**, và kết quả String được trả về.
+**String::strip** is compatible with the **String transform(String)** contract: the **text** argument becomes the receiver of the **strip()** call, and the resulting String is returned.
 
-Method reference thường **không khai báo loại tham số hoặc kiểu trả về riêng**. Nó nhận ngữ cảnh kiểu từ functional interface đích (*target type*) và được kiểm tra tính tương thích với phương thức được tham chiếu.
+A method reference usually **does not declare its own parameter or return types**. It receives type context from the target functional interface (*target type*) and is checked for compatibility against the referenced method.
 
-### Các functional interface thường dùng
+### Commonly used functional interfaces
 
-| Interface | Phương thức trừu tượng | Mục đích phổ biến |
+| Interface | Abstract method | Common purpose |
 |---|---|---|
-| **Runnable** | **void run()** | Một thao tác không có tham số và không trả giá trị |
-| **Supplier<T>** | **T get()** | Cung cấp giá trị khi được gọi |
-| **Consumer<T>** | **void accept(T value)** | Nhận và xử lý một giá trị |
-| **Predicate<T>** | **boolean test(T value)** | Kiểm tra điều kiện |
-| **Function<T, R>** | **R apply(T value)** | Biến đổi T thành R |
-| **BiFunction<T, U, R>** | **R apply(T, U)** | Kết hợp hai đầu vào tạo kết quả |
-| **UnaryOperator<T>** | **T apply(T value)** | Biến đổi một giá trị nhưng giữ cùng kiểu |
-| **Comparator<T>** | **int compare(T a, T b)** | So sánh thứ tự giữa hai giá trị |
-| **IntFunction<R>** | **R apply(int value)** | Nhận tham số int, thường dùng tạo mảng |
-| **ToIntFunction<T>** | **int applyAsInt(T value)** | Biến một giá trị thành int |
+| **Runnable** | **void run()** | An operation with no parameters and no return value |
+| **Supplier<T>** | **T get()** | Supplies a value when called |
+| **Consumer<T>** | **void accept(T value)** | Accepts and processes a value |
+| **Predicate<T>** | **boolean test(T value)** | Tests a condition |
+| **Function<T, R>** | **R apply(T value)** | Transforms T into R |
+| **BiFunction<T, U, R>** | **R apply(T, U)** | Combines two inputs to produce a result |
+| **UnaryOperator<T>** | **T apply(T value)** | Transforms a value while preserving the same type |
+| **Comparator<T>** | **int compare(T a, T b)** | Compares ordering between two values |
+| **IntFunction<R>** | **R apply(int value)** | Accepts an int parameter, often used to create arrays |
+| **ToIntFunction<T>** | **int applyAsInt(T value)** | Turns a value into an int |
 
-Một số giao diện có phương thức nhận kiểu nguyên thủy như **ToIntFunction<T>** giúp tránh boxing ở các vị trí phù hợp.
+Some interfaces have methods accepting primitive types like **ToIntFunction<T>** to help avoid boxing where appropriate.
 
-## 2. Cú pháp :: và các dạng tham chiếu
+## 2. The `::` syntax and reference forms
 
-Toán tử **::** dùng để tạo tham chiếu phương thức hoặc constructor trong ngữ cảnh có target type. Các dạng phổ biến:
+The **::** operator creates a method or constructor reference in a context with a target type. Common forms:
 
-| Dạng | Cú pháp | Ý nghĩa |
+| Form | Syntax | Meaning |
 |---|---|---|
-| Tham chiếu static method | **TypeName::staticMethod** | Gọi phương thức static của kiểu được chỉ định |
-| Tham chiếu instance method có receiver | **expression::instanceMethod** | Gọi method trên đối tượng đã được xác định |
-| Tham chiếu instance method không gắn receiver | **ReferenceType::instanceMethod** | Lấy receiver từ đối số đầu tiên của functional interface |
-| Tham chiếu method của lớp cha | **super::instanceMethod** | Gọi cách triển khai phù hợp ở lớp cha, trong ngữ cảnh hợp lệ |
-| Tham chiếu constructor | **ClassName::new** | Tạo đối tượng khi functional method được gọi |
-| Tham chiếu constructor mảng | **ElementType[]::new** | Tạo mảng với kích thước nhận từ functional method |
+| Static method reference | **TypeName::staticMethod** | Calls a static method of the specified type |
+| Bound instance method reference | **expression::instanceMethod** | Calls a method on an already-determined object |
+| Unbound instance method reference | **ReferenceType::instanceMethod** | Takes the receiver from the functional interface's first argument |
+| Superclass method reference | **super::instanceMethod** | Calls the matching superclass implementation, in a valid context |
+| Constructor reference | **ClassName::new** | Creates an object when the functional method is called |
+| Array constructor reference | **ElementType[]::new** | Creates an array with the size received from the functional method |
 
-Các biểu thức tham chiếu phải được đặt vào **ngữ cảnh functional interface phù hợp**. Dấu **::** không phải một cách viết khác của dấu chấm trong mọi tình huống.
+Reference expressions must appear in an **appropriate functional interface context**. The **::** token is not simply an alternative spelling for dot notation in arbitrary situations.
 
-Ví dụ, **String::length** chưa phải giá trị thuộc một kiểu phương thức độc lập mà có thể gán trực tiếp cho bất cứ biến nào:
+For example, **String::length** is not a value of an independent method type that can be assigned directly to just any variable:
 
 ~~~java
-// var length = String::length; // Không biên dịch: thiếu target type.
+// var length = String::length; // Does not compile: missing target type.
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~java
 java.util.function.ToIntFunction<String> length = String::length;
@@ -96,15 +96,15 @@ java.util.function.ToIntFunction<String> length = String::length;
 System.out.println(length.applyAsInt("Java")); // 4
 ~~~
 
-## 3. Dạng 1: tham chiếu phương thức static
+## 3. Form 1: static method reference
 
-Với static method, cú pháp cơ bản:
+For a static method, the basic syntax is:
 
 ~~~java
 TypeName::methodName
 ~~~
 
-Ví dụ, **Integer.parseInt(String)** nhận một chuỗi và trả về **int**:
+For example, **Integer.parseInt(String)** takes a string and returns an **int**:
 
 ~~~java
 import java.util.function.Function;
@@ -114,15 +114,15 @@ Function<String, Integer> parser = Integer::parseInt;
 System.out.println(parser.apply("27")); // 27
 ~~~
 
-Chữ ký của functional interface là **Integer apply(String)**, còn phương thức static được chọn trả về **int**. Việc chuyển **int** sang **Integer** ở kết quả được Java hỗ trợ thông qua boxing.
+The functional interface signature is **Integer apply(String)**, whereas the selected static method returns **int**. Converting **int** to **Integer** in the result is handled by Java through boxing.
 
-Dạng lambda tương đương về hành vi trong ví dụ này:
+The behaviorally equivalent lambda in this example:
 
 ~~~java
 Function<String, Integer> parser = text -> Integer.parseInt(text);
 ~~~
 
-### Khi dùng với Predicate
+### Using with Predicate
 
 ~~~java
 import java.util.Objects;
@@ -134,11 +134,11 @@ System.out.println(present.test("Java")); // true
 System.out.println(present.test(null));   // false
 ~~~
 
-**Objects.nonNull(Object)** là static method trả boolean, nên phù hợp với **Predicate<String>**.
+**Objects.nonNull(Object)** is a static method returning boolean, so it fits **Predicate<String>**.
 
-### Static method có nhiều overload
+### Overloaded static methods
 
-Một static method có thể có nhiều phiên bản. Chẳng hạn **String.valueOf(...)** có các overload nhận nhiều kiểu khác nhau. Java dùng **target type** và các quy tắc overload resolution để chọn phương thức phù hợp.
+A static method can have multiple overloads. For instance, **String.valueOf(...)** has overloads accepting various types. Java uses the **target type** and overload resolution rules to select the right method.
 
 ~~~java
 import java.util.function.Function;
@@ -148,17 +148,17 @@ Function<Integer, String> toText = String::valueOf;
 System.out.println(toText.apply(42)); // 42
 ~~~
 
-Không phải ngẫu nhiên Java chọn một overload: nó dựa vào chữ ký của functional interface đích. Khi ngữ cảnh không đủ để phân biệt những overload hợp lệ, trình biên dịch sẽ báo nhập nhằng; cần làm rõ target type hoặc dùng lambda.
+Java does not pick an overload at random: it relies on the target functional interface's signature. When context is insufficient to distinguish valid overloads, the compiler reports an ambiguity error; clarify the target type or use a lambda.
 
-## 4. Dạng 2: tham chiếu instance method đã có receiver
+## 4. Form 2: bound instance method reference (with receiver)
 
-Khi đã có một đối tượng cụ thể, dùng:
+When you already have a specific object, use:
 
 ~~~java
 expression::instanceMethod
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Consumer;
@@ -168,9 +168,9 @@ Consumer<String> printer = System.out::println;
 printer.accept("Hello Java"); // Hello Java
 ~~~
 
-**System.out** là đối tượng **PrintStream**. Method reference lưu ngữ cảnh receiver phù hợp, sau đó **accept(String)** chuyển giá trị nhận được tới **println(String)**.
+**System.out** is a **PrintStream** object. The method reference captures the appropriate receiver context, and **accept(String)** forwards the received value to **println(String)**.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 import java.util.function.Predicate;
@@ -183,15 +183,15 @@ System.out.println(startsWith.test("Java")); // true
 System.out.println(startsWith.test("Kotlin")); // false
 ~~~
 
-Receiver **text** được xác định khi tạo method reference; giá trị truyền vào **test(...)** trở thành đối số của **startsWith(...)**.
+The receiver **text** is fixed when creating the method reference; the value passed to **test(...)** becomes the argument to **startsWith(...)**.
 
-Dạng lambda tương đương về ý nghĩa lời gọi:
+Equivalent lambda in invocation semantics:
 
 ~~~java
 Predicate<String> startsWith = prefix -> text.startsWith(prefix);
 ~~~
 
-### Dùng this::method trong lớp hiện tại
+### Using `this::method` in the current class
 
 ~~~java
 import java.util.function.Consumer;
@@ -207,7 +207,7 @@ class EventHandler {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 EventHandler handler = new EventHandler();
@@ -215,21 +215,21 @@ EventHandler handler = new EventHandler();
 handler.callback().accept("started"); // Event: started
 ~~~
 
-**this::handle** tham chiếu tới instance method của đối tượng **EventHandler** hiện tại. Nó phù hợp khi cần cung cấp callback cho một API khác.
+**this::handle** references the instance method on the current **EventHandler** object. It is convenient when supplying a callback to another API.
 
-Trong static context không có **this** của một đối tượng hiện tại, nên không thể viết **this::method** ở đó.
+In a static context there is no **this** for a current object, so **this::method** cannot be written there.
 
-## 5. Dạng 3: tham chiếu instance method không có receiver cụ thể
+## 5. Form 3: unbound instance method reference (no specific receiver)
 
-Dạng này thường có cú pháp:
+This form has the syntax:
 
 ~~~java
 ReferenceType::instanceMethod
 ~~~
 
-Nó không gắn sẵn một đối tượng nhận lời gọi. Thay vào đó, **đối số đầu tiên** của functional interface trở thành receiver.
+It does not bind an object receiving the call upfront. Instead, **the first argument** of the functional interface becomes the receiver.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Function;
@@ -239,15 +239,15 @@ Function<String, Integer> length = String::length;
 System.out.println(length.apply("Java")); // 4
 ~~~
 
-Tương đương về hành vi với:
+Behaviorally equivalent to:
 
 ~~~java
 Function<String, Integer> length = value -> value.length();
 ~~~
 
-**String::length** ở đây **không** phải tham chiếu static method; **length()** là instance method. Kiểu đầu vào **String** của **Function<String, Integer>** cung cấp receiver.
+Here, **String::length** is **not** a static method reference; **length()** is an instance method. The **String** input type of **Function<String, Integer>** supplies the receiver.
 
-### Method có thêm tham số
+### Methods with additional parameters
 
 ~~~java
 import java.util.function.BiPredicate;
@@ -258,19 +258,19 @@ System.out.println(beginsWith.test("Java 27", "Java")); // true
 System.out.println(beginsWith.test("Hello", "Java"));   // false
 ~~~
 
-Functional method **test(String text, String prefix)** có hai đối số:
+The functional method **test(String text, String prefix)** has two arguments:
 
-- Đối số thứ nhất **text** là receiver.
-- Đối số thứ hai **prefix** được chuyển tới **text.startsWith(prefix)**.
+- The first argument **text** is the receiver.
+- The second argument **prefix** is passed to **text.startsWith(prefix)**.
 
-Lambda tương đương:
+Equivalent lambda:
 
 ~~~java
 BiPredicate<String, String> beginsWith =
         (text, prefix) -> text.startsWith(prefix);
 ~~~
 
-### Dùng làm Comparator
+### Using as a Comparator
 
 ~~~java
 import java.util.ArrayList;
@@ -284,13 +284,13 @@ languages.sort(String::compareToIgnoreCase);
 System.out.println(languages); // [java, kotlin, Python]
 ~~~
 
-Method **String.compareToIgnoreCase(String)** có một tham số String, nhưng **Comparator<String>** có hai tham số. Đối số thứ nhất là receiver, đối số thứ hai là tham số của **compareToIgnoreCase(...)**.
+**String.compareToIgnoreCase(String)** takes one String parameter, whereas **Comparator<String>** takes two parameters. The first argument is the receiver, and the second argument is passed to **compareToIgnoreCase(...)**.
 
-Phương pháp này phù hợp với yêu cầu so sánh không phân biệt hoa/thường theo hợp đồng method. Nếu cần sắp xếp văn bản cho người dùng theo locale, nên cân nhắc **Collator** thay vì mặc định rằng **compareToIgnoreCase()** áp dụng quy tắc ngôn ngữ địa phương.
+This approach suits case-insensitive comparison according to that method's contract. If you need user-facing text sorted according to a locale, consider **Collator** instead of assuming **compareToIgnoreCase()** applies local language rules.
 
-## 6. Phân biệt bound và unbound instance method reference
+## 6. Distinguishing bound vs. unbound instance method references
 
-Hai dạng nhìn tương tự nhưng dùng functional interface khác nhau.
+The two forms look similar but target different functional interfaces.
 
 ~~~java
 import java.util.function.Function;
@@ -305,23 +305,23 @@ System.out.println(bound.get());        // 4
 System.out.println(unbound.apply("Hi")); // 2
 ~~~
 
-| Thuộc tính | **word::length** | **String::length** |
+| Property | **word::length** | **String::length** |
 |---|---|---|
-| Receiver | Đối tượng **word** đã được xác định | Receiver do người gọi truyền vào |
-| Functional interface ở ví dụ | **Supplier<Integer>** | **Function<String, Integer>** |
-| Đối số chức năng | Không có đối số | Một đối số String |
-| Lời gọi thực tế | **word.length()** | **value.length()** |
-| Khả năng tái sử dụng | Gắn với receiver đang có | Dùng được trên nhiều instance |
+| Receiver | Already-determined **word** object | Receiver supplied by the caller |
+| Functional interface in example | **Supplier<Integer>** | **Function<String, Integer>** |
+| Functional arguments | No arguments | One String argument |
+| Actual invocation | **word.length()** | **value.length()** |
+| Reusability | Bound to the existing receiver | Usable across many instances |
 
-Không thể thay thế trực tiếp **word::length** bằng **String::length** mà giữ nguyên **Supplier<Integer>** vì method reference thứ hai cần một receiver qua tham số đầu tiên.
+You cannot directly replace **word::length** with **String::length** while keeping **Supplier<Integer>**, because the second method reference needs a receiver through its first parameter.
 
-### Đối với static method
+### Regarding static methods
 
-Với static method, dạng nên dùng là **TypeName::staticMethod**. Không xem **someObject::staticMethod** là cách thông thường để tạo bound reference tới static method; cú pháp và kiểm tra tính phù hợp có quy tắc riêng, và static method không có receiver instance.
+For static methods, the preferred form is **TypeName::staticMethod**. Do not treat **someObject::staticMethod** as a standard way to create a bound reference to a static method; syntax and compatibility follow separate rules, and static methods have no instance receiver.
 
-## 7. Dạng 4: tham chiếu phương thức của lớp cha bằng super::
+## 7. Form 4: superclass method reference with `super::`
 
-Java cho phép tạo method reference tới cách triển khai phù hợp của lớp cha trong ngữ cảnh instance.
+Java allows creating a method reference to a matching superclass implementation inside an instance context.
 
 ~~~java
 import java.util.function.Supplier;
@@ -344,7 +344,7 @@ class DetailedMessage extends BaseMessage {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 DetailedMessage message = new DetailedMessage();
@@ -353,23 +353,23 @@ System.out.println(message.describe());            // detailed message
 System.out.println(message.baseDescription().get()); // base message
 ~~~
 
-Trong method **baseDescription()**, **super::describe** tạo một reference trỏ tới cách triển khai từ lớp cha. Nó khác **this::describe**, vốn áp dụng hành vi dispatch của instance method thông thường và sẽ gọi phiên bản ghi đè trong **DetailedMessage**.
+In **baseDescription()**, **super::describe** creates a reference pointing to the superclass implementation. It differs from **this::describe**, which applies normal instance method dispatch and calls the overridden version in **DetailedMessage**.
 
-**super::method** chỉ hợp lệ trong ngữ cảnh mà Java cho phép truy cập **super** của đối tượng hiện tại; không dùng nó như một tham chiếu tĩnh ở ngoài lớp hay trong static method.
+**super::method** is valid only in contexts where Java permits accessing **super** of the current object; do not use it as a static reference outside a class or inside a static method.
 
-Dạng này có ích khi muốn tái sử dụng một thao tác của lớp cha dưới dạng callback, nhưng không nên tạo cây kế thừa sâu chỉ để sử dụng method reference.
+This form is useful when you want to reuse a superclass operation as a callback, though you should avoid creating deep inheritance hierarchies just to use method references.
 
-## 8. Constructor reference: ClassName::new
+## 8. Constructor references: `ClassName::new`
 
-Constructor reference có cú pháp:
+A constructor reference has the syntax:
 
 ~~~java
 ClassName::new
 ~~~
 
-Nó mô tả cách **tạo đối tượng khi functional method được gọi**, chứ không tạo ngay tại biểu thức tham chiếu.
+It describes how **to construct an object when the functional method is called**, rather than constructing it immediately at the reference expression.
 
-### Constructor không tham số
+### No-argument constructor
 
 ~~~java
 import java.util.ArrayList;
@@ -388,15 +388,15 @@ System.out.println(second);             // []
 System.out.println(first == second);    // false
 ~~~
 
-**ArrayList::new** được ánh xạ tới constructor không tham số tương ứng với target type **Supplier<List<String>>**. Mỗi lần gọi **get()** tạo một ArrayList mới; danh sách **first** và **second** độc lập.
+**ArrayList::new** maps to the no-argument constructor matching the target type **Supplier<List<String>>**. Each call to **get()** creates a new ArrayList; **first** and **second** are independent lists.
 
-Lambda tương đương:
+Equivalent lambda:
 
 ~~~java
 Supplier<List<String>> listFactory = () -> new ArrayList<>();
 ~~~
 
-### Constructor có một tham số
+### Single-argument constructor
 
 ~~~java
 import java.util.function.Function;
@@ -410,9 +410,9 @@ Customer customer = customerFactory.apply("Lan");
 System.out.println(customer.name()); // Lan
 ~~~
 
-Record **Customer** có canonical constructor nhận String, phù hợp với **Function<String, Customer>**.
+The **Customer** record has a canonical constructor taking a String, matching **Function<String, Customer>**.
 
-### Constructor có hai tham số
+### Two-argument constructor
 
 ~~~java
 import java.util.function.BiFunction;
@@ -427,11 +427,11 @@ System.out.println(item.sku());      // BOOK-01
 System.out.println(item.quantity()); // 2
 ~~~
 
-Functional method **apply(String, Integer)** tương thích với constructor **LineItem(String, int)** nhờ unboxing **Integer** sang **int**.
+The functional method **apply(String, Integer)** is compatible with the constructor **LineItem(String, int)** thanks to unboxing **Integer** to **int**.
 
-### Constructor có nhiều overload
+### Overloaded constructors
 
-Nếu một lớp khai báo nhiều constructor, **target type** giúp chọn constructor phù hợp.
+If a class declares multiple constructors, the **target type** helps select the matching constructor.
 
 ~~~java
 class Message {
@@ -462,17 +462,17 @@ System.out.println(defaultMessage.get().text()); // empty
 System.out.println(fromText.apply("Ready").text()); // Ready
 ~~~
 
-Cùng cú pháp **Message::new** có thể tham chiếu tới constructor khác nhau tùy chữ ký phương thức trừu tượng của functional interface.
+The same **Message::new** syntax can refer to different constructors depending on the abstract method signature of the functional interface.
 
-## 9. Array constructor reference: T[]::new
+## 9. Array constructor references: `T[]::new`
 
-Java cho phép tạo reference tới constructor mảng bằng cú pháp:
+Java allows creating a reference to an array constructor using the syntax:
 
 ~~~java
 ElementType[]::new
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.IntFunction;
@@ -485,13 +485,13 @@ System.out.println(values.length); // 3
 System.out.println(values[0]);     // null
 ~~~
 
-**IntFunction<String[]>** mô tả thao tác nhận một **int** là kích thước mảng và trả về **String[]**. Method reference **String[]::new** tương đương với:
+**IntFunction<String[]>** describes an operation taking an **int** array size and returning **String[]**. The method reference **String[]::new** is equivalent to:
 
 ~~~java
 IntFunction<String[]> stringArrayFactory = size -> new String[size];
 ~~~
 
-Tương tự:
+Similarly:
 
 ~~~java
 IntFunction<int[]> numbersFactory = int[]::new;
@@ -500,11 +500,11 @@ int[] numbers = numbersFactory.apply(4);
 System.out.println(numbers.length); // 4
 ~~~
 
-Kích thước mảng phải hợp lệ; ví dụ **apply(-1)** sẽ dẫn tới **NegativeArraySizeException** khi cố tạo mảng.
+The array size must be valid; for instance, **apply(-1)** results in a **NegativeArraySizeException** when attempting to create the array.
 
-### Tạo mảng trong Stream.toArray()
+### Creating arrays in `Stream.toArray()`
 
-Constructor reference tới mảng thường được dùng trong Stream API:
+Array constructor references are commonly used with the Stream API:
 
 ~~~java
 import java.util.List;
@@ -516,15 +516,15 @@ String[] array = names.stream().toArray(String[]::new);
 System.out.println(array.length); // 3
 ~~~
 
-Method **Stream.toArray(IntFunction<A[]>)** cần một factory nhận kích thước và trả về mảng đúng kiểu. **String[]::new** khớp với hợp đồng đó.
+**Stream.toArray(IntFunction<A[]>)** expects a factory that takes a size and returns a typed array. **String[]::new** matches that contract.
 
-Không tạo được mảng trực tiếp với phần tử generic non-reifiable như **new List<String>[3]**; constructor reference không phải cách để vượt qua giới hạn của generic array creation. Nếu cần lưu nhiều danh sách generic, có thể dùng **List<List<String>>**.
+You cannot directly create an array with non-reifiable generic elements such as **new List<String>[3]**; a constructor reference is not a way to bypass generic array creation restrictions. If you need to store multiple generic lists, use **List<List<String>>**.
 
-## 10. Target typing: vì sao cùng :: có thể có nghĩa khác nhau?
+## 10. Target typing: why can the same `::` have different meanings?
 
-Method reference là một **poly expression**: cách diễn giải và kiểu của biểu thức phụ thuộc vào ngữ cảnh nơi nó xuất hiện, thường là functional interface ở bên trái phép gán hoặc tham số phương thức.
+A method reference is a **poly expression**: its interpretation and type depend on the context in which it appears, usually the functional interface on the left-hand side of an assignment or a method parameter.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Function;
@@ -537,17 +537,17 @@ System.out.println(boxedLength.apply("Java"));          // 4
 System.out.println(primitiveLength.applyAsInt("Java")); // 4
 ~~~
 
-Cả hai tham chiếu tới instance method **String.length()** trả **int**. Functional interface thứ nhất yêu cầu **Integer** nên kết quả được boxing; interface thứ hai giữ kết quả nguyên thủy.
+Both refer to the instance method **String.length()** returning **int**. The first functional interface expects **Integer**, so the result is boxed; the second preserves the primitive result.
 
-### Không thể gán trực tiếp cho Object
+### Cannot assign directly to `Object`
 
 ~~~java
-// Object reference = String::length; // Không hợp lệ.
+// Object reference = String::length; // Invalid.
 ~~~
 
-**Object** không định nghĩa một functional method tương ứng để Java biết cần ánh xạ **String::length** vào chữ ký nào.
+**Object** does not define a matching functional method telling Java which signature to map **String::length** to.
 
-Nếu thật sự cần dùng **var**, hãy cung cấp target type thông qua một phép ép kiểu phù hợp:
+If you truly need to use **var**, provide a target type via an appropriate cast:
 
 ~~~java
 var length = (java.util.function.ToIntFunction<String>) String::length;
@@ -555,9 +555,9 @@ var length = (java.util.function.ToIntFunction<String>) String::length;
 System.out.println(length.applyAsInt("Java")); // 4
 ~~~
 
-Trong API dễ đọc, khai báo trực tiếp tên functional interface thường rõ ràng hơn phép ép kiểu chỉ để làm cho **var** suy luận được.
+In readable APIs, declaring the functional interface type directly is usually clearer than casting just to enable **var** inference.
 
-### Gắn method reference vào một generic API
+### Passing a method reference to a generic API
 
 ~~~java
 import java.util.List;
@@ -569,13 +569,13 @@ names.stream()
         .forEach(System.out::println);
 ~~~
 
-**Stream.map(...)** nhận **Function<? super T, ? extends R>**. Khi nguồn là **Stream<String>**, Java suy luận rằng **String::length** dùng receiver String và cho ra giá trị Integer sau boxing khi cần.
+**Stream.map(...)** accepts **Function<? super T, ? extends R>**. When the source is **Stream<String>**, Java infers that **String::length** uses a String receiver and produces an Integer value after boxing when needed.
 
-**forEach(System.out::println)** cũng được kiểm tra theo target type **Consumer<? super R>**. Mỗi biểu thức tham chiếu được giải nghĩa trong ngữ cảnh chức năng cụ thể của nó.
+**forEach(System.out::println)** is likewise checked against the target type **Consumer<? super R>**. Each reference expression is resolved in its specific functional context.
 
-## 11. Overloading và khả năng nhập nhằng
+## 11. Overloading and potential ambiguity
 
-Khi tên method có nhiều overload, Java cần xác định phiên bản nào tương thích với target type. Ví dụ **System.out.println(...)** có nhiều overload, nhưng:
+When a method name has multiple overloads, Java must determine which version is compatible with the target type. For example, **System.out.println(...)** has many overloads, yet:
 
 ~~~java
 java.util.function.Consumer<String> printer = System.out::println;
@@ -583,9 +583,9 @@ java.util.function.Consumer<String> printer = System.out::println;
 printer.accept("Hello");
 ~~~
 
-Target type **Consumer<String>** giúp xác định overload phù hợp cho tham số String.
+The target type **Consumer<String>** identifies the overload taking a String parameter.
 
-### Chọn target type cụ thể
+### Choosing a specific target type
 
 ~~~java
 import java.util.function.Function;
@@ -594,25 +594,25 @@ Function<String, Integer> length = String::length;
 Function<String, String> cleaned = String::strip;
 ~~~
 
-Mỗi biến mô tả rõ kiểu đầu vào và kết quả, giảm khả năng diễn giải sai.
+Each variable clearly states its input and output types, reducing misinterpretation.
 
-Nếu một phương thức API có nhiều overload nhận những functional interface khác nhau, một method reference có thể khớp với nhiều overload và khiến lời gọi nhập nhằng. Khi đó nên dùng biến trung gian có kiểu rõ ràng hoặc một lambda tường minh.
+If an API method has multiple overloads accepting different functional interfaces, a method reference might match more than one overload and cause an ambiguous call. In that case, use an explicitly typed intermediate variable or an explicit lambda.
 
-Ví dụ nguyên tắc:
+Principle:
 
 ~~~java
-// Khi lời gọi API bị nhập nhằng giữa các functional interface:
-// 1. Khai báo biến trung gian với functional interface mong muốn.
-// 2. Hoặc thêm kiểu tham số lambda để làm rõ mục đích.
+// When an API call is ambiguous across functional interfaces:
+// 1. Declare an intermediate variable with the desired functional interface.
+// 2. Or add explicit parameter types to a lambda to clarify intent.
 ~~~
 
-Không nên dùng một phép ép kiểu phức tạp chỉ để lách lỗi mà chưa hiểu chữ ký được chọn; việc xác định đúng overload quan trọng hơn viết mã thật ngắn.
+Do not use a convoluted cast just to silence an error without understanding which signature is chosen; identifying the right overload matters more than squeezing code into fewer characters.
 
-## 12. Generic method reference và suy luận tham số kiểu
+## 12. Generic method references and type argument inference
 
-Method reference có thể trỏ tới **generic method**. Java dùng target type để suy luận type argument của phương thức được tham chiếu.
+A method reference can point to a **generic method**. Java uses the target type to infer the type arguments of the referenced method.
 
-Ví dụ, **Collections.emptyList()** là generic static method:
+For example, **Collections.emptyList()** is a generic static method:
 
 ~~~java
 import java.util.Collections;
@@ -626,9 +626,9 @@ System.out.println(emptyStrings.get().isEmpty()); // true
 System.out.println(emptyNumbers.get().isEmpty()); // true
 ~~~
 
-Không cần tự truyền type argument trong trường hợp này, vì **Supplier<List<String>>** hoặc **Supplier<List<Integer>>** cung cấp thông tin cần thiết.
+You do not need to supply type arguments manually here, because **Supplier<List<String>>** or **Supplier<List<Integer>>** provides the necessary information.
 
-### Generic constructor reference
+### Generic constructor references
 
 ~~~java
 import java.util.ArrayList;
@@ -641,11 +641,11 @@ List<String> result = strings.get();
 result.add("Java");
 ~~~
 
-Java suy luận kiểu tham số phù hợp của ArrayList dựa trên target type.
+Java infers the appropriate type argument for ArrayList from the target type.
 
-### Trường hợp cần viết lambda
+### When to write a lambda instead
 
-Nếu chữ ký generic phức tạp, việc ghi lambda có tên tham số rõ ràng có thể giúp mã dễ hiểu hơn hoặc làm rõ sự suy luận kiểu:
+If generic signatures are complex, writing a lambda with clear parameter names can make code easier to read or help clarify type inference:
 
 ~~~java
 import java.util.function.Function;
@@ -654,13 +654,13 @@ import java.util.List;
 Function<String, List<String>> wrap = value -> List.of(value);
 ~~~
 
-Một method reference chỉ nên được chọn nếu ngữ nghĩa được ánh xạ chính xác vào functional interface. Không cần biến mọi lambda thành method reference.
+A method reference should be chosen only when the semantics map cleanly onto the functional interface. Do not force every lambda into a method reference.
 
-## 13. Method reference và giá trị trả về void
+## 13. Method references and `void` return types
 
-Một functional interface như **Consumer<T>** có phương thức **void accept(T)**. Trong nhiều trường hợp, method reference vẫn có thể tham chiếu tới một method trả giá trị mà lời gọi có thể được dùng như một statement expression; kết quả trả về không được sử dụng.
+A functional interface like **Consumer<T>** has the method **void accept(T)**. In many cases, a method reference can still refer to a value-returning method whose invocation is valid as a statement expression; the return value is simply discarded.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -677,11 +677,11 @@ addValue.accept("27");
 System.out.println(values); // [Java, 27]
 ~~~
 
-**List.add(E)** trả **boolean**, còn **Consumer.accept(E)** trả **void**. Trong ngữ cảnh này, kết quả boolean được bỏ qua.
+**List.add(E)** returns **boolean**, while **Consumer.accept(E)** returns **void**. In this context, the boolean result is ignored.
 
-Điều này không làm cho mọi method trả giá trị tự động tương thích với mọi functional interface: số lượng/kiểu tham số và quy tắc tương thích của biểu thức vẫn phải được đáp ứng.
+This does not automatically make every value-returning method compatible with every functional interface: parameter count/types and expression compatibility rules must still be satisfied.
 
-Nếu muốn sử dụng giá trị trả về của **add(E)**, có thể chọn một target type phù hợp, ví dụ **Predicate<String>**:
+If you want to use the return value of **add(E)**, choose a matching target type, such as **Predicate<String>**:
 
 ~~~java
 java.util.function.Predicate<String> append = values::add;
@@ -689,13 +689,13 @@ java.util.function.Predicate<String> append = values::add;
 System.out.println(append.test("extra")); // true
 ~~~
 
-Với List thông thường, **add(E)** trả true khi thao tác làm thay đổi danh sách theo hợp đồng của nó.
+For a typical List, **add(E)** returns true when the operation modifies the list according to its contract.
 
-## 14. Thời điểm đánh giá receiver: method reference khác lambda
+## 14. Receiver evaluation timing: method references vs. lambdas
 
-Đây là khác biệt quan trọng khi một biểu thức bên trái **::** có tác dụng phụ hoặc có khả năng là null.
+This is an important distinction when the expression to the left of **::** has side effects or can be null.
 
-### Bound receiver được đánh giá khi tạo reference
+### Bound receivers are evaluated when creating the reference
 
 ~~~java
 import java.util.function.Supplier;
@@ -718,27 +718,27 @@ Supplier<String> reader = holder::read;
 System.out.println(reader.get()); // ready
 ~~~
 
-Khi tạo **holder::read**, biểu thức receiver **holder** được đánh giá ngay. Phương thức **read()** vẫn chỉ chạy khi gọi **reader.get()**.
+When creating **holder::read**, the receiver expression **holder** is evaluated immediately. The **read()** method still runs only when **reader.get()** is called.
 
-### Receiver null: khác thời điểm ném lỗi
+### Null receiver: different exception timing
 
 ~~~java
 ValueHolder holder = null;
 
 // Supplier<String> direct = holder::read;
-// Ném NullPointerException ngay khi đánh giá method reference.
+// Throws NullPointerException immediately when evaluating the method reference.
 
 Supplier<String> deferred = () -> holder.read();
 
 // deferred.get();
-// Ném NullPointerException khi gọi functional method.
+// Throws NullPointerException when calling the functional method.
 ~~~
 
-Trong ví dụ này, biến **holder** không bị gán lại nên có thể được lambda capture. Khi receiver của một **bound method reference** là null, lỗi xảy ra trong quá trình tạo reference. Với lambda **() -> holder.read()**, biểu thức truy cập method nằm trong phần thân lambda và chỉ được đánh giá khi functional method được gọi.
+In this example, **holder** is never reassigned so it can be captured by the lambda. When the receiver of a **bound method reference** is null, the failure occurs while constructing the reference. With the lambda **() -> holder.read()**, the method access sits inside the lambda body and is evaluated only when the functional method is invoked.
 
-Điều này có thể quan trọng khi đăng ký callback, nơi callback chưa được thực thi ngay.
+This can matter when registering callbacks that are not executed immediately.
 
-### Biểu thức receiver có side effect
+### Receiver expressions with side effects
 
 ~~~java
 import java.util.function.Supplier;
@@ -764,9 +764,9 @@ class Factory {
 }
 ~~~
 
-Khi gọi **demo()**, **choose()** được thực thi **một lần** lúc tạo **bound**, sau đó **message()** được gọi hai lần trên cùng receiver.
+When **demo()** is called, **choose()** executes **once** when creating **bound**, and then **message()** is called twice on that same receiver.
 
-So sánh:
+Compare:
 
 ~~~java
 Supplier<String> deferred = () -> Factory.choose().message();
@@ -775,13 +775,13 @@ System.out.println(deferred.get());
 System.out.println(deferred.get());
 ~~~
 
-Trong trường hợp lambda, **Factory.choose()** được gọi **mỗi lần** thực thi **get()**. Hai cách viết không hoàn toàn tương đương về thời điểm đánh giá và số lần xuất hiện side effect.
+With the lambda, **Factory.choose()** is called **every time** **get()** runs. The two forms are not equivalent in evaluation timing or how many times side effects occur.
 
-**Quy tắc thực hành:** method reference làm mã ngắn nhưng vẫn phải xét đến receiver và tác dụng phụ. Không thay lambda bằng method reference chỉ vì chúng trông giống nhau.
+**Practical rule:** method references shorten code, but you must still inspect the receiver and side effects. Do not replace a lambda with a method reference merely because they look similar.
 
-## 15. Method reference không tự gọi method và không cache kết quả
+## 15. Method references do not invoke immediately or cache results
 
-Một method reference là một cách cung cấp hành vi phù hợp functional interface. Nó không yêu cầu Java thực thi method ngay lập tức hoặc tự động ghi nhớ giá trị trả về của method sau lần gọi đầu.
+A method reference is a way to provide behavior conforming to a functional interface. It does not tell Java to execute the method immediately or automatically memoize its return value after the first call.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -795,15 +795,15 @@ System.out.println(nextNumber.get()); // 1
 System.out.println(nextNumber.get()); // 2
 ~~~
 
-**counter::incrementAndGet** được tạo một lần, nhưng mỗi **get()** vẫn gọi method, tăng counter và trả về giá trị mới.
+**counter::incrementAndGet** is created once, yet every **get()** still calls the method, increments the counter, and returns the new value.
 
-Không nên dùng toán tử **==** giữa hai instance functional interface để suy ra rằng các method reference được chia sẻ hoặc cache. Danh tính đối tượng biểu diễn lambda/method reference là chi tiết không cần thiết cho hợp đồng ứng dụng; hãy so sánh kết quả và hành vi mà API hứa hẹn.
+Do not use **==** between two functional interface instances to infer that method references are shared or cached. The identity of the object representing a lambda or method reference is an implementation detail irrelevant to the application contract; rely on the results and behavior promised by the API.
 
-## 16. Exception và tương thích functional interface
+## 16. Exceptions and functional interface compatibility
 
-Một method reference phải tương thích với chữ ký của functional interface, kể cả các ràng buộc về **checked exception**.
+A method reference must be compatible with the functional interface signature, including **checked exception** constraints.
 
-Ví dụ, **Files.readString(Path)** có thể ném **IOException**. Vì **Function<Path, String>.apply(Path)** không khai báo checked exception này, không thể gán trực tiếp:
+For example, **Files.readString(Path)** can throw **IOException**. Because **Function<Path, String>.apply(Path)** does not declare this checked exception, it cannot be assigned directly:
 
 ~~~java
 import java.nio.file.Files;
@@ -811,10 +811,10 @@ import java.nio.file.Path;
 import java.util.function.Function;
 
 // Function<Path, String> reader = Files::readString;
-// Không hợp lệ vì checked IOException không được khai báo bởi Function.apply.
+// Invalid because checked IOException is not declared by Function.apply.
 ~~~
 
-Nếu API thực sự cần một thao tác có checked exception, hãy định nghĩa functional interface tương ứng:
+If an API genuinely needs an operation with checked exceptions, define a matching functional interface:
 
 ~~~java
 import java.io.IOException;
@@ -826,21 +826,21 @@ interface TextReader {
 }
 ~~~
 
-Có thể tham chiếu method:
+You can then reference the method:
 
 ~~~java
 TextReader reader = java.nio.file.Files::readString;
 ~~~
 
-Khi gọi **reader.read(path)**, mã gọi phải xử lý hoặc khai báo **IOException**.
+When calling **reader.read(path)**, the caller must handle or declare **IOException**.
 
-Nếu phải thích ứng sang một API chỉ nhận **Function<Path, String>**, cần quyết định cách chuyển checked exception một cách có chủ đích (chẳng hạn xử lý tại ranh giới hoặc chuyển thành exception không kiểm tra có ngữ nghĩa phù hợp). Không dùng method reference để che việc xử lý lỗi.
+If you must adapt to an API accepting only **Function<Path, String>**, decide intentionally how to translate the checked exception (for instance, handling it at the boundary or converting it into an unchecked exception with appropriate semantics). Never use a method reference to mask error handling.
 
-## 17. Dùng method reference trong Stream và collection
+## 17. Using method references in Streams and collections
 
-Method reference thường xuất hiện trong Stream pipeline, nhưng nó không chỉ dành riêng cho Stream.
+Method references appear frequently in Stream pipelines, though they are not limited to Streams.
 
-### map: biến đổi phần tử
+### `map`: transforming elements
 
 ~~~java
 import java.util.List;
@@ -854,9 +854,9 @@ List<String> cleaned = names.stream()
 System.out.println(cleaned); // [Lan, Minh, An]
 ~~~
 
-**String::strip** nhận một String làm receiver và trả String đã loại bỏ khoảng trắng theo hợp đồng method. **Stream.toList()** tạo danh sách không sửa được theo hợp đồng của API.
+**String::strip** takes a String as its receiver and returns the stripped String per the method's contract. **Stream.toList()** produces an unmodifiable list according to the API contract.
 
-### filter: giữ phần tử theo điều kiện
+### `filter`: keeping elements matching a condition
 
 ~~~java
 List<String> values = List.of("Java", "", "API");
@@ -868,9 +868,9 @@ List<String> nonBlank = values.stream()
 System.out.println(nonBlank); // [Java, API]
 ~~~
 
-**String::isBlank** phù hợp **Predicate<String>**, còn **Predicate.not(...)** đảo điều kiện.
+**String::isBlank** matches **Predicate<String>**, and **Predicate.not(...)** negates the condition.
 
-### forEach: xử lý từng phần tử
+### `forEach`: processing each element
 
 ~~~java
 List<String> values = List.of("A", "B", "C");
@@ -878,9 +878,9 @@ List<String> values = List.of("A", "B", "C");
 values.forEach(System.out::println);
 ~~~
 
-**System.out::println** phù hợp **Consumer<String>**. Trong mã sản xuất, tránh giả định thứ tự thực thi hoặc thời điểm side effect không được bảo đảm khi chuyển sang xử lý Stream song song; chọn API phù hợp với yêu cầu thứ tự.
+**System.out::println** matches **Consumer<String>**. In production code, avoid assuming unguaranteed execution order or side-effect timing when switching to parallel streams; pick APIs aligned with your ordering requirements.
 
-### sorted: phương thức comparator và accessor
+### `sorted`: comparators and accessor methods
 
 ~~~java
 import java.util.Comparator;
@@ -902,7 +902,7 @@ byPrice.forEach(product ->
         System.out.println(product.name() + ": " + product.price()));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Pen: 50
@@ -910,9 +910,9 @@ Notebook: 120
 Book: 300
 ~~~
 
-**Product::price** là unbound instance method reference tới accessor của record. **Comparator.comparingInt(...)** yêu cầu **ToIntFunction<Product>**, vì vậy Java truyền mỗi Product làm receiver và lấy int từ **price()** mà không cần boxing giá trị int của key trong comparator.
+**Product::price** is an unbound instance method reference to the record accessor. **Comparator.comparingInt(...)** expects **ToIntFunction<Product>**, so Java passes each Product as the receiver and retrieves the `int` from **price()** without boxing the int key inside the comparator.
 
-### Method reference bên ngoài Stream
+### Method references outside Streams
 
 ~~~java
 import java.util.ArrayList;
@@ -925,28 +925,28 @@ values.replaceAll(String::strip);
 System.out.println(values); // [java, api]
 ~~~
 
-**List.replaceAll(UnaryOperator<E>)** chấp nhận một hàm chuyển đổi từng phần tử trong danh sách có thể thay đổi. **String::strip** là lựa chọn ngắn gọn vì method đã thể hiện chính xác thao tác.
+**List.replaceAll(UnaryOperator<E>)** accepts a function transforming each element in a mutable list. **String::strip** is a concise choice because the method directly expresses the operation.
 
-## 18. Khi nào lambda dễ hiểu hơn method reference?
+## 18. When is a lambda easier to understand than a method reference?
 
-Method reference tốt khi lời gọi lambda **chỉ chuyển tiếp tham số** vào một method hoặc constructor phù hợp, không bổ sung ý nghĩa khác. Ví dụ:
+A method reference works best when the lambda **simply forwards its arguments** to a matching method or constructor without adding further meaning. Example:
 
 ~~~java
 Function<String, Integer> size = String::length;
 ~~~
 
-Tuy nhiên, lambda thường rõ hơn trong các trường hợp:
+However, a lambda is often clearer in these cases:
 
-**Có xử lý thêm điều kiện:**
+**Additional conditional logic:**
 
 ~~~java
 java.util.function.Predicate<String> valid =
         text -> text != null && !text.isBlank();
 ~~~
 
-Không có một method reference đơn lẻ tới **String::isBlank** có thể thay thế toàn bộ logic null-safe này.
+No single method reference to **String::isBlank** can replace this entire null-safe logic.
 
-**Có truyền một tham số cố định đặc biệt:**
+**Passing a specific fixed argument:**
 
 ~~~java
 import java.util.Locale;
@@ -956,9 +956,9 @@ Function<String, String> normalizeCase =
         text -> text.toLowerCase(Locale.ROOT);
 ~~~
 
-**String::toLowerCase** không tự truyền **Locale.ROOT**; overload không tham số dùng locale mặc định theo hợp đồng của method. Lambda là cách rõ ràng để đưa tham số locale vào lời gọi.
+**String::toLowerCase** does not pass **Locale.ROOT**; the zero-argument overload uses the default locale per its contract. A lambda is the clear way to supply the locale argument in the call.
 
-**Cần diễn đạt nhiều bước và xử lý lỗi:**
+**Expressing multiple steps and error handling:**
 
 ~~~java
 Function<String, Integer> parsePositive = text -> {
@@ -972,41 +972,41 @@ Function<String, Integer> parsePositive = text -> {
 };
 ~~~
 
-Việc cố thay một logic nhiều bước bằng chuỗi method reference thường không thể thực hiện trực tiếp và có thể làm API khó đọc.
+Trying to force multi-step logic into chained method references is often impossible directly and makes the API harder to read.
 
-**Method reference gây nhập nhằng:** nếu có nhiều overload cùng phù hợp, lambda có tham số kiểu tường minh hoặc một biến trung gian có thể giúp lập trình viên và trình biên dịch xác định đúng mục đích.
+**Ambiguous method references:** if multiple overloads match equally, a lambda with explicit parameter types or an intermediate variable helps both developers and the compiler identify the intended target.
 
-Nguyên tắc: **ưu tiên cách viết diễn đạt đúng ý nghĩa với ít thao tác tinh thần nhất**, không theo số ký tự ngắn nhất.
+Guiding principle: **prefer the form that expresses the right meaning with the least mental overhead**, not the fewest characters.
 
-## 19. Những lỗi thường gặp
+## 19. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| **var f = String::length** không biên dịch | Thiếu target type là functional interface | Khai báo **Function<String, Integer>** hoặc **ToIntFunction<String>** |
-| Gán **String::length** cho **Supplier<Integer>** bị lỗi | Unbound reference cần receiver từ tham số | Dùng **Function<String, Integer>** hoặc **word::length** với Supplier |
-| Reference đến overloaded method nhập nhằng | Target type không đủ thông tin hoặc API đích có nhiều overload phù hợp | Chỉ định functional interface rõ ràng, dùng lambda khi cần |
-| Bound reference ném **NullPointerException** ngay | Biểu thức receiver là null khi tạo reference | Kiểm tra receiver trước; dùng lambda nếu chủ đích muốn trì hoãn thao tác |
-| Dùng **Type::new** nhưng constructor không khớp | Số lượng/kiểu tham số không phù hợp với functional method | Chọn target type tương ứng hoặc viết constructor phù hợp |
-| Mong **ClassName::new** tạo object ngay | Constructor reference chỉ cung cấp hành vi tạo đối tượng | Gọi **get()**, **apply()** hoặc functional method tương ứng |
-| Dùng **Function<Path, String>** cho **Files::readString** | Checked exception không tương thích | Dùng interface có **throws IOException** hoặc adapter xử lý lỗi |
-| Dùng **String[]::new** ở nơi đòi Supplier<String[]> | Constructor mảng cần độ dài từ tham số int | Dùng **IntFunction<String[]>** |
-| Cố dùng **new List<String>[...]** | Generic array với phần tử non-reifiable bị cấm | Dùng **List<List<String>>** hoặc giải pháp kiểu phù hợp |
-| Dùng method reference làm ẩn biến đổi nghiệp vụ | Method được tham chiếu không thực hiện đủ các bước | Dùng lambda với logic rõ ràng |
-| Giả định reference gọi method chỉ một lần | Method reference không tự memoize kết quả | Phân biệt số lần tạo reference và số lần gọi functional method |
-| Dùng **String::toLowerCase** khi yêu cầu locale trung tính | Không truyền rõ Locale | Dùng lambda **s -> s.toLowerCase(Locale.ROOT)** |
-| Dùng callback với collection thay đổi nhưng không xét đồng thời | Reference không làm đối tượng bên ngoài thread-safe | Thiết kế đồng bộ và side effect theo hợp đồng thực tế |
+| **var f = String::length** fails to compile | Missing functional interface target type | Declare **Function<String, Integer>** or **ToIntFunction<String>** |
+| Assigning **String::length** to **Supplier<Integer>** fails | Unbound reference requires a receiver parameter | Use **Function<String, Integer>** or **word::length** with Supplier |
+| Reference to overloaded method is ambiguous | Target type lacks information or target API has multiple matching overloads | Specify a clear functional interface, or use a lambda when needed |
+| Bound reference throws **NullPointerException** immediately | Receiver expression is null when creating the reference | Check receiver beforehand; use a lambda if deferred evaluation is intended |
+| Using **Type::new** but constructor does not match | Parameter count/types do not match the functional method | Choose a matching target type or write a matching constructor |
+| Expecting **ClassName::new** to allocate immediately | Constructor reference only provides creation behavior | Call **get()**, **apply()**, or the relevant functional method |
+| Using **Function<Path, String>** for **Files::readString** | Incompatible checked exception | Use an interface with **throws IOException** or an error-handling adapter |
+| Using **String[]::new** where Supplier<String[]> is expected | Array constructor requires an int length parameter | Use **IntFunction<String[]>** |
+| Trying **new List<String>[...]** | Generic arrays with non-reifiable elements are prohibited | Use **List<List<String>>** or a type-safe alternative |
+| Using a method reference that hides business transformation | Referenced method does not perform all required steps | Use a lambda with explicit logic |
+| Assuming a reference invokes the method only once | Method references do not automatically memoize results | Distinguish creating the reference from invoking the functional method |
+| Using **String::toLowerCase** when locale-neutral behavior is required | Fails to pass Locale explicitly | Use the lambda **s -> s.toLowerCase(Locale.ROOT)** |
+| Passing callback mutating a collection without considering concurrency | A reference does not make external objects thread-safe | Design synchronization and side effects per actual contract |
 
-## 20. Ví dụ tổng hợp: xử lý đơn hàng với method và constructor reference
+## 20. Comprehensive example: order processing with method and constructor references
 
-Ví dụ sau có thể lưu thành tệp **ReferenceDemo.java**. Nó kết hợp:
+The following example can be saved as **ReferenceDemo.java**. It combines:
 
-- **Constructor reference** để tạo record từ dữ liệu đầu vào.
-- **Static method reference** để chuyển chuỗi thành số.
-- **Unbound instance method reference** để lấy thuộc tính record và xử lý String.
-- **Bound instance method reference** cho callback in kết quả.
-- **Array constructor reference** để chuyển Stream thành mảng.
-- **Comparator.comparingInt(...)** với primitive accessor.
-- Logic có tham số cố định được giữ dưới dạng lambda khi method reference không diễn đạt trực tiếp.
+- **Constructor reference** to create records from input data.
+- **Static method reference** to parse strings into numbers.
+- **Unbound instance method reference** to access record components and transform Strings.
+- **Bound instance method reference** for a printing callback.
+- **Array constructor reference** to convert a Stream into an array.
+- **Comparator.comparingInt(...)** with a primitive accessor.
+- Logic requiring a fixed argument kept as a lambda when a method reference cannot express it directly.
 
 ~~~java
 import java.util.Arrays;
@@ -1023,13 +1023,13 @@ public class ReferenceDemo {
     record OrderLine(String sku, int quantity) {}
 
     public static void main(String[] args) {
-        // Constructor reference: tạo một OrderLine từ hai đối số.
+        // Constructor reference: creates an OrderLine from two arguments.
         BiFunction<String, Integer, OrderLine> newLine = OrderLine::new;
 
-        // Static method reference: parse số lượng từ String.
+        // Static method reference: parses quantity from String.
         Function<String, Integer> parseQuantity = Integer::parseInt;
 
-        // Unbound instance method reference: làm sạch chuỗi.
+        // Unbound instance method reference: cleans up string whitespace.
         Function<String, String> strip = String::strip;
 
         List<OrderLine> lines = List.of(
@@ -1041,19 +1041,19 @@ public class ReferenceDemo {
                         parseQuantity.apply("2"))
         );
 
-        // Record accessor dưới dạng unbound method reference.
+        // Record accessor as an unbound method reference.
         ToIntFunction<OrderLine> quantity = OrderLine::quantity;
 
         int totalItems = lines.stream()
                 .mapToInt(quantity)
                 .sum();
 
-        // Sort theo số lượng, giữ danh sách ban đầu không đổi.
+        // Sort by quantity, leaving the original list unchanged.
         List<OrderLine> sorted = lines.stream()
                 .sorted(Comparator.comparingInt(OrderLine::quantity))
                 .toList();
 
-        // Bound instance method reference: dùng callback in ra console.
+        // Bound instance method reference: callback printing to console.
         Consumer<OrderLine> printLine = System.out::println;
         sorted.forEach(printLine);
 
@@ -1061,7 +1061,7 @@ public class ReferenceDemo {
         IntFunction<OrderLine[]> arrayFactory = OrderLine[]::new;
         OrderLine[] array = sorted.stream().toArray(arrayFactory);
 
-        // Lambda phù hợp khi cần tham số Locale cố định.
+        // Lambda fits when a fixed Locale argument is required.
         Function<String, String> uppercase =
                 text -> text.toUpperCase(Locale.ROOT);
 
@@ -1077,7 +1077,7 @@ public class ReferenceDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 OrderLine[sku=NOTE-03, quantity=2]
@@ -1088,35 +1088,35 @@ Array size: 3
 [NOTE-03, BOOK-01, PEN-02]
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. **OrderLine::new** được ánh xạ tới canonical constructor **OrderLine(String, int)**. Số lượng kiểu **Integer** từ **BiFunction** được unbox thành **int** khi cần.
-2. **Integer::parseInt** là static reference, trả số nguyên từ nội dung chuỗi; nếu nội dung không hợp lệ, nó có thể ném **NumberFormatException**.
-3. **String::strip** là unbound reference: chuỗi đầu vào trở thành receiver của method **strip()**.
-4. **OrderLine::quantity** được dùng với **ToIntFunction<OrderLine>**, trả int và tránh boxing cho việc tính tổng và so sánh khóa.
-5. **System.out::println** là bound reference của đối tượng **PrintStream** hiện có. Giá trị **OrderLine** được in thông qua overload phù hợp.
-6. **OrderLine[]::new** nhận kích thước mảng do Stream cung cấp và tạo mảng đúng kiểu.
-7. Phần chuyển tên sang chữ hoa dùng lambda để truyền **Locale.ROOT**, vì không có một reference đơn giản biểu đạt cùng lúc việc nhận String đầu vào và ràng buộc đối số locale.
+1. **OrderLine::new** maps to the canonical constructor **OrderLine(String, int)**. The **Integer** quantity from **BiFunction** is unboxed to **int** as needed.
+2. **Integer::parseInt** is a static reference returning an integer parsed from the string; if the content is invalid, it can throw **NumberFormatException**.
+3. **String::strip** is an unbound reference: the input string becomes the receiver of **strip()**.
+4. **OrderLine::quantity** is used with **ToIntFunction<OrderLine>**, returning `int` and avoiding boxing for summing and key comparison.
+5. **System.out::println** is a bound reference on the existing **PrintStream** object. Each **OrderLine** value is printed via the matching overload.
+6. **OrderLine[]::new** receives the array size supplied by the Stream and allocates an array of the proper type.
+7. Uppercasing uses a lambda to pass **Locale.ROOT**, because no single simple reference simultaneously takes the input String and binds the locale argument.
 
-Đây là một ví dụ xử lý dữ liệu trong bộ nhớ, không bao gồm lưu trữ, I/O ngoài console hoặc giao dịch. Khi thiết kế phần mềm thực tế, hãy kiểm tra dữ liệu đầu vào, ranh giới lỗi và tính bất biến theo yêu cầu nghiệp vụ.
+This is an in-memory data-processing example without persistence, non-console I/O, or transactions. In production software, validate inputs, error boundaries, and immutability according to business requirements.
 
-## 21. Checklist trước khi dùng ::
+## 21. Checklist before using `::`
 
-- Nơi sử dụng có **functional interface** rõ ràng không?
-- Phương thức được tham chiếu có đúng **số lượng, kiểu tham số và kiểu trả về** tương thích với functional method không?
-- Đây là **static method**, **bound instance method** hay **unbound instance method**?
-- Với **ReferenceType::instanceMethod**, đối số đầu tiên có thực sự là receiver không?
-- Với **expression::method**, receiver có thể null không, và có tác dụng phụ khi đánh giá không?
-- Constructor reference có được chọn bởi đúng chữ ký của **Supplier**, **Function** hoặc **BiFunction** không?
-- Khi tạo mảng, đã dùng **ElementType[]::new** với **IntFunction<ElementType[]>** phù hợp chưa?
-- Phương thức có overload nào khiến lời gọi khó hiểu hoặc nhập nhằng không?
-- Checked exception có được khai báo hoặc xử lý bởi hợp đồng của functional interface không?
-- Nếu cần biến đổi thêm, điều kiện, locale hoặc xử lý lỗi, lambda có diễn đạt rõ hơn không?
-- Có đang lầm tưởng method reference sẽ gọi method ngay, cache kết quả hoặc làm đối tượng bên ngoài an toàn khi dùng đồng thời không?
-- Ví dụ và API có dùng những tính năng Java hiện hành, tránh phụ thuộc hành vi triển khai không được bảo đảm không?
+- Is there a clear **functional interface** at the use site?
+- Does the referenced method have the exact **parameter count, parameter types, and return type** compatible with the functional method?
+- Is this a **static method**, **bound instance method**, or **unbound instance method**?
+- With **ReferenceType::instanceMethod**, is the first argument genuinely the receiver?
+- With **expression::method**, could the receiver be null, and does evaluating it have side effects?
+- Is the constructor reference selected by the right **Supplier**, **Function**, or **BiFunction** signature?
+- When creating an array, are you using **ElementType[]::new** with a matching **IntFunction<ElementType[]>**?
+- Does the method have overloads that make the call hard to understand or ambiguous?
+- Are checked exceptions declared or handled by the functional interface contract?
+- If extra transformations, conditions, locale arguments, or error handling are needed, would a lambda express it more clearly?
+- Are you mistakenly assuming a method reference runs immediately, caches results, or makes external objects thread-safe?
+- Do the examples and APIs use current Java features while avoiding reliance on unguaranteed implementation details?
 
-## Kết luận
+## Conclusion
 
-**Method reference** cho phép dùng một phương thức đã tồn tại làm cách triển khai functional interface, thông qua **TypeName::staticMethod**, **expression::instanceMethod**, **ReferenceType::instanceMethod** hoặc **super::method** ở ngữ cảnh hợp lệ. **Constructor reference** dùng **ClassName::new** để cung cấp cách tạo đối tượng; **array constructor reference** dùng **ElementType[]::new** để cung cấp cách tạo mảng có độ dài do người gọi chỉ định.
+A **method reference** lets you use an existing method as the implementation of a functional interface, via **TypeName::staticMethod**, **expression::instanceMethod**, **ReferenceType::instanceMethod**, or **super::method** in valid contexts. A **constructor reference** uses **ClassName::new** to supply object creation behavior; an **array constructor reference** uses **ElementType[]::new** to supply array allocation with a caller-specified length.
 
-Để dự đoán chính xác hành vi trong Java 27, luôn xem xét **target type**, cách ánh xạ receiver và tham số, quy tắc chọn overload, thời điểm đánh giá bound receiver và ràng buộc ngoại lệ. Method reference là lựa chọn tốt khi nó trực tiếp thể hiện một lời gọi sẵn có; nếu cần kết hợp nhiều bước hoặc làm rõ quy tắc nghiệp vụ, **lambda vẫn là lựa chọn thích hợp**.
+To accurately predict behavior in Java 27, always examine the **target type**, how receivers and parameters map, overload selection rules, bound receiver evaluation timing, and exception constraints. A method reference is a strong choice when it directly expresses an existing call; when multiple steps or explicit business rules are involved, **a lambda remains the right choice**.

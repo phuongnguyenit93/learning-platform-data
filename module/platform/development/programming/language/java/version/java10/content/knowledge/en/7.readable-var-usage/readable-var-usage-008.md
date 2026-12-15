@@ -1,29 +1,29 @@
-# Đọc mã `var` ngoài IDE qua tài liệu và bản so sánh thay đổi
+# Reading `var` Code Outside the IDE via Documentation and Diffs
 
-> **Phạm vi:** Hướng dẫn đọc, xác định kiểu và review những khai báo `var` khi chỉ có mã nguồn, Javadoc/tài liệu API và bản so sánh thay đổi (Git diff hoặc trang Changes của pull request). Các quy tắc đến từ tính năng **local-variable type inference** của Java 10 và vẫn áp dụng trên JDK hiện đại. Không cần dùng Java 10 đã cũ hay công cụ IDE cụ thể.
+> **Scope:** A guide to reading, determining types, and reviewing `var` declarations when you only have source code, Javadoc/API documentation, and change comparisons (Git diffs or pull request Changes views). The rules come from Java 10's **local-variable type inference** feature and still apply on modern JDKs. Neither outdated Java 10 nor a specific IDE tool is required.
 
-## 1. Vì sao cần kỹ năng đọc `var` ngoài IDE?
+## 1. Why Learn to Read `var` Outside an IDE?
 
-Trong IDE, người đọc có thể rê chuột lên `var` để thấy kiểu suy luận. Nhưng một pull request, email chứa diff, tài liệu Markdown, màn hình code review trên điện thoại hoặc một dòng log build có thể **không có thông tin hover**. Khi đó, chỉ nhìn:
+Inside an IDE, a reader can hover over `var` to see the inferred type. However, a pull request, emailed diff, Markdown document, mobile code review screen, or build log snippet may **lack hover type information**. In that situation, seeing only:
 
 ```java
 var result = repository.findActive();
 ```
 
-thì **chưa đủ** để khẳng định `result` là `List<Customer>`, `Set<Customer>` hay `Optional<Customer>`. Phải tra chữ ký thực tế của `findActive()` (và các lớp, generic type liên quan) trong phiên bản mã đang review.
+is **not enough** to claim `result` is `List<Customer>`, `Set<Customer>`, or `Optional<Customer>`. You must look up the actual signature of `findActive()` (and the related classes and generic types) in the code version under review.
 
-Mục tiêu là trả lời bốn câu hỏi bằng **bằng chứng có thể kiểm tra**:
+The goal is to answer four questions with **verifiable evidence**:
 
-1. `var` được compiler suy luận thành **kiểu tĩnh nào** ngay tại initializer?
-2. Kiểu đó đến từ literal, constructor, generic method, chữ ký một phương thức nội bộ hay từ phép biến đổi trong Stream?
-3. Bản diff có đổi initializer, chữ ký hàm, type argument, overload hoặc cách dùng biến, khiến suy luận thay đổi hay không?
-4. Kiểu suy luận có rõ cho người review và có giữ đúng ràng buộc nghiệp vụ, hay nên viết kiểu tường minh?
+1. What **static type** does the compiler infer for `var` right at the initializer?
+2. Does that type come from a literal, constructor, generic method, internal method signature, or Stream transformation?
+3. Does the diff alter the initializer, method signature, type arguments, overloads, or variable usage in a way that changes inference?
+4. Is the inferred type clear to reviewers and faithful to business constraints, or should an explicit type be written?
 
-Các bước trong bài dùng quy tắc Java Language Specification (JLS) và Java API đang được hỗ trợ. Với mã nguồn ứng dụng, thông tin từ **chữ ký thật trong commit đang xét** quan trọng hơn việc đoán theo tên phương thức.
+The steps in this lesson use currently supported Java Language Specification (JLS) rules and Java APIs. For application code, **the real signature in the commit under inspection** matters more than guessing from a method name.
 
-## 2. Quy tắc nền: `var` là kiểu tĩnh, không phải kiểu động
+## 2. Foundational Rule: `var` Is Static Typing, Not Dynamic Typing
 
-`var` xuất hiện với biến cục bộ có initializer từ Java 10. Compiler **suy luận kiểu từ biểu thức khởi tạo** và dùng kiểu đó để kiểm tra toàn bộ các lần sử dụng tiếp theo.
+`var` appeared for initialized local variables in Java 10. The compiler **infers the type from the initializer expression** and uses that type to check all subsequent usages.
 
 ```java
 var title = "Java";                // String
@@ -32,26 +32,26 @@ var amount = 5L;                   // long
 var names = java.util.List.of("An", "Binh"); // List<String>
 ```
 
-Sau dòng đầu, `title` là một biến kiểu `String`. Gán `title = 123;` là lỗi biên dịch; `var` không khiến biến được tự đổi kiểu lúc chạy.
+After the first line, `title` is a `String` variable. Assigning `title = 123;` is a compile error; `var` does not allow a variable to change type at runtime.
 
-**Điểm có ảnh hưởng lớn khi đọc mã:** initializer của `var` được xử lý như **standalone expression**, không nhận *target type* từ khai báo biến bên trái. Do đó:
+**Point with major impact when reading code:** a `var` initializer is treated as a **standalone expression**, receiving no *target type* from a left-hand variable declaration. Consequently:
 
 ```java
 java.util.List<String> a = new java.util.ArrayList<>();
 var b = new java.util.ArrayList<>();
 ```
 
-- `a` có kiểu khai báo `List<String>`. Vế trái cung cấp target type giúp toán tử diamond `<>` suy luận `String`.
-- `b` có kiểu suy luận `ArrayList<Object>` khi dùng constructor không đối số và không có ngữ cảnh kiểu khác để giới hạn tham số `E`.
-- Hai dòng **không tương đương** chỉ vì chúng cùng tạo một danh sách rỗng. Một bản refactor thay khai báo tường minh bằng `var` có thể làm mất ràng buộc generic ngay cả khi code vẫn biên dịch.
+- `a` has declared type `List<String>`. The left-hand side provides a target type that lets the diamond operator `<>` infer `String`.
+- `b` has inferred type `ArrayList<Object>` when using the no-argument constructor with no other type context constraining parameter `E`.
+- The two lines are **not equivalent** merely because both create an empty list. A refactor replacing an explicit declaration with `var` can silently lose generic constraints even while the code still compiles.
 
-Đọc từ vế phải sang vế trái: **tìm kiểu của initializer trước, sau đó mới xác định kiểu biến**. Đừng dựa vào tên biến hoặc những gì biến sẽ chứa trong tương lai.
+Read from right to left: **find the initializer's type first, then determine the variable's type**. Do not rely on the variable name or what the variable will hold later.
 
-## 3. Quy trình truy kiểu khi không có hover của IDE
+## 3. Step-by-Step Type Tracing Without IDE Hover
 
-### Bước 1 — Tìm đầy đủ khai báo và initializer
+### Step 1 — Locate the Full Declaration and Initializer
 
-Xác định cả biểu thức sau dấu `=`, không chỉ phần đầu dòng. Với initializer trải nhiều dòng, cần theo đến hết dấu chấm phẩy:
+Examine the entire expression after `=`, not just the start of the line. For multi-line initializers, trace all the way to the semicolon:
 
 ```java
 var activeNames = names.stream()
@@ -59,26 +59,26 @@ var activeNames = names.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableList());
 ```
 
-Không thể suy luận `activeNames` chỉ bằng việc thấy `stream()`. Cần đọc `filter` và **toàn bộ** lời gọi `collect`. Nếu initializer là lời gọi hàm nội bộ, tìm đến **đúng khai báo hàm** trong bản mã của commit đang review.
+You cannot infer `activeNames` just from seeing `stream()`. You must read `filter` and **the entire** `collect` call. If the initializer is an internal method call, navigate to the **exact method declaration** in the commit being reviewed.
 
-### Bước 2 — Xác định nguồn cung cấp kiểu
+### Step 2 — Identify the Source Providing the Type
 
-| Dạng initializer | Cách tìm kiểu tĩnh ngoài IDE | Ví dụ |
+| Initializer Form | How to Find Static Type Outside an IDE | Example |
 | --- | --- | --- |
-| Literal hoặc phép toán | Đọc quy tắc Java của biểu thức | `var n = 10;` → `int`; `var n = 10L;` → `long`. |
-| `new` có type argument rõ | Kiểu của biểu thức tạo đối tượng | `var list = new ArrayList<String>();` → `ArrayList<String>`. |
-| `new` với diamond `<>` | Xem **đối số constructor** và target type thực có | `var list = new ArrayList<>();` → `ArrayList<Object>` trong trường hợp không có đối số. |
-| Phương thức thường | Tra **return type** trong khai báo/Javadoc | `var ids = loadCodes();`; nếu `loadCodes(): List<String>`, kiểu là `List<String>`. |
-| Phương thức generic | Đọc type parameter, tham số, type witness và kết quả suy luận | `var empty = Collections.emptyList();` → `List<Object>` khi không có ngữ cảnh khác. |
-| Stream chain | Đi theo generic type qua từng lời gọi và collector cuối | `List<String>` → `filter` → `toUnmodifiableList` cho `List<String>`. |
-| `Optional` | Tra kiểu của giá trị đi vào `Optional` | `Stream<String>.findFirst()` → `Optional<String>`. |
-| Phép ép kiểu | Kiểu của toàn bộ biểu thức cast | `var text = (String) object;` → `String`. |
+| Literal or operation | Apply Java expression typing rules | `var n = 10;` → `int`; `var n = 10L;` → `long`. |
+| `new` with explicit type arguments | Type of the object creation expression | `var list = new ArrayList<String>();` → `ArrayList<String>`. |
+| `new` with diamond `<>` | Check **constructor arguments** and any actual target type | `var list = new ArrayList<>();` → `ArrayList<Object>` when there are no arguments. |
+| Regular method | Look up **return type** in declaration/Javadoc | `var ids = loadCodes();`; if `loadCodes(): List<String>`, type is `List<String>`. |
+| Generic method | Read type parameters, arguments, type witnesses, and inference | `var empty = Collections.emptyList();` → `List<Object>` without other context. |
+| Stream chain | Track generic types through each step and final collector | `List<String>` → `filter` → `toUnmodifiableList` yields `List<String>`. |
+| `Optional` | Check type of value wrapped inside `Optional` | `Stream<String>.findFirst()` → `Optional<String>`. |
+| Cast expression | Type of the entire cast expression | `var text = (String) object;` → `String`. |
 
-Nếu không thể tìm thấy chữ ký đúng phiên bản, kết luận đúng là **“chưa đủ thông tin để xác định kiểu”**. Không tự khẳng định kiểu dựa vào tên `load`, `find`, `getAll` hay loại dữ liệu thấy trong một ảnh chụp kết quả.
+If you cannot locate the exact version's signature, the right conclusion is **"insufficient information to determine type"**. Never assert a type based on names like `load`, `find`, `getAll`, or sample data seen in a screenshot.
 
-### Bước 3 — Đọc chữ ký trong Javadoc hoặc mã nguồn
+### Step 3 — Read Signatures in Javadoc or Source Code
 
-Ví dụ Javadoc của `Collections.emptyList()` cho biết đây là phương thức generic với kiểu kết quả `List<T>`, nhưng không có đối số để xác định `T`:
+For example, the Javadoc of `Collections.emptyList()` shows a generic method returning `List<T>`, with no arguments to pin down `T`:
 
 ```java
 var unknown = java.util.Collections.emptyList();          // List<Object>
@@ -86,22 +86,22 @@ java.util.List<String> known = java.util.Collections.emptyList();
 var explicit = java.util.Collections.<String>emptyList(); // List<String>
 ```
 
-Dòng đầu thiếu target type từ `var` nên `T` được suy luận là `Object`. Dòng hai nhận target từ khai báo `List<String>`; dòng ba dùng **type witness** `<String>`.
+The first line lacks a target type from `var`, so `T` is inferred as `Object`. The second line gets its target from the `List<String>` declaration; the third uses a **type witness** `<String>`.
 
-Với hàm nội bộ:
+For an internal method:
 
 ```java
 static java.util.List<String> loadCodes() {
     return java.util.List.of("A1", "B22");
 }
 
-// Trong một phương thức:
-var codes = loadCodes(); // List<String>, vì chữ ký loadCodes() khai báo như vậy.
+// Inside a method:
+var codes = loadCodes(); // List<String>, because loadCodes() declares so.
 ```
 
-Hãy kiểm tra cả type parameter của **lớp chứa hàm** nếu lời gọi tới generic repository/service. Ví dụ một phương thức có chữ ký `T findById(ID id)` trong một lớp generic chỉ có thể suy luận đủ khi đã biết `T` và `ID` ở đối tượng nhận lời gọi. Không nên đoán rằng mọi `findById` đều trả `Optional<T>`; hợp đồng cụ thể tùy thư viện và dự án.
+Also inspect type parameters of the **enclosing class** when calling a generic repository/service. For example, a method with signature `T findById(ID id)` on a generic class can only be fully resolved once `T` and `ID` on the receiver object are known. Never assume every `findById` returns `Optional<T>`; the exact contract depends on the library and project.
 
-### Bước 4 — Lần theo từng phép biến đổi có ảnh hưởng kiểu
+### Step 4 — Trace Each Type-Affecting Transformation
 
 ```java
 var matches = loadCodes().stream()
@@ -109,36 +109,36 @@ var matches = loadCodes().stream()
         .collect(java.util.stream.Collectors.toUnmodifiableList());
 ```
 
-Nếu `loadCodes()` trả `List<String>`: `stream()` cho `Stream<String>`; `filter(...)` vẫn là `Stream<String>`; collector cuối trả `List<String>`. Dòng `var matches` vì vậy có kiểu `List<String>`.
+If `loadCodes()` returns `List<String>`: `stream()` yields `Stream<String>`; `filter(...)` stays `Stream<String>`; the terminal collector returns `List<String>`. `var matches` therefore has type `List<String>`.
 
-Không cần biết compiler tạo đối tượng collection nội bộ nào mới xác định được **kiểu tĩnh**. Đồng thời, đừng suy diễn tính mutable chỉ từ tên concrete class: `Collectors.toUnmodifiableList()` tạo một danh sách không cho phép cập nhật cấu trúc.
+You do not need to know which internal collection class the compiler allocates to determine the **static type**. At the same time, do not infer mutability from concrete class assumptions alone: `Collectors.toUnmodifiableList()` produces a list that forbids structural updates.
 
-### Bước 5 — Đọc những nơi dùng biến và overload
+### Step 5 — Inspect Variable Usages and Overloads
 
-Sau khi tìm ra kiểu suy luận, kiểm tra cách biến được truyền đến các phương thức, nhất là nơi có overload. `Object value = "abc";` và `var value = "abc";` có thể chọn hai overload khác nhau bởi kiểu tĩnh lần lượt là `Object` và `String`.
+After determining the inferred type, check how the variable is passed to methods, especially where overloads exist. `Object value = "abc";` and `var value = "abc";` can select two different overloads because their static types are `Object` and `String`, respectively.
 
-Cũng chú ý API đòi `List<String>`: một biến `var data = new ArrayList<>();` có kiểu `ArrayList<Object>` không thể truyền trực tiếp vào vị trí yêu cầu `List<String>`. Nếu trước khi refactor mã biên dịch được, bản diff thay đổi type argument có thể là nguyên nhân build hỏng.
+Also watch for APIs expecting `List<String>`: a variable `var data = new ArrayList<>();` has type `ArrayList<Object>` and cannot be passed directly where `List<String>` is required. If the code compiled prior to refactoring, a diff altering type arguments may be the cause of a broken build.
 
-### Bước 6 — Kiểm tra loại thay đổi trong diff
+### Step 6 — Check What Changed in the Diff
 
-So sánh **cả dòng khai báo `var`, initializer và chữ ký hàm được gọi**, kể cả những thay đổi ở tệp khác. Câu hỏi trọng tâm là: “Nếu bỏ chữ `var` và viết ra kiểu compiler suy luận ở commit cũ và commit mới, hai kiểu có còn đúng hợp đồng không?”
+Compare **the `var` declaration line, the initializer, and the called method signatures**, including changes in other files. The central question is: "If we replaced `var` with the type inferred by the compiler in the old commit and in the new commit, do both types still satisfy the contract?"
 
-### Bước 7 — Kiểm chứng bằng compiler khi có thể
+### Step 7 — Verify with the Compiler When Possible
 
-Nếu có quyền chạy mã, biên dịch hoặc chạy test bằng JDK được hỗ trợ. Compiler giúp phát hiện sai kiểu, lỗi overloading và generic mismatch. Tuy nhiên, **một khai báo `var` bị rộng thành `ArrayList<Object>` vẫn có thể biên dịch**; việc code build xanh không tự chứng minh rằng ý định generic ban đầu đã được bảo toàn.
+If you have permission to run the code, compile or run tests using a supported JDK. The compiler catches type mismatches, overload errors, and generic mismatches. However, **a `var` declaration that widened to `ArrayList<Object>` can still compile**; a green build alone does not prove the original generic intent was preserved.
 
-## 4. Lab độc lập: suy luận kiểu bằng chữ ký và dữ liệu mã nguồn
+## 4. Standalone Lab: Inferring Types from Signatures and Source Data
 
-Bài dùng JDK hiện đại được nhà cung cấp hỗ trợ (chẳng hạn một bản phân phối JDK 21 hoặc 25 LTS đang được cập nhật). Không cần JDK 10. Ví dụ chủ động dùng `Collectors.toUnmodifiableList/Map` được giới thiệu trong Java 10 và vẫn có mặt trên JDK hiện nay.
+This lesson uses a modern vendor-supported JDK (such as a currently maintained JDK 21 or 25 LTS distribution). JDK 10 is not required. The example intentionally uses `Collectors.toUnmodifiableList/Map`, introduced in Java 10 and still present in modern JDKs.
 
-Kiểm tra phiên bản:
+Check versions:
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu chương trình đầy đủ thành **`ReadVarWithoutIde.java`**:
+Save the complete program as **`ReadVarWithoutIde.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -162,11 +162,11 @@ public class ReadVarWithoutIde {
     static String choose(String x) { return "String"; }
 
     public static void main(String[] args) {
-        // Kiểu đến từ chữ ký hàm nội bộ.
+        // Types come from internal method signatures.
         var codes = loadCodes();                 // List<String>
         var lengths = lengthsOf(codes);          // Map<String, Integer>
 
-        // Kiểu đến từ generic API và các bước Stream.
+        // Types come from generic APIs and Stream steps.
         var longCodes = codes.stream()
                 .filter(s -> s.length() > 2)
                 .collect(Collectors.toUnmodifiableList()); // List<String>
@@ -176,12 +176,12 @@ public class ReadVarWithoutIde {
         var total = lengths.values().stream()
                 .mapToInt(Integer::intValue).sum();        // int
 
-        // Kiểm tra trường hợp diamond làm generic rộng thành Object.
+        // Check case where diamond widens generic to Object.
         var mixed = new ArrayList<>();           // ArrayList<Object>
         mixed.add("text");
         mixed.add(42);
 
-        // Khai báo tường minh giữ type argument String.
+        // Explicit declaration preserves String type argument.
         List<String> typed = new ArrayList<>();
         typed.add("safe");
 
@@ -189,7 +189,7 @@ public class ReadVarWithoutIde {
         List<Object> compileTimeProof = genericEmpty;
         var typedEmpty = Collections.<String>emptyList(); // List<String>
 
-        // Overload phụ thuộc kiểu tĩnh; không dựa vào kiểu runtime.
+        // Overload depends on static type, not runtime type.
         var label = "ready"; // String
         Object asObject = label;
 
@@ -208,14 +208,14 @@ public class ReadVarWithoutIde {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac ReadVarWithoutIde.java
 java ReadVarWithoutIde
 ```
 
-### Kết quả stdout
+### Stdout Output
 
 ```text
 codes: [A1, B22, C333]
@@ -230,57 +230,57 @@ choose(label): String
 choose(asObject): Object
 ```
 
-### Giải thích tại sao nhận được kết quả ấy
+### Why This Output Is Produced
 
-1. `loadCodes()` khai báo rõ kiểu trả về `List<String>`. Chỉ cần đọc chữ ký là xác định `codes` có kiểu `List<String>`, dù không mở IDE.
-2. `lengthsOf(List<String>)` trả `Map<String,Integer>`; vì vậy `lengths` cũng là `Map<String,Integer>`. `Map.get("B22")` trả giá trị `3`.
-3. `filter` giữ nguyên loại phần tử trong Stream. `Collectors.toUnmodifiableList()` thu được `List<String>` với thứ tự gặp phần tử là `B22, C333`.
-4. `findFirst()` trên `Stream<String>` trả `Optional<String>`. Nhánh `orElse("missing")` nhận `B22` trong dữ liệu này.
-5. `lengths.values()` là các giá trị `Integer`; `mapToInt(Integer::intValue).sum()` trả `int` bằng `2 + 3 + 4 = 9`. Không cần dựa vào thứ tự duyệt của `Map` để tính tổng.
-6. `new ArrayList<>()` trong khai báo `var mixed` thiếu thông tin loại phần tử; kiểu là `ArrayList<Object>` nên thêm cả chuỗi và số nguyên đều hợp lệ. Đây là ví dụ cảnh báo, **không phải khuyến nghị lưu dữ liệu hỗn hợp**.
-7. `typed` giữ `List<String>` ở vế trái; `genericEmpty` là `List<Object>`; `typedEmpty` có `List<String>` nhờ type witness. Dòng `List<Object> compileTimeProof = genericEmpty;` giúp xác nhận quan hệ kiểu tĩnh; kích thước `0/0` không tiết lộ generic type qua runtime.
-8. `label` có kiểu `String` nên gọi `choose(String)`. `asObject` có kiểu tĩnh `Object` nên gọi `choose(Object)` dù cùng trỏ đến chuỗi `"ready"` lúc chạy.
+1. `loadCodes()` explicitly declares return type `List<String>`. Reading its signature alone confirms `codes` has type `List<String>`, without opening an IDE.
+2. `lengthsOf(List<String>)` returns `Map<String,Integer>`; therefore `lengths` is also `Map<String,Integer>`. `Map.get("B22")` returns `3`.
+3. `filter` preserves the element type in the Stream. `Collectors.toUnmodifiableList()` collects `List<String>` in encounter order `B22, C333`.
+4. `findFirst()` on `Stream<String>` returns `Optional<String>`. `.orElse("missing")` produces `B22` on this dataset.
+5. `lengths.values()` holds `Integer` values; `mapToInt(Integer::intValue).sum()` returns `int` equal to `2 + 3 + 4 = 9`. Summing does not depend on `Map` iteration order.
+6. `new ArrayList<>()` in `var mixed` lacks element type info; its type is `ArrayList<Object>`, so adding both a string and an integer is valid. This is a cautionary example, **not a recommendation to store mixed-type data**.
+7. `typed` preserves `List<String>` on the left; `genericEmpty` is `List<Object>`; `typedEmpty` gets `List<String>` via a type witness. `List<Object> compileTimeProof = genericEmpty;` proves the static type relationship; the `0/0` sizes reveal nothing about generic types at runtime.
+8. `label` has type `String` so it calls `choose(String)`. `asObject` has static type `Object` so it calls `choose(Object)` even though both point to the same `"ready"` string at runtime.
 
-Không có thứ tự ngẫu nhiên trong output: danh sách `List.of(...)` giữ thứ tự phần tử và Stream trong lab giữ encounter order; code không in thứ tự các khóa của `Map`.
+There is no nondeterministic order in the output: `List.of(...)` preserves element order and the Stream in the lab preserves encounter order; the code does not print `Map` key iteration order.
 
-## 5. Đọc bản so sánh thay đổi: các tình huống điển hình
+## 5. Reading Diffs: Typical Scenarios
 
-### Tình huống A — Thay kiểu tường minh bằng `var` làm mất generic type
+### Scenario A — Replacing an Explicit Type with `var` Loses the Generic Type
 
-Bản gốc:
+Original:
 
 ```java
 List<String> tags = new ArrayList<>();
 tags.add("java");
 ```
 
-Bản sau refactor:
+After refactoring:
 
 ```java
 var tags = new ArrayList<>();
 tags.add("java");
 ```
 
-Chỉ nhìn hai dòng có vẻ là “rút ngắn khai báo”. Nhưng bản gốc là `List<String>`, còn bản mới là `ArrayList<Object>`. Dòng `tags.add("java")` vẫn hợp lệ, nên review dựa vào build xanh có thể bỏ sót sự thay đổi hợp đồng.
+Looking only at these two lines, it looks like "shortening the declaration." Yet the original is `List<String>`, while the new version is `ArrayList<Object>`. `tags.add("java")` stays valid, so a review relying solely on a green build can miss the contract change.
 
-Ví dụ tiếp theo thể hiện vấn đề:
+The following snippet illustrates the problem:
 
 ```java
-// Minh họa trong một lớp có phương thức acceptTags(List<String>).
-acceptTags(tags); // Bản var ArrayList<Object> không gán được cho List<String>.
+// Illustrative snippet in a class with method acceptTags(List<String>).
+acceptTags(tags); // The var ArrayList<Object> version cannot be passed to List<String>.
 ```
 
-Cách sửa có chủ đích:
+Intentional fix:
 
 ```java
 var tags = new ArrayList<String>(); // ArrayList<String>
 ```
 
-Hoặc giữ nguyên `List<String> tags = new ArrayList<>();` nếu muốn kiểu của biến là interface `List`. Hai lựa chọn trên giữ đúng type argument `String` nhưng **kiểu biến tĩnh vẫn khác nhau** (`ArrayList<String>` so với `List<String>`); điều này có thể ảnh hưởng overload ở các lời gọi sau.
+Or keep `List<String> tags = new ArrayList<>();` if you want the variable's type to be the `List` interface. Both options preserve the `String` type argument, yet **their static variable types still differ** (`ArrayList<String>` vs. `List<String>`), which can affect overloads in subsequent calls.
 
-### Tình huống B — Dòng `var` không đổi, nhưng kiểu trả về của hàm thay đổi
+### Scenario B — The `var` Line Is Unchanged, Yet the Method's Return Type Changed
 
-Giả sử commit cũ có:
+Suppose the old commit had:
 
 ```java
 static List<String> loadCodes() {
@@ -288,7 +288,7 @@ static List<String> loadCodes() {
 }
 ```
 
-Và commit mới sửa hợp đồng thành:
+And the new commit changes the contract to:
 
 ```java
 static java.util.Collection<String> loadCodes() {
@@ -296,174 +296,174 @@ static java.util.Collection<String> loadCodes() {
 }
 ```
 
-Tại call site:
+At the call site:
 
 ```java
 var codes = loadCodes();
 ```
 
-dòng khai báo `var` **không có diff**. Tuy nhiên, kiểu tĩnh của `codes` chuyển từ `List<String>` sang `Collection<String>` theo chữ ký mới. Lời gọi `codes.get(0)` hợp lệ trước thay đổi nhưng **không biên dịch** sau đó, vì `Collection` không khai báo `get(int)`.
+the `var` declaration line **has no diff**. However, the static type of `codes` shifts from `List<String>` to `Collection<String>` per the new signature. A call `codes.get(0)` that was valid before **no longer compiles** afterward, because `Collection` does not declare `get(int)`.
 
-Đây là lý do đọc một hunks diff đơn lẻ quanh `var` có thể chưa đủ. Hãy đi tới định nghĩa phương thức cùng phiên bản (hoặc Javadoc đã phát hành của thư viện) và rà soát các call site chịu ảnh hưởng.
+This is why reading a single diff hunk around `var` is often insufficient. Navigate to the method definition in the same revision (or the library's published Javadoc) and audit affected call sites.
 
-### Tình huống C — Thay initializer thay đổi primitive type
+### Scenario C — Changing the Initializer Alters the Primitive Type
 
 ```diff
 - var retryDelay = 10;
 + var retryDelay = 10L;
 ```
 
-Trong bản cũ, `retryDelay` là `int`; bản mới là `long`. Thay đổi tưởng nhỏ này có thể đổi overload `send(int)`/`send(long)`, lỗi ép kiểu ở nơi dùng biến hoặc kết quả phép toán. Phải đọc **đúng hậu tố literal** và kiểu tĩnh mà JLS suy ra.
+In the old version, `retryDelay` is `int`; in the new version, `long`. This seemingly minor change can alter overload selection `send(int)`/`send(long)`, break casts at usage sites, or change arithmetic results. You must read **the exact literal suffix** and the static type inferred by the JLS.
 
-Với các phép toán phức tạp hơn, kiểm tra numerical promotion và conversion thay vì suy luận chỉ từ tên biến `retryDelay`.
+For more complex expressions, check numeric promotion and conversion rules rather than guessing from the variable name `retryDelay`.
 
-### Tình huống D — Factory generic không có thông tin từ vế phải
+### Scenario D — Generic Factory Lacking Information on the Right-Hand Side
 
 ```diff
 - List<String> names = Collections.emptyList();
 + var names = Collections.emptyList();
 ```
 
-Bản cũ có `List<String>` vì target typing; bản mới nhận `List<Object>`. Nếu muốn dùng `var`, viết:
+The old version has `List<String>` via target typing; the new version gets `List<Object>`. If you want to use `var`, write:
 
 ```java
 var names = Collections.<String>emptyList();
 ```
 
-Tương tự, `var result = Optional.empty();` mặc định có thể suy luận `Optional<Object>` khi không có ràng buộc bổ sung. Cần đọc Javadoc và dùng type witness hoặc khai báo tường minh khi kiểu nghiệp vụ không hiển nhiên.
+Similarly, `var result = Optional.empty();` by default can infer `Optional<Object>` without additional constraints. Read the Javadoc and use a type witness or explicit declaration when the domain type is not obvious.
 
-### Tình huống E — Đọc các lời gọi có overload
+### Scenario E — Reading Overloaded Method Calls
 
 ```java
 static String render(Object value) { return "generic"; }
 static String render(String value) { return "text"; }
 
-// Trong phương thức:
+// Inside a method:
 Object token = "A";
 var inferred = "A";
 render(token);    // render(Object)
 render(inferred); // render(String)
 ```
 
-Cùng giá trị `"A"` nhưng khác kiểu tĩnh dẫn đến overload khác nhau. Khi review diff đổi `Object token = ...` thành `var token = ...`, phải xem có overload nào phụ thuộc kiểu đối số. Chỉ áp dụng nhận xét này khi đúng các overload tồn tại; đừng suy đoán nếu chưa đọc chữ ký.
+The same `"A"` value with different static types resolves to different overloads. When reviewing a diff that changes `Object token = ...` to `var token = ...`, check whether any overloads depend on the argument type. Only make this review comment when such overloads actually exist; do not speculate without reading signatures.
 
-## 6. Tài liệu nên đối chiếu theo thứ tự
+## 6. Documentation to Consult in Order
 
-### 6.1. Javadoc và khai báo API
+### 6.1. Javadoc and API Declarations
 
-Với một initializer như `var items = Collections.emptyList();`, thứ tự tra hợp lý là:
+For an initializer like `var items = Collections.emptyList();`, a sensible lookup order is:
 
-1. Tra trang **API của đúng JDK/phiên bản thư viện**.
-2. Xem chữ ký generic (`<T> List<T> emptyList()`).
-3. Xem các đối số thực tế, type witness và target type ở nơi sử dụng.
-4. Suy ra kiểu của **toàn bộ initializer** rồi xác định kiểu `var`.
-5. Kiểm tra ràng buộc bổ sung: nullability, mutability, exception contract, thứ tự và lifetime nếu ảnh hưởng nghiệp vụ.
+1. Check the **API page for the exact JDK/library version**.
+2. Read the generic signature (`<T> List<T> emptyList()`).
+3. Inspect the actual arguments, type witnesses, and target type at the usage site.
+4. Deduce the type of **the entire initializer**, then determine the type of `var`.
+5. Check extra constraints: nullability, mutability, exception contracts, ordering, and lifetime if they affect business logic.
 
-Với các class/method do dự án viết, mở declaration trong cùng commit đang review; tài liệu của phiên bản release khác có thể đã lỗi thời so với source. Nếu chỉ có một trang diff mà không thấy declaration, ghi rõ phần cần kiểm chứng trước khi approve.
+For project-authored classes/methods, open the declaration in the exact commit under review; documentation from another release may be out of date relative to the source. If you only have a diff snippet without the declaration, explicitly note what needs verification before approving.
 
-### 6.2. JLS để giải quyết trường hợp khó
+### 6.2. JLS for Resolving Subtle Cases
 
-JLS `14.4.1 định nghĩa cách compiler suy luận kiểu khai báo biến cục bộ `var`. Khi biểu thức có generics hoặc diamond `<>`, cần kết hợp các quy tắc về method invocation (`15.12`), class instance creation (`15.9`) và type inference (`18`). Không cần học thuộc toàn bộ JLS để đọc một PR; chỉ dùng khi trường hợp vượt quá mức có thể suy luận chắc chắn từ API signatures và ví dụ kiểm chứng.
+JLS `14.4.1 defines how the compiler infers the type of a `var` local variable declaration. When expressions involve generics or diamond `<>`, combine rules for method invocation (`15.12`), class instance creation (`15.9`), and type inference (`18`). You do not need to memorize the entire JLS to review a PR; consult it only when a case goes beyond what can be reliably deduced from API signatures and verification examples.
 
-JEP 286 giải thích vì sao local-variable type inference chỉ áp dụng cho phạm vi hẹp, nơi initializer đủ thông tin để duy trì tính dễ đọc. Đây là ngữ cảnh thiết kế giúp người review đánh giá **tính rõ ràng**, ngoài việc code có đúng về mặt compiler hay không.
+JEP 286 explains why local-variable type inference applies only to narrow scopes where the initializer carries enough information to preserve readability. This design context helps reviewers assess **clarity**, beyond whether the code satisfies the compiler.
 
-### 6.3. Chú ý đúng nguồn API, đúng phiên bản
+### 6.3. Match the Exact API Source and Version
 
-- `List.of(...)` đã được giới thiệu từ Java 9; có thể dùng để truy kiểu khi đọc `var` trong dự án Java 10+ nhưng **không nên ghi nhầm nó là tính năng mới của Java 10**.
-- `Collectors.toUnmodifiableList()` và `toUnmodifiableMap(...)` xuất hiện ở Java 10, vẫn được hỗ trợ trên JDK hiện đại.
-- `Stream.toList()` được bổ sung **sau Java 10**; nếu gặp nó trong diff hiện đại, tra Javadoc đúng version và không đồng nhất với mọi `Collector` khác.
-- Hành vi của một thư viện bên thứ ba có thể thay đổi qua phiên bản. Không áp đặt chữ ký hoặc contract của release hiện tại cho commit cũ.
+- `List.of(...)` was introduced in Java 9; it can be used to trace types when reading `var` in Java 10+ projects, but **should not be mislabeled as a new Java 10 feature**.
+- `Collectors.toUnmodifiableList()` and `toUnmodifiableMap(...)` appeared in Java 10 and remain supported on modern JDKs.
+- `Stream.toList()` was added **after Java 10**; when encountering it in modern diffs, consult the right version's Javadoc and do not conflate it with every `Collector`.
+- Third-party library behavior can change across versions. Do not project a current release's signature or contract onto an older commit.
 
-## 7. Công cụ đọc diff và mã nguồn không cần IDE
+## 7. Tools for Reading Diffs and Source Code Without an IDE
 
-Khi có checkout Git hợp lệ và quyền truy cập repository, có thể dùng các lệnh phổ biến sau:
+When you have a valid Git checkout and repository access, common commands include:
 
 ```bash
-# So sánh thay đổi với nhánh cơ sở (đổi tên nhánh theo repository).
+# Compare changes against the base branch (adjust branch name to your repository).
 git diff --unified=8 main...HEAD -- src/main/java
 
-# Xem đầy đủ một tệp ở commit hiện tại.
+# View a full file at the current commit.
 git show HEAD:src/main/java/com/example/Service.java
 
-# Tìm chữ ký của phương thức trong mã nguồn dự án.
+# Search for a method signature in the project source.
 rg -n 'loadCodes\\(' src/main/java
 
-# Xem nơi kiểu trả về, initializer hoặc type argument đã thay đổi.
+# Inspect where return types, initializers, or type arguments changed.
 git diff --word-diff=plain main...HEAD -- src/main/java
 ```
 
-Các đường dẫn `src/main/java/com/example/Service.java` và tên nhánh `main` **chỉ minh họa** cho cấu trúc một repository điển hình; thay bằng đường dẫn/nhánh thực tế. Nếu dự án không dùng Git hoặc chỉ có giao diện web, dùng phần **Files changed** của pull request và chức năng mở file tại từng commit. Khi grep theo nhiều file, tra cả lớp, interface, hàm generic và các overload liên quan.
+The path `src/main/java/com/example/Service.java` and branch name `main` **are merely illustrative** of a typical repository layout; substitute your actual paths and branch names. If the project does not use Git or you only have a web UI, use the pull request's **Files changed** view and its per-commit file viewer. When grepping across files, check classes, interfaces, generic methods, and related overloads.
 
-Giữ ý thức về phần diff chưa hiển thị: Git có thể rút gọn context mặc định. Mở rộng context, mở nguyên tệp hoặc lần theo hàm được gọi nếu initializer trải nhiều dòng, có import ẩn hoặc kiểu phụ thuộc generic.
+Stay aware of hidden diff context: Git truncates context lines by default. Expand context, open the full file, or trace into called methods when an initializer spans multiple lines, relies on hidden imports, or involves generic-dependent types.
 
-Sau khi đối chiếu, nếu có thể chạy:
+After cross-checking, if you can run the code:
 
 ```bash
 javac -Xlint:all ReadVarWithoutIde.java
 java ReadVarWithoutIde
 ```
 
-Compiler phát hiện các lỗi không thể gán kiểu hoặc signature mismatch. `-Xlint:all` cung cấp thêm một số cảnh báo, **nhưng không có nghĩa compiler sẽ cảnh báo mọi trường hợp `var` suy luận thành `Object` ngoài ý muốn**. Đó vẫn là trách nhiệm của review kiểu tĩnh và hợp đồng nghiệp vụ.
+The compiler catches unassignable types and signature mismatches. `-Xlint:all` adds several warnings, **yet the compiler will not warn on every case where `var` unintentionally infers `Object`**. Checking static types and business contracts remains the reviewer's responsibility.
 
-### Mẫu ghi chú review có thể hành động được
+### Example Actionable Review Comment
 
-> Trong diff, `List<String> tags = new ArrayList<>()` được đổi thành `var tags = new ArrayList<>()`. Với initializer mới, kiểu suy luận thành `ArrayList<Object>`, làm mất ràng buộc `String`. Hãy giữ `List<String>` hoặc đổi vế phải thành `new ArrayList<String>()`; sau đó kiểm tra các call site và overload dùng `tags`.
+> In this diff, `List<String> tags = new ArrayList<>()` was changed to `var tags = new ArrayList<>()`. With the new initializer, the inferred type becomes `ArrayList<Object>`, dropping the `String` constraint. Please keep `List<String>` or change the right-hand side to `new ArrayList<String>()`; then check call sites and overloads using `tags`.
 
-Nhận xét tốt trỏ đúng **dòng mã, kiểu cũ/mới, hệ quả và sửa đổi cụ thể**. Tránh nhận xét chung chung “không được dùng `var`” vì nhiều initializer hoàn toàn rõ ràng và an toàn.
+Good feedback pinpoints **the exact line, old/new types, consequences, and a concrete fix**. Avoid blanket comments like "do not use `var`" since many initializers are completely clear and safe.
 
-## 8. Những ngộ nhận khi đọc `var` ngoài IDE
+## 8. Misconceptions When Reading `var` Outside an IDE
 
-| Nhận định dễ sai | Điều đúng cần kiểm tra |
+| Misconception | Reality to Verify |
 | --- | --- |
-| “`var` là kiểu động.” | `var` là suy luận kiểu tĩnh tại biên dịch; không đổi kiểu theo giá trị gán sau đó. |
-| “Tên biến `users` chắc là `List<User>`.” | Kiểu lấy từ initializer và chữ ký API, không từ tên biến. |
-| “`new ArrayList<>()` luôn biết kiểu từ nơi dùng sau này.” | Với `var`, initializer không nhận target từ vế trái; thường suy luận `Object` khi không có ràng buộc. |
-| “Code compile thì refactor `var` an toàn.” | Có thể compile với generic bị rộng thành `Object`, gây mất kiểm tra kiểu. |
-| “Kết quả in ra runtime chứng minh generic type.” | Type erasure khiến runtime output không đủ để chứng minh `List<String>` hay `List<Object>`. |
-| “`var result = getData()` chắc chắn là `List`.” | Phải tra chữ ký `getData()` tại đúng commit. |
-| “Diff không chạm dòng `var`, vậy kiểu không đổi.” | Method return type, generic instantiation hoặc dependency API có thể đổi ở nơi khác. |
-| “`var value = null;` hợp lệ như các ngôn ngữ động.” | Không hợp lệ vì `null` đơn lẻ không cung cấp kiểu suy luận. |
-| “`var fn = x -> x.toString();` luôn hợp lệ.” | Lambda trực tiếp cần target functional interface; `var` không cung cấp target type đó. |
-| “Bất kỳ `var` nào đều khó đọc.” | `var file = new File(path)` hoặc `var names = List.of("A","B")` có thể đủ rõ; cần đánh giá theo initializer và ngữ cảnh. |
+| "`var` is dynamic typing." | `var` is static type inference at compile time; it does not change type on later assignments. |
+| "Variable name `users` must mean `List<User>`." | Type comes from the initializer and API signature, not the variable name. |
+| "`new ArrayList<>()` always gets its type from later uses." | With `var`, the initializer receives no target from the left-hand side; it typically infers `Object` without constraints. |
+| "If the code compiles, the `var` refactor is safe." | It may compile with a generic widened to `Object`, losing type safety. |
+| "Runtime printed output proves the generic type." | Type erasure means runtime output cannot prove `List<String>` vs. `List<Object>`. |
+| "`var result = getData()` is definitely a `List`." | Must check the signature of `getData()` at the exact commit. |
+| "The diff did not touch the `var` line, so the type did not change." | Method return types, generic instantiations, or dependency APIs may have changed elsewhere. |
+| "`var value = null;` is valid like in dynamic languages." | Invalid because standalone `null` provides no type to infer. |
+| "`var fn = x -> x.toString();` is always valid." | A standalone lambda needs a functional interface target type; `var` does not supply one. |
+| "Every `var` is hard to read." | `var file = new File(path)` or `var names = List.of("A","B")` can be plenty clear; judge by initializer and context. |
 
-Đừng nhầm `var` ở biến cục bộ với dạng khai báo tham số lambda dùng `var` được bổ sung ở Java 11. Đây là một cú pháp có phạm vi khác, không thay đổi quy tắc đọc kiểu biến cục bộ của Java 10 đang đề cập.
+Do not confuse `var` on local variables with `var` in lambda parameter declarations introduced in Java 11. That is a separate syntactic form with its own scope, and does not alter Java 10's local-variable reading rules discussed here.
 
-## 9. Bài tập đọc mã ngoài IDE
+## 9. Exercises for Reading Code Outside an IDE
 
-### Bài 1 — Suy ra kiểu từ Javadoc và chữ ký
+### Exercise 1 — Infer Types from Javadoc and Signatures
 
-Cho:
+Given:
 
 ```java
 static List<String> getNames() {
     return List.of("An", "Binh");
 }
 
-// Trong một phương thức:
+// Inside a method:
 var a = getNames();
 var b = Collections.emptyList();
 var c = Collections.<String>emptyList();
 var d = new ArrayList<>(getNames());
 ```
 
-**Đáp án:** `a` có kiểu `List<String>`; `b` có kiểu `List<Object>` vì không có target từ vế trái; `c` là `List<String>` nhờ type witness; `d` là `ArrayList<String>` vì đối số constructor mang thông tin kiểu `String`. Mục đích là xác định **kiểu tĩnh**, không dựa vào các giá trị danh sách.
+**Answer:** `a` has type `List<String>`; `b` has type `List<Object>` because there is no target from the left-hand side; `c` is `List<String>` via the type witness; `d` is `ArrayList<String>` because the constructor argument carries `String` type info. The goal is determining **static types**, not guessing from list values.
 
-### Bài 2 — Tìm sai lệch trong refactor
+### Exercise 2 — Spot the Discrepancy in a Refactor
 
 ```diff
 - List<String> codes = new ArrayList<>();
 + var codes = new ArrayList<>();
 ```
 
-**Đáp án:** Bản mới là `ArrayList<Object>`. Thêm `String` có thể vẫn chạy nhưng ràng buộc generic thay đổi; sửa thành `var codes = new ArrayList<String>();` hoặc giữ khai báo ban đầu. Nhớ đánh giá thêm việc kiểu biến tĩnh chuyển từ interface sang concrete type.
+**Answer:** The new version is `ArrayList<Object>`. Adding a `String` may still work at runtime, yet the generic constraint changed; fix it to `var codes = new ArrayList<String>();` or keep the original declaration. Also remember to evaluate the shift in variable static type from interface to concrete class.
 
-### Bài 3 — Dòng không đổi, chữ ký đổi
+### Exercise 3 — Line Unchanged, Signature Changed
 
-Một phiên bản hàm trả `List<String>`; phiên bản mới trả `Collection<String>`. Call site giữ `var rows = fetchRows();`. Hỏi `rows.get(0)` còn hợp lệ không?
+An older version of a method returns `List<String>`; the new version returns `Collection<String>`. The call site keeps `var rows = fetchRows();`. Is `rows.get(0)` still valid?
 
-**Đáp án:** Không còn hợp lệ khi `rows` được suy luận là `Collection<String>`; interface này không định nghĩa `get(int)`. Người review phải xem cả diff chữ ký hàm và các nơi dùng `rows`, dù dòng khai báo `var` không đổi.
+**Answer:** No longer valid when `rows` is inferred as `Collection<String>`; that interface does not define `get(int)`. Reviewers must check both method signature diffs and usages of `rows`, even when the `var` line itself is unchanged.
 
-### Bài 4 — Xác định loại qua Stream
+### Exercise 4 — Determine Type Through a Stream
 
 ```java
 var lengths = List.of("A", "BBB").stream()
@@ -471,60 +471,60 @@ var lengths = List.of("A", "BBB").stream()
         .collect(Collectors.toUnmodifiableList());
 ```
 
-**Đáp án:** `List.of(...)` cho `List<String>`; `map(String::length)` tạo `Stream<Integer>`; collector trả `List<Integer>`. `lengths` có kiểu `List<Integer>`. Việc `var` không có target từ vế trái không ngăn method reference nhận target từ tham số `map`.
+**Answer:** `List.of(...)` yields `List<String>`; `map(String::length)` produces `Stream<Integer>`; the collector returns `List<Integer>`. `lengths` has type `List<Integer>`. The fact that `var` provides no target from the left-hand side does not stop the method reference from getting its target from `map`'s parameter.
 
-### Bài 5 — Literal ảnh hưởng overload
+### Exercise 5 — Literals Affecting Overloads
 
 ```java
 static String f(int x) { return "int"; }
 static String f(long x) { return "long"; }
 
-// Trong một phương thức:
+// Inside a method:
 var a = 1;
 var b = 1L;
 System.out.println(f(a));
 System.out.println(f(b));
 ```
 
-**Đáp án:** In `int` rồi `long`. Chỉ khác hậu tố `L` nhưng loại biến tĩnh và overload được chọn đã thay đổi. Đây là loại chi tiết dễ lọt khi chỉ xem diff ngắn.
+**Answer:** Prints `int` then `long`. Only the `L` suffix differs, yet the variable's static type and selected overload changed. This is the sort of detail easily missed in a quick diff scan.
 
-### Bài 6 — Đủ bằng chứng hay chưa?
+### Exercise 6 — Is There Enough Evidence?
 
-Cho một diff chỉ có:
+Given a diff containing only:
 
 ```java
 var result = repository.findActive();
 ```
 
-**Đáp án:** Chưa đủ cơ sở xác định kiểu. Phải tìm loại tĩnh của `repository`, chữ ký `findActive()` (kể cả generic type parameters và overload), phiên bản thư viện/source tương ứng. Nếu thiếu, ghi câu hỏi review yêu cầu chữ ký hoặc ngữ cảnh; không điền kiểu theo suy đoán.
+**Answer:** Not enough basis to determine the type. You must find the static type of `repository`, the signature of `findActive()` (including generic type parameters and overloads), and the corresponding library/source version. If missing, leave a review comment asking for the signature or context; never fill in a type by guessing.
 
-## 10. Checklist review `var` ngoài IDE
+## 10. Checklist for Reviewing `var` Outside an IDE
 
-- [ ] Đọc **trọn initializer** tới dấu chấm phẩy, gồm generic method, lambda, collector và phép cast.
-- [ ] Xác định kiểu tĩnh bằng khai báo/Javadoc, không bằng tên biến hoặc giá trị in ra.
-- [ ] Tra định nghĩa API **đúng phiên bản** và phương thức nội bộ **đúng commit**.
-- [ ] Kiểm tra diamond `<>`, `Collections.emptyList()`, `Optional.empty()` và factory generic khi không có target type.
-- [ ] Phân biệt interface, concrete type và generic type arguments sau refactor.
-- [ ] Tìm thay đổi liên quan ở các tệp khác: return type, overload, type parameter, dependency.
-- [ ] Đọc những call site có thể bị tác động, đặc biệt overload và phương thức chỉ có trên subtype.
-- [ ] Kiểm tra sự khác biệt giữa kiểu tĩnh và loại đối tượng thấy ở runtime.
-- [ ] Biên dịch/test khi có thể; không coi build xanh là bằng chứng đầy đủ về độ rõ ràng của `var`.
-- [ ] Khi đề xuất sửa, nêu chính xác kiểu cũ/kiểu mới, ảnh hưởng và một cách sửa cụ thể.
-- [ ] Đối chiếu được 10 dòng stdout của `ReadVarWithoutIde.java`.
+- [ ] Read the **entire initializer** to the semicolon, including generic methods, lambdas, collectors, and casts.
+- [ ] Determine static types from declarations/Javadoc, not variable names or printed values.
+- [ ] Check API definitions for the **exact version** and internal methods at the **exact commit**.
+- [ ] Inspect diamond `<>`, `Collections.emptyList()`, `Optional.empty()`, and generic factories lacking target types.
+- [ ] Distinguish interfaces, concrete types, and generic type arguments after refactoring.
+- [ ] Look for related changes in other files: return types, overloads, type parameters, dependencies.
+- [ ] Review affected call sites, especially overloads and subtype-specific methods.
+- [ ] Watch for differences between static types and runtime object classes.
+- [ ] Compile and test when possible; do not treat a green build as sufficient proof of `var` clarity.
+- [ ] When proposing fixes, state the exact old/new types, impact, and a concrete correction.
+- [ ] Verify all 10 stdout lines of `ReadVarWithoutIde.java`.
 
-## 11. Khi nào nên để `var`, khi nào nên ghi rõ kiểu?
+## 11. When to Keep `var`, When to Write the Type Explicitly?
 
-Giữ `var` nếu initializer ngắn và thể hiện đủ rõ kiểu có ý nghĩa cho người đọc, chẳng hạn `var name = "Java";`, `var count = 3;` hoặc `var codes = List.of("A", "B");`. Chọn kiểu tường minh nếu initializer là hàm nội bộ tên mơ hồ, generic factory không mang thông tin type argument, hoặc kết quả của pipeline phức tạp khiến reviewer phải đi qua nhiều tệp để xác định contract.
+Keep `var` if the initializer is concise and clearly conveys the meaningful type to readers, such as `var name = "Java";`, `var count = 3;`, or `var codes = List.of("A", "B");`. Choose an explicit type if the initializer is an internal method with an ambiguous name, a generic factory lacking type argument info, or a complex pipeline whose result forces reviewers to jump across multiple files to identify the contract.
 
-Với những đoạn mã liên quan an toàn kiểu dữ liệu hoặc lựa chọn overload, giá trị của một khai báo `List<Customer>` hay `Map<Id,Order>` rõ ràng đôi khi lớn hơn số ký tự tiết kiệm từ `var`. Quyết định cuối cùng dựa trên **tính dễ hiểu của mã và hợp đồng API**, không có quy tắc cấm hoặc bắt buộc `var` cho mọi biến.
+In code tied to type safety or overload selection, the clarity of an explicit `List<Customer>` or `Map<Id,Order>` declaration often outweighs the few characters saved by `var`. The final call rests on **code readability and API contracts**, with no rule banning or mandating `var` for every variable.
 
-Kỹ năng cần luyện là tự khôi phục được kiểu tĩnh từ initializer và tài liệu, rồi so sánh kiểu ấy giữa hai phiên bản mã. Đây là kỹ năng còn phù hợp với code review và tài liệu Java hiện đại.
+The skill to practice is reconstructing static types from initializers and documentation, then comparing those types across two code revisions. This skill remains directly relevant for modern Java code reviews and documentation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi, mục đích và giới hạn thiết kế của `var`.
-- [Java Language Specification — Local Variable Declarations, `14.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): cách suy luận kiểu của khai báo biến cục bộ.
-- [Java Language Specification — Method Invocation Expressions, `15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): cách suy luận, kiểm tra lời gọi và overload resolution.
-- [Java Language Specification — Type Inference, `18](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): cơ sở suy luận kiểu với generics.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): cách dùng `var` trên JDK hiện đại.
-- [Java SE API — Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html), [List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html) và [Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): tra chữ ký và hợp đồng phương thức khi không có IDE.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): scope, goals, and design boundaries of `var`.
+- [Java Language Specification — Local Variable Declarations, `14.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): how `var` local variable declarations infer types.
+- [Java Language Specification — Method Invocation Expressions, `15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): inference, call checking, and overload resolution.
+- [Java Language Specification — Type Inference, `18](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): foundations of generic type inference.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): using `var` on modern JDKs.
+- [Java SE API — Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html), [List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html), and [Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): looking up method signatures and contracts without an IDE.

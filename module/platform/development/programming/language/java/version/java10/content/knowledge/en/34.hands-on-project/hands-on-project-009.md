@@ -1,20 +1,20 @@
-# Sao chép văn bản bằng `Reader.transferTo` với bộ mã tường minh (Java 10+)
+# Copying Text with `Reader.transferTo` and Explicit Charsets (Java 10+)
 
-## 1. Bài toán thực hành: copy văn bản đúng ký tự, đúng bộ mã
+## 1. Hands-on Problem: Copying Text Preserving Characters and Encoding
 
-Một ứng dụng Java cần sao chép tài liệu, log, file CSV, template hoặc nội dung cấu hình từ file nguồn sang file đích. File có thể chứa tiếng Việt, ký tự Unicode nằm ngoài BMP (ví dụ emoji), ký hiệu €, xuống dòng kiểu Windows `\r\n` hoặc kiểu Unix `\n`. Hai file có thể dùng **cùng encoding** hoặc cần **chuyển mã** từ ISO-8859-1 sang UTF-8.
+A Java application needs to copy documents, logs, CSV files, templates, or configuration files from a source file to a target file. Files may contain Vietnamese text, Unicode characters outside the BMP (such as emoji), the `€` symbol, and Windows `\r\n` or Unix `\n` line endings. Both files may share the **same encoding** or require **transcoding** from ISO-8859-1 to UTF-8.
 
-Đây là bài toán **văn bản**, khác với sao chép file ở mức byte:
+This is a **text** problem, distinct from byte-level file copying:
 
-- Một **Reader** đọc byte từ nguồn sau khi **giải mã** thành các `char` trong Java.
-- Một **Writer** nhận những `char` đó và **mã hóa** thành byte đầu ra.
-- `Reader.transferTo(Writer)` nối hai luồng này để chuyển **toàn bộ phần ký tự còn lại** mà không cần tự viết vòng lặp `read`/`write`.
-- **Charset phải được chọn tường minh ở cả nguồn và đích**, ví dụ `StandardCharsets.UTF_8`.
-- Phải đóng Reader/Writer đúng cách, kiểm tra lỗi chuyển mã, và có chính sách rõ về việc file đích đã tồn tại.
+- A **Reader** reads bytes from the source after **decoding** them into Java `char`s.
+- A **Writer** accepts those `char`s and **encodes** them into output bytes.
+- `Reader.transferTo(Writer)` connects both streams to transfer **all remaining characters** without writing a manual `read`/`write` loop.
+- **Charsets must be specified explicitly on both source and target**, such as `StandardCharsets.UTF_8`.
+- Reader/Writer must be closed properly, transcoding errors checked, and an explicit policy defined when the target file already exists.
 
-`Reader.transferTo(Writer)` xuất hiện trong **Java 10** và **vẫn được hỗ trợ trong JDK hiện hành**. Bài dùng **Java 17+** cho các ví dụ có thể biên dịch và chạy ngay, phù hợp yêu cầu chỉ dùng kiến thức vẫn còn áp dụng.
+`Reader.transferTo(Writer)` appeared in **Java 10** and **continues to be supported in current JDKs**. This lesson uses **Java 17+** for immediately compilable and runnable examples, matching the requirement to use currently applicable knowledge.
 
-**Mẫu cơ bản:**
+**Basic pattern:**
 
 ```java
 try (Reader in = Files.newBufferedReader(
@@ -26,104 +26,104 @@ try (Reader in = Files.newBufferedReader(
 }
 ```
 
-Đoạn trên là mã **bên trong một phương thức**, cần import `Reader`, `Writer`, `Files`, `StandardCharsets` và khai báo `source`/`target` kiểu `Path`. Lệnh không tự lưu thêm tên charset vào file: hai tham số `UTF_8` quyết định cách giải mã đầu vào và mã hóa đầu ra.
+This snippet belongs **inside a method**, importing `Reader`, `Writer`, `Files`, `StandardCharsets` and declaring `source`/`target` as `Path`. The call does not embed a charset label inside the file: the two `UTF_8` arguments control how input is decoded and output is encoded.
 
-**Cảnh báo:** overload `Files.newBufferedWriter` không có open options mặc định **tạo file nếu thiếu và cắt rỗng file hiện có**. Nếu ứng dụng không được phép ghi đè, phải chọn chính sách mở file an toàn như `CREATE_NEW`. Bài thực hành đầy đủ sẽ chọn `CREATE_NEW` để tránh xóa dữ liệu.
+**Warning:** the `Files.newBufferedWriter` overload without open options defaults to **creating the file if absent and truncating an existing file**. If the application must not overwrite, choose a safe open option like `CREATE_NEW`. The full hands-on demo uses `CREATE_NEW` to avoid data loss.
 
-## 2. Hợp đồng chính xác của `Reader.transferTo(Writer)`
+## 2. Exact Contract of `Reader.transferTo(Writer)`
 
-Chữ ký API:
+API signature:
 
 ```java
 public long transferTo(Writer out) throws IOException
 ```
 
-Theo Java SE 25/26 Javadoc:
+Per Java SE 25/26 Javadoc:
 
-1. Đọc **toàn bộ các ký tự còn lại** từ vị trí hiện tại của Reader.
-2. Ghi các ký tự đó vào Writer **theo đúng thứ tự đọc được**.
-3. Khi hoàn thành bình thường, Reader đi đến **cuối luồng**.
-4. Trả về số lượng **`char` (đơn vị UTF-16)** đã chuyển, dưới dạng `long`.
-5. **Không đóng Reader hoặc Writer**.
-6. Ném `IOException` khi có lỗi đọc/ghi; ném `NullPointerException` nếu Writer bằng `null`.
-7. Nếu lỗi xảy ra giữa chừng, **có thể đã chuyển một phần dữ liệu**; trạng thái luồng và file đích có thể không còn nhất quán.
-8. Hoạt động có thể **block** khi đọc/ghi; hành vi trong trường hợp một luồng bị đóng bất đồng bộ hoặc thread bị interrupt phụ thuộc implementation.
+1. Reads **all remaining characters** from the Reader's current position.
+2. Writes those characters to the Writer **in the order read**.
+3. On normal completion, the Reader is at **end of stream**.
+4. Returns the number of **`char`s (UTF-16 code units)** transferred as a `long`.
+5. **Does not close either Reader or Writer**.
+6. Throws `IOException` on read/write error; throws `NullPointerException` if `out` is `null`.
+7. If an error occurs midway, **partial data may have been transferred**; stream positions and the target file may be left inconsistent.
+8. Operations may **block** on I/O; behavior when a stream is asynchronously closed or a thread is interrupted depends on the implementation.
 
-**Đây không phải phép sao chép “nguyên file” theo nghĩa bất biến byte**: việc giải mã/mã hóa có thể làm byte đầu ra khác byte nguồn, nhất là khi hai charset khác nhau.
+**This is not a byte-identical "raw file copy"**: decoding and encoding can change output bytes relative to input bytes, especially when the two charsets differ.
 
-### Chuyển dữ liệu từ vị trí hiện tại
+### Transferring from the Current Position
 
 ```java
 try (Reader reader = new StringReader("ABCD");
      Writer writer = new StringWriter()) {
 
-    reader.read();                      // đã tiêu thụ 'A'
+    reader.read();                      // consumed 'A'
     long count = reader.transferTo(writer);
     // count == 3; writer.toString().equals("BCD")
 }
 ```
 
-Đây là đoạn code minh họa bên trong phương thức; import `StringReader`, `StringWriter`, `Reader` và `Writer`. Nó thể hiện `transferTo` **không quay lại đầu Reader**, mà chuyển phần chưa được đọc.
+This illustrative snippet belongs inside a method; import `StringReader`, `StringWriter`, `Reader`, and `Writer`. It shows `transferTo` **does not rewind the Reader**, transferring only the unread portion.
 
-### `transferTo` không tự đóng luồng
+### `transferTo` Does Not Close Streams
 
 ```text
-Reader (đang mở)
+Reader (open)
    |
    | reader.transferTo(writer)
    v
-Writer (đang mở)
+Writer (open)
    |
-   +--> Sau khi chuyển xong, cả Reader và Writer
-        vẫn do caller chịu trách nhiệm đóng.
+   +--> After transfer completes, the caller remains
+        responsible for closing both Reader and Writer.
 ```
 
-Trong ví dụ chính, `try-with-resources` giúp đóng cả hai luồng, **kể cả khi có exception**. Đừng hiểu việc chương trình đã trả về `long` nghĩa dữ liệu Writer đã được đóng/flushed một cách an toàn. **Dùng `try-with-resources` và kiểm tra lỗi cả ở bước đóng**, nhất là với BufferedWriter hoặc encoder có thể phát hiện lỗi khi flush/close.
+In the main example, `try-with-resources` closes both streams, **even on exception**. Never assume returning a `long` means the Writer is already flushed or closed safely. **Use `try-with-resources` and check errors on close too**, especially with a `BufferedWriter` or encoder that may surface errors during flush/close.
 
-## 3. Vì sao phải khai báo charset cho cả Reader và Writer?
+## 3. Why Declare Charsets for Both Reader and Writer?
 
-Một file chứa byte, không chứa kiểu dữ liệu Java `String`. Để làm việc với văn bản, cần hai bước:
+A file stores bytes, not Java `String` objects. Handling text requires two steps:
 
 ```text
-File nguồn (byte)
+Source file (bytes)
       |
-      | Giải mã theo sourceCharset
+      | Decode using sourceCharset
       v
-Reader -> chuỗi ký tự UTF-16 trong Java
+Reader -> UTF-16 char stream in Java
       |
       | Reader.transferTo(Writer)
       v
 Writer
       |
-      | Mã hóa theo targetCharset
+      | Encode using targetCharset
       v
-File đích (byte)
+Target file (bytes)
 ```
 
-Trong Java, các charset thường gặp:
+Common charsets in Java:
 
-| Charset | Hằng số Java | Ví dụ sử dụng |
+| Charset | Java constant | Example usage |
 | --- | --- | --- |
-| UTF-8 | `StandardCharsets.UTF_8` | Text hiện đại có tiếng Việt, emoji, dữ liệu trao đổi |
-| ISO-8859-1 | `StandardCharsets.ISO_8859_1` | Văn bản từ hệ thống dùng Latin-1 |
-| US-ASCII | `StandardCharsets.US_ASCII` | Nội dung chỉ dùng ký tự ASCII |
-| UTF-16 | `StandardCharsets.UTF_16` | Một số định dạng trao đổi dùng UTF-16 và BOM |
-| UTF-16LE | `StandardCharsets.UTF_16LE` | Đầu ra có thứ tự byte little-endian theo hợp đồng |
-| UTF-16BE | `StandardCharsets.UTF_16BE` | Đầu ra big-endian theo hợp đồng |
+| UTF-8 | `StandardCharsets.UTF_8` | Modern text with Vietnamese, emoji, interchange data |
+| ISO-8859-1 | `StandardCharsets.ISO_8859_1` | Text from Latin-1 systems |
+| US-ASCII | `StandardCharsets.US_ASCII` | ASCII-only content |
+| UTF-16 | `StandardCharsets.UTF_16` | Certain interchange formats using UTF-16 with BOM |
+| UTF-16LE | `StandardCharsets.UTF_16LE` | Output with little-endian byte order per contract |
+| UTF-16BE | `StandardCharsets.UTF_16BE` | Big-endian output per contract |
 
-**Điều không đúng:** “Java tự biết file có encoding nào.” Một luồng byte **không bảo đảm** mang metadata để nhận diện charset; phần lớn API chỉ dùng charset do caller chỉ định hoặc default. Muốn copy chính xác, phải biết **format và encoding thực của nguồn** từ hợp đồng tích hợp, metadata đáng tin cậy, hoặc quy trình nhập liệu đã xác thực.
+**Falsehood:** "Java automatically knows which encoding a file uses." A byte stream **is not guaranteed** to carry encoding metadata; most APIs simply use the caller-supplied charset or a default. To copy accurately, you must know the **actual format and encoding of the source** from integration contracts, trusted metadata, or validated ingestion workflows.
 
-Dùng sai charset có thể gây:
+Using the wrong charset can cause:
 
-- **Mojibake:** ký tự hiển thị sai dù không báo exception.
-- Ký tự bị thay thế nếu API dùng chế độ xử lý lỗi `REPLACE`.
-- `MalformedInputException` nếu byte sequence không hợp lệ theo charset được khai báo.
-- `UnmappableCharacterException` nếu charset đích không biểu diễn được ký tự.
-- File đích có nội dung khác dù thao tác sao chép “hoàn thành”.
+- **Mojibake:** garbled characters without any exception.
+- Replacement characters if the API uses `REPLACE` error handling.
+- `MalformedInputException` if byte sequences are invalid under the declared charset.
+- `UnmappableCharacterException` if the target charset cannot represent a character.
+- Different content in the target file even though the copy "succeeded."
 
-Không xử lý vấn đề encoding bằng cách đổi `System.setProperty("file.encoding", "...")` khi chương trình đã chạy. Dùng charset **tường minh ở chính điểm đọc/ghi** sẽ rõ ràng và có thể tái lập hơn.
+Do not fix encoding problems by mutating `System.setProperty("file.encoding", "...")` after startup. Specifying the charset **explicitly at the read/write site** is clearer and reproducible.
 
-## 4. Lựa chọn API đọc/ghi văn bản còn hiệu lực
+## 4. Currently Applicable Text Read/Write APIs
 
 ### `Files.newBufferedReader(Path, Charset)`
 
@@ -132,7 +132,7 @@ Reader reader = Files.newBufferedReader(
         sourcePath, StandardCharsets.UTF_8);
 ```
 
-Hàm mở file để đọc văn bản, giải mã byte theo charset chỉ định và trả `BufferedReader`. Tài liệu Oracle nói **lỗi byte không hợp lệ hoặc không thể giải mã** sẽ được báo qua `IOException` khi đọc, thay vì tự động coi toàn bộ byte là ký tự hợp lệ.
+Opens a file for reading text, decoding bytes per the specified charset, and returns a `BufferedReader`. Oracle documentation states **malformed or unmappable input bytes** are reported via `IOException` during reading, rather than silently treating all bytes as valid characters.
 
 ### `Files.newBufferedWriter(Path, Charset, OpenOption...)`
 
@@ -144,31 +144,31 @@ Writer writer = Files.newBufferedWriter(
         StandardOpenOption.WRITE);
 ```
 
-Hàm mở Writer có buffer và encoder theo charset đích. Khi không thể mã hóa ký tự, lỗi `IOException` có thể xuất hiện trong `write`, `flush` hoặc `close` do có buffering.
+Opens a buffered Writer with an encoder for the target charset. When a character cannot be encoded, `IOException` may occur during `write`, `flush`, or `close` due to buffering.
 
-**Ý nghĩa các open options:**
+**Meaning of open options:**
 
-| Open option | Tác dụng |
+| Open option | Effect |
 | --- | --- |
-| `CREATE_NEW` | Chỉ tạo file mới; **thất bại nếu file đích đã tồn tại** |
-| `CREATE` | Tạo file nếu chưa có; **không tự bảo vệ khỏi file đã tồn tại** |
-| `TRUNCATE_EXISTING` | Cắt rỗng file có sẵn khi mở để ghi |
-| `WRITE` | Cho phép ghi dữ liệu |
-| `APPEND` | Thêm vào cuối file thay vì thay nội dung (không phải copy mới) |
+| `CREATE_NEW` | Create new file only; **fails if target already exists** |
+| `CREATE` | Create if absent; **does not protect against existing files** |
+| `TRUNCATE_EXISTING` | Truncate existing file to zero bytes when opened for writing |
+| `WRITE` | Open for write access |
+| `APPEND` | Append to end instead of replacing contents (not a fresh copy) |
 
-Nếu **không truyền open options**, `Files.newBufferedWriter` mặc định tương đương `CREATE`, `TRUNCATE_EXISTING` và `WRITE` cho file thường.
+If **no open options are passed**, `Files.newBufferedWriter` defaults to `CREATE`, `TRUNCATE_EXISTING`, and `WRITE` for regular files.
 
-Trong thực hành an toàn này, dùng **`CREATE_NEW` + `WRITE`**. Nó không cho phép ghi đè file đã tồn tại, giảm nguy cơ xóa nhầm dữ liệu. Tuy nhiên, nếu lần ghi **đã tạo file mới rồi gặp lỗi**, file mới đó vẫn có thể **chỉ chứa một phần** dữ liệu; `CREATE_NEW` không tự làm thao tác trở thành transaction.
+In this safe hands-on implementation, we use **`CREATE_NEW` + `WRITE`**. It forbids overwriting an existing file, reducing accidental data loss. Still, if writing **creates the new file and then fails**, that new file may contain **partial** data; `CREATE_NEW` does not turn the operation into a transaction.
 
-### Tại sao chọn buffered streams?
+### Why Choose Buffered Streams?
 
-`Reader.transferTo` truyền ký tự theo luồng; `Files.newBufferedReader/newBufferedWriter` đã thêm buffer phù hợp để giảm số thao tác I/O nhỏ. Không cần `Files.readString` tải toàn bộ nội dung vào một chuỗi lớn chỉ để copy.
+`Reader.transferTo` streams characters; `Files.newBufferedReader/newBufferedWriter` already add appropriate buffering to reduce small I/O calls. There is no need for `Files.readString` to load the entire file into one large string just to copy it.
 
-**Không khẳng định buffer luôn cho throughput tốt nhất ở mọi storage hay với mọi kích cỡ file**. Thử đo khi ứng dụng xử lý file rất lớn hoặc nhiều file song song.
+**Never claim buffering always delivers peak throughput on every storage system or file size.** Measure when processing huge files or many files concurrently.
 
-## 5. Mẫu mã ngắn nhất với charset tường minh
+## 5. Minimal Pattern with Explicit Charset
 
-Nếu ứng dụng được phép tạo/cắt rỗng file đích, một phương thức ngắn:
+When the application is allowed to create/truncate the target file, a short method:
 
 ```java
 import java.io.IOException;
@@ -185,24 +185,24 @@ static long copyText(Path from, Path to, Charset cs)
 }
 ```
 
-**Phương thức trên là ví dụ đặt trong một class**. Nó minh họa bản chất `Reader.transferTo` nhưng **không có bảo vệ chống ghi đè** và cả source/destination đều dùng cùng charset.
+**This method is an example inside a class.** It illustrates the core of `Reader.transferTo`, yet **lacks overwrite protection** and uses the same charset for both source and target.
 
-Để dùng trong công cụ thật, cần xem xét:
+For production utilities, consider:
 
-- File đích có được phép tồn tại trước khi copy không?
-- Input và output có thể là **cùng một file** (kể cả alias/hard link/symlink) không?
-- Có cần chuyển mã giữa hai charset khác nhau không?
-- Nếu đang copy mà xảy ra exception thì có chấp nhận một file đích dở dang không?
-- Có cần giữ timestamp, quyền truy cập và metadata file không? `Reader.transferTo` chỉ chuyển **ký tự**, không tự copy attributes.
-- File có phải là văn bản **thật** hay là binary/định dạng byte cần được giữ nguyên?
+- Should the target file be allowed to exist before copying?
+- Could input and output refer to **the same file** (including aliases/hard links/symlinks)?
+- Is transcoding between two different charsets required?
+- If an exception happens mid-copy, is a half-written target file acceptable?
+- Must timestamps, permissions, and file metadata be preserved? `Reader.transferTo` transfers only **characters**, not file attributes.
+- Is the file **genuinely text** or a binary/byte-exact format?
 
-Bài mẫu đầy đủ sau xử lý rõ hơn nhiều nhánh sai lầm phổ biến.
+The full example below addresses many of these common failure modes explicitly.
 
-## 6. Chương trình Java 17+ đầy đủ: copy, chuyển mã và kiểm thử lỗi
+## 6. Complete Java 17+ Program: Copying, Transcoding, and Error Testing
 
-Tạo file **`TransferTextDemo.java`** với toàn bộ mã sau. Chương trình **không lấy file người dùng làm input**: nó tạo thư mục tạm, viết fixture với charset tường minh, chạy các phép copy, xác minh kết quả rồi tự dọn. Như vậy người học có thể chạy mà không đụng dữ liệu production.
+Create **`TransferTextDemo.java`** with the complete code below. The program **does not touch user files as input**: it creates a temporary directory, writes fixtures with explicit charsets, executes copies, verifies results, and cleans up. That lets learners run it safely without risking production data.
 
-### 6.1. Toàn bộ source `TransferTextDemo.java`
+### 6.1. Full Source `TransferTextDemo.java`
 
 ```java
 import java.io.IOException;
@@ -471,35 +471,35 @@ public final class TransferTextDemo {
 }
 ```
 
-**Các điểm thiết kế của chương trình:**
+**Design highlights of the program:**
 
-1. `copyText` nhận **hai Charset độc lập** nên có thể copy UTF-8→UTF-8 hoặc **transcode** ISO-8859-1→UTF-8.
-2. `Files.newBufferedReader` thực hiện giải mã nghiêm ngặt theo charset được truyền.
-3. `Files.newBufferedWriter` thực hiện mã hóa theo charset đích và có thể báo lỗi khi ký tự không thể biểu diễn.
-4. `CREATE_NEW` bảo vệ file đích đã tồn tại, không tự cắt rỗng file cũ.
-5. `Files.isSameFile` kiểm tra hai đường dẫn đang trỏ đến cùng một file nếu đích tồn tại (kể cả một số alias/hard link/symlink).
-6. `try-with-resources` đóng cả Reader và Writer; Writer được đóng **sau khi kết thúc transfer**, giúp flush/finalize dữ liệu.
-7. Toàn bộ đầu vào được tạo ở thư mục tạm; test không đụng file của ứng dụng.
-8. `TrackingReader` và `TrackingWriter` xác nhận `transferTo` **không tự đóng** nguồn/đích.
-9. Các phép `require` biến bài demo thành kiểm thử có điều kiện PASS/FAIL, không chỉ in output mà không kiểm tra.
-10. Dọn dẹp trong `finally` để tránh giữ file thử nghiệm. Nếu hệ điều hành không cho xóa file tạm vì bị ứng dụng khác khóa, lỗi cleanup phải được xử lý riêng trong công cụ production.
+1. `copyText` takes **two independent `Charset`s**, supporting both UTF-8 → UTF-8 copies and ISO-8859-1 → UTF-8 **transcoding**.
+2. `Files.newBufferedReader` performs strict decoding per the supplied charset.
+3. `Files.newBufferedWriter` performs encoding per the target charset and reports errors when characters cannot be represented.
+4. `CREATE_NEW` protects existing target files rather than truncating them.
+5. `Files.isSameFile` checks whether both paths point to the same file when the target exists (covering certain aliases/hard links/symlinks).
+6. `try-with-resources` closes both Reader and Writer; the Writer closes **after the transfer ends**, flushing/finalizing data.
+7. All inputs live in a temporary directory; tests never touch application files.
+8. `TrackingReader` and `TrackingWriter` confirm `transferTo` **does not auto-close** source or target.
+9. `require` checks turn the demo into a conditional PASS/FAIL test rather than unverified printing.
+10. Cleanup runs in `finally` to avoid leaving test files behind. If the OS locks a temp file via another process, cleanup errors should be handled explicitly in production tools.
 
-**Cảnh báo:** bảo vệ `Files.isSameFile` + `CREATE_NEW` phù hợp cho demo và nhiều trường hợp thông thường, nhưng không tạo ra **giao dịch atomic** chống mọi race hoặc thay đổi symlink do tác nhân không đáng tin. Khi thư mục đích là shared/untrusted directory, cần chính sách filesystem/permissions và kỹ thuật ghi an toàn mạnh hơn.
+**Warning:** `Files.isSameFile` + `CREATE_NEW` guards suit demos and many normal scenarios, yet do not create an **atomic transaction** against every race or symlink swap by untrusted actors. When the target directory is shared or untrusted, stronger filesystem/permissions policies and safe writing techniques are required.
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compile and Run
 
-Dùng JDK 17 trở lên:
+Use JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 TransferTextDemo.java
 java TransferTextDemo
 ```
 
-`-encoding UTF-8` xác định encoding của **source code Java trong lệnh javac**, khác hoàn toàn với `sourceCharset`/`targetCharset` của **file được sao chép tại runtime**.
+`-encoding UTF-8` sets the encoding of **the Java source code in the `javac` command**, completely distinct from `sourceCharset`/`targetCharset` of the **files copied at runtime**.
 
-Chương trình Java cố dùng escape Unicode trong string fixture để không phụ thuộc encoding terminal; các file sinh ra vẫn dùng charset tường minh.
+The Java program deliberately uses Unicode escapes in fixture strings to avoid terminal encoding issues; generated files still use explicit charsets.
 
-### 6.3. Stdout đã kiểm chứng trên OpenJDK 24 HotSpot
+### 6.3. Verified Stdout on OpenJDK 24 HotSpot
 
 ```text
 utf8.chars=30
@@ -520,24 +520,24 @@ transfer.writerUsable=true
 tests=PASS
 ```
 
-Output trên được thu từ **chương trình đã biên dịch và chạy thật** bằng JDK 24, với thư mục tạm tạo trong lúc chạy, không phải một chuỗi log phỏng đoán.
+The output above was captured from **actually compiling and running the program** on JDK 24 with a temp directory created at runtime, not guessed log text.
 
-Mục tiêu của test là xác nhận **hợp đồng Java API** trong môi trường xác định. Một chương trình production cần thêm giới hạn tài nguyên, logging có kiểm soát, validation path/charset, chiến lược recovery và phép đo I/O phù hợp.
+The test verifies **Java API contracts** in a deterministic environment. Production programs also need resource limits, controlled logging, path/charset validation, recovery strategies, and I/O measurements.
 
-## 7. Giải thích từng nhánh kiểm thử và kết quả
+## 7. Explaining Each Test Branch and Result
 
-### 7.1. UTF-8 → UTF-8, giữ nguyên ký tự và xuống dòng
+### 7.1. UTF-8 → UTF-8, Preserving Characters and Line Endings
 
-Nguồn trong chương trình tương đương:
+Source in the program corresponds to:
 
 ```text
 Xin chào 🌍!
 Dòng 2: € và 漢字
 ```
 
-Dòng đầu kết thúc bởi **CRLF** (`\r\n`), dòng thứ hai kết thúc bởi **LF** (`\n`).
+The first line ends with **CRLF** (`\r\n`), and the second line ends with **LF** (`\n`).
 
-Khi dùng:
+Using:
 
 ```java
 long copied = copyText(
@@ -546,7 +546,7 @@ long copied = copyText(
         StandardCharsets.UTF_8);
 ```
 
-lần thử nghiệm thu được:
+the run produced:
 
 ```text
 utf8.chars=30
@@ -556,17 +556,17 @@ utf8.sameBytes=true
 utf8.crlfPreserved=true
 ```
 
-Điều đó chứng minh:
+This proves:
 
-- Toàn bộ ký tự được đọc/ghi đúng thứ tự.
-- Chuỗi Unicode sau giải mã bằng UTF-8 **bằng hệt chuỗi gốc**.
-- Trong fixture UTF-8 hợp lệ này, byte file nguồn và file đích trùng nhau.
-- Kết thúc dòng CRLF **không bị chuẩn hóa** thành LF, vì `Reader.transferTo` không xử lý theo từng dòng.
-- Số `char` được chuyển khác số Unicode code point do có emoji nằm ngoài BMP.
+- All characters are read and written in exact order.
+- The Unicode string decoded as UTF-8 **equals the original string identically**.
+- In this valid UTF-8 fixture, source and target bytes match.
+- CRLF line endings **were not normalized** to LF, because `Reader.transferTo` does not process line by line.
+- Transferred `char` count differs from Unicode code point count due to the supplementary-plane emoji.
 
-**Không suy rộng “cứ UTF-8→UTF-8 là mọi file byte-identical”**. Nếu đầu vào chứa byte không hợp lệ, việc giải mã có thể thất bại; nếu có chính sách bỏ/thay ký tự, đầu ra có thể khác. BOM, Unicode normalization hoặc việc xử lý nội dung thêm bởi lớp khác cũng có thể ảnh hưởng. Test ở đây dùng UTF-8 hợp lệ, không biến đổi nội dung ngoài chuyển Reader→Writer.
+**Do not overgeneralize "UTF-8 → UTF-8 always makes every file byte-identical."** If the input contains malformed bytes, decoding can fail; if a replacement/drop policy is used, output differs. BOMs, Unicode normalization, or extra processing layers can also alter bytes. Here the fixture is valid UTF-8 with no transformation beyond Reader → Writer.
 
-### 7.2. ISO-8859-1 → UTF-8, chữ giữ nguyên nhưng byte thay đổi
+### 7.2. ISO-8859-1 → UTF-8: Text Preserved, Bytes Changed
 
 Fixture:
 
@@ -584,7 +584,7 @@ long converted = copyText(
         StandardCharsets.UTF_8);
 ```
 
-Kết quả:
+Result:
 
 ```text
 transcode.chars=6
@@ -593,13 +593,13 @@ transcode.targetBytes=7
 transcode.sameText=true
 ```
 
-Giải thích: trong ISO-8859-1, ký tự **é** có một byte; trong UTF-8, **é** mã hóa bằng hai byte. Vì thế file đích lớn hơn **1 byte** dù văn bản vẫn chính xác.
+Explanation: in ISO-8859-1, **`é`** takes one byte; in UTF-8, **`é`** encodes as two bytes. Therefore the target file is **1 byte larger** even though the text matches identically.
 
-**Không được suy rằng `long` trả về từ `transferTo` là số byte đã copy**, và cũng không lấy kích thước byte để dự đoán số ký tự của file Unicode.
+**Never assume the `long` returned by `transferTo` is the byte count copied**, nor use byte size to predict the character count of a Unicode file.
 
-### 7.3. Input UTF-8 không hợp lệ phải bị từ chối
+### 7.3. Invalid UTF-8 Input Must Be Rejected
 
-Fixture byte:
+Fixture bytes:
 
 ```java
 Files.write(
@@ -607,62 +607,62 @@ Files.write(
         new byte[] {(byte) 0xC3, (byte) 0x28});
 ```
 
-Byte `0xC3` mở đầu một chuỗi UTF-8 hai byte nhưng byte tiếp theo `0x28` không phải continuation hợp lệ. Khi dùng `Files.newBufferedReader(..., UTF_8)`, test bắt:
+Byte `0xC3` starts a two-byte UTF-8 sequence, but the next byte `0x28` is not a valid continuation byte. With `Files.newBufferedReader(..., UTF_8)`, the test catches:
 
 ```text
 malformed.rejected=true
 ```
 
-Đó là **hành vi fail closed khi giải mã** theo hợp đồng của API đang dùng, không phải một tính năng nhận diện charset tự động. Nếu một input thực sự là Latin-1 nhưng bị đọc nhầm thành UTF-8, có thể gây lỗi; cách sửa đúng là xác định charset nguồn từ hợp đồng dữ liệu.
+This is **fail-closed decoding behavior** per the API contract used, not an automatic charset-detection feature. If input is actually Latin-1 yet mistakenly read as UTF-8, an error may occur; the right fix is determining the source charset from the data contract.
 
-### 7.4. Output ASCII không thể ghi tiếng Việt, euro và emoji
+### 7.4. ASCII Output Cannot Encode Vietnamese, Euro, or Emoji
 
-Input chứa các ký tự không thuộc ASCII; đích cấu hình `StandardCharsets.US_ASCII`. Khi mã hóa, `Files.newBufferedWriter` không thể biểu diễn các ký tự ấy, nên test bắt:
+The input contains non-ASCII characters; the target uses `StandardCharsets.US_ASCII`. When encoding, `Files.newBufferedWriter` cannot represent them, so the test catches:
 
 ```text
 unmappable.rejected=true
 ```
 
-Lỗi `UnmappableCharacterException` có thể chỉ xuất hiện khi **flush/close** Writer vì buffering; `try-with-resources` bao trùm cả quá trình này.
+`UnmappableCharacterException` may surface only during Writer **flush/close** due to buffering; `try-with-resources` covers that phase as well.
 
-**Điểm vận hành:** đừng tùy tiện chuyển sang chế độ thay ký tự thành `?` nếu nghiệp vụ yêu cầu bảo toàn nội dung. Nếu đích cần chứa toàn bộ Unicode, dùng charset phù hợp như UTF-8 theo hợp đồng hệ thống.
+**Operational note:** do not casually switch to replacing characters with `?` if business rules require preserving content. When the target needs full Unicode, use a suitable charset like UTF-8 per system contract.
 
-### 7.5. File nguồn và đích không được là cùng file
+### 7.5. Source and Target Must Not Be the Same File
 
-Chương trình thử `copyText(utf8Source, utf8Source,...)` và nhận:
+The program calls `copyText(utf8Source, utf8Source,...)` and gets:
 
 ```text
 sameFile.rejected=true
 ```
 
-Nếu không kiểm tra và mở Writer ở chế độ mặc định `TRUNCATE_EXISTING`, file nguồn có thể bị cắt rỗng **trước khi Reader kịp đọc dữ liệu**. Đây là một lỗi phá dữ liệu thường gặp khi “copy” mà không xác nhận hai Path độc lập.
+Without checking, opening a Writer in default `TRUNCATE_EXISTING` mode could truncate the source file **before the Reader even reads it**. That is a classic data-loss bug when "copying" without confirming two distinct paths.
 
-### 7.6. Không ghi đè đích đã tồn tại
+### 7.6. Do Not Overwrite an Existing Target
 
-Vì chọn `CREATE_NEW`, chạy lại copy tới cùng file đích sẽ bị từ chối:
+Because `CREATE_NEW` is chosen, copying again to the same target file is rejected:
 
 ```text
 existingTarget.rejected=true
 ```
 
-Điều này **không phải lỗi** của `Reader.transferTo`, mà là **chính sách OpenOption** do ứng dụng chủ động thiết kế. Nó phù hợp khi phải tránh xóa nội dung cũ.
+This is **not a failure** of `Reader.transferTo`, but an intentional **OpenOption policy** designed by the application to avoid deleting existing contents.
 
-### 7.7. Reader/Writer không bị đóng bởi `transferTo`
+### 7.7. Reader/Writer Are Not Closed by `transferTo`
 
-Hai đối tượng TrackingReader/TrackingWriter đặt cờ `closed` khi `close` được gọi. Sau `transferTo`, kiểm thử thấy cả hai cờ vẫn `false`, Writer vẫn ghi thêm `"!"` được:
+`TrackingReader` and `TrackingWriter` set a `closed` flag when `close` is called. After `transferTo`, tests verify both flags remain `false`, and the Writer can still write `"!"`:
 
 ```text
 transfer.keptStreamsOpen=true
 transfer.writerUsable=true
 ```
 
-Đó là lý do `try-with-resources` hoặc chính sách close rõ ràng vẫn cần thiết. **Không** dựa vào `transferTo` để đóng hoặc flush Writer; nó không có trách nhiệm đó theo hợp đồng.
+That is why `try-with-resources` or an explicit close policy remains mandatory. **Never** rely on `transferTo` to close or flush the Writer; its contract carries no such responsibility.
 
-## 8. Số ký tự, Unicode code point và byte là ba đại lượng khác nhau
+## 8. `char` Count, Unicode Code Points, and Byte Count Are Three Different Quantities
 
-Java `char` là một **đơn vị mã UTF-16 16-bit**, không nhất thiết tương đương một Unicode code point. Emoji 🌍 thường được biểu diễn bằng **hai `char` liên tiếp** (một surrogate pair).
+A Java `char` is a **16-bit UTF-16 code unit**, not always equivalent to one Unicode code point. The emoji 🌍 is represented by **two consecutive `char`s** (a surrogate pair).
 
-Ví dụ:
+Example:
 
 ```java
 String s = "\uD83C\uDF0D"; // 🌍
@@ -672,27 +672,27 @@ int codePoints = s.codePointCount(0, s.length()); // 1
 int utf8Bytes = s.getBytes(StandardCharsets.UTF_8).length; // 4
 ```
 
-Đây là **đoạn minh họa nằm trong một phương thức**. `transferTo` nhận/ghi luồng `char` nên số `long` thường so được với `String.length()` khi truyền nguyên chuỗi qua `StringReader`, **không** phải số code points hay UTF-8 bytes.
+This is an **illustrative snippet inside a method**. `transferTo` reads/writes `char`s, so its `long` matches `String.length()` when streaming a whole string via `StringReader`, **not** code points or UTF-8 bytes.
 
-Trong bài test:
+In the test:
 
-| Thước đo | Kết quả | Ý nghĩa |
+| Metric | Result | Meaning |
 | --- | ---: | --- |
-| `utf8.chars` | 30 | Số `char`/UTF-16 code units chuyển |
-| `utf8.codePoints` | 29 | Số Unicode code point trong chuỗi |
-| `transcode.chars` | 6 | Số ký tự UTF-16 khi đổi Latin-1 → UTF-8 |
-| `transcode.sourceBytes` | 6 | Số byte ở ISO-8859-1 |
-| `transcode.targetBytes` | 7 | Số byte sau mã hóa UTF-8 |
+| `utf8.chars` | 30 | Number of `char`/UTF-16 code units transferred |
+| `utf8.codePoints` | 29 | Number of Unicode code points in the string |
+| `transcode.chars` | 6 | UTF-16 chars when converting Latin-1 → UTF-8 |
+| `transcode.sourceBytes` | 6 | Bytes in ISO-8859-1 |
+| `transcode.targetBytes` | 7 | Bytes after UTF-8 encoding |
 
-Nếu cần **số byte** đã xử lý, đo `Files.size` trước/sau khi tất cả Writer đã đóng, hoặc dùng thống kê byte stream riêng. Nếu cần **số code point**, phải giải mã và đếm theo Unicode code point, không trực tiếp dùng giá trị return `transferTo`.
+If you need the **byte count** processed, check `Files.size` before/after all Writers close, or wrap a counting byte stream. If you need the **code point count**, decode and count Unicode code points rather than reading `transferTo`'s return value directly.
 
-**Đặc biệt:** nếu một file chứa các đoạn UTF-16 surrogate sai hoặc một charset không biểu diễn được ký tự, việc mã hóa/giải mã có thể thất bại theo error policy. Không có phép đếm nào tự làm dữ liệu sai trở thành đúng.
+**Note:** if a file contains unpaired UTF-16 surrogates or a charset cannot represent a character, encoding/decoding can fail per error policy. No counting method turns invalid data into valid data.
 
-## 9. Giữ nguyên CRLF/LF: vì sao `transferTo` khác `readLine`?
+## 9. Preserving CRLF/LF: Why `transferTo` Differs from `readLine`
 
-`Reader.transferTo` chuyển các ký tự **theo đúng luồng**, bao gồm các ký tự điều khiển xuống dòng. Nó không tự chuyển `\r\n` thành `\n`.
+`Reader.transferTo` transfers characters **verbatim across the stream**, including line-break control characters. It does not automatically convert `\r\n` to `\n`.
 
-Ngược lại, các cách xử lý theo từng dòng có thể bỏ line separators rồi thêm lại line separator theo hệ điều hành:
+By contrast, line-by-line loops strip line separators and re-append the OS's line separator:
 
 ```java
 String line;
@@ -702,34 +702,34 @@ while ((line = reader.readLine()) != null) {
 }
 ```
 
-Đoạn trên **chỉ minh họa** khi `reader` là `BufferedReader`; nó không phải bản sao chép byte/text tương đương: `readLine` loại bỏ separator gốc, còn `System.lineSeparator()` có thể khác hệ điều hành hoặc kiểu dòng trong file nguồn.
+This snippet is **illustrative only** when `reader` is a `BufferedReader`; it is not a byte/text-equivalent copy: `readLine` removes the original separator, and `System.lineSeparator()` may differ from the OS or source file's line endings.
 
-Nếu yêu cầu “sao chép văn bản **không đổi line endings**”, `Reader.transferTo` phù hợp hơn vòng lặp `readLine` rồi `newLine`. Nếu nghiệp vụ chủ động yêu cầu chuẩn hóa xuống dòng, đó là **tác vụ biến đổi văn bản riêng**, không phải hành vi mặc định của `transferTo`.
+If the requirement is "copy text **without altering line endings**," `Reader.transferTo` fits far better than a `readLine` + `newLine` loop. If business rules intentionally require normalizing line endings, that is a **separate text-transformation task**, not `transferTo`'s default behavior.
 
-**Caveat:** khi Reader/Writer nằm sau một lớp transform/filter tự sửa newline, kết quả có thể khác. Phép bảo toàn CRLF áp dụng khi dùng Reader/Writer file thông thường, không có transform bổ sung, như test trong bài.
+**Caveat:** if Reader/Writer wrap a custom transform/filter modifying newlines, output can differ. CRLF preservation applies when using standard file Readers/Writers with no extra transforms, as tested in this lesson.
 
-## 10. Sao chép văn bản khác `Files.copy` và `InputStream.transferTo`
+## 10. Text Copy vs. `Files.copy` and `InputStream.transferTo`
 
-Chọn công cụ theo **đơn vị dữ liệu muốn giữ**:
+Pick the tool by the **unit of data you want to preserve**:
 
-| Mục tiêu | API nên cân nhắc | Lý do |
+| Goal | API to consider | Reason |
 | --- | --- | --- |
-| Copy nguyên byte, bất kể là text/binary | `Files.copy(Path, Path, ...)` | Không giải mã/mã hóa, bảo toàn byte nội dung |
-| Chuyển byte từ InputStream tới OutputStream | `InputStream.transferTo(OutputStream)` | Luồng byte, không thực hiện charset conversion |
-| Copy văn bản với charset xác định | **`Reader.transferTo(Writer)`** | Chuyển ký tự đã giải mã |
-| Đổi ISO-8859-1 sang UTF-8 | **Reader UTF-8? Không: Reader Latin-1, Writer UTF-8** | Charset nguồn và đích khác nhau |
-| Đổi line endings theo policy | Vòng lặp/transform văn bản có chủ đích | `transferTo` không chuẩn hóa dòng |
-| Thay thế một file production an toàn | Ghi sang file tạm, validate, rồi move theo policy | Tránh file đích bị ghi dở khi lỗi |
+| Exact byte copy regardless of text/binary | `Files.copy(Path, Path, ...)` | No decoding/encoding; preserves exact content bytes |
+| Transfer bytes from `InputStream` to `OutputStream` | `InputStream.transferTo(OutputStream)` | Byte stream; performs no charset conversion |
+| Copy text with explicit charset | **`Reader.transferTo(Writer)`** | Transfers decoded characters |
+| Convert ISO-8859-1 to UTF-8 | **UTF-8 Reader? No: Latin-1 Reader, UTF-8 Writer** | Source and target charsets differ |
+| Change line endings per policy | Intentional text-transform loop | `transferTo` does not normalize lines |
+| Safely replace a production file | Write to temp file, validate, move per policy | Avoids partial target file on failure |
 
-Ví dụ muốn copy **byte chính xác**, không chuyển mã:
+Example for **exact byte copy** without transcoding:
 
 ```java
 Files.copy(source, target);
 ```
 
-Theo API, nếu target đã tồn tại và không có replace option phù hợp, thao tác có thể báo `FileAlreadyExistsException`. `Files.copy` không phải luôn atomic và có policy về attributes/symlink cần xem tùy ứng dụng; đừng tự suy nó tương đương backup transaction.
+Per the API, if `target` exists without a replace option, it throws `FileAlreadyExistsException`. `Files.copy` is not always atomic and has attribute/symlink policies to review per application; do not equate it with a transactional backup.
 
-Ví dụ xử lý byte stream:
+Example for a byte stream:
 
 ```java
 try (var in = Files.newInputStream(source);
@@ -739,11 +739,11 @@ try (var in = Files.newInputStream(source);
 }
 ```
 
-Đây là **sao chép byte**, nên `byteCount` khác với `Reader.transferTo` khi có nhiều byte cho một Unicode character. **Đừng dùng Reader cho file ảnh, ZIP, PDF, encrypted data hoặc format nhị phân**; việc giải mã sẽ làm mất hoặc làm sai dữ liệu.
+This is a **byte copy**, so `byteCount` differs from `Reader.transferTo` whenever multi-byte Unicode characters exist. **Never use `Reader` for images, ZIPs, PDFs, encrypted data, or binary formats**; decoding will corrupt or lose data.
 
-## 11. Hành vi khi file đích trùng nguồn và nguy cơ truncate
+## 11. Same-File Target Behavior and Truncation Risk
 
-Mẫu nguy hiểm thường thấy:
+Common dangerous pattern:
 
 ```java
 try (var in = Files.newBufferedReader(path, UTF_8);
@@ -752,96 +752,96 @@ try (var in = Files.newBufferedReader(path, UTF_8);
 }
 ```
 
-**Không dùng** đoạn code này. Khi Writer mở cùng Path với chế độ mặc định có `TRUNCATE_EXISTING`, nguồn có thể bị cắt rỗng, dẫn tới mất dữ liệu.
+**Never use** this code. Opening the Writer on the same `Path` with default `TRUNCATE_EXISTING` can truncate the source to zero bytes, causing data loss.
 
-Cần xác định:
+Determine:
 
-- Hai Path có bằng nhau sau chuẩn hóa tuyệt đối không?
-- Có thể là alias symlink/hardlink cùng file không?
-- Path đích có tồn tại và chính sách có cho overwrite không?
-- Các tác nhân khác có thể sửa Path giữa thời điểm check và mở file không?
+- Do the two `Path`s resolve to the same absolute path?
+- Could symlink/hardlink aliases point to the same file?
+- Does the target exist and does policy permit overwriting?
+- Could another actor alter a `Path` between check time and open time?
 
-Trong demo, `Files.exists(target) && Files.isSameFile(source,target)` giúp phát hiện trùng file đã tồn tại, và `CREATE_NEW` từ chối mọi target tồn tại. Nhưng đây không phải bảo đảm chống **race/symlink attack** trong môi trường chia sẻ thiếu kiểm soát.
+In the demo, `Files.exists(target) && Files.isSameFile(source,target)` detects existing same-file collisions, and `CREATE_NEW` rejects any existing target. Still, this does not defend against **race/symlink attacks** in uncontrolled shared directories.
 
-Nếu xử lý file từ người dùng không tin cậy, phải áp chính sách bảo mật filesystem: thư mục đích được kiểm soát, validation path, quyền truy cập hạn chế, và cần chống follow symlink khi yêu cầu an toàn cao.
+When handling paths from untrusted users, enforce filesystem security policies: controlled target directories, path validation, restricted permissions, and symlink-traversal defenses where high security is required.
 
-## 12. Lỗi giữa chừng: dữ liệu có thể đã được ghi một phần
+## 12. Mid-Transfer Errors: Partial Data May Already Be Written
 
-`Reader.transferTo` không đưa ra bảo đảm “hoặc copy đầy đủ, hoặc file đích nguyên vẹn”. Khi `IOException` xảy ra:
+`Reader.transferTo` offers no "all-or-nothing" guarantee on the target file. When an `IOException` occurs:
 
-- Reader có thể mới tiêu thụ một phần ký tự.
-- Writer có thể đã ghi **một phần** dữ liệu.
-- Writer còn buffer dữ liệu chưa flush.
-- File đích có thể đã tồn tại với nội dung **không hoàn chỉnh**.
-- Nếu ký tự không thể encode, lỗi có thể xuất hiện khi Writer **đóng**.
-- Nếu `transferTo` trả về bình thường nhưng `close`/`flush` lỗi, toàn thao tác vẫn phải được xem là **thất bại**.
+- The Reader may have consumed only part of the characters.
+- The Writer may have written **partial** data.
+- The Writer may hold unflushed buffered data.
+- The target file may already exist with **incomplete** contents.
+- If a character cannot be encoded, the error may surface only when the Writer **closes**.
+- If `transferTo` returns normally yet `close`/`flush` fails, the entire operation must still be treated as **failed**.
 
-Vì vậy nên thiết kế một số chính sách:
+Therefore, design explicit policies:
 
-**Với file đích mới và được phép thất bại:**
+**For a new target file where failure is permitted:**
 
-- Dùng `CREATE_NEW`.
-- Nếu lỗi, ghi nhận và xóa file đích dở dang **khi chắc chắn ứng dụng sở hữu file đó**.
-- Không công bố file đó đã hoàn chỉnh trước khi Writer đóng thành công.
+- Use `CREATE_NEW`.
+- On error, log and delete the incomplete target **when certain the application owns that file**.
+- Do not advertise the file as complete before the Writer closes cleanly.
 
-**Với file đích quan trọng đang tồn tại:**
+**For an important existing target file:**
 
-- Không viết thẳng vào target bằng `TRUNCATE_EXISTING`.
-- Tạo file tạm trong **cùng thư mục/filesystem** đích.
-- Ghi/đóng thành công, kiểm tra nội dung/encoding và chính sách metadata nếu cần.
-- Dùng `Files.move` với lựa chọn `ATOMIC_MOVE` khi filesystem hỗ trợ, cùng chính sách xử lý khi target tồn tại.
-- Nếu atomic move không được hỗ trợ, **không tự hạ yêu cầu đảm bảo** một cách âm thầm: báo lỗi hoặc áp quy trình fallback đã được sản phẩm phê duyệt.
+- Never write directly to the target using `TRUNCATE_EXISTING`.
+- Create a temporary file in the **same target directory/filesystem**.
+- Write and close cleanly, validating contents/encoding and metadata policies if needed.
+- Use `Files.move` with `ATOMIC_MOVE` when supported by the filesystem, alongside an explicit policy for existing targets.
+- If atomic move is unsupported, **do not silently downgrade guarantees**: fail or follow an explicitly product-approved fallback procedure.
 
-**Lưu ý:** `ATOMIC_MOVE` phụ thuộc filesystem/provider, và khi target tồn tại có những hành vi implementation-specific theo API. Không nói rằng “thêm hai open options là mọi overwrite trở thành atomic transaction”. Với dữ liệu quan trọng cần durability sau mất điện, còn phải xét **fsync/directory sync**, filesystem và chính sách lưu trữ.
+**Note:** `ATOMIC_MOVE` depends on the filesystem/provider, and behavior when the target exists is implementation-specific per API docs. Never claim "adding two open options makes every overwrite an atomic transaction." Critical data requiring power-loss durability also involves **fsync/directory sync**, filesystem behavior, and storage policies.
 
-Trong demo, những file `invalid-output.txt` và `ascii-output.txt` có thể đã được tạo trước khi xuất hiện lỗi encoding. Chương trình **xóa toàn bộ thư mục tạm** trong `finally`, không để chúng bị dùng nhầm làm kết quả thành công.
+In the demo, `invalid-output.txt` and `ascii-output.txt` may already have been created before the encoding exception fires. The program **deletes the entire temporary folder** in `finally` so partial outputs are never mistaken for valid results.
 
-## 13. Bộ mã tường minh chưa đủ nếu không biết nguồn được mã hóa như thế nào
+## 13. Explicit Charsets Are Not Enough Without Knowing Source Encoding
 
-Ví dụ file thực sự là **ISO-8859-1** nhưng bạn dùng:
+Suppose a file is actually **ISO-8859-1**, yet you use:
 
 ```java
 Files.newBufferedReader(path, StandardCharsets.UTF_8);
 ```
 
-Có hai khả năng:
+Two outcomes are possible:
 
-1. Byte sequence không hợp lệ theo UTF-8 → ném `MalformedInputException` khi đọc.
-2. Byte tình cờ hợp lệ theo UTF-8 → tạo ra **nội dung sai** mà không có exception, tức mojibake.
+1. An invalid UTF-8 byte sequence → throws `MalformedInputException` on read.
+2. Bytes happen to be valid UTF-8 → produces **corrupted text** with no exception, i.e., mojibake.
 
-**Không tồn tại một cách “đọc đại” bằng UTF-8 rồi fallback Latin-1 là luôn đúng**. Vì Latin-1 có thể diễn giải nhiều byte hợp lệ, fallback không chứng minh encoding dự kiến. Phải dùng **hợp đồng dữ liệu** như metadata có xác thực, cấu hình nguồn, đặc tả protocol hoặc quy tắc nhập đã được thống nhất.
+**There is no "try reading as UTF-8 and fall back to Latin-1" heuristic that is always right.** Because Latin-1 accepts nearly any byte sequence, fallback proves nothing about the intended encoding. Rely on **data contracts**: validated metadata, source configuration, protocol specs, or agreed ingestion rules.
 
-Với CSV:
+For CSV:
 
-- Charset là một phần format; nội dung có thể chứa dấu phân tách và newline.
-- `transferTo` chỉ copy văn bản, **không parse CSV** hay xử lý quoting.
-- File có encoding đúng chưa có nghĩa CSV schema/escaping hợp lệ.
-- Nếu cần validate/canonicalize CSV, sử dụng parser và encoder đúng chuẩn, không viết logic tách dấu phẩy tự tạo.
+- Charset is part of the format; content may include delimiters and newlines.
+- `transferTo` only copies text; it **does not parse CSV** or handle quoting.
+- Valid encoding does not imply valid CSV schema/escaping.
+- To validate or canonicalize CSV, use a proper standard parser and encoder rather than hand-rolled comma splitting.
 
-Với JSON:
+For JSON:
 
-- UTF-8 thường là lựa chọn trao đổi phù hợp.
-- `transferTo` không xác nhận cú pháp hoặc schema JSON.
-- Nếu file chứa nội dung không đáng tin, cần kiểm tra theo hợp đồng ứng dụng ngoài việc sao chép.
+- UTF-8 is typically the right interchange choice.
+- `transferTo` does not validate JSON syntax or schema.
+- If a file holds untrusted contents, validate per application contract beyond copying.
 
-## 14. Charset encoder/decoder xử lý lỗi như thế nào?
+## 14. How Charset Encoders/Decoders Handle Errors
 
-Một điểm dễ sai là nghĩ **mọi API nhận Charset đều xử lý lỗi byte giống nhau**.
+A subtle mistake is assuming **every API taking a `Charset` handles byte errors identically**.
 
-### `Files.newBufferedReader` và `Files.newBufferedWriter`
+### `Files.newBufferedReader` and `Files.newBufferedWriter`
 
-Theo Javadoc của `Files`:
+Per `Files` Javadoc:
 
-- `newBufferedReader(path, cs)` báo `IOException` nếu byte đầu vào malformed hoặc unmappable.
-- `newBufferedWriter(path, cs, ...)` báo `IOException` khi ký tự không thể mã hóa, đôi khi trong `flush` hoặc `close`.
+- `newBufferedReader(path, cs)` reports `IOException` when input bytes are malformed or unmappable.
+- `newBufferedWriter(path, cs, ...)` reports `IOException` when characters cannot be encoded, sometimes during `flush` or `close`.
 
-Đó là lý do bài test có thể bắt `MalformedInputException` và `UnmappableCharacterException`.
+That is why the test catches `MalformedInputException` and `UnmappableCharacterException`.
 
-### `InputStreamReader` / `OutputStreamWriter` có constructor tiện lợi
+### `InputStreamReader` / `OutputStreamWriter` Convenience Constructors
 
-Một số constructor tiện lợi của `InputStreamReader(InputStream, Charset)` và `OutputStreamWriter(OutputStream, Charset)` sử dụng **chiến lược thay thế dữ liệu không hợp lệ** theo quy tắc của implementation/API; đặc biệt Javadoc `OutputStreamWriter` nêu nó thay malformed surrogate và unmappable sequences bằng substitution mặc định. Nếu cần fail-closed, **không giả định hai constructor tiện lợi luôn giống phương thức strict của `Files`**.
+Convenience constructors `InputStreamReader(InputStream, Charset)` and `OutputStreamWriter(OutputStream, Charset)` use a **replacement strategy for invalid data** per API/implementation rules; notably, `OutputStreamWriter`'s Javadoc states it replaces malformed surrogate and unmappable sequences with the charset's default substitution. When fail-closed behavior is required, **do not assume those convenience constructors match `Files`'s strict methods**.
 
-Có thể dùng `CharsetDecoder` và `CharsetEncoder` để **quy định rõ error policy**. Ví dụ hai cấu hình:
+You can use `CharsetDecoder` and `CharsetEncoder` to **explicitly specify error policies**. Two configurations:
 
 ```java
 var decoder = StandardCharsets.UTF_8.newDecoder()
@@ -853,9 +853,9 @@ var encoder = StandardCharsets.UTF_8.newEncoder()
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 ```
 
-Đây là **đoạn minh họa trong một phương thức**, cần import `CodingErrorAction`. Nó cho thấy chủ đích “**báo lỗi thay vì thay ký tự**”.
+This is an **illustrative snippet inside a method** importing `CodingErrorAction`. It explicitly specifies "**report errors instead of replacing characters**."
 
-Nếu dùng trực tiếp `InputStreamReader`/`OutputStreamWriter` với các đối tượng decoder/encoder:
+Using `InputStreamReader`/`OutputStreamWriter` directly with those decoder/encoder objects:
 
 ```java
 try (Reader reader = new BufferedReader(
@@ -870,26 +870,26 @@ try (Reader reader = new BufferedReader(
 }
 ```
 
-Đây là một đoạn code nằm trong phương thức có sẵn `source`, `target`, `decoder`, `encoder` và import tương ứng. Nó làm rõ cách quản lý error action. Tuy nhiên, với mục tiêu **copy file văn bản thông thường**, `Files.newBufferedReader/newBufferedWriter` với Charset tường minh ngắn hơn, dễ review và đã cung cấp behavior báo lỗi như bài thực hành.
+This snippet belongs inside a method with `source`, `target`, `decoder`, `encoder`, and imports defined. It clarifies error-action control. Still, for **ordinary text file copying**, `Files.newBufferedReader/newBufferedWriter` with explicit `Charset` is shorter, easier to review, and already enforces error reporting as shown in the lab.
 
-**Không thay malformed input bằng `CodingErrorAction.IGNORE` một cách âm thầm** nếu dữ liệu cần giữ nguyên; làm vậy sẽ mất ký tự mà không chứng minh output đúng.
+**Never silently ignore malformed input with `CodingErrorAction.IGNORE`** when data integrity matters; doing so drops characters without proving the output is valid.
 
-## 15. Byte-order mark (BOM) và Unicode normalization
+## 15. Byte-Order Marks (BOM) and Unicode Normalization
 
-Một số file UTF có **Byte Order Mark** (BOM); cách xử lý khác nhau theo charset:
+Some UTF files include a **Byte Order Mark (BOM)**; handling varies by charset:
 
-- Với `UTF-16`, BOM có vai trò chỉ thứ tự byte của dữ liệu và encoder có thể phát ra BOM theo charset.
-- Với `UTF-16LE`/`UTF-16BE`, thứ tự byte đã nằm trong charset name; cách đọc/ghi BOM có quy tắc riêng theo `Charset`.
-- Với UTF-8, BOM không cần thiết để xác định byte order và có thể được giải mã thành ký tự **U+FEFF**; không tự giả định mọi Reader luôn bỏ BOM.
-- `Reader.transferTo` **không phải một BOM sanitizer**, cũng không tự chuyển Unicode từ NFC sang NFD hoặc ngược lại.
+- For `UTF-16`, a BOM indicates byte order, and encoders may emit a BOM per charset rules.
+- For `UTF-16LE`/`UTF-16BE`, byte order is fixed by the charset name; BOM reading/writing follows charset rules.
+- For UTF-8, a BOM is unnecessary for byte order and may decode as **`U+FEFF`**; never assume every Reader strips a BOM automatically.
+- `Reader.transferTo` **is not a BOM sanitizer**, nor does it convert Unicode between NFC and NFD.
 
-Nếu file được kỳ vọng “bản sao text không còn BOM” hoặc “chuẩn hóa NFC”, cần một bước **biến đổi văn bản có chủ đích** trước khi ghi. Khi đã làm transform, đừng quảng cáo kết quả là copy nguyên ký tự nữa.
+If a file is expected to be "a text copy without a BOM" or "NFC-normalized," add an **explicit text-transformation step** before writing. Once transformed, stop claiming the output is a verbatim character copy.
 
-Việc cùng một văn bản hiển thị giống nhau chưa chắc có cùng code points hoặc bytes nếu Unicode normalization khác. `transferTo` truyền những `char` mà Reader trả về; nó không kiểm tra tương đương ngôn ngữ.
+Two visually identical texts need not share the same code points or bytes if Unicode normalization differs. `transferTo` forwards the `char`s yielded by the Reader without checking linguistic equivalence.
 
-## 16. Cách copy file có encoding khác nhưng vẫn giữ nguyên nội dung
+## 16. Copying Files with Different Encodings While Preserving Text
 
-Một phương thức tái sử dụng gồm **hai charset** như demo:
+A reusable method taking **two charsets** as in the demo:
 
 ```java
 static long transcode(Path source, Path target,
@@ -910,9 +910,9 @@ static long transcode(Path source, Path target,
 }
 ```
 
-Đây là phương thức nằm trong class; **chưa có guard same-file rõ ràng**, nhưng `CREATE_NEW` từ chối target đã tồn tại. Khi dùng làm API sản phẩm, hãy thêm validation path/owner policy giống demo `copyText`.
+This method sits in a class; it **lacks an explicit same-file guard**, though `CREATE_NEW` rejects an existing target. In production APIs, add path/ownership validation like `copyText` in the demo.
 
-Ví dụ:
+Example:
 
 ```java
 long chars = transcode(
@@ -922,29 +922,29 @@ long chars = transcode(
         StandardCharsets.UTF_8);
 ```
 
-Nếu source chứa ký tự Unicode không biểu diễn được theo charset của Writer, sẽ có lỗi. Một chiến lược khác như thay bằng `?` chỉ phù hợp khi có **quy tắc business cụ thể cho phép mất thông tin**, và cần log/QA rõ.
+If `source` contains Unicode characters unrepresentable in the Writer's charset, an error occurs. Alternative strategies like substituting `?` fit only when **explicit business rules permit lossy conversion** with clear logging/QA.
 
-**Không dùng `String.getBytes` cùng với `new String(bytes, charset)` để convert toàn file rất lớn** khi một Reader/Writer streaming đơn giản đáp ứng yêu cầu. Cách đọc toàn file vào byte array/String có thể tiêu tốn bộ nhớ tỷ lệ với kích thước file.
+**Avoid `String.getBytes` paired with `new String(bytes, charset)` to convert huge files** when streaming Reader/Writer handles the job. Reading an entire file into a byte array and `String` consumes memory proportional to file size.
 
-## 17. Khi nào không nên dùng `Reader.transferTo`?
+## 17. When Should You Not Use `Reader.transferTo`?
 
-**Không nên dùng cho:**
+**Do not use it for:**
 
-- Ảnh `.png`, `.jpg`, video hoặc âm thanh.
-- File `.zip`, `.jar`, `.pdf`, định dạng nén hoặc nhị phân.
-- Dữ liệu đã mã hóa hoặc có chữ ký số dựa trên byte gốc.
-- File yêu cầu **byte identity** tuyệt đối nhưng encoding chưa được xác định.
-- Trường hợp cần chuyển đổi theo **line-based semantics** hoặc normalize nội dung; chỉ `transferTo` không đủ.
-- Nguồn là untrusted stream không có giới hạn thời gian/tài nguyên và có thể block vô hạn, trừ khi môi trường đã có timeout/cancellation policy.
-- Các pipeline cần transaction/durability mạnh hơn một phép ghi thẳng vào file.
+- `.png`, `.jpg` images, video, or audio.
+- `.zip`, `.jar`, `.pdf`, compressed, or binary formats.
+- Encrypted data or digital signatures computed over raw bytes.
+- Files requiring absolute **byte identity** when encoding is unknown.
+- Cases needing **line-based transformations** or content normalization; `transferTo` alone is insufficient.
+- Untrusted streams lacking time/resource bounds that may block indefinitely, unless orchestration enforces timeouts/cancellation.
+- Pipelines requiring stronger transactional durability than direct file writes.
 
-Đối với file thực sự cần **sao chép byte nguyên vẹn**, dùng `Files.copy` hoặc `InputStream.transferTo`.
+For files genuinely requiring **exact byte copies**, use `Files.copy` or `InputStream.transferTo`.
 
-**Vẫn nên dùng `Reader.transferTo`** khi nhiệm vụ chính là **chuyển văn bản theo charset**, nhất là khi muốn streaming, bảo toàn các ký tự xuống dòng và có thể transcode giữa hai encoding khác nhau.
+**Still use `Reader.transferTo`** when the core task is **charset-aware text transfer**, especially for streaming, preserving line endings, and transcoding between two encodings.
 
-## 18. So với vòng lặp thủ công trên Reader/Writer
+## 18. Comparison with Manual Reader/Writer Loops
 
-Trước Java 10 hoặc khi cần logic xử lý từng chunk, người học có thể viết:
+Before Java 10, or when per-chunk logic is needed, developers wrote:
 
 ```java
 char[] buffer = new char[8192];
@@ -957,231 +957,231 @@ while ((n = reader.read(buffer)) != -1) {
 }
 ```
 
-Đây là **mẫu minh họa** trong một phương thức có sẵn `reader` và `writer`. Vòng lặp tạo một mảng `char[]` và chuyển từng chunk, nhưng phải tự quản lý count/error/resource.
+This is an **illustrative pattern** inside a method with `reader` and `writer`. The loop allocates a `char[]` and copies chunks, requiring manual management of counts, errors, and resources.
 
-Với Java 10+:
+With Java 10+:
 
 ```java
 long total = reader.transferTo(writer);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Giảm boilerplate và nguy cơ viết sai offset/length.
-- Trả về tổng số `char` đã chuyển.
-- Hoạt động theo luồng, không cần tải toàn file thành `String`.
-- Dễ kết hợp charset được khai báo tại lúc tạo Reader/Writer.
+- Eliminates boilerplate and offset/length mistakes.
+- Returns total `char`s transferred.
+- Streams data without loading whole files into a `String`.
+- Pairs cleanly with charsets specified when creating Reader/Writer.
 
-Tuy nhiên, khi ứng dụng cần **lọc ký tự, kiểm tra từng dòng, chuẩn hóa, tính checksum sau chuyển đổi hoặc báo tiến độ chi tiết**, có thể cần vòng lặp/reader wrapper hoặc pipeline khác. `transferTo` ưu tiên **chuyển ký tự nguyên trạng**, không cung cấp callback từng chunk.
+However, when the application must **filter characters, inspect lines, normalize text, checksum converted output, or report granular progress**, a loop, wrapper reader, or custom pipeline may be needed. `transferTo` prioritizes **verbatim character transfer** without per-chunk callbacks.
 
-**Đừng tự thay vòng lặp tối ưu riêng trong hệ thống throughput cao mà không benchmark**, nhưng cũng đừng giữ vòng lặp legacy chỉ vì trước đây chưa có `Reader.transferTo` nếu nó không đem lại tính năng cần thiết.
+**Never replace it with a custom "optimized" loop in high-throughput systems without benchmarking**, yet do not cling to legacy loops merely out of habit before `Reader.transferTo` existed if they add no needed capability.
 
-## 19. Kiểm thử ranh giới và nhánh lỗi nên có trong CI
+## 19. Boundary and Error Tests Worth Having in CI
 
-Một bộ test chất lượng cho hàm copy văn bản nên có ít nhất:
+A solid test suite for a text-copy function should include at least:
 
-| Ca | Input/Output | Điều phải xác minh |
+| Case | Input/Output | What to verify |
 | --- | --- | --- |
-| File rỗng | UTF-8 → UTF-8 | `transferTo` trả `0`, file đích rỗng |
-| Chỉ ASCII | UTF-8 → UTF-8 | Chữ và byte đầu ra đúng |
-| Tiếng Việt | UTF-8 → UTF-8 | Không mojibake |
-| Emoji ngoài BMP | UTF-8 → UTF-8 | UTF-16 count khác codePointCount |
-| CRLF và LF trộn | UTF-8 → UTF-8 | Line ending giữ nguyên |
-| Latin-1 có `é` | ISO-8859-1 → UTF-8 | Text giống, byte counts khác |
-| Input UTF-8 malformed | Byte sequence không hợp lệ | **Fail closed**, không coi output là thành công |
-| Output US-ASCII có ký tự ngoài ASCII | Unmappable | **Fail closed**, dọn partial output |
-| Target tồn tại | `CREATE_NEW` | Không bị ghi đè |
-| Source == target | Cùng file/alias | Bị từ chối trước khi làm hỏng dữ liệu |
-| File nguồn không tồn tại | Input path sai | IOException phù hợp |
-| Không đủ quyền | File/directory bị OS từ chối | Exception được báo; không ép ghi đè |
-| Disk full/quota | Writer không ghi hết | Không công bố output là hoàn chỉnh |
-| Writer close thất bại | Flush/finalization lỗi | Coi là copy thất bại |
-| Concurrent modification | File nguồn bị thay trong lúc đọc | Xác định policy nhất quán/snapshot riêng |
-| File quá lớn | Streaming | Không tải toàn bộ vào RAM |
-| Target symlink/hardlink lạ | File destination untrusted | Đảm bảo không làm sai vùng ghi ngoài phạm vi |
+| Empty file | UTF-8 → UTF-8 | `transferTo` returns `0`, empty target file |
+| ASCII only | UTF-8 → UTF-8 | Output characters and bytes match |
+| Vietnamese text | UTF-8 → UTF-8 | No mojibake |
+| Supplementary emoji | UTF-8 → UTF-8 | UTF-16 count differs from `codePointCount` |
+| Mixed CRLF and LF | UTF-8 → UTF-8 | Line endings preserved |
+| Latin-1 with `é` | ISO-8859-1 → UTF-8 | Same text, different byte counts |
+| Malformed UTF-8 input | Invalid byte sequence | **Fail closed**, do not mark output valid |
+| US-ASCII output with non-ASCII chars | Unmappable | **Fail closed**, clean up partial output |
+| Target exists | `CREATE_NEW` | Not overwritten |
+| Source == target | Same file/alias | Rejected before data corruption |
+| Missing source file | Invalid input path | Appropriate `IOException` |
+| Insufficient permissions | OS-denied file/dir | Exception reported; no forced overwrite |
+| Disk full/quota | Writer fails midway | Output not published as complete |
+| Writer close fails | Flush/finalization error | Treated as copy failure |
+| Concurrent modification | Source mutated during read | Explicit consistency/snapshot policy |
+| Very large file | Streaming | Does not load entire file onto heap |
+| Unexpected target symlink/hardlink | Untrusted destination | Prevent writing outside allowed scope |
 
-Trong demo đã kiểm thử phần lớn các nhánh logic cốt lõi. Các nhánh liên quan disk-full, permissions, concurrency và symlink race **chưa được chạy trên filesystem bị hạn chế**, vì đó là các phép thử tích hợp có thể gây tác động, cần môi trường test riêng.
+The demo tests most core logic branches. Branches involving disk-full, permissions, concurrency, and symlink races **were not run against a restricted filesystem**, as those are side-effecting integration tests requiring dedicated environments.
 
-**Đừng viết unit test dựa trên exact wording của exception message**: thông điệp phụ thuộc OS/provider. Có thể assert loại lỗi chính hoặc các điều kiện bất biến; với nhiều hệ thống, cần kiểm tra exception cause chain.
+**Do not assert exact wording of exception messages in unit tests**: messages depend on OS and provider. Assert the primary exception class or invariants; in many systems, inspect the exception cause chain.
 
-## 20. Quy trình dùng trong batch import/export production
+## 20. Production Batch Import/Export Workflow
 
-Một pipeline văn bản có thể tổ chức theo từng giai đoạn:
+A text pipeline can be structured in stages:
 
 ```text
-Input Path + source Charset từ hợp đồng dữ liệu
+Input Path + source Charset from data contract
         |
         v
 Validate path, permissions, metadata, expected size
         |
         v
-Decode bằng Reader (charset explicit)
+Decode via Reader (explicit charset)
         |
-        +-- nếu malformed -> FAIL, quarantine source
+        +-- if malformed -> FAIL, quarantine source
         |
         v
 transferTo(Writer)
         |
-        +-- nếu unmappable -> FAIL, không công bố output
+        +-- if unmappable -> FAIL, do not publish output
         |
         v
-Đóng Writer thành công (flush/encoding hoàn tất)
+Close Writer cleanly (flush/encoding completed)
         |
         v
-Validate output content / checksum thích hợp
+Validate output content / appropriate checksum
         |
         v
-Publish bằng move/commit policy được chấp thuận
+Publish via approved move/commit policy
         |
         v
-Record số char, số byte, charset, duration, kết quả
+Record char count, byte count, charsets, duration, outcome
 ```
 
-**Ghi log có ý nghĩa nhưng không lộ nội dung:**
+**Meaningful logging without leaking content:**
 
-- Path/identifier đã được phép quan sát, không log dữ liệu nhạy cảm.
-- Charset nguồn và charset đích.
-- Số UTF-16 `char` được `transferTo` báo.
-- Số byte nguồn và đích sau khi đóng.
-- Trạng thái success/failure, loại exception và stage xảy ra lỗi.
-- Thời gian xử lý nếu cần theo dõi throughput.
-- Hash byte khi bài toán thật sự cần xác minh **byte equality**, nhưng hiểu hash trước/sau transcode sẽ khác dù text đúng.
+- Authorized path/identifier, never sensitive file contents.
+- Source charset and target charset.
+- UTF-16 `char` count reported by `transferTo`.
+- Source and target byte sizes after closing.
+- Success/failure status, exception type, and failing stage.
+- Processing duration if tracking throughput.
+- Byte hashes when **byte equality** is genuinely required, keeping in mind hashes before and after transcoding differ even when text is identical.
 
-Nếu cần kiểm tra **text equivalence**, có thể decode cả nguồn và đích bằng đúng charset của từng file rồi so chuỗi hoặc tính digest trên một representation text đã quy định. Với input lớn cần kiểm tra streaming thay vì tải hết nội dung. Tránh coi file byte khác sau transcode là lỗi.
+When **text equivalence** must be verified, decode both source and target with their respective charsets and compare strings or compute a digest over a canonical text representation. For huge inputs, stream the comparison rather than loading everything into memory. Never treat differing byte counts after transcoding as an error.
 
-## 21. Lưu ý về hiệu năng và khả năng mở rộng
+## 21. Performance and Scalability Notes
 
-`Reader.transferTo` thuận tiện nhưng không làm biến mất chi phí:
+`Reader.transferTo` is convenient, yet does not eliminate underlying costs:
 
-- **Decode** byte → char.
-- **Encode** char → byte.
+- **Decoding** bytes → chars.
+- **Encoding** chars → bytes.
 - Buffered filesystem I/O.
-- Kiểm tra malformed/unmappable sequences.
-- Đọc/ghi trên storage chậm, remote mount hoặc các file rất lớn.
+- Detecting malformed/unmappable sequences.
+- Slow storage, remote mounts, or very large files.
 
-Với streaming, bộ nhớ cần cho pipeline có thể được giữ tương đối ổn định theo buffer (khác với `Files.readString` có thể dùng bộ nhớ tỷ lệ kích thước file). Tuy nhiên, **không hứa “O(1) memory cho mọi Reader/Writer”** vì implementation tùy chỉnh có thể buffering thêm, và Java process còn các chi phí khác.
+With streaming, pipeline memory stays relatively bounded to buffer sizes (unlike `Files.readString`, which scales with file size). Still, **do not promise "O(1) memory for every Reader/Writer"**, since custom implementations can buffer more and the JVM has other allocations.
 
-Nếu ứng dụng muốn copy nhiều file:
+When copying many files:
 
-- Giới hạn số tác vụ I/O song song phù hợp storage/CPU/memory.
-- Quản lý số file descriptors.
-- Không chuyển sang parallel stream bừa bãi với hàng nghìn tệp.
-- Giữ mỗi Reader/Writer trong đúng thread/lifecycle, tránh chia sẻ instance không có đồng bộ.
-- Nếu có yêu cầu cancellation/timeout, thiết kế trong tầng orchestration/stream thực tế; `Reader.transferTo` có thể block và không có tham số timeout riêng.
+- Bound concurrent I/O tasks to match storage, CPU, and memory.
+- Manage open file descriptors.
+- Avoid throwing thousands of files blindly into a parallel stream.
+- Keep each Reader/Writer within its proper thread/lifecycle without unsynchronized sharing.
+- When cancellation or timeouts are needed, handle them at the orchestration/stream layer; `Reader.transferTo` can block and has no built-in timeout parameter.
 
-**Không sử dụng kết quả `long` làm bằng chứng dữ liệu đã được ghi bền xuống thiết bị**. Với BufferedWriter, việc đóng thành công cho thấy hoàn tất ở cấp API nhưng durability qua mất điện có yêu cầu fsync/filesystem riêng.
+**Never treat the `long` return value as proof that bytes are durably persisted to disk.** With `BufferedWriter`, closing cleanly indicates API-level completion, while crash durability requires explicit fsync/filesystem guarantees.
 
-## 22. Những lỗi hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách đúng |
+| Misconception | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “`transferTo` trả số byte.” | `Reader` chuyển `char`, không phải raw byte | Đếm UTF-16 units; đo byte riêng |
-| “Java 10 Reader.transferTo đã lỗi thời.” | Vẫn có trong Java SE 25/26 | Dùng khi copy văn bản |
-| “`transferTo` tự đóng cả hai stream.” | Reader Javadoc nói **không đóng** | Dùng try-with-resources |
-| “`transferTo` luôn flush/đóng Writer.” | Không có hợp đồng đó | Đóng/flush riêng và bắt lỗi |
-| “Nếu trả `long` thì file chắc chắn hoàn chỉnh.” | Có thể lỗi trong close/flush hoặc chưa publish | Xem toàn thao tác I/O |
-| “Dùng default charset đủ an toàn cho mọi file.” | Có thể khác hợp đồng nguồn | Dùng Charset explicit |
-| “Tất cả Charset overload thay ký tự sai theo cùng cách.” | Files.* có hợp đồng báo lỗi, constructor tiện lợi khác | Chọn strict APIs/coder policy |
-| “UTF-8 → UTF-8 luôn byte-identical.” | Có thể input không hợp lệ/transform/BOM | Xác minh theo yêu cầu |
-| “Chỉ cần đếm `String.length()` là Unicode code points.” | Emoji có surrogate pair | Dùng `codePointCount` khi cần |
-| “Văn bản được copy bởi Reader chắc chắn giữ file attributes.” | Reader chỉ truyền ký tự | Quản lý metadata riêng |
-| “`readLine` + `newLine` giống `transferTo`.” | Có thể đổi CRLF ↔ LF | Dùng transferTo nếu muốn giữ dòng |
-| “Dùng `Reader.transferTo` để copy ZIP/PDF.” | Giải mã sẽ làm sai binary | Dùng Files.copy hoặc byte stream |
-| “`CREATE_NEW` nghĩa không có file partial khi lỗi.” | File mới có thể đã tạo và ghi dở | Cleanup hoặc staged publish |
-| “`Files.isSameFile` loại bỏ mọi race.” | Check và open là các thao tác riêng | Kiểm soát filesystem/untrusted paths |
-| “Chuyển Latin-1 sang UTF-8 mà size khác là lỗi.” | Số byte mỗi ký tự có thể khác | So văn bản đã decode |
-| “Đổi `file.encoding` sau startup giải quyết mọi file.” | Không phải cấu hình charset cho từng file | Pass Charset tại Reader/Writer |
-| “Input có byte malformed thì có thể cứ bỏ qua.” | Có thể mất dữ liệu hoặc sai nghĩa | Báo lỗi, xử lý theo data contract |
-| “Chỉ gọi `transferTo` là đủ để update file production.” | Lỗi có thể làm output dở dang | Stage/validate/publish theo policy |
-| “Có file output là PASS.” | File partial cũng có thể tồn tại | Chỉ công bố sau close và QA |
+| "`transferTo` returns byte count." | `Reader` transfers `char`s, not raw bytes | Count UTF-16 units; measure bytes separately |
+| "Java 10 `Reader.transferTo` is obsolete." | Still present in Java SE 25/26 | Use for text copying |
+| "`transferTo` auto-closes both streams." | `Reader` Javadoc says **does not close** | Use `try-with-resources` |
+| "`transferTo` always flushes/closes the Writer." | No such contract | Close/flush explicitly and check errors |
+| "Returning `long` guarantees a complete file." | `close`/`flush` may still fail or publishing isn't done | Check the entire I/O lifecycle |
+| "Default charset is safe enough for any file." | May violate source contract | Specify `Charset` explicitly |
+| "All `Charset` overloads handle bad bytes identically." | `Files.*` report errors; convenience constructors differ | Choose strict APIs / coder policies |
+| "UTF-8 → UTF-8 is always byte-identical." | Malformed input, transforms, or BOMs can differ | Verify per requirements |
+| "`String.length()` equals Unicode code points." | Emoji use surrogate pairs | Use `codePointCount` when needed |
+| "Text copied via `Reader` preserves file attributes." | `Reader` transfers only characters | Manage metadata separately |
+| "`readLine` + `newLine` equals `transferTo`." | Can change CRLF ↔ LF | Use `transferTo` to preserve line endings |
+| "Use `Reader.transferTo` to copy ZIP/PDF." | Text decoding corrupts binary files | Use `Files.copy` or byte streams |
+| "`CREATE_NEW` means no partial file on error." | New file may already be created and half-written | Clean up or use staged publishing |
+| "`Files.isSameFile` eliminates all races." | Check and open are separate steps | Control filesystem/untrusted paths |
+| "Different file size after Latin-1 → UTF-8 is a bug." | Bytes per character can differ | Compare decoded text |
+| "Changing `file.encoding` after startup fixes files." | Not a per-file charset setting | Pass `Charset` to Reader/Writer |
+| "Malformed input bytes can simply be ignored." | Causes silent data loss or corruption | Fail closed per data contract |
+| "Calling `transferTo` alone updates production files safely." | Mid-write failures leave partial output | Stage, validate, publish per policy |
+| "Target file existing means PASS." | A partial file may also exist | Publish only after close and QA |
 
-## 23. Câu hỏi và bài tập tự kiểm tra
+## 23. Self-Check Questions and Exercises
 
-### Câu 1. `Reader.transferTo` khác `InputStream.transferTo` thế nào?
+### Q1. How does `Reader.transferTo` differ from `InputStream.transferTo`?
 
-**Đáp án:** Reader chuyển **ký tự** và trả số UTF-16 `char`; InputStream chuyển **byte** và trả số byte. Dùng Reader khi cần biết charset/đổi mã; dùng InputStream hoặc Files.copy để giữ byte.
+**Answer:** `Reader` transfers **characters** and returns UTF-16 `char` count; `InputStream` transfers **bytes** and returns byte count. Use `Reader` for charset handling/transcoding; use `InputStream` or `Files.copy` to preserve raw bytes.
 
-### Câu 2. Vì sao cần hai Charset?
+### Q2. Why are two `Charset`s needed?
 
-**Đáp án:** Input cần biết cách **giải mã** byte; output cần biết cách **mã hóa** ký tự. ISO-8859-1 → UTF-8 là ví dụ hai Charset khác nhau. Nếu chỉ khai báo một bên còn bên kia dùng default, kết quả phụ thuộc môi trường ngoài ý định.
+**Answer:** Input needs to know how to **decode** bytes; output needs to know how to **encode** characters. ISO-8859-1 → UTF-8 is an example with two distinct charsets. Declaring only one while letting the other default makes results unintentionally environment-dependent.
 
-### Câu 3. Có phải 30 chars = 30 code points?
+### Q3. Do 30 chars equal 30 code points?
 
-**Đáp án:** Không. Trong fixture có emoji 🌍, `Reader.transferTo` trả `30` UTF-16 units còn `String.codePointCount` trả `29` code points. Emoji được biểu diễn bằng hai đơn vị UTF-16.
+**Answer:** No. In the fixture with emoji 🌍, `Reader.transferTo` returned `30` UTF-16 units while `String.codePointCount` returned `29` code points. The emoji uses two UTF-16 units.
 
-### Câu 4. Tại sao Latin-1 sang UTF-8 nguồn 6 bytes, đích 7 bytes?
+### Q4. Why is Latin-1 to UTF-8 6 source bytes and 7 target bytes?
 
-**Đáp án:** `"café\r\n"` có sáu đơn vị UTF-16, trong Latin-1 chữ `é` dùng một byte và trong UTF-8 dùng hai byte. Văn bản không đổi nhưng số byte có thể tăng.
+**Answer:** `"café\r\n"` has six UTF-16 units; `é` takes one byte in Latin-1 and two bytes in UTF-8. Text stays unchanged while byte count increases.
 
-### Câu 5. Nếu muốn tránh ghi đè file cũ?
+### Q5. How do you avoid overwriting an existing file?
 
-**Đáp án:** Mở file đích với `StandardOpenOption.CREATE_NEW`, không dùng overload Writer mặc định cắt file đã tồn tại. Đồng thời phải có chính sách dọn output partial nếu exception.
+**Answer:** Open the target with `StandardOpenOption.CREATE_NEW`, rather than the default Writer overload that truncates existing files. Also define cleanup for partial output if an exception occurs.
 
-### Câu 6. File nguồn và đích cùng Path có an toàn không?
+### Q6. Is it safe for source and target to have the same `Path`?
 
-**Đáp án:** Không. Writer chế độ truncate có thể xóa file trước khi đọc. Kiểm tra same-file và dùng chính sách mở không phá dữ liệu; trong môi trường có symlink/race cần kiểm soát thư mục và filesystem mạnh hơn.
+**Answer:** No. A Writer in truncate mode can wipe the file before reading happens. Guard against same-file paths and use non-destructive open policies; in environments with symlinks/races, apply stronger directory and filesystem controls.
 
-### Câu 7. Exception xảy ra khi đóng Writer, không phải lúc transferTo: QA có được PASS?
+### Q7. An exception occurs when closing the Writer, not during `transferTo`: should QA mark PASS?
 
-**Đáp án:** Không. Writer buffer/encoder có thể chỉ phát hiện lỗi khi `flush` hoặc `close`. Toàn bộ khối try-with-resources phải hoàn tất không lỗi rồi mới coi thao tác thành công.
+**Answer:** No. Buffered Writers/encoders may detect errors only during `flush` or `close`. The entire `try-with-resources` block must complete without error before considering the copy successful.
 
-### Câu 8. Dùng `Files.newBufferedReader(path, UTF8)` đọc byte `0xC3 0x28`?
+### Q8. What happens when reading bytes `0xC3 0x28` with `Files.newBufferedReader(path, UTF_8)`?
 
-**Đáp án:** Đó là UTF-8 malformed; API có thể ném `MalformedInputException` khi đọc. Đừng đổi sang Latin-1 chỉ để hết exception nếu chưa có hợp đồng xác định charset thực.
+**Answer:** That is malformed UTF-8; the API throws `MalformedInputException` when reading. Do not switch to Latin-1 just to silence the exception without a contract confirming the true charset.
 
-### Câu 9. `transferTo` có giữ nguyên CRLF không?
+### Q9. Does `transferTo` preserve CRLF?
 
-**Đáp án:** Với Reader/Writer file thông thường không có text transform, **có**, vì `\r` và `\n` đều là ký tự được chuyển nguyên trạng. Vòng `readLine` rồi `newLine` có thể đổi separators.
+**Answer:** With standard file Readers/Writers without text transforms, **yes**, because `\r` and `\n` are transferred verbatim. A `readLine` + `newLine` loop can alter separators.
 
-### Câu 10. Sao chép PDF có dùng `Reader.transferTo` được không?
+### Q10. Can `Reader.transferTo` copy a PDF?
 
-**Đáp án:** Không phù hợp. PDF là định dạng byte/binary; phải dùng `Files.copy` hoặc byte streams để tránh hỏng file do giải mã văn bản.
+**Answer:** No. PDF is a binary/byte format; use `Files.copy` or byte streams to avoid text-decoding corruption.
 
-### Câu 11. Có thể dùng `CharsetDecoder`/`CharsetEncoder` làm gì?
+### Q11. What can `CharsetDecoder`/`CharsetEncoder` be used for?
 
-**Đáp án:** Định nghĩa rõ chính sách khi gặp malformed/unmappable sequences, ví dụ `CodingErrorAction.REPORT` để từ chối thay vì âm thầm sửa. Với Files.newBufferedReader/newBufferedWriter, Javadoc đã mô tả việc báo lỗi đọc/ghi khi dữ liệu không hợp lệ cho charset.
+**Answer:** Explicitly defining policies for malformed/unmappable sequences, such as `CodingErrorAction.REPORT` to fail rather than silently substituting. For `Files.newBufferedReader`/`newBufferedWriter`, Javadoc already specifies reporting I/O errors on invalid data for the charset.
 
-## 24. Checklist trước khi dùng `Reader.transferTo` trong ứng dụng
+## 24. Pre-Production Checklist for Using `Reader.transferTo`
 
-1. File nguồn có thực sự là **văn bản** chứ không phải binary?
-2. Charset nguồn được quy định ở đâu? Có đáng tin và được lưu cùng metadata/config không?
-3. Charset đích có phù hợp hệ thống nhận file không?
-4. Có dùng **`StandardCharsets` constants** thay vì đoán default charset?
-5. Có đóng Reader/Writer bằng **try-with-resources**, kể cả lỗi close?
-6. Có hiểu `long` trả về là **UTF-16 char units**, không phải bytes/code points?
-7. Có xử lý malformed input và unmappable output **theo data policy**?
-8. Có tránh **ghi đè/cắt rỗng** target ngoài ý định?
-9. Có kiểm tra cùng file/symlink và quyền ở môi trường thật?
-10. Khi lỗi xảy ra, có dọn **partial output** hoặc staging file?
-11. Nếu cần thay file đang tồn tại, có chính sách **validate rồi publish** và atomic move khi hỗ trợ?
-12. Có phân biệt CRLF/LF và yêu cầu normalize rõ ràng không?
-13. Có cần BOM/Unicode normalization không, và có test riêng nếu có?
-14. Nếu yêu cầu byte identity, có chuyển sang **`Files.copy`** không?
-15. Nếu file lớn, có dùng streaming thay vì tải toàn bộ lên heap?
-16. Có giới hạn số tác vụ song song/file descriptors phù hợp?
-17. Có log số ký tự và số byte như **hai số đo khác nhau**?
-18. Có test emoji, tiếng Việt, Latin-1→UTF-8 và các nhánh fail-closed?
-19. Có đảm bảo không công bố file thành công **trước khi đóng Writer và QA**?
-20. Có chạy trên **JDK/runtime còn được bảo trì** và đúng container/image triển khai?
+1. Is the source file genuinely **text** rather than binary?
+2. Where is the source charset specified? Is it trusted and stored with metadata/config?
+3. Does the target charset match the receiving system?
+4. Are **`StandardCharsets` constants** used rather than guessing a default charset?
+5. Are Reader/Writer closed with **try-with-resources**, including handling close errors?
+6. Is it understood that the returned `long` is **UTF-16 `char` units**, not bytes or code points?
+7. Are malformed input and unmappable output handled **per data policy**?
+8. Are accidental **overwrites/truncations** of the target prevented?
+9. Are same-file/symlink cases and permissions checked in the real environment?
+10. On error, are **partial outputs** or staging files cleaned up?
+11. If replacing an existing file, is there a **validate-then-publish** policy with atomic move where supported?
+12. Are CRLF/LF preservation and any normalization requirements clearly distinguished?
+13. Are BOMs or Unicode normalization needed, with dedicated tests if so?
+14. If byte identity is required, did you switch to **`Files.copy`**?
+15. For large files, is streaming used rather than loading the entire file onto the heap?
+16. Are concurrent tasks and file descriptors bounded appropriately?
+17. Are character counts and byte counts logged as **two distinct metrics**?
+18. Are emoji, Vietnamese text, Latin-1 → UTF-8, and fail-closed branches tested?
+19. Is the file guaranteed not to be published as successful **before Writer close and QA**?
+20. Does it run on a **maintained JDK/runtime** in the actual deployment container/image?
 
-## Kết luận
+## Conclusion
 
-`Reader.transferTo(Writer)` là API **từ Java 10 và vẫn còn áp dụng** để chuyển **toàn bộ ký tự còn lại** từ Reader sang Writer, theo đúng thứ tự, và trả về **số đơn vị UTF-16 `char` đã chuyển**. Nó **không** đóng hai luồng; người gọi phải quản lý `try-with-resources` và lỗi I/O.
+`Reader.transferTo(Writer)` is an API **from Java 10 that remains applicable** for transferring **all remaining characters** from a Reader to a Writer in order and returning the **number of UTF-16 `char` units transferred**. It **does not** close either stream; callers must manage `try-with-resources` and I/O errors.
 
-Cách thực hành đúng với văn bản là mở nguồn và đích bằng **Charset tường minh**, ví dụ `Files.newBufferedReader(source, UTF_8)` và `Files.newBufferedWriter(target, UTF_8, CREATE_NEW, WRITE)`. Khi đổi ISO-8859-1 → UTF-8, nội dung ký tự có thể giữ nguyên nhưng số byte thay đổi. Lỗi malformed UTF-8, ký tự không thể encode và tình huống trùng/đã tồn tại file đích cần được xử lý **có chủ đích**.
+The right approach for text is opening source and target with **explicit `Charset`s**, such as `Files.newBufferedReader(source, UTF_8)` and `Files.newBufferedWriter(target, UTF_8, CREATE_NEW, WRITE)`. When converting ISO-8859-1 → UTF-8, text content stays identical while byte counts change. Malformed UTF-8, unmappable characters, and same-file or existing-target collisions must be handled **intentionally**.
 
-Bộ ví dụ Java 17+ đã được biên dịch và chạy với kết quả **`tests=PASS`** cho các nhánh Unicode, xuống dòng, chuyển mã và fail-closed. Đây là nền tảng để xây dựng pipeline sao chép/chuyển mã văn bản an toàn; khi yêu cầu backup byte-perfect hoặc file binary, **`Files.copy`/byte streams** mới là API đúng.
+The Java 17+ test suite compiled and ran with **`tests=PASS`** across Unicode, line endings, transcoding, and fail-closed branches. This forms a solid foundation for safe text copy/transcoding pipelines; when byte-perfect backups or binary files are needed, **`Files.copy` or byte streams** are the right APIs.
 
-## Tài liệu tham khảo chính thức và còn hiệu lực
+## Official Current References
 
-- [Oracle Java SE 25 — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): mô tả chuyển tất cả ký tự, return số char, không đóng luồng, lỗi I/O và `since 10`.
-- [Oracle Java SE 25 — `Files.newBufferedReader`, `Files.newBufferedWriter`, `Files.copy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): charset explicit, encoding errors và open options.
-- [Oracle Java SE 25 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF_8, ISO_8859_1, US_ASCII, UTF_16, UTF_16LE/BE.
-- [Oracle Java SE 25 — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): error handling khi giải mã, mặc định REPORT.
-- [Oracle Java SE 25 — `CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): error handling khi mã hóa, mặc định REPORT.
-- [Oracle Java SE 25 — `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): REPORT, REPLACE và IGNORE.
-- [Oracle Java SE 25 — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): mã hóa ký tự sang byte và lưu ý substitution/surrogate.
-- [Oracle Java SE 25 — `InputStreamReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): giải mã byte thành char với Charset hoặc CharsetDecoder.
-- [Oracle Java SE 25 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html): CREATE_NEW, CREATE, TRUNCATE_EXISTING, WRITE, APPEND.
-- [Oracle Java SE 25 — `String.length()` và `codePointCount`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): Unicode UTF-16 code units và code points.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): bối cảnh default charset JDK hiện hành; vẫn nên chọn charset tường minh khi hợp đồng file yêu cầu.
+- [Oracle Java SE 25 — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): transferring all characters, returning char count, not closing streams, I/O errors, and `since 10`.
+- [Oracle Java SE 25 — `Files.newBufferedReader`, `Files.newBufferedWriter`, `Files.copy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): explicit charsets, encoding errors, and open options.
+- [Oracle Java SE 25 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): `UTF_8`, `ISO_8859_1`, `US_ASCII`, `UTF_16`, `UTF_16LE`/`BE`.
+- [Oracle Java SE 25 — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decoding error handling, default `REPORT`.
+- [Oracle Java SE 25 — `CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): encoding error handling, default `REPORT`.
+- [Oracle Java SE 25 — `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE`, and `IGNORE`.
+- [Oracle Java SE 25 — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): character-to-byte encoding and substitution/surrogate notes.
+- [Oracle Java SE 25 — `InputStreamReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): byte-to-char decoding with `Charset` or `CharsetDecoder`.
+- [Oracle Java SE 25 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW`, `CREATE`, `TRUNCATE_EXISTING`, `WRITE`, `APPEND`.
+- [Oracle Java SE 25 — `String.length()` and `codePointCount`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): Unicode UTF-16 code units and code points.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): context on default charset in modern JDKs; explicit charsets remain best practice when file contracts require them.

@@ -1,12 +1,12 @@
-# Khởi chạy chặn bằng `RecordingStream.start()` trong Java Flight Recorder
+# Blocking Startup with `RecordingStream.start()` in Java Flight Recorder
 
-> **Chủ đề:** Java 14 → *RecordingStream* → **Khởi chạy chặn bằng start**. JFR Event Streaming API (`jdk.jfr.consumer.RecordingStream` và `EventStream`) được giới thiệu từ **Java 14 (JEP 349)** và vẫn được hỗ trợ trong JDK hiện đại. Các ví dụ chính dùng **JDK 17+**, không dựa vào tính năng preview, API đã bị loại bỏ hay cách khởi động JFR kiểu cũ.
+> **Topic:** Java 14 → *RecordingStream* → **Blocking Startup with start**. The JFR Event Streaming API (`jdk.jfr.consumer.RecordingStream` and `EventStream`) was introduced in **Java 14 (JEP 349)** and remains supported in modern JDKs. The main examples use **JDK 17+** and do not rely on preview features, removed APIs, or legacy ways of starting JFR.
 
-## 1. `start()` có nghĩa là gì?
+## 1. What Does `start()` Mean?
 
-`RecordingStream` là một lớp của **Java Flight Recorder (JFR)**, dùng để **bắt đầu ghi các JFR events và tiếp nhận sự kiện từ chính JVM hiện tại**. Khác với việc đọc một tệp `.jfr` đã tạo sẵn, `RecordingStream` quản lý một bản ghi đang hoạt động cùng luồng tiêu thụ sự kiện.
+`RecordingStream` is a **Java Flight Recorder (JFR)** class used to **start recording JFR events and consume events from the current JVM**. Unlike reading a pre-created `.jfr` file, `RecordingStream` manages an active recording alongside the event-consumption stream.
 
-Cú pháp điển hình:
+Typical syntax:
 
 ~~~java
 try (var stream = new jdk.jfr.consumer.RecordingStream()) {
@@ -17,58 +17,58 @@ try (var stream = new jdk.jfr.consumer.RecordingStream()) {
         System.out.println(event.getEventType().getName());
     });
 
-    stream.start(); // CHẶN luồng đang gọi
+    stream.start(); // BLOCKS the calling thread
 }
 ~~~
 
-Đây là **đoạn minh họa** chứ không phải ví dụ nên chạy mãi trong ứng dụng. Mấu chốt:
+This is an **illustrative snippet**, not an example meant to run forever in an application. Key points:
 
-- `stream.start()` **khởi động việc xử lý sự kiện trên luồng đang gọi** (*current/calling thread*). Nếu gọi từ `main`, handler sự kiện cũng chạy trên chính luồng ấy trong quá trình `start()`.
-- Khi `start()` đang chạy, **luồng gọi không thực hiện tiếp câu lệnh phía sau**. Nó đang xử lý các action/callback của stream, không phải lập tức trả về như một hàm “start rồi thoát”.
-- `start()` thường **chỉ trả về khi stream kết thúc**, ví dụ được `close()` từ một luồng khác, đạt end time đã cấu hình, hoặc kết thúc theo điều kiện của hệ thống.
-- `start()` không trả về một `Thread`, `Future` hay `RecordedEvent`; chữ ký là `void start()`.
-- Nếu cần thực hiện công việc khác đồng thời trên luồng gọi, hãy cân nhắc **`startAsync()`**, hoặc tạo một luồng do ứng dụng quản lý để gọi `start()`.
+- `stream.start()` **starts event processing on the calling thread** (*current/calling thread*). If called from `main`, event handlers also run on that same thread while `start()` executes.
+- While `start()` is running, **the calling thread does not proceed to statements after it**. It is actively processing stream actions/callbacks rather than returning immediately like a “fire-and-forget start” method.
+- `start()` typically **returns only when the stream terminates**, such as when `close()` is called from another thread, the configured end time is reached, or the system stops it.
+- `start()` does not return a `Thread`, `Future`, or `RecordedEvent`; its signature is `void start()`.
+- If you need to perform other work concurrently on the calling thread, consider **`startAsync()`**, or create an application-managed thread to call `start()`.
 
-**Phân biệt ngắn gọn:** `start()` = **xử lý đồng bộ, giữ luồng gọi**; `startAsync()` = **xử lý bất đồng bộ trên một luồng riêng**.
+**Brief distinction:** `start()` = **synchronous processing, occupies the calling thread**; `startAsync()` = **asynchronous processing on a separate thread**.
 
-API JFR không phải một tính năng preview của `record` hay `switch`; không cần `--enable-preview`. Nhưng cần một runtime JDK có mô-đun `jdk.jfr` và khả năng tạo bản ghi Flight Recorder.
+The JFR API is not a preview feature like early `record` or `switch`; `--enable-preview` is not needed. However, it requires a JDK runtime with the `jdk.jfr` module and the capability to create a Flight Recorder recording.
 
-## 2. Thứ tự các bước đúng
+## 2. Correct Step Sequence
 
-Trước khi gọi `start()`, ứng dụng thông thường sẽ:
+Before calling `start()`, an application typically does:
 
-1. **Tạo** `RecordingStream`.
-2. **Bật loại event cần theo dõi** bằng `enable("jdk.CPULoad")`, `enable(MyEvent.class)` hoặc chọn cấu hình có sẵn. Có thể cấu hình `withPeriod`, `withoutThreshold`, giới hạn dữ liệu lưu... theo ý nghĩa event.
-3. **Đăng ký handler** bằng `onEvent("tên.event", action)` để nhận event, có thể thêm `onError`, `onClose`, `onFlush`.
-4. **Xác định cách kết thúc** trước khi chặn: dùng `setEndTime(...)`, một thread gọi `close()`, hoặc điều kiện nghiệp vụ gọi `close()` từ callback.
-5. Gọi **`start()` trên luồng được phép bị chiếm giữ**.
-6. Khi stream dừng và `start()` trả về, chạy mã phía sau, rồi `try-with-resources` bảo đảm tài nguyên được đóng.
+1. **Create** `RecordingStream`.
+2. **Enable event types to monitor** via `enable("jdk.CPULoad")`, `enable(MyEvent.class)`, or an existing configuration. You can configure `withPeriod`, `withoutThreshold`, data retention limits, etc., according to event semantics.
+3. **Register handlers** with `onEvent("event.name", action)` to receive events, optionally adding `onError`, `onClose`, `onFlush`.
+4. **Determine how to stop** before blocking: use `setEndTime(...)`, have a thread call `close()`, or have a business condition call `close()` from a callback.
+5. Call **`start()` on a thread allowed to be occupied**.
+6. Once the stream stops and `start()` returns, run subsequent code, then `try-with-resources` ensures resources are closed.
 
 ~~~text
-Luồng gọi (ví dụ main)                  JVM / JFR
+Calling thread (e.g., main)              JVM / JFR
 ------------------------                -----------------------
-new RecordingStream() ----------------> chuẩn bị ghi và streaming
+new RecordingStream() ----------------> prepare recording and streaming
 enable(...), onEvent(...)
 println("before")
-start() -------------------------------> bắt đầu thu nhận/đọc sự kiện
-   |                                    event được ghi, flush theo batch
-   |<----------------------------------- chuyển event tới onEvent(...)
-   | chạy callback trên luồng gọi
-   | chạy tiếp vòng xử lý/đợi event
-   |                         luồng khác có thể gọi stream.close()
-   |<----------------------------------- stream kết thúc
-start() trả về
+start() -------------------------------> start collecting/reading events
+   |                                    events recorded, flushed in batches
+   |<----------------------------------- dispatch events to onEvent(...)
+   | run callbacks on calling thread
+   | continue processing loop/waiting for events
+   |                         another thread may call stream.close()
+   |<----------------------------------- stream terminates
+start() returns
 println("after")
-đóng tài nguyên cuối try-with-resources
+close resource at end of try-with-resources
 ~~~
 
-**Điểm quan trọng về `try-with-resources`:** nó **không tự gọi `close()` trong lúc luồng vẫn đang mắc ở `start()`**. Phần `finally` của try-with-resources chỉ chạy khi việc thực thi rời khỏi thân khối try. Vì thế, đoạn mã đặt `stream.start()` mà không có cách dừng phù hợp có thể giữ chương trình mãi trong vòng streaming.
+**Important point about `try-with-resources`:** it **does not automatically call `close()` while the thread is still blocked inside `start()`**. The `finally` block of `try-with-resources` runs only when execution exits the `try` body. Therefore, code calling `stream.start()` without a proper stop condition can keep the program stuck in the streaming loop indefinitely.
 
-## 3. Chương trình hoàn chỉnh: một luồng khác gọi `close()` để giải phóng `start()`
+## 3. Complete Program: Another Thread Calls `close()` to Unblock `start()`
 
-Đây là minh họa dễ kiểm chứng: main thread gọi `start()`, một helper thread chờ một lát rồi gọi `close()`. Handler được đăng ký nhưng không in event, để stdout minh họa thứ tự đồng bộ **không phụ thuộc số lượng event mà JFR thực sự phát ra**.
+This is an easily verifiable demonstration: the `main` thread calls `start()`, and a helper thread waits briefly then calls `close()`. A handler is registered without printing events so stdout demonstrates synchronous ordering **independent of how many events JFR actually emits**.
 
-Lưu dưới tên **`JfrBlockingCloseDemo.java`**:
+Save as **`JfrBlockingCloseDemo.java`**:
 
 ~~~java
 import java.time.Duration;
@@ -83,9 +83,9 @@ public class JfrBlockingCloseDemo {
             stream.enable("jdk.CPULoad")
                     .withPeriod(Duration.ofSeconds(1));
 
-            // Handler thật; không in để output minh họa ổn định.
+            // Real handler; does not print so demo output stays stable.
             stream.onEvent("jdk.CPULoad", event -> {
-                // Đọc event và gửi metric nếu ứng dụng có nhu cầu.
+                // Read event and emit metrics if needed by the application.
             });
 
             Thread closer = new Thread(() -> {
@@ -102,7 +102,7 @@ public class JfrBlockingCloseDemo {
             System.out.println("main: before start");
             closer.start();
 
-            stream.start(); // main bị giữ tại đây đến khi stream dừng.
+            stream.start(); // main is held here until the stream stops.
 
             System.out.println("main: after start");
             closer.join();
@@ -111,14 +111,14 @@ public class JfrBlockingCloseDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+ có `jdk.jfr`:
+Compile and run with JDK 17+ having `jdk.jfr`:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 JfrBlockingCloseDemo.java
 java JfrBlockingCloseDemo
 ~~~
 
-**Stdout trong lần chạy kiểm thử:**
+**Stdout in a test run:**
 
 ~~~text
 main: before start
@@ -126,32 +126,32 @@ worker: closing
 main: after start
 ~~~
 
-**Giải thích thứ tự:**
+**Explanation of ordering:**
 
-1. Main in `main: before start`, tạo và khởi chạy helper thread.
-2. Main gọi `stream.start()` và bắt đầu xử lý stream trên chính luồng main. Vì lời gọi này **blocking**, main chưa thể in `main: after start`.
-3. Helper thread ngủ khoảng 700 ms, rồi in `worker: closing` và gọi `stream.close()`. Chính lời gọi `close()` mới yêu cầu dừng streaming đang hoạt động.
-4. Khi `start()` hoàn tất việc dừng, main tiếp tục đến `main: after start`. `closer.join()` chỉ bảo đảm helper thread đã kết thúc trước khi rời khối.
-5. Thời gian thực tế có thể dài hơn 700 ms do khởi tạo JFR, lịch chạy của JVM, thời gian flush và độ tải hệ thống. **Không dùng thời lượng tuyệt đối của lần chạy làm một hợp đồng hiệu năng.**
+1. `main` prints `main: before start`, creates, and starts the helper thread.
+2. `main` calls `stream.start()` and begins processing the stream on the `main` thread itself. Because this call is **blocking**, `main` cannot yet print `main: after start`.
+3. The helper thread sleeps for roughly 700 ms, then prints `worker: closing` and calls `stream.close()`. That `close()` call requests stopping the active stream.
+4. Once `start()` finishes stopping, `main` continues to `main: after start`. `closer.join()` simply ensures the helper thread finishes before leaving the block.
+5. Actual elapsed time may exceed 700 ms due to JFR initialization, JVM scheduling, flush timing, and system load. **Do not treat the absolute runtime of a run as a performance contract.**
 
-**Tính chất cần nhớ:** `close()` có thể dừng stream ngay hoặc sau lần flush kế tiếp; theo API, nó **không hứa hẹn tất cả callback đã hoàn thành trước thời điểm `close()` trả về**. Ví dụ bảo đảm **thứ tự các dòng in của luồng minh họa** chứ không cam kết sự kiện JFR nào được nhận.
+**Property to remember:** `close()` may stop the stream immediately or after the next flush; per the API, it **does not promise all callbacks have finished before `close()` returns**. The example guarantees the **ordering of the printed synchronization lines**, not that any particular JFR event was received.
 
-### Tại sao không đóng stream bằng một lệnh ngay sau `start()`?
+### Why Not Close the Stream with a Statement Right After `start()`?
 
 ~~~java
 try (var stream = new RecordingStream()) {
     stream.start();
-    stream.close(); // Không thể đóng đúng lúc nếu start() vẫn đang chặn.
+    stream.close(); // Cannot close in time while start() is still blocking.
 }
 ~~~
 
-Đoạn code này **chỉ để minh họa lỗi thiết kế**, giả định đã import `RecordingStream`. Lệnh `close()` đứng sau `start()` trên **cùng luồng** sẽ không chạy được khi `start()` còn chặn. Phải có **cách kết thúc độc lập**, hoặc chọn `startAsync()`.
+This snippet is **solely to illustrate a design flaw**, assuming `RecordingStream` is imported. Placing `close()` after `start()` on the **same thread** will not execute while `start()` is blocking. You must have an **independent stop mechanism**, or choose `startAsync()`.
 
-## 4. Chương trình hoàn chỉnh thứ hai: đặt `setEndTime()` trước khi gọi `start()`
+## 4. Second Complete Program: Setting `setEndTime()` Before Calling `start()`
 
-Không phải ứng dụng nào cũng cần một helper thread. Khi mục tiêu là **thu thập trong một khoảng thời gian hữu hạn**, `EventStream.setEndTime(Instant)` cho phép chỉ định **thời điểm kết thúc**, và tài liệu JDK quy định stream đóng tại end time.
+Not every application needs a helper thread. When the goal is to **collect for a finite window**, `EventStream.setEndTime(Instant)` lets you specify an **end timestamp**, and JDK documentation states the stream closes at the end time.
 
-Lưu dưới tên **`JfrEndTimeDemo.java`**:
+Save as **`JfrEndTimeDemo.java`**:
 
 ~~~java
 import java.time.Duration;
@@ -165,15 +165,15 @@ public class JfrEndTimeDemo {
             stream.enable("jdk.CPULoad")
                     .withPeriod(Duration.ofSeconds(1));
 
-            // Ứng dụng có thể đăng ký xử lý event ở đây.
+            // Application can register event handling here.
             stream.onEvent("jdk.CPULoad", event -> {
-                // Không in: số event có thể khác nhau tùy hệ thống.
+                // Not printing: event counts can vary across systems.
             });
 
             stream.setEndTime(Instant.now().plusSeconds(2));
 
             System.out.println("before");
-            stream.start(); // Chặn cho đến khi stream kết thúc.
+            stream.start(); // Blocks until the stream ends.
             System.out.println("after");
         }
     }
@@ -192,33 +192,33 @@ before
 after
 ~~~
 
-- `setEndTime(...)` cần được cấu hình **trước** `start()`. Không nhầm với `awaitTermination(Duration)`: nó thiết lập **thời điểm đóng**, chứ không chỉ là chờ một khoảng rồi trả về.
-- `start()` vẫn là lời gọi blocking. `after` chỉ xuất hiện khi stream đã kết thúc, không phải vì `start()` được chạy nền.
-- `Instant.now().plusSeconds(2)` lấy thời điểm từ lúc gọi cấu hình; đây là ví dụ hữu hạn, **không bảo đảm thời gian chạy chính xác 2,000 ms**. Việc khởi tạo JFR và dispatch event có độ trễ.
-- `jdk.CPULoad` được bật để minh họa cấu hình theo dõi event, nhưng **stdout cố ý không in các event**, vì không thể hứa số event luôn như nhau trên mọi JVM.
+- `setEndTime(...)` should be configured **before** `start()`. Do not confuse it with `awaitTermination(Duration)`: it sets the **closing timestamp**, rather than just waiting a duration and returning.
+- `start()` is still a blocking call. `after` appears only when the stream has ended, not because `start()` ran in the background.
+- `Instant.now().plusSeconds(2)` captures the timestamp when configured; this is a finite example, **not a guarantee of an exact 2,000 ms runtime**. JFR initialization and event dispatch introduce latency.
+- `jdk.CPULoad` is enabled to illustrate monitoring configuration, yet **stdout intentionally does not print events**, because the exact event count cannot be guaranteed across all JVMs.
 
-### Khi nào dùng từng cách dừng?
+### When to Use Each Stopping Approach?
 
-| Cách dừng | Khi phù hợp | Điều cần chú ý |
+| Stop Method | When Appropriate | What to Watch Out For |
 | --- | --- | --- |
-| `stream.setEndTime(instant)` trước `start()` | Theo dõi theo thời hạn xác định | Thời điểm tính theo đồng hồ và phải được thiết lập trước khi bắt đầu |
-| `stream.close()` từ thread khác | Người dùng hủy theo dõi, service shutdown, kết thúc một tác vụ | Dừng tức thời hoặc sau flush, không bảo đảm drain hết callback |
-| `stream.close()` từ `onEvent` | Đủ điều kiện nghiệp vụ thì chấm dứt | Có thể còn callback trong batch/đường xử lý đã nhận; viết handler idempotent |
-| `startAsync()` rồi `close()` | Luồng chính phải tiếp tục công việc khác | Có thể đóng quá sớm nếu khối try kết thúc ngay |
-| `stop()` trên Java 20+ | Muốn dừng và đợi tiêu thụ các event đã ghi | Không gọi `stop()` **ngay trong callback**, có thể chặn vô hạn; không có trong ví dụ `--release 17` |
+| `stream.setEndTime(instant)` before `start()` | Fixed-duration monitoring | Wall-clock timestamp must be set before starting |
+| `stream.close()` from another thread | User cancellation, service shutdown, task termination | Stops immediately or after flush; does not guarantee draining all callbacks |
+| `stream.close()` from `onEvent` | Stop once a business condition is met | Callbacks from an already-received batch/pipeline may still run; make handlers idempotent |
+| `startAsync()` then `close()` | Main thread must continue other work | Can close too early if the `try` block exits immediately |
+| `stop()` on Java 20+ | Want to stop and wait to consume already-recorded events | Do not call `stop()` **directly inside a callback**, as it can block forever; unavailable in `--release 17` examples |
 
-**Phân biệt `stop()` và `close()`:** `RecordingStream.stop()` là API mới từ **Java 20**, vẫn dùng trong JDK hiện đại để dừng và chờ tiêu thụ các event của bản ghi; còn `close()` có từ API cơ bản và dùng được khi viết ví dụ Java 17+. Dùng `stop()` trong chương trình biên dịch bằng `--release 17` sẽ lỗi vì API này chưa tồn tại trong Java 17.
+**Distinguishing `stop()` and `close()`:** `RecordingStream.stop()` is a new API from **Java 20**, also used in modern JDKs to stop and wait until the recording's events are consumed; `close()` exists from the base API and works when writing Java 17+ examples. Using `stop()` in a program compiled with `--release 17` fails because the API did not exist in Java 17.
 
-## 5. Luồng chạy callback khi gọi `start()`
+## 5. Thread Running Callbacks When Calling `start()`
 
-Theo hợp đồng `EventStream`:
+Per the `EventStream` contract:
 
-- `start()` thực hiện các action **trên current thread**. Nếu gọi `start()` từ `main`, các `onEvent` actions được dispatch tại `main` trong khi streaming.
-- `startAsync()` thực hiện actions **trên một luồng riêng** do stream quản lý.
-- Dù chạy trên current thread, **JFR vẫn có thể sinh event từ những luồng JVM khác**. Luồng **phát sinh event** và luồng **nhận callback** là hai khái niệm khác nhau.
-- Callback có thể được gọi khi JVM có batch event được flush; không nên giả định `event.commit()` ở một luồng sẽ ngay lập tức kích hoạt callback trên luồng đang xử lý `start()`.
+- `start()` executes actions **on the current thread**. If you call `start()` from `main`, `onEvent` actions are dispatched on `main` during streaming.
+- `startAsync()` executes actions **on a separate thread** managed by the stream.
+- Even when callbacks run on the current thread, **JFR can still generate events from other JVM threads**. The thread **producing an event** and the thread **receiving the callback** are two different concepts.
+- Callbacks may be invoked when the JVM flushes an event batch; do not assume `event.commit()` on one thread instantaneously triggers the callback on the thread running `start()`.
 
-Ví dụ tự định nghĩa một event và đăng ký handler (**đoạn đặt trong một lớp/phương thức, không phải file độc lập**):
+Example defining a custom event and registering a handler (**snippet placed inside a class/method, not a standalone file**):
 
 ~~~java
 @jdk.jfr.Name("demo.Ping")
@@ -226,7 +226,7 @@ public static class Ping extends jdk.jfr.Event {
     public String message;
 }
 
-// Trong method, sau khi đã tạo RecordingStream stream:
+// Inside a method, after creating RecordingStream stream:
 Thread caller = Thread.currentThread();
 
 stream.enable(Ping.class).withoutThreshold();
@@ -237,66 +237,66 @@ stream.onEvent("demo.Ping", event -> {
 });
 ~~~
 
-Nếu class chứa đoạn trên có thể tạo event `Ping` và có một luồng khác gọi `commit()` trong lúc `stream.start()` đang chạy, handler sẽ chạy trên **luồng đã gọi `start()`**. Tài liệu không bảo đảm **thời điểm, số lượng** hay **thứ tự giữa các batch** như một event bus đồng bộ. Đừng viết test mong đợi callback chạy ngay sau câu `new Ping().commit()`.
+If the enclosing class can create `Ping` events and another thread calls `commit()` while `stream.start()` is running, the handler runs on the **thread that called `start()`**. Documentation does not guarantee **timing, counts**, or **cross-batch ordering** like a synchronous event bus. Do not write tests expecting the callback to run right after `new Ping().commit()`.
 
-### Tránh giữ callback quá lâu
+### Avoid Holding Callbacks for Too Long
 
-Các callback cùng chạy trong vòng xử lý streaming của `start()`. Nếu callback thực hiện I/O chậm, block trên network hoặc giữ lock lâu, việc tiếp nhận các event tiếp theo có thể bị trễ, tăng độ trễ giám sát. Với ứng dụng thực:
+Callbacks execute inside `start()`'s streaming processing loop. If a callback performs slow I/O, blocks on the network, or holds locks for a long time, processing subsequent events can be delayed, increasing monitoring latency. For real applications:
 
-- Giữ handler ngắn; trích xuất dữ liệu cần thiết, đưa sang cấu trúc hàng đợi/consumer riêng nếu xử lý nặng.
-- Tránh khóa có thể gây deadlock với những thread đang gọi `close()` hoặc sinh event.
-- Ghi rõ khả năng mất/bỏ sót event do cấu hình, giới hạn lưu trữ, buffer và chu kỳ flush; JFR không phải hệ thống message queue bảo đảm giao hàng theo từng event.
-- Không giữ tham chiếu `RecordedEvent` ngoài callback nếu stream đang bật reuse object. Theo hợp đồng `EventStream`, các object `RecordedEvent` có thể được tái sử dụng; nếu cần giữ event sau callback, cân nhắc `setReuse(false)` hoặc **sao chép các trường cần thiết**.
-- Đừng gán ý nghĩa thời gian thực tuyệt đối cho `onFlush`: nó phản ánh các đợt batch được flush, không phải đồng hồ callback từng mili giây.
+- Keep handlers short; extract needed data and pass it to a separate queue/consumer if heavy processing is needed.
+- Avoid locks that could deadlock with threads calling `close()` or emitting events.
+- Account for possible missed/dropped events due to configuration, storage limits, buffers, and flush cycles; JFR is not a message queue guaranteeing per-event delivery.
+- Do not hold references to `RecordedEvent` outside the callback if object reuse is enabled on the stream. Per `EventStream`'s contract, `RecordedEvent` objects may be reused; if you need to keep an event after the callback, consider `setReuse(false)` or **copy the required fields**.
+- Do not attach absolute real-time meaning to `onFlush`: it reflects flushed batches, not a millisecond-exact callback clock.
 
-## 6. So sánh `start()` với `startAsync()` và `awaitTermination()`
+## 6. Comparing `start()` with `startAsync()` and `awaitTermination()`
 
-| Phương thức | Trả về ngay? | Callback chạy ở đâu? | Tình huống điển hình |
+| Method | Returns immediately? | Where do callbacks run? | Typical scenario |
 | --- | --- | --- | --- |
-| `start()` | **Không**; chặn đến khi stream kết thúc | **Luồng gọi** | Một luồng dành riêng cho giám sát, tác vụ CLI chạy đến khi dừng |
-| `startAsync()` | Thường **trả về sau khi khởi chạy luồng xử lý**, không đợi stream kết thúc | **Một luồng riêng** của stream | Ứng dụng cần tiếp tục công việc trên luồng gọi |
-| `awaitTermination()` | **Chặn** đến khi kết thúc/đóng hoặc bị interrupt | Không khởi chạy stream; chỉ chờ | Chờ `startAsync()` kết thúc |
-| `awaitTermination(Duration)` | Chặn **tối đa thời gian chỉ định**, trừ khi kết thúc sớm/interrupt | Không phải cơ chế tự đóng stream | Đợi hữu hạn cho stream đã được khởi chạy |
+| `start()` | **No**; blocks until stream ends | **Calling thread** | Dedicated monitoring thread, CLI task running until stopped |
+| `startAsync()` | Usually **returns after launching the processing thread**, does not wait for stream end | **A separate stream thread** | Application needs to continue work on the calling thread |
+| `awaitTermination()` | **Blocks** until termination/close or interrupted | Does not start stream; only waits | Waiting for `startAsync()` to finish |
+| `awaitTermination(Duration)` | Blocks **at most the specified time**, unless terminated early/interrupted | Not an auto-close mechanism | Bounded wait for an already-started stream |
 
-Với `startAsync()`, đoạn sau là **một mẫu cấu trúc hợp lý**:
+With `startAsync()`, the following is a **sensible structural pattern**:
 
 ~~~java
 try (var stream = new RecordingStream()) {
     stream.enable("jdk.CPULoad")
             .withPeriod(Duration.ofSeconds(1));
     stream.onEvent("jdk.CPULoad", event -> {
-        // Xử lý event mà không chặn main ở startAsync().
+        // Process events without blocking main at startAsync().
     });
 
     stream.startAsync();
-    doSomeOtherWork(); // Hàm do ứng dụng định nghĩa.
+    doSomeOtherWork(); // Application-defined method.
     stream.close();
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `RecordingStream`/`Duration` và cài đặt `doSomeOtherWork()`. `startAsync()` cho phép luồng gọi **chạy `doSomeOtherWork()`**. Hãy bảo đảm stream vẫn còn sống trong khi công việc diễn ra. Nếu phần try đóng ngay sau `startAsync()`, stream có thể bị đóng quá sớm, trước khi bất cứ event nào được xử lý.
+This is an **illustrative snippet**, needing imports for `RecordingStream`/`Duration` and an implementation of `doSomeOtherWork()`. `startAsync()` lets the calling thread **run `doSomeOtherWork()`**. Ensure the stream stays alive while that work proceeds. If the `try` block closes right after `startAsync()`, the stream may close too early, before any event is processed.
 
-Nếu chỉ cần chờ hữu hạn:
+If only a bounded wait is needed:
 
 ~~~java
 stream.startAsync();
 stream.awaitTermination(Duration.ofSeconds(3));
-// Hết 3 giây chờ KHÔNG có nghĩa stream đã tự dừng.
-// Gọi close() nếu muốn kết thúc thực sự.
+// 3 seconds elapsing does NOT mean the stream stopped by itself.
+// Call close() if you actually want to terminate it.
 stream.close();
 ~~~
 
-Đây là đoạn minh họa trong một phương thức có thể khai báo `throws InterruptedException`. `awaitTermination(Duration)` có thể trả về vì hết timeout **trong khi stream còn chạy**. Đừng đồng nhất nó với `setEndTime(Instant)`, vì `setEndTime` mới là cấu hình **đóng stream ở một thời điểm**.
+This is an illustrative snippet inside a method that may declare `throws InterruptedException`. `awaitTermination(Duration)` can return due to timeout **while the stream is still running**. Do not equate it with `setEndTime(Instant)`, because `setEndTime` is what configures **closing the stream at a timestamp**.
 
-## 7. Xử lý lỗi và vòng đời stream
+## 7. Error Handling and Stream Lifecycle
 
-### 7.1. `IllegalStateException` khi gọi sai trạng thái
+### 7.1. `IllegalStateException` When Called in the Wrong State
 
-`start()` và `startAsync()` là thao tác bắt đầu vòng đời xử lý stream; theo API có thể ném `IllegalStateException` nếu stream đã được bắt đầu hoặc đã đóng. Không gọi `start()` lần hai trên cùng một `RecordingStream` chỉ vì muốn “đợi thêm event”. Nếu cần một phiên giám sát mới, tạo một `RecordingStream` mới và cấu hình lại.
+`start()` and `startAsync()` start stream processing lifecycle; per the API, they can throw `IllegalStateException` if the stream has already been started or closed. Do not call `start()` a second time on the same `RecordingStream` just to “wait for more events”. If a new monitoring session is needed, create a new `RecordingStream` and reconfigure it.
 
-Tạo stream cũng có thể thất bại (ví dụ JVM thiếu hỗ trợ Flight Recorder hoặc nơi lưu repository không truy cập được). Những trường hợp này cần xử lý/ghi log rõ ràng; không mặc định mọi runtime rút gọn đều có đủ mô-đun và cấu hình JFR.
+Creating a stream can also fail (e.g., JVM lacking Flight Recorder support or inaccessible repository location). These cases must be handled/logged explicitly; do not assume every stripped-down runtime has full JFR modules and configuration.
 
-### 7.2. `onError` không thay thế mọi `try/catch`
+### 7.2. `onError` Does Not Replace All `try/catch`
 
 ~~~java
 stream.onError(error -> {
@@ -304,9 +304,9 @@ stream.onError(error -> {
 });
 ~~~
 
-Đây là **đoạn minh họa sau khi tạo stream**. `onError(Consumer<Throwable>)` xử lý lỗi bất ngờ trong các action/callback mà JFR phát hiện; nếu không đăng ký, mặc định có thể in stack trace ra stderr. Bản thân `onError` không nên ném lỗi tiếp. Lỗi khi khởi tạo stream, cấu hình sai, `IllegalStateException` do gọi lifecycle sai vẫn cần được xử lý ở tầng tạo/khởi động phù hợp.
+This is an **illustrative snippet after creating `stream`**. `onError(Consumer<Throwable>)` handles unexpected errors in actions/callbacks detected by JFR; if unregistered, the default may print a stack trace to stderr. `onError` itself should not throw further errors. Errors during stream creation, bad configuration, or `IllegalStateException` from invalid lifecycle calls still need handling at the appropriate creation/startup layer.
 
-### 7.3. `onClose` và các điều kiện thoát
+### 7.3. `onClose` and Exit Conditions
 
 ~~~java
 stream.onClose(() -> {
@@ -314,23 +314,23 @@ stream.onClose(() -> {
 });
 ~~~
 
-Dùng `onClose` khi cần biết stream đã đóng để dọn trạng thái/đánh dấu kết thúc. Không mặc định `onClose` luôn chạy trên luồng `main`: nó là một action gắn với thời điểm đóng và có thể được thực hiện trong ngữ cảnh phù hợp của stream/luồng gọi close; API còn quy định nếu đăng ký sau khi stream đã đóng thì callback được gọi ngay trên current thread.
+Use `onClose` when you need to know the stream closed to clean up state or mark completion. Do not assume `onClose` always runs on `main`: it is an action tied to the close event and may run in the context of the stream or the thread calling `close`; the API also specifies that if registered after the stream is already closed, the callback runs immediately on the current thread.
 
-`close()` được phép gọi lại trên một stream đã đóng mà không tạo thêm tác động. Tuy nhiên, **đóng không bảo đảm mọi action đã hoàn thành trước khi close trả về**; nếu cần drain toàn bộ các event của recording, đối chiếu `stop()` trên JDK hỗ trợ và tránh gọi nó trong callback.
+`close()` is allowed to be called again on an already-closed stream with no additional effect. However, **closing does not guarantee every action has finished before `close` returns**; if draining all recording events is required, check `stop()` on supporting JDKs and avoid calling it inside a callback.
 
-### 7.4. Đừng chặn UI thread hoặc request thread
+### 7.4. Do Not Block UI Threads or Request Threads
 
-Với ứng dụng GUI, server HTTP hay hệ thống xử lý yêu cầu đồng thời, gọi `start()` trực tiếp trong UI thread hoặc thread phục vụ request có thể làm giao diện mất phản hồi / request bị giữ vô hạn. Có thể:
+In GUI applications, HTTP servers, or concurrent request-processing systems, calling `start()` directly on the UI thread or a request-serving thread can freeze the UI or hang requests indefinitely. Instead:
 
-- Gọi `startAsync()`, giữ vòng đời của stream trong một service/component chuyên trách.
-- Hoặc tạo luồng giám sát riêng, đặt `start()` trong luồng ấy; chủ động dừng bằng `close()` khi service shutdown.
-- Đặt chính sách resource lifecycle, giới hạn dữ liệu (ví dụ `setMaxAge`/`setMaxSize`) và xử lý lỗi rõ ràng trước khi chạy liên tục.
+- Call `startAsync()`, holding the stream's lifecycle inside a dedicated service/component.
+- Or create a dedicated monitoring thread, place `start()` on that thread, and proactively stop with `close()` on service shutdown.
+- Establish resource lifecycle policies, data limits (such as `setMaxAge`/`setMaxSize`), and clear error handling before running continuously.
 
-Điều cần quyết định **không chỉ** là “dùng start hay startAsync”, mà là **thread nào được phép chờ, ai sở hữu stream, và luồng nào có quyền kết thúc nó**.
+The decision to make is **not just** “use `start` or `startAsync`”, but **which thread is allowed to wait, who owns the stream, and which thread has authority to terminate it**.
 
-## 8. Điều kiện dừng từ callback: lưu ý về batch và khả năng chặn
+## 8. Stopping from a Callback: Batching and Blocking Considerations
 
-Một trường hợp hữu ích là dừng khi đã thấy sự kiện cần tìm:
+A useful case is stopping once a desired event is seen:
 
 ~~~java
 java.util.concurrent.atomic.AtomicBoolean finished =
@@ -338,79 +338,79 @@ java.util.concurrent.atomic.AtomicBoolean finished =
 
 stream.onEvent("demo.Ping", event -> {
     if (finished.compareAndSet(false, true)) {
-        // Đã nhận một event phù hợp.
+        // Received a matching event.
         stream.close();
     }
 });
 ~~~
 
-Đây là đoạn trong phương thức sau khi tạo `stream` và cài đặt loại event `demo.Ping`; **không tự tạo event**. Vì JFR giao event theo batch, `close()` được gọi trong callback **không cam kết rằng sẽ tuyệt đối không còn callback nào khác được gọi** trước khi streaming thực sự kết thúc. `AtomicBoolean` giúp logic dừng chỉ kích hoạt một lần. Mã ứng dụng cần chấp nhận callback có thể còn nhìn thấy những event đã được buffer.
+This snippet sits inside a method after creating `stream` and setting up the `demo.Ping` event type; it **does not emit events itself**. Because JFR delivers events in batches, calling `close()` in a callback **does not guarantee zero additional callbacks will run** before streaming actually ends. `AtomicBoolean` ensures the stop logic triggers only once. Application code must tolerate callbacks seeing events that were already buffered.
 
-**Cảnh báo phiên bản hiện đại:** từ Java 20, `RecordingStream.stop()` cho phép dừng recording và **chờ tất cả event trong recording được tiêu thụ**. Tài liệu Oracle cảnh báo **không gọi `stop()` từ một action như `onEvent`** vì có thể gây **chặn vô hạn**; dùng `close()` nếu cần ngắt stream từ action. Ví dụ `start()` Java 17+ ở đây dùng `close()` để tương thích rộng và không yêu cầu API mới hơn.
+**Modern version warning:** starting in Java 20, `RecordingStream.stop()` allows stopping the recording and **waiting for all events in the recording to be consumed**. Oracle's documentation warns **not to call `stop()` from an action such as `onEvent`** because it can cause **indefinite blocking**; use `close()` if interrupting the stream from an action. The Java 17+ `start()` examples here use `close()` for broad compatibility without requiring newer APIs.
 
-Để tránh ứng dụng treo khi **không có event nào khớp**, khi thiết kế thực tế nên có cơ chế dừng độc lập (timeout tổng thể, shutdown hook, luồng điều phối hoặc `setEndTime`), chứ không chỉ trông chờ một loại event có thể không bao giờ xảy ra.
+To prevent the application from hanging when **no matching event occurs**, real designs should have an independent stop mechanism (overall timeout, shutdown hook, coordinator thread, or `setEndTime`), rather than relying solely on an event type that may never happen.
 
-## 9. Hạn chế về event và timing không nên bỏ qua
+## 9. Event and Timing Limitations You Should Not Ignore
 
-- `RecordingStream` đọc sự kiện qua **JFR Event Streaming**, sự kiện có thể được phân phối theo **batch/flush**; không đồng nhất với một lời gọi đồng bộ kiểu `event.commit()` trực tiếp chạy `onEvent`.
-- Khi cần một event nhất định, phải **bật event phù hợp** và đặt ngưỡng/chu kỳ tương thích: ví dụ `enable("jdk.ThreadSleep").withoutThreshold()` hoặc `enable("jdk.CPULoad").withPeriod(Duration.ofSeconds(1))`. Có event không được phát sinh trong điều kiện đang chạy.
-- Event delivery trong batch có thứ tự theo end time của các event trong batch nếu sắp xếp bật, nhưng không giả định mọi batch của cả phiên là một thứ tự toàn cục tuyệt đối; JFR không phải event bus đảm bảo từng event đến tức thì.
-- Nếu việc chạy ngắn hoặc đóng sớm, có thể **không kịp nhận** event đã tạo. `close()` không hứa sẽ drain toàn bộ; cân nhắc `stop()` ở JDK mới khi mục đích là bảo toàn batch đã ghi.
-- Handler có thể nhận một `RecordedEvent` được tái sử dụng nếu bật reuse. Không giữ object đó sau callback nếu không hiểu rõ `setReuse`; trích xuất primitive/`String` cần thiết và truyền sang hàng đợi nội bộ.
-- JFR có chi phí lưu trữ/CPU dù được tối ưu cho observability. Với stream dài hạn, quyết định thời gian sống, loại event và giới hạn lưu trữ.
+- `RecordingStream` reads events via **JFR Event Streaming**, where events can be delivered in **batches/flushes**; do not equate it with a synchronous call like `event.commit()` directly invoking `onEvent`.
+- When you need a specific event, you must **enable the right event** and set compatible thresholds/periods: e.g., `enable("jdk.ThreadSleep").withoutThreshold()` or `enable("jdk.CPULoad").withPeriod(Duration.ofSeconds(1))`. Some events may not be emitted under current runtime conditions.
+- Event delivery within a batch is ordered by event end time if sorting is enabled, but do not assume all batches across a session form a strict global order; JFR is not an event bus guaranteeing immediate per-event arrival.
+- If a run is short or closed early, you may **miss** already-created events. `close()` does not promise to drain everything; consider `stop()` on newer JDKs when the goal is preserving recorded batches.
+- Handlers may receive a reused `RecordedEvent` if reuse is enabled. Do not hold that object past the callback unless you understand `setReuse`; extract needed primitives/`String`s and pass them to an internal queue.
+- JFR has storage/CPU cost even though it is optimized for observability. For long-lived streams, decide lifetime, event types, and storage limits.
 
-## 10. Lỗi hiểu sai phổ biến
+## 10. Common Misconceptions
 
-| Sai sót | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “`start()` chỉ khởi động rồi trả về ngay.” | Nó **chặn** trên luồng gọi trong suốt thời gian streaming. | Dùng `startAsync()` hoặc luồng chuyên trách nếu không muốn chặn. |
-| Đặt `close()` ngay sau `start()` trên cùng luồng | Lệnh `close()` không chạy cho đến khi `start()` trả về. | Dừng từ luồng khác, callback, hoặc end time. |
-| Nghĩ `try-with-resources` tự thoát khi vào `start()` | `close()` tự động chạy **khi rời** try, không phải trong lúc đang mắc ở `start()`. | Thiết kế điều kiện kết thúc trước khi gọi. |
-| Dùng `awaitTermination(Duration)` như lệnh stop | Nó chỉ chờ có timeout, **không đóng** stream. | `close()` hoặc `setEndTime`/`stop()` (JDK phù hợp). |
-| Gọi `start()` hai lần trên cùng stream | Sai vòng đời, có thể ném `IllegalStateException`. | Tạo stream mới cho phiên mới. |
-| Giả định handler `onEvent` chạy trên luồng đã commit event | Với `start()`, actions chạy trên **luồng gọi start**. | Phân biệt producer và consumer. |
-| Giả định `event.commit()` khiến callback chạy ngay | Events có batch/flush và lịch scheduling. | Thiết kế xử lý bất đồng bộ theo JFR delivery. |
-| Gọi `stop()` bên trong `onEvent` | Có thể deadlock/chặn vô hạn khi đợi event tiêu thụ. | Dùng `close()` từ callback; `stop()` khi thích hợp từ luồng điều phối. |
-| Chỉ dựa vào một event hiếm để kết thúc | Nếu event không đến, `start()` có thể chặn vô hạn. | Thêm end time hoặc cơ chế shutdown độc lập. |
-| Đóng stream ngay sau `startAsync()` | Stream có thể đóng trước khi event được nhận. | Giữ scope/lifecycle đủ lâu. |
-| Callback làm I/O/block dài | Làm chậm xử lý event trên luồng streaming. | Handler ngắn, offload xử lý nặng. |
-| Giả định `close()` đồng bộ với toàn bộ callback | API không bảo đảm đã xử lý xong mọi action trước khi close trả về. | Thiết kế theo semantics của close/stop và kiểm tra chính sách drain. |
-| Lấy count event làm output cố định giữa các JVM | Số event và thời điểm flush biến thiên. | Chỉ assert các quan hệ về lifecycle có bảo đảm; kiểm thử event có điều kiện. |
+| “`start()` just starts and returns immediately.” | It **blocks** on the calling thread for the duration of streaming. | Use `startAsync()` or a dedicated thread if blocking is undesired. |
+| Placing `close()` right after `start()` on the same thread | `close()` will not run until `start()` returns. | Stop from another thread, callback, or end time. |
+| Thinking `try-with-resources` auto-exits upon entering `start()` | `close()` runs automatically **when leaving** `try`, not while stuck inside `start()`. | Design a termination condition before calling. |
+| Using `awaitTermination(Duration)` as a stop command | It only waits with a timeout; **it does not close** the stream. | `close()` or `setEndTime`/`stop()` (on appropriate JDK). |
+| Calling `start()` twice on the same stream | Invalid lifecycle; may throw `IllegalStateException`. | Create a new stream for a new session. |
+| Assuming the `onEvent` handler runs on the thread that committed the event | With `start()`, actions run on the **thread calling `start`**. | Distinguish producer from consumer. |
+| Assuming `event.commit()` makes the callback run immediately | Events involve batching/flushing and scheduling. | Design asynchronous handling around JFR delivery. |
+| Calling `stop()` inside `onEvent` | Can deadlock/block forever waiting for event consumption. | Use `close()` from callbacks; `stop()` when appropriate from a coordinator thread. |
+| Relying solely on a rare event to terminate | If the event never arrives, `start()` can block forever. | Add an end time or independent shutdown mechanism. |
+| Closing the stream right after `startAsync()` | Stream may close before events are received. | Keep scope/lifecycle alive long enough. |
+| Callback performing long I/O or blocking | Slows event processing on the streaming thread. | Keep handlers short; offload heavy work. |
+| Assuming `close()` synchronizes with all callbacks | API does not guarantee all actions finished before `close` returns. | Design around `close`/`stop` semantics and verify drain policy. |
+| Treating event counts as fixed output across JVMs | Event counts and flush timing vary. | Assert only guaranteed lifecycle relationships; test events conditionally. |
 
-## 11. Checklist khi dùng `RecordingStream.start()`
+## 11. Checklist When Using `RecordingStream.start()`
 
-- [ ] JVM có mô-đun `jdk.jfr` và hỗ trợ Flight Recorder; dự án dùng API hiện hành (Java 17+ cho mã ví dụ).
-- [ ] `RecordingStream` được tạo trong phạm vi có chủ sở hữu rõ, thường là `try-with-resources`.
-- [ ] Đã bật đúng event cần theo dõi và đặt ngưỡng/chu kỳ phù hợp.
-- [ ] Các handler quan trọng đã được đăng ký trước khi streaming để không bỏ lỡ giai đoạn khởi động.
-- [ ] Đã xác định **luồng nào sẽ bị chặn** khi gọi `start()`; không dùng UI/request thread nếu không muốn giữ nó.
-- [ ] Đã thiết lập ít nhất một **cách dừng độc lập**: `setEndTime`, đóng từ luồng khác, hoặc sự kiện có guard và fallback.
-- [ ] Không đặt logic đóng stream duy nhất **sau `start()`** trên cùng luồng.
-- [ ] Handler xử lý ngắn, không deadlock, không giữ `RecordedEvent` bị reuse ngoài vòng đời callback.
-- [ ] Phân biệt `close()` và `stop()` (Java 20+) khi quyết định có cần drain event hay không.
-- [ ] `onError`/`onClose` được dùng khi giúp chẩn đoán sự cố hoặc quản lý lifecycle; không ném lỗi từ error handler.
-- [ ] Có chính sách thời gian chạy, giới hạn lưu trữ, số lượng event và shutdown cho môi trường production.
-- [ ] Chương trình được kiểm tra với tình huống **không có event nào xuất hiện**, không chỉ tình huống có event.
+- [ ] JVM has the `jdk.jfr` module and Flight Recorder support; project uses current APIs (Java 17+ for example code).
+- [ ] `RecordingStream` is created in a scope with a clear owner, typically `try-with-resources`.
+- [ ] Desired events are enabled with appropriate thresholds/periods.
+- [ ] Important handlers are registered before streaming so the startup window is not missed.
+- [ ] Identified **which thread will be blocked** when calling `start()`; not a UI/request thread unless intended.
+- [ ] Established at least one **independent stop mechanism**: `setEndTime`, closing from another thread, or an event with guards and fallbacks.
+- [ ] Did not place the only stream-closing logic **after `start()`** on the same thread.
+- [ ] Handlers execute briefly, avoid deadlocks, and do not retain reused `RecordedEvent` instances past callback lifetime.
+- [ ] Distinguished `close()` and `stop()` (Java 20+) when deciding whether event draining is required.
+- [ ] `onError`/`onClose` are used when helpful for diagnostics or lifecycle management; error handlers do not throw.
+- [ ] Production policies exist for runtime duration, storage limits, event volume, and shutdown.
+- [ ] Program is tested for the case where **no events appear**, not only when events occur.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Chạy `JfrBlockingCloseDemo`. Dự đoán vì sao `main: after start` phải xuất hiện **sau** `worker: closing`. Đổi thời gian sleep của helper thread; điều gì về **thứ tự** vẫn phải giữ?
-2. Chạy `JfrEndTimeDemo` và dùng đồng hồ đo thời gian toàn chương trình. Giải thích vì sao không nên viết test yêu cầu thời lượng chính xác bằng 2.000 ms.
-3. Tự thêm handler `onEvent("jdk.CPULoad", ...)` in một giá trị CPU. Tăng end time đủ dài; giải thích vì sao số dòng/event có thể khác nhau giữa các lần chạy.
-4. Viết `new RecordingStream(); stream.start(); stream.close();` trong cùng luồng (có sẵn JFR). Lý giải vì sao đó là một lỗi thiết kế nếu không có cơ chế dừng khác.
-5. Thay `stream.start()` trong một tác vụ bằng `stream.startAsync()`; cho luồng chính chạy một công việc, rồi đóng stream khi công việc hoàn tất. So sánh callback thread.
-6. Thử `awaitTermination(Duration.ofSeconds(1))` sau `startAsync()`; khi trả về do timeout, tại sao stream có thể vẫn đang chạy?
-7. Định nghĩa một `jdk.jfr.Event` tùy chỉnh, bật bằng `enable(MyEvent.class)`, phát sự kiện từ thread khác và kiểm tra handler nhận trên thread đang gọi `start()`.
-8. Đọc Javadoc `RecordingStream.stop()` của Java 25 và giải thích vì sao gọi `stop()` trực tiếp trong `onEvent` có thể chặn vô hạn, còn `close()` thích hợp hơn để ngắt.
-9. Thiết kế cơ chế shutdown an toàn cho một service theo dõi JFR: ai tạo stream, ai đóng, luồng nào xử lý callback, làm sao tránh mất tài nguyên khi khởi động thất bại.
-10. Viết test xác nhận thứ tự `before → close từ helper → after` thay vì assert chính xác bao nhiêu JFR events được gửi trong 700 ms.
+1. Run `JfrBlockingCloseDemo`. Predict why `main: after start` must appear **after** `worker: closing`. Change the helper thread's sleep duration; what about the **ordering** must still hold?
+2. Run `JfrEndTimeDemo` and measure total program runtime with a wall clock. Explain why you should not write a test requiring duration to equal exactly 2,000 ms.
+3. Add an `onEvent("jdk.CPULoad", ...)` handler printing a CPU value. Increase end time sufficiently; explain why the number of lines/events can differ between runs.
+4. Write `new RecordingStream(); stream.start(); stream.close();` on the same thread (with JFR available). Explain why that is a design bug if there is no other stop mechanism.
+5. Replace `stream.start()` in a task with `stream.startAsync()`; let the main thread perform work, then close the stream when finished. Compare callback threads.
+6. Try `awaitTermination(Duration.ofSeconds(1))` after `startAsync()`; when it returns on timeout, why can the stream still be running?
+7. Define a custom `jdk.jfr.Event`, enable it with `enable(MyEvent.class)`, emit events from another thread, and verify the handler runs on the thread calling `start()`.
+8. Read the Java 25 Javadoc for `RecordingStream.stop()` and explain why calling `stop()` directly in `onEvent` can block indefinitely, whereas `close()` is better suited for interrupting.
+9. Design a safe shutdown mechanism for a JFR monitoring service: who creates the stream, who closes it, which thread runs callbacks, and how to avoid resource leaks when startup fails.
+10. Write a test verifying the order `before → close from helper → after` instead of asserting how many JFR events were delivered in 700 ms.
 
-## 13. Tài liệu chuẩn hiện hành
+## 13. Current Standard References
 
-- [Oracle Java SE 25 – RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `start`, `startAsync`, `close`, `stop`, `enable` và vòng đời RecordingStream.
-- [Oracle Java SE 25 – EventStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): callback chạy trên current thread với `start()`, cách đóng, xử lý lỗi, batching và `awaitTermination`.
-- [Oracle JFR API Guide – Create Event Stream in Process, Active](https://docs.oracle.com/en/java/javase/25/jfapi/create-event-stream-process-active.html): ví dụ dùng RecordingStream trong JVM và xác nhận `start()` chặn cho đến khi đóng.
-- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): tính năng chính thức được đưa vào từ Java 14.
-- [Oracle Java 17 – RecordingStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): API có thể dùng khi biên dịch ví dụ với `--release 17`.
+- [Oracle Java SE 25 – RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `start`, `startAsync`, `close`, `stop`, `enable`, and `RecordingStream` lifecycle.
+- [Oracle Java SE 25 – EventStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): callbacks running on current thread with `start()`, closing, error handling, batching, and `awaitTermination`.
+- [Oracle JFR API Guide – Create Event Stream in Process, Active](https://docs.oracle.com/en/java/javase/25/jfapi/create-event-stream-process-active.html): example using `RecordingStream` in the JVM and confirmation that `start()` blocks until closed.
+- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): official feature introduced in Java 14.
+- [Oracle Java 17 – RecordingStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): API usable when compiling examples with `--release 17`.
 
-**Ghi nhớ:** `RecordingStream.start()` không phải “bắt đầu rồi quay lại” — nó **chiếm luồng gọi để xử lý JFR event** và chỉ trả về khi streaming kết thúc. Hãy cấu hình events và handlers trước, **thiết kế cách dừng trước khi chặn**, rồi chọn `start()` hoặc `startAsync()` theo nhu cầu quản lý luồng và vòng đời ứng dụng.
+**Takeaway:** `RecordingStream.start()` is not “start and return”—it **occupies the calling thread to process JFR events** and returns only when streaming ends. Configure events and handlers beforehand, **design a stop mechanism before blocking**, and choose `start()` or `startAsync()` based on thread management and application lifecycle needs.

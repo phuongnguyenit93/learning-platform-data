@@ -1,83 +1,83 @@
-# `getMethods()` và `getDeclaredMethods()`: xử lý tập kết quả mà không phụ thuộc thứ tự
+# `getMethods()` and `getDeclaredMethods()`: Processing Result Sets Without Relying on Order
 
-## 1. Vấn đề: Reflection trả về mảng, nhưng không hứa thứ tự
+## 1. Problem: Reflection returns an array, but promises no order
 
-Khi xây framework, bộ kiểm tra API, công cụ sinh tài liệu hoặc cơ chế plugin bằng Java Reflection, ta thường bắt đầu bằng hai lời gọi:
+When building frameworks, API checkers, documentation generators, or plugin mechanisms with Java Reflection, we often start with two calls:
 
 ```java
 Method[] publicMethods = type.getMethods();
 Method[] declaredMethods = type.getDeclaredMethods();
 ```
 
-Một lỗi dễ mắc là cho rằng phần tử đầu tiên là phương thức viết đầu tiên trong mã nguồn, các phương thức `public` luôn đứng trước `private`, hoặc kết quả sẽ giữ nguyên thứ tự khi thay JDK, compiler hay cách tải class.
+A common mistake is assuming that the first element is the first method written in source code, that `public` methods always come before `private` ones, or that the result order remains identical across different JDKs, compilers, or class-loading paths.
 
-**Hợp đồng API Java SE quy định rõ: các phần tử của cả hai mảng không được sắp xếp và không có thứ tự xác định.** Vì vậy:
+**The Java SE API contract explicitly specifies: the elements of both arrays are not sorted and are in no particular order.** Therefore:
 
-- Không chọn `methods[0]` làm phương thức ưu tiên.
-- Không viết test dựa trên vị trí phần tử hoặc thứ tự in ra mặc định.
-- Không giả định thứ tự là thứ tự khai báo trong file `.java`.
-- Không coi thứ tự quan sát được trên một JDK là cam kết cho các JDK khác.
-- Nếu cần đầu ra dễ đọc và ổn định, **tự chọn tiêu chí sắp xếp**.
-- Nếu chỉ cần xác nhận phương thức có tồn tại, **lọc, tra cứu trực tiếp hoặc so sánh theo tập hợp**.
+- Do not pick `methods[0]` as a preferred method.
+- Do not write tests that depend on element indices or default print order.
+- Do not assume the order matches declaration order in the `.java` file.
+- Do not treat an order observed on one JDK as a guarantee for other JDKs.
+- If you need readable and stable output, **choose a sorting criterion explicitly**.
+- If you only need to verify a method exists, **filter, look up directly, or compare as a set**.
 
-Bài thuộc chương **Hợp đồng reflection** của mô-đun `JAVA_VERSION_JAVA18`. Java 18 có **JEP 416**, chuyển cách triển khai core reflection sang dựa trên method handles. Đó là thay đổi triển khai; không phải bảo đảm mới rằng mảng `Method[]` có thứ tự. Kiến thức về hợp đồng `Class.getMethods()` và `Class.getDeclaredMethods()` vẫn có giá trị trên các JDK hiện đại.
+This lesson belongs to the **Reflection Contracts** chapter of module `JAVA_VERSION_JAVA18`. Java 18 includes **JEP 416**, which reimplemented core reflection on top of method handles. That is an implementation change; it is not a new guarantee that `Method[]` arrays are ordered. Understanding the contract of `Class.getMethods()` and `Class.getDeclaredMethods()` remains valuable on modern JDKs.
 
-## 2. Hai API trả về những phương thức nào?
+## 2. Which methods do the two APIs return?
 
-`Class<?>` cung cấp hai cách liệt kê phổ biến với phạm vi khác nhau:
+`Class<?>` provides two common enumeration methods with different scopes:
 
-| Đặc điểm | `getMethods()` | `getDeclaredMethods()` |
+| Characteristic | `getMethods()` | `getDeclaredMethods()` |
 | --- | --- | --- |
-| Mức truy cập | Các phương thức `public` | `public`, `protected`, package-private, `private` |
-| Phương thức khai báo trực tiếp | Có, nếu thuộc tập public được chọn | Có, bất kể mức truy cập |
-| Phương thức kế thừa từ superclass | Có, theo quy tắc chọn public member | Không |
-| Phương thức từ superinterface | Có, theo quy tắc chọn public member | Không |
-| Các phương thức của `Object` trên một class thông thường | Có thể có các phương thức public kế thừa | Không, trừ khi class tự khai báo/override |
-| Bridge/synthetic method | Có thể có nếu nằm trong tập public được chọn | Có thể có, kể cả không có trong source |
-| Constructor | Không | Không |
-| Thứ tự kết quả | Không xác định | Không xác định |
+| Access level | `public` methods | `public`, `protected`, package-private, `private` |
+| Directly declared methods | Yes, if in the selected public set | Yes, regardless of access level |
+| Methods inherited from superclass | Yes, per public member selection rules | No |
+| Methods from superinterfaces | Yes, per public member selection rules | No |
+| `Object` methods on a normal class | May include inherited public methods | No, unless the class redeclares/overrides them |
+| Bridge/synthetic methods | May appear if in the selected public set | May appear, even if absent from source |
+| Constructors | No | No |
+| Result order | Unspecified | Unspecified |
 
-Cả hai trả về `Method[]`. Chúng không giống nhau và **không phải** chỉ khác ở một bước lọc `Modifier.isPublic(...)`: `getMethods()` còn xem xét kế thừa, override và các quy tắc chọn phương thức public.
+Both return `Method[]`. They are not identical and **do not** differ merely by a `Modifier.isPublic(...)` filter: `getMethods()` also accounts for inheritance, overriding, and public method selection rules.
 
-### 2.1. `getMethods()`: public methods của kiểu và các kiểu liên quan
+### 2.1. `getMethods()`: public methods of the type and related types
 
-`type.getMethods()` trả về tập các public member methods của class hoặc interface, bao gồm phương thức khai báo tại kiểu đó và những phương thức được kế thừa theo quy tắc của ngôn ngữ Java.
+`type.getMethods()` returns the set of public member methods of a class or interface, including methods declared on that type and those inherited according to Java language rules.
 
-Nếu class `Child` extends `Parent` và implements `Named`, danh sách có thể chứa:
+If class `Child` extends `Parent` and implements `Named`, the list can contain:
 
-- Phương thức public khai báo bởi `Child`.
-- Phương thức public kế thừa từ `Parent`.
-- Phương thức public thích hợp từ `Named` hoặc superinterface.
-- Các phương thức public kế thừa từ `Object`, như `toString`.
+- Public methods declared by `Child`.
+- Public methods inherited from `Parent`.
+- Applicable public methods from `Named` or superinterfaces.
+- Public methods inherited from `Object`, such as `toString`.
 
-Nhưng nếu class override một phương thức, `getMethods()` áp dụng quy tắc chọn phương thức **most-specific** thay vì đơn giản nối mọi mảng từ cha và interface. Với phương thức cùng tên, parameter types và return type, một khai báo cụ thể hơn có thể thay thế khai báo từ kiểu cha trong tập kết quả.
+However, if a class overrides a method, `getMethods()` applies **most-specific** method selection rules rather than simply concatenating every array from parents and interfaces. For methods with the same name, parameter types, and return type, a more specific declaration can replace a supertype declaration in the result set.
 
-### 2.2. `getDeclaredMethods()`: tất cả method được khai báo ngay tại kiểu
+### 2.2. `getDeclaredMethods()`: all methods declared directly on the type
 
-`type.getDeclaredMethods()` trả về các method khai báo bởi đúng class hoặc interface đó, gồm cả `private`, `protected` và package-private, nhưng **không** lấy phương thức kế thừa.
+`type.getDeclaredMethods()` returns methods declared by that exact class or interface, including `private`, `protected`, and package-private methods, but **excluding** inherited methods.
 
-Đây là API hợp lý để khám phá các phương thức do bản thân một class khai báo, nhưng kết quả vẫn có thể chứa:
+This is the right API to discover methods declared by a class itself, though the result can still contain:
 
-- Phương thức trình biên dịch tự tạo, chẳng hạn bridge methods.
-- Phương thức synthetic do compiler sinh ra.
-- Nhiều phương thức có cùng tên và cùng parameter types nhưng khác return type ở mức JVM.
+- Compiler-generated methods, such as bridge methods.
+- Synthetic methods generated by the compiler.
+- Multiple methods with the same name and parameter types but different return types at the JVM level.
 
-Nó không trả về `<init>` (constructor) hoặc `<clinit>` (class initializer). Muốn liệt kê constructor, dùng `getDeclaredConstructors()`.
+It does not return `<init>` (constructors) or `<clinit>` (class initializers). To list constructors, use `getDeclaredConstructors()`.
 
-### 2.3. Trường hợp interface, array và primitive
+### 2.3. Interface, array, and primitive cases
 
-Tài liệu Java SE 24 mô tả thêm:
+Java SE 24 documentation further specifies:
 
-- Với một **interface**, `getMethods()` không tự thêm các phương thức của `Object` nếu interface không khai báo hoặc kế thừa chúng từ superinterface.
-- Với một **array class**, `getMethods()` gồm các public method kế thừa từ `Object`, nhưng không có phần tử đại diện cho `clone()`.
-- Với **array, primitive hoặc `void`**, `getDeclaredMethods()` trả mảng rỗng.
-- Không phương thức nào trong `getMethods()` mang tên `<init>` hoặc `<clinit>`.
+- For an **interface**, `getMethods()` does not automatically include `Object` methods unless the interface declares or inherits them from a superinterface.
+- For an **array class**, `getMethods()` includes public methods inherited from `Object`, but has no element representing `clone()`.
+- For **arrays, primitives, or `void`**, `getDeclaredMethods()` returns an empty array.
+- No method in `getMethods()` is named `<init>` or `<clinit>`.
 
-Các trường hợp này cho thấy không thể viết một bộ lọc tổng quát dựa vào thứ tự hay số lượng method mà không hiểu loại `Class<?>` đang được phản chiếu.
+These cases show that you cannot write a generic filter based on method order or count without understanding the kind of `Class<?>` being reflected.
 
-## 3. Ví dụ hoàn chỉnh: một class có kế thừa, overload và nhiều mức truy cập
+## 3. Complete example: a class with inheritance, overloads, and multiple access levels
 
-Tạo file `ReflectionOrderDemo.java`:
+Create file `ReflectionOrderDemo.java`:
 
 ```java
 import java.lang.reflect.Method;
@@ -89,13 +89,13 @@ public class ReflectionOrderDemo {
 
     interface Named {
         default String title() {
-            return "Được đặt tên";
+            return "Named";
         }
     }
 
     static class Parent {
         public String inherited() {
-            return "Từ Parent";
+            return "From Parent";
         }
 
         protected void parentProtected() {}
@@ -140,34 +140,34 @@ public class ReflectionOrderDemo {
 }
 ```
 
-Chạy bằng JDK hiện đại:
+Run on a modern JDK:
 
 ```bash
 javac -encoding UTF-8 ReflectionOrderDemo.java
 java ReflectionOrderDemo
 ```
 
-**Lưu ý:** code chủ động sắp xếp **trước khi in**. Thứ tự hiển thị là do `Comparator` của chương trình tạo ra, **không** phải thứ tự mà Reflection API bảo đảm.
+**Note:** the code explicitly sorts **before printing**. The displayed order is produced by the program's `Comparator`, **not** an order guaranteed by the Reflection API.
 
-### 3.1. Phân tích tập `getMethods()`
+### 3.1. Analyzing the `getMethods()` set
 
-Trong phần public methods của `Child`, hãy tìm theo tên và declaring class:
+Among `Child`'s public methods, look by name and declaring class:
 
-| Method quan sát được | Vì sao có mặt? |
+| Observed method | Why is it present? |
 | --- | --- |
-| `Child.save(java.lang.String)` | Public method khai báo tại Child |
-| `Child.save(int)` | Public overload thứ hai |
-| `Parent.inherited()` | Public method kế thừa từ superclass |
-| `Named.title()` | Default method được kế thừa từ interface |
-| `Object.toString()` và các public Object methods khác | Kế thừa qua class hierarchy |
+| `Child.save(java.lang.String)` | Public method declared on Child |
+| `Child.save(int)` | Second public overload |
+| `Parent.inherited()` | Public method inherited from superclass |
+| `Named.title()` | Default method inherited from interface |
+| `Object.toString()` and other public Object methods | Inherited through the class hierarchy |
 
-`validate()`, `packageOnly()` và `secret()` không nằm trong tập `getMethods()` vì chúng không public. `parentProtected()` cũng không nằm trong tập này vì là protected.
+`validate()`, `packageOnly()`, and `secret()` are not in `getMethods()` because they are not public. `parentProtected()` is also absent because it is protected.
 
-Số lượng public methods có thể thay đổi khi kiểu cha hoặc API của JDK thay đổi. **Đừng dùng giá trị `methods.length` cố định làm phép kiểm tra nghiệp vụ** cho tất cả các bản JDK.
+The number of public methods can change when supertypes or JDK APIs change. **Do not use a hardcoded `methods.length` value as a business assertion** across JDK versions.
 
-### 3.2. Phân tích tập `getDeclaredMethods()`
+### 3.2. Analyzing the `getDeclaredMethods()` set
 
-`Child.class.getDeclaredMethods()` chứa những phương thức khai báo trực tiếp tại `Child`, ví dụ:
+`Child.class.getDeclaredMethods()` contains methods declared directly on `Child`, for instance:
 
 - `save(String)`.
 - `save(int)`.
@@ -175,37 +175,37 @@ Số lượng public methods có thể thay đổi khi kiểu cha hoặc API c�
 - `packageOnly()`.
 - `secret()`.
 
-Nó không chứa `Parent.inherited()` hoặc `Named.title()` vì những phương thức này không được khai báo tại `Child`. Nó cũng không chứa các phương thức `Object` không được `Child` tự khai báo.
+It does not contain `Parent.inherited()` or `Named.title()` because those methods are not declared on `Child`. Nor does it contain `Object` methods that `Child` did not declare itself.
 
-Nếu compiler tạo thêm bridge hoặc synthetic method trong một ví dụ khác, tập declared có thể lớn hơn số phương thức nhìn thấy trong mã nguồn.
+If the compiler creates additional bridge or synthetic methods in another example, the declared set may be larger than the number of methods visible in source code.
 
-### 3.3. `getDeclaringClass()` không nhất thiết là kiểu đang quét
+### 3.3. `getDeclaringClass()` is not necessarily the scanned type
 
-Khi gọi `Child.class.getMethods()`, một `Method` được trả về có thể báo:
+When calling `Child.class.getMethods()`, a returned `Method` may report:
 
 ```java
 method.getDeclaringClass() == Parent.class
 ```
 
-hoặc:
+or:
 
 ```java
 method.getDeclaringClass() == Named.class
 ```
 
-Điều đó là bình thường: `getDeclaringClass()` nói method **được khai báo ở đâu**, không phải `Class<?>` nào đã được dùng để bắt đầu tra cứu.
+That is normal: `getDeclaringClass()` tells where the method **was declared**, not which `Class<?>` was used to initiate the lookup.
 
-## 4. Không dựa vào `methods[0]` hoặc vòng lặp gốc
+## 4. Do not rely on `methods[0]` or raw loop order
 
-Một lỗi thiết kế điển hình:
+A typical design bug:
 
 ```java
 Method target = Child.class.getDeclaredMethods()[0];
 ```
 
-Đây là lựa chọn **không có hợp đồng**. Ngay cả nếu trên máy phát triển nó luôn trỏ tới `save(String)`, API không cam kết kết quả sẽ duy trì như vậy.
+This is a **contractless** choice. Even if on a developer machine it always points to `save(String)`, the API makes no promise that the result will stay that way.
 
-Tương tự, viết:
+Similarly, writing:
 
 ```java
 for (Method method : type.getMethods()) {
@@ -213,23 +213,23 @@ for (Method method : type.getMethods()) {
 }
 ```
 
-có thể làm thứ tự đăng ký handler, thứ tự sinh tài liệu hoặc thứ tự kết quả test phụ thuộc mảng phản chiếu. Nếu framework xử lý nhiều handler trùng route hoặc trùng tên, thứ tự ngẫu nhiên còn có thể che giấu xung đột.
+can make handler registration order, documentation generation order, or test output order depend on the reflected array. If a framework handles multiple handlers with duplicate routes or names, nondeterministic ordering can even mask conflicts.
 
-Hướng xử lý tùy mục tiêu:
+The right approach depends on your goal:
 
-| Mục tiêu | Cách xử lý |
+| Goal | Approach |
 | --- | --- |
-| Tìm một public method với tên và parameter types cụ thể | `getMethod(name, parameterTypes...)` |
-| Tìm một method được khai báo trực tiếp, bất kể access level | `getDeclaredMethod(name, parameterTypes...)` |
-| Xác nhận method có tồn tại | Kiểm tra theo thuộc tính; không cần sort |
-| So sánh hai kết quả reflection độc lập về thứ tự | Dùng `Set<Method>` hoặc tập descriptor có định nghĩa rõ |
-| In tài liệu/manifest/diagnostic ổn định | Sort theo key tường minh |
-| Chọn handler ưu tiên | Dùng annotation priority hoặc quy tắc nghiệp vụ tường minh; không dùng vị trí trong mảng |
-| Lọc phương thức nguồn công khai | Filter public và cân nhắc bridge/synthetic |
+| Find a specific public method by name and parameter types | `getMethod(name, parameterTypes...)` |
+| Find a directly declared method, regardless of access level | `getDeclaredMethod(name, parameterTypes...)` |
+| Confirm a method exists | Check by properties; no sorting needed |
+| Compare two reflection results independently of order | Use `Set<Method>` or a well-defined descriptor set |
+| Print stable documentation/manifests/diagnostics | Sort by an explicit key |
+| Select a priority handler | Use priority annotations or explicit business rules; never array position |
+| Filter public source methods | Filter public and account for bridge/synthetic |
 
-## 5. Truy xuất đúng overload bằng tên và parameter types
+## 5. Retrieving the exact overload by name and parameter types
 
-Khi biết rõ phương thức cần dùng, hãy tra cứu trực tiếp:
+When you know which method you need, look it up directly:
 
 ```java
 Method byString = Child.class.getMethod(
@@ -242,27 +242,27 @@ Method privateMethod = Child.class.getDeclaredMethod(
         "secret");
 ```
 
-Các API này không buộc ứng dụng phải đoán phần tử ở vị trí nào trong mảng. `getMethod` tìm public member method, kể cả phương thức được kế thừa phù hợp. `getDeclaredMethod` chỉ tìm trong class/interface đang xét, nhưng có thể trả về method non-public.
+These APIs avoid forcing the application to guess which index in an array holds the element. `getMethod` searches public member methods, including applicable inherited methods. `getDeclaredMethod` searches only within the inspected class/interface, but can return non-public methods.
 
-Chú ý:
+Notes:
 
-- `getMethod("save", String.class)` khác `getMethod("save", int.class)`.
-- Nếu cần `inherited()`, `Child.class.getMethod("inherited")` có thể tìm thấy.
-- `Child.class.getDeclaredMethod("inherited")` sẽ báo `NoSuchMethodException` vì method đó được khai báo ở Parent.
-- `Child.class.getMethod("secret")` sẽ báo `NoSuchMethodException` vì secret không public.
-- Nếu bytecode chứa nhiều method cùng tên và parameter types nhưng return type khác nhau, `getDeclaredMethod` không có tham số lọc return type. Khi đó, cần liệt kê và lọc `getReturnType()` theo yêu cầu.
+- `getMethod("save", String.class)` differs from `getMethod("save", int.class)`.
+- If you need `inherited()`, `Child.class.getMethod("inherited")` can find it.
+- `Child.class.getDeclaredMethod("inherited")` will throw `NoSuchMethodException` because that method is declared on `Parent`.
+- `Child.class.getMethod("secret")` will throw `NoSuchMethodException` because `secret` is not public.
+- If bytecode contains multiple methods with the same name and parameter types but different return types, `getDeclaredMethod` has no parameter to filter return types. In that case, enumerate and filter `getReturnType()` as needed.
 
-**Tìm thấy method không đồng nghĩa có quyền gọi method.** Việc thực thi qua `Method.invoke` vẫn chịu kiểm tra quyền truy cập theo class, package và module.
+**Finding a method does not mean you have permission to invoke it.** Execution via `Method.invoke` is still subject to access checks by class, package, and module.
 
-## 6. Sắp xếp để hiển thị ổn định
+## 6. Sorting for stable output
 
-Khi cần tạo report hoặc danh sách phương thức dễ diff, hãy sort bằng một key có ý nghĩa, chẳng hạn:
+When generating reports or diff-friendly method lists, sort using a meaningful key, such as:
 
 ```text
 declaring-class#method-name(param-type-1,param-type-2):return-type
 ```
 
-Ví dụ:
+Example:
 
 ```text
 example.Child#save(int):void
@@ -270,14 +270,14 @@ example.Child#save(java.lang.String):void
 example.Parent#inherited():java.lang.String
 ```
 
-Key nên chứa:
+The key should include:
 
-1. `getDeclaringClass()` — phân biệt method cùng tên khai báo ở các class/interface.
-2. `getName()` — tên method.
-3. `getParameterTypes()` — loại từng tham số, **đúng thứ tự khai báo**.
-4. `getReturnType()` — phân biệt trường hợp có cùng tên và parameter types nhưng return type khác nhau ở mức JVM.
+1. `getDeclaringClass()` — distinguishes same-named methods declared in different classes/interfaces.
+2. `getName()` — method name.
+3. `getParameterTypes()` — each parameter type, **in exact declaration order**.
+4. `getReturnType()` — distinguishes cases with identical name and parameter types but different return types at the JVM level.
 
-Sắp xếp mẫu:
+Sample sort:
 
 ```java
 Comparator<Method> bySignature =
@@ -293,23 +293,23 @@ Arrays.stream(methods)
                         ReflectionOrderDemo.signature(m)));
 ```
 
-### 6.1. Key hiển thị khác identity runtime
+### 6.1. Display key vs. runtime identity
 
-Key chuỗi trên phù hợp để in tài liệu cho một tập class đã xác định. Nhưng tên class **không chứa class loader identity**. Hai class khác nhau được nạp bởi hai loader khác nhau có thể có cùng binary name; khi ấy, hai `Method` khác nhau cũng có thể sinh cùng key chuỗi.
+The string key above works well for printing documentation for a known set of classes. However, class names **do not include class loader identity**. Two different classes loaded by two different class loaders can share the same binary name; in that case, two different `Method` objects could produce the same string key.
 
-Nếu mục tiêu là so sánh đối tượng reflection trong cùng JVM, dùng `Method.equals` hoặc cấu trúc dựa trên `Class<?>` thay vì coi chuỗi descriptor là identity toàn cục.
+If the goal is to compare reflection objects within the same JVM, use `Method.equals` or structures keyed by `Class<?>` rather than treating a descriptor string as a global identity.
 
-Với artifact cần so sánh giữa nhiều lần chạy, hãy xác định chính xác đầu vào: phiên bản JDK, compiler, classpath/module path, class loaders và cấu hình plugin. Sort chỉ giúp trình bày xác định, **không** khiến tập phương thức của các phiên bản khác nhau tự động giống nhau.
+For artifacts compared across multiple runs, pin down the exact inputs: JDK version, compiler, classpath/module path, class loaders, and plugin configuration. Sorting only makes presentation deterministic; it **does not** automatically make the method sets of different versions identical.
 
-### 6.2. Không dùng `toString()` làm hợp đồng ID máy đọc
+### 6.2. Do not use `toString()` as a machine-readable ID contract
 
-`Method.toString()` và `toGenericString()` hữu ích cho chẩn đoán. Tuy nhiên, nếu tạo key để hệ thống khác phân tích hoặc so sánh, nên dùng các thuộc tính reflection tường minh. `toGenericString()` còn đưa thông tin generic và throws clause vào chuỗi hiển thị, vốn không phải toàn bộ tiêu chí nhận dạng một JVM method.
+`Method.toString()` and `toGenericString()` are useful for diagnostics. However, if you generate keys for another system to parse or compare, use explicit reflection properties. `toGenericString()` also includes generics and `throws` clauses in the output string, which are not the full set of criteria identifying a JVM method.
 
-## 7. So sánh tập kết quả mà không dùng thứ tự
+## 7. Comparing result sets without relying on order
 
-### 7.1. Dùng `Set<Method>` khi quan tâm chính các method
+### 7.1. Use `Set<Method>` when caring about the exact methods
 
-`Method.equals` được định nghĩa dựa trên declaring class, tên method, formal parameter types và return type. Do đó, có thể so sánh hai lần liệt kê cùng một class trong cùng môi trường bằng tập hợp:
+`Method.equals` is defined based on declaring class, method name, formal parameter types, and return type. Therefore, you can compare two enumerations of the same class in the same environment using a set:
 
 ```java
 import java.lang.reflect.Method;
@@ -325,17 +325,17 @@ Set<Method> second = new HashSet<>(
 
 if (!first.equals(second)) {
     throw new AssertionError(
-            "Hai tập declared methods không khớp");
+            "Two declared method sets do not match");
 }
 ```
 
-Trong cùng tiến trình và với cùng class đã tải, hai tập phản ánh cùng metadata mặc dù mảng có thể được trả về theo thứ tự không xác định. `Set.equals` so sánh thành viên, không phụ thuộc thứ tự lặp.
+Within the same process and for the same loaded class, the two sets reflect identical metadata even though the arrays may be returned in an unspecified order. `Set.equals` compares membership, independent of iteration order.
 
-Đừng so sánh toàn bộ tập `getMethods()` của một class trên nhiều phiên bản JDK bằng một snapshot bất biến nếu không kiểm soát cả API kế thừa từ `Object` và các thư viện phụ thuộc: phiên bản mới có thể thêm hoặc thay đổi public methods.
+Do not compare the entire `getMethods()` set of a class across multiple JDK versions using an immutable snapshot unless you also control the inherited `Object` APIs and dependencies: newer versions may add or change public methods.
 
-### 7.2. So sánh theo các tính chất được yêu cầu
+### 7.2. Comparing by required properties
 
-Test nghiệp vụ thường nên xác minh **những phương thức thiết yếu phải tồn tại**, thay vì snapshot tất cả phương thức.
+Business tests should usually verify **that essential methods exist**, rather than snapshotting all methods.
 
 ```java
 import java.lang.reflect.Method;
@@ -355,37 +355,37 @@ static boolean contains(
 }
 ```
 
-Hàm này kiểm tra declaring class, name và parameter types. Nó phù hợp với những assertion minh họa dưới đây. Nếu cần phân biệt bytecode methods có cùng name/params nhưng return type khác, bổ sung `method.getReturnType()` vào điều kiện.
+This helper checks declaring class, name, and parameter types. It suits the illustrative assertions below. If you need to distinguish bytecode methods with identical name/params but different return types, add `method.getReturnType()` to the condition.
 
-Ví dụ kỳ vọng:
+Example expectations:
 
 ```java
 Method[] publicMethods = Child.class.getMethods();
 Method[] declared = Child.class.getDeclaredMethods();
 
 if (!contains(publicMethods, Parent.class, "inherited")) {
-    throw new AssertionError("Thiếu inherited()");
+    throw new AssertionError("Missing inherited()");
 }
 
 if (!contains(publicMethods, Named.class, "title")) {
-    throw new AssertionError("Thiếu default method title()");
+    throw new AssertionError("Missing default method title()");
 }
 
 if (!contains(declared, Child.class, "secret")) {
-    throw new AssertionError("Thiếu declared private method");
+    throw new AssertionError("Missing declared private method");
 }
 
 if (contains(declared, Parent.class, "inherited")) {
     throw new AssertionError(
-            "Declared methods không được gồm phương thức kế thừa");
+            "Declared methods must not include inherited methods");
 }
 ```
 
-Các assertion này không dựa vào thứ tự của `Method[]`, không giả định số lượng phương thức kế thừa từ `Object` và không cần biết compiler liệt kê overload theo cách nào.
+These assertions do not depend on the ordering of `Method[]`, do not assume the count of methods inherited from `Object`, and do not need to know how the compiler orders overloads.
 
-### 7.3. Cẩn thận với `Set<String>` chỉ chứa tên method
+### 7.3. Be careful with `Set<String>` containing only method names
 
-Ví dụ sau **làm mất thông tin overload**:
+The following example **loses overload information**:
 
 ```java
 Set<String> names = Arrays.stream(
@@ -394,15 +394,15 @@ Set<String> names = Arrays.stream(
         .collect(java.util.stream.Collectors.toSet());
 ```
 
-Hai method `save(String)` và `save(int)` sẽ cùng bị gộp thành một tên `save`. Tương tự, gộp theo tên và parameter types nhưng bỏ return type có thể mất thông tin về bridge methods.
+Both `save(String)` and `save(int)` collapse into a single name `save`. Likewise, grouping by name and parameter types while dropping return type can lose information about bridge methods.
 
-Nếu chỉ cần biết class có phương thức tên `save` thì cách trên đủ. Nếu cần kiểm kê API, cần key chi tiết hơn hoặc giữ nguyên các đối tượng `Method`.
+If you only need to know whether a class has a method named `save`, the above is sufficient. If you need an API inventory, you need a more detailed key or to retain the `Method` objects themselves.
 
-## 8. Bridge method và synthetic method: một lý do không tin thứ tự hay số lượng
+## 8. Bridge and synthetic methods: another reason not to trust order or count
 
-Compiler Java có thể thêm các method không hiện ra như khai báo độc lập trong source code. Hai API reflection có thể trả về chúng, đặc biệt `getDeclaredMethods()`.
+The Java compiler can add methods that do not appear as standalone declarations in source code. Both reflection APIs can return them, especially `getDeclaredMethods()`.
 
-Xét ví dụ generics:
+Consider a generics example:
 
 ```java
 import java.lang.reflect.Method;
@@ -418,7 +418,7 @@ public class BridgeDemo {
     static class TextSource implements Source<String> {
         @Override
         public String load() {
-            return "Xin chào";
+            return "Hello";
         }
     }
 
@@ -435,41 +435,41 @@ public class BridgeDemo {
 }
 ```
 
-Với `javac`, compiler thường sinh một bridge method `Object load()` bên cạnh `String load()` để nối hành vi override của generic interface sau type erasure. Vì vậy, reflection có thể thấy hai `Method` tên `load` không có parameter nhưng khác return type.
+With `javac`, the compiler typically generates a bridge method `Object load()` alongside `String load()` to bridge the overriding behavior of the generic interface after type erasure. Thus, reflection can see two `Method` objects named `load` with no parameters but different return types.
 
-Ví dụ kết quả thường thấy:
+Typical observed output:
 
 ```text
 return=java.lang.Object, bridge=true, synthetic=true
 return=java.lang.String, bridge=false, synthetic=false
 ```
 
-Đây là mô tả output minh họa theo cách compiler tạo bridge, không phải cam kết thứ tự gốc hoặc số lượng compiler-generated methods ở mọi công cụ biên dịch.
+This is illustrative output showing how the compiler generates bridges, not a guarantee of original order or the number of compiler-generated methods across all compilers.
 
-### 8.1. Vì sao return type phải nằm trong key?
+### 8.1. Why must the return type be included in the key?
 
-Tài liệu `getDeclaredMethods()` quy định rằng nếu class có nhiều method cùng tên và parameter types nhưng return types khác nhau, nó trả một `Method` cho **mỗi** method tương ứng.
+`getDeclaredMethods()` documentation specifies that if a class has multiple methods with the same name and parameter types but different return types, it returns a `Method` for **each** corresponding method.
 
-Ở Java source thông thường, không thể overload chỉ bằng return type. Nhưng bytecode, bridge methods và covariant return vẫn có thể tạo tập reflection như vậy. Vì thế:
+In regular Java source, you cannot overload solely by return type. However, bytecode, bridge methods, and covariant returns can still produce such a reflection set. Therefore:
 
-- Không dùng `Map<String, Method>` chỉ keyed theo method name để giữ một inventory đầy đủ.
-- Không dùng chỉ tên và parameter types để phân biệt toàn bộ JVM method metadata.
-- Nếu cần giữ tất cả, dùng `Method` hoặc key gồm return type.
-- Nếu muốn biểu diễn API source-level, đặt quy tắc lọc bridge/synthetic rõ ràng.
+- Do not use a `Map<String, Method>` keyed only by method name to hold a complete inventory.
+- Do not use only name and parameter types to distinguish all JVM method metadata.
+- If you need to keep all of them, use `Method` or a key that includes the return type.
+- If you want to represent the source-level API, define explicit filtering rules for bridge/synthetic methods.
 
-### 8.2. Có nên loại `isBridge()` và `isSynthetic()`?
+### 8.2. Should `isBridge()` and `isSynthetic()` be excluded?
 
-Tùy mục tiêu:
+It depends on your goal:
 
-| Mục tiêu | Xử lý bridge/synthetic |
+| Goal | Handling bridge/synthetic |
 | --- | --- |
-| Kiểm kê JVM metadata chính xác | Giữ lại |
-| So khớp JVM method descriptors | Giữ lại và phân biệt return type |
-| Sinh tài liệu hướng tới người dùng từ public source API | Có thể lọc bridge/synthetic theo chính sách |
-| Viết framework proxy, serializer, method interceptor | Cần hiểu vai trò bridge; không lọc vô điều kiện |
-| Sinh API manifest cần so diff | Ghi rõ chính sách lọc, compiler và môi trường |
+| Accurate inventory of JVM metadata | Keep them |
+| Matching JVM method descriptors | Keep them and distinguish return type |
+| Generating user-facing docs from public source API | Can filter bridge/synthetic per policy |
+| Writing proxy, serializer, or method interceptor frameworks | Must understand the bridge's role; do not filter unconditionally |
+| Generating diffable API manifests | Document the filtering policy, compiler, and environment |
 
-Ví dụ khi muốn liệt kê các phương thức public được khai báo trong class và loại phương thức compiler-generated:
+Example when wanting to list public methods declared in a class while excluding compiler-generated ones:
 
 ```java
 import java.lang.reflect.Modifier;
@@ -483,22 +483,22 @@ var publicSourceCandidates = Arrays.stream(
         .toList();
 ```
 
-Đây là **tập ứng viên** cho API source-level, không phải bảo đảm rằng nó đúng bằng mọi khai báo người lập trình viết trong source. Một số công cụ/compiler có thể tạo thêm cấu trúc khác; chính sách thực tế cần phù hợp với loại metadata ứng dụng muốn mô hình hóa.
+This is a **candidate set** for the source-level API, not a guarantee that it equals every declaration a programmer wrote in source. Some tools/compilers may generate other constructs; your actual policy must match the kind of metadata the application models.
 
-## 9. Sắp xếp không giải quyết xung đột nghiệp vụ
+## 9. Sorting does not resolve business conflicts
 
-Giả sử một framework quét tất cả method có annotation `@Handler` và đăng ký mỗi method vào một route. Nếu hai method cùng khai báo route `/users` thì việc sort theo tên chỉ khiến thứ tự đăng ký dự đoán được; nó không giải quyết xung đột route.
+Suppose a framework scans all methods annotated with `@Handler` and registers each method to a route. If two methods both declare route `/users`, sorting by name only makes registration order predictable; it does not resolve the route conflict.
 
-Hướng đúng:
+The right approach:
 
-1. Lọc method theo annotation và mức truy cập được chấp nhận.
-2. Chuẩn hóa route và method HTTP theo quy tắc framework.
-3. Nhóm các handler có cùng khóa route.
-4. Nếu một khóa có nhiều handler không được phép đồng tồn tại, **báo lỗi rõ ràng**.
-5. Nếu business rule có ưu tiên, đọc priority từ cấu hình/annotation.
-6. Sort cuối cùng để xuất log hoặc tài liệu tái lập được.
+1. Filter methods by annotation and accepted access level.
+2. Normalize routes and HTTP methods per framework rules.
+3. Group handlers sharing the same route key.
+4. If one key has multiple handlers that are not allowed to coexist, **report a clear error**.
+5. If a business rule defines priority, read priority from configuration/annotations.
+6. Sort at the end to produce reproducible logs or documentation.
 
-Ví dụ mẫu logic:
+Sample logic pattern:
 
 ```java
 var handlers = Arrays.stream(Child.class.getDeclaredMethods())
@@ -509,20 +509,20 @@ var handlers = Arrays.stream(Child.class.getDeclaredMethods())
         .toList();
 ```
 
-Danh sách có thứ tự minh bạch cho bước duyệt; **không** có nghĩa method đầu tiên là method có priority cao nhất. Muốn thứ tự xử lý theo nghiệp vụ, phải đưa tiêu chí nghiệp vụ vào comparator hoặc validation của hệ thống.
+The list has a transparent order for iteration; it **does not** mean the first method has the highest priority. For business processing order, put the business criteria into the comparator or system validation.
 
-## 10. Reflection và quyền truy cập: liệt kê không có nghĩa được gọi
+## 10. Reflection and access permission: listing does not mean callable
 
-`getDeclaredMethods()` cho phép quan sát metadata của các method `private` hoặc package-private; điều này không tự cấp quyền gọi chúng.
+`getDeclaredMethods()` lets you observe metadata of `private` or package-private methods; this does not automatically grant permission to invoke them.
 
-Trên JDK hiện đại có Java Platform Module System (JPMS):
+On modern JDKs with the Java Platform Module System (JPMS):
 
-- Lời gọi `Method.invoke(...)` vẫn kiểm tra access.
-- `setAccessible(true)` có thể ném `InaccessibleObjectException` nếu package của module không mở cho caller.
-- `trySetAccessible()` trả `false` khi không thể bật quyền truy cập.
-- `getMethods()` trả public methods, nhưng caller còn cần quyền truy cập vào declaring class và package thích hợp.
+- Calls to `Method.invoke(...)` still check access.
+- `setAccessible(true)` can throw `InaccessibleObjectException` if the module's package is not open to the caller.
+- `trySetAccessible()` returns `false` when access cannot be enabled.
+- `getMethods()` returns public methods, but the caller still needs access to the declaring class and appropriate package.
 
-Ví dụ đọc thông tin mà không phá encapsulation:
+Example of reading information without breaking encapsulation:
 
 ```java
 for (Method method : Child.class.getDeclaredMethods()) {
@@ -533,97 +533,97 @@ for (Method method : Child.class.getDeclaredMethods()) {
 }
 ```
 
-Framework nên ưu tiên contract public/exported rõ ràng hoặc các package được chủ module mở có chủ đích. Đừng coi `setAccessible(true)` hay tùy chọn khởi động phá encapsulation là giải pháp mặc định cho việc quét API.
+Frameworks should prefer explicit public/exported contracts or packages intentionally opened by the module owner. Do not treat `setAccessible(true)` or startup flags that break encapsulation as the default solution for API scanning.
 
-## 11. Ảnh hưởng của JEP 416 từ Java 18
+## 11. Impact of JEP 416 since Java 18
 
-**JEP 416 — Reimplement Core Reflection with Method Handles** thay đổi cách core reflection được triển khai từ Java 18 để giảm chi phí duy trì giữa hai hệ thống `java.lang.reflect` và `java.lang.invoke`.
+**JEP 416 — Reimplement Core Reflection with Method Handles** changed how core reflection is implemented starting in Java 18 to reduce maintenance cost between `java.lang.reflect` and `java.lang.invoke`.
 
-Đối với người dùng các API được tài liệu hóa, trọng tâm là:
+For users of documented APIs, the main points are:
 
-- `getMethods()` vẫn trả public member methods theo hợp đồng Java.
-- `getDeclaredMethods()` vẫn trả declared methods theo hợp đồng Java.
-- Không API nào cam kết thứ tự kết quả.
-- Code dựa trên **nội bộ không được tài liệu hóa** của reflection có thể không tương thích khi triển khai thay đổi.
-- Code dựa trên `Method`, modifiers, declaring class, parameter/return types và các quy tắc chính thức sẽ bền vững hơn qua JDK mới.
+- `getMethods()` still returns public member methods per the Java contract.
+- `getDeclaredMethods()` still returns declared methods per the Java contract.
+- Neither API promises result ordering.
+- Code relying on **undocumented internals** of reflection may become incompatible when the implementation changes.
+- Code relying on `Method`, modifiers, declaring class, parameter/return types, and official rules will be resilient across newer JDKs.
 
-Không nên sử dụng hack với nội bộ cũ của core reflection hoặc tham số workaround dành cho giai đoạn chuyển đổi JEP 416. Bài tập trung vào **hợp đồng public API còn áp dụng hiện nay**.
+Do not use hacks against old core reflection internals or workaround flags meant for the JEP 416 transition period. This lesson focuses on **public API contracts that still apply today**.
 
-## 12. Checklist kiểm tra code reflection
+## 12. Checklist for reviewing reflection code
 
-Khi review một đoạn code dùng `getMethods()` hoặc `getDeclaredMethods()`, hãy tự hỏi:
+When reviewing code that uses `getMethods()` or `getDeclaredMethods()`, ask yourself:
 
-| Câu hỏi | Dấu hiệu tốt |
+| Question | Good sign |
 | --- | --- |
-| Có dùng `methods[0]` để chọn hành vi không? | Không; tra cứu/filter bằng tiêu chí rõ ràng |
-| Có so sánh trực tiếp `Method[]` theo vị trí không? | Không; dùng Set hoặc comparator riêng khi thích hợp |
-| Có phân biệt declared và inherited không? | Có; chọn đúng API |
-| Có kiểm tra access level không? | Có; dùng `Modifier` khi cần |
-| Có nhận diện overload không? | Có; xét parameter types |
-| Có nhận diện bridge/synthetic không? | Có chính sách phù hợp |
-| Có xét return type khi lập descriptor JVM không? | Có |
-| Có nhầm `getDeclaringClass()` với class đang quét không? | Không |
-| Có dựa vào số lượng public Object methods cố định không? | Không |
-| Có snapshot output reflection qua nhiều JDK mà thiếu kiểm soát không? | Không |
-| Có kiểm tra module access trước khi invoke không? | Có |
-| Có dùng thứ tự reflection để quyết định priority không? | Không; business rule tường minh |
+| Does it use `methods[0]` to select behavior? | No; looks up/filters with explicit criteria |
+| Does it compare `Method[]` directly by index? | No; uses Set or an explicit comparator where appropriate |
+| Does it distinguish declared vs. inherited? | Yes; picks the right API |
+| Does it check access level? | Yes; uses `Modifier` when needed |
+| Does it handle overloads? | Yes; inspects parameter types |
+| Does it handle bridge/synthetic methods? | Has a clear policy |
+| Does it consider return type when building JVM descriptors? | Yes |
+| Does it confuse `getDeclaringClass()` with the scanned class? | No |
+| Does it rely on a fixed count of public Object methods? | No |
+| Does it snapshot reflection output across multiple JDKs without control? | No |
+| Does it check module access before invoking? | Yes |
+| Does it use reflection order to decide priority? | No; explicit business rules |
 
-### Những nhận định sai hay gặp
+### Common misconceptions
 
-- **“Reflection giữ thứ tự khai báo trong source.”** API không hứa điều đó.
-- **“`getMethods()` bằng `getDeclaredMethods()` lọc public.”** Sai vì phạm vi kế thừa và quy tắc most-specific khác nhau.
-- **“Hai method cùng tên là trùng nhau.”** Có thể là overload.
-- **“Tên + parameter types luôn xác định duy nhất mọi `Method` được trả về.”** Bridge và JVM return types có thể phá giả định.
-- **“`getDeclaredMethods()` chỉ chứa method nhìn thấy trong source.”** Có thể có bridge/synthetic methods.
-- **“Sort xong thì framework có priority đúng.”** Sort chỉ tạo thứ tự, không tự xác lập nghiệp vụ.
-- **“Lấy được Method private thì invoke được.”** Quyền truy cập vẫn chịu kiểm tra.
+- **"Reflection preserves declaration order in source."** The API makes no such promise.
+- **"`getMethods()` equals `getDeclaredMethods()` filtered to public."** False because inheritance scope and most-specific selection rules differ.
+- **"Two methods with the same name are duplicates."** They may be overloads.
+- **"Name + parameter types always uniquely identify every returned `Method`."** Bridges and JVM return types can break that assumption.
+- **"`getDeclaredMethods()` only contains methods visible in source."** Bridge/synthetic methods can be present.
+- **"Once sorted, the framework has the right priority."** Sorting only creates an order; it does not establish business rules.
+- **"Once you get a private Method, you can invoke it."** Access rights are still checked.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Bài 1.** Vì sao không nên chọn `getDeclaredMethods()[0]` để lấy method đầu tiên viết trong source?
+**Exercise 1.** Why should you not pick `getDeclaredMethods()[0]` to get the first method written in source?
 
-*Đáp án:* `getDeclaredMethods()` không bảo đảm thứ tự kết quả; vị trí 0 không mang nghĩa thứ tự khai báo hoặc mức ưu tiên.
+*Answer:* `getDeclaredMethods()` does not guarantee result order; index 0 carries no meaning of declaration order or priority.
 
-**Bài 2.** Muốn liệt kê public method được kế thừa từ superclass và interface, chọn API nào?
+**Exercise 2.** To list public methods inherited from a superclass and interfaces, which API should you choose?
 
-*Đáp án:* `getMethods()`. Nó trả public member methods theo các quy tắc kế thừa và chọn most-specific.
+*Answer:* `getMethods()`. It returns public member methods according to inheritance and most-specific selection rules.
 
-**Bài 3.** `getDeclaredMethods()` có trả về private method của class không? Có trả method public từ superclass mà class không override không?
+**Exercise 3.** Does `getDeclaredMethods()` return private methods of a class? Does it return public methods from a superclass that the class does not override?
 
-*Đáp án:* Có private method được khai báo tại class. Không có method chỉ được kế thừa từ superclass.
+*Answer:* It includes private methods declared on the class. It does not include methods only inherited from a superclass.
 
-**Bài 4.** Muốn phân biệt `save(String)` với `save(int)` nên dùng điều gì?
+**Exercise 4.** How should you distinguish `save(String)` from `save(int)`?
 
-*Đáp án:* Kiểm tra `getParameterTypes()` hoặc gọi `getMethod("save", String.class)` / `getMethod("save", int.class)`.
+*Answer:* Inspect `getParameterTypes()` or call `getMethod("save", String.class)` / `getMethod("save", int.class)`.
 
-**Bài 5.** Vì sao key chỉ gồm tên và parameter types có thể thiếu thông tin khi kiểm kê toàn bộ JVM methods?
+**Exercise 5.** Why can a key containing only name and parameter types miss information when inventorying all JVM methods?
 
-*Đáp án:* Class file có thể chứa nhiều method cùng tên và parameter types nhưng khác return type, thường gặp trong bridge methods. Key đầy đủ cần thêm return type và declaring class khi phù hợp.
+*Answer:* A class file can contain multiple methods with the same name and parameter types but different return types, commonly seen in bridge methods. A complete key needs return type and declaring class where appropriate.
 
-**Bài 6.** Muốn so sánh hai mảng `Method[]` mà không phụ thuộc thứ tự, có thể dùng gì?
+**Exercise 6.** If you want to compare two `Method[]` arrays without depending on order, what can you use?
 
-*Đáp án:* Chuyển thành `Set<Method>` rồi so sánh tập hợp, hoặc chuẩn hóa thành một danh sách descriptor rồi sort trước khi so sánh. Chọn cách nào tùy yêu cầu giữ tất cả metadata và cách xác định identity.
+*Answer:* Convert them to `Set<Method>` and compare sets, or normalize into a list of descriptors and sort before comparing. Which approach to choose depends on whether you need all metadata and how identity is defined.
 
-**Bài 7.** Nếu framework phát hiện hai handler cùng route, có nên chọn handler xuất hiện đầu tiên sau khi sort tên method không?
+**Exercise 7.** If a framework detects two handlers for the same route, should it pick the handler appearing first after sorting by method name?
 
-*Đáp án:* Không. Cần phát hiện conflict và báo lỗi hoặc dùng quy tắc priority nghiệp vụ đã công bố; thứ tự chữ cái không phải priority.
+*Answer:* No. It should detect the conflict and report an error or use published business priority rules; alphabetical order is not priority.
 
-**Bài 8.** JEP 416 của Java 18 có làm `getMethods()` trả theo thứ tự ổn định không?
+**Exercise 8.** Does Java 18's JEP 416 make `getMethods()` return elements in a stable order?
 
-*Đáp án:* Không. JEP 416 là thay đổi triển khai core reflection; hợp đồng API vẫn không bảo đảm thứ tự.
+*Answer:* No. JEP 416 is a core reflection implementation change; the API contract still guarantees no ordering.
 
-## 14. Ghi nhớ
+## 14. Summary
 
-`getMethods()` trả các public member methods, bao gồm phương thức khai báo trực tiếp và được kế thừa theo quy tắc Java. `getDeclaredMethods()` trả mọi phương thức khai báo tại chính kiểu đó, kể cả non-public, nhưng không bao gồm phương thức kế thừa. Cả hai mảng `Method[]` **không có thứ tự được bảo đảm**.
+`getMethods()` returns public member methods, including directly declared and inherited methods according to Java rules. `getDeclaredMethods()` returns all methods declared directly on that type, including non-public ones, but excluding inherited methods. Both `Method[]` arrays **have no guaranteed order**.
 
-Hãy tra cứu bằng tên/parameter types khi biết method đích, dùng `Set<Method>` khi cần so sánh không phụ thuộc thứ tự, và sort theo key chứa declaring class, method name, parameters, return type khi cần báo cáo ổn định. Lưu ý bridge/synthetic methods, access control và khác biệt giữa thứ tự hiển thị với quy tắc nghiệp vụ.
+Look up by name/parameter types when the target method is known, use `Set<Method>` when order-independent comparison is needed, and sort by a key containing declaring class, method name, parameters, and return type when stable reports are required. Watch out for bridge/synthetic methods, access control, and the difference between display order and business rules.
 
-Java 18 thay đổi triển khai reflection qua JEP 416, nhưng nguyên tắc này vẫn đúng trên JDK hiện đại: **phụ thuộc hợp đồng public API, không phụ thuộc thứ tự quan sát được hoặc chi tiết nội bộ triển khai**.
+Java 18 changed the reflection implementation via JEP 416, but this principle remains true on modern JDKs: **rely on public API contracts, not on observed order or internal implementation details**.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Oracle Java SE 24 — Class: getMethods(), getDeclaredMethods(), getMethod(), getDeclaredMethod()](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Class.html).
 - [Oracle Java SE 24 — Method: declaring class, parameter types, return type, equals, isBridge, isSynthetic](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/reflect/Method.html).
 - [Oracle Java SE 24 — Modifier](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/reflect/Modifier.html).
-- [Oracle Java SE 24 — AccessibleObject: access rules và trySetAccessible](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
+- [Oracle Java SE 24 — AccessibleObject: access rules and trySetAccessible](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
 - [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).

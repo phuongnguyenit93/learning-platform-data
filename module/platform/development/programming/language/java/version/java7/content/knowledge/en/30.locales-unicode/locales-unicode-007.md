@@ -1,25 +1,25 @@
-# Currency: tên hiển thị và mã tiền tệ dạng số trong Java
+# Currency: Display Names and Numeric Currency Codes in Java
 
-**Chủ đề:** Java 7 — Locale và Unicode  
-**Bài học:** Currency: tên hiển thị và mã tiền tệ dạng số  
-**Phiên bản:** Java 17+; những API `java.util.Currency.getDisplayName(Locale)` và `getNumericCode()` được thêm ở Java 7 vẫn **hiện hành**. `getNumericCodeAsString()` được bổ sung từ Java 9 và nên ưu tiên khi cần một mã số ISO 4217 chính xác ba ký tự. Nội dung không sử dụng kỹ thuật đã lỗi thời/legacy; các ví dụ biên dịch được bằng JDK 17+, không cần thư viện ngoài.
+**Topic:** Java 7 — Locale and Unicode  
+**Lesson:** Currency: display names and numeric currency codes  
+**Version:** Java 17+; the `java.util.Currency.getDisplayName(Locale)` and `getNumericCode()` APIs added in Java 7 remain **current**. `getNumericCodeAsString()` was added in Java 9 and should be preferred when an exact three-character ISO 4217 numeric code is needed. This content avoids deprecated/legacy techniques; examples compile with JDK 17+ without external libraries.
 
-## 1. Cần phân biệt ba ý nghĩa của “tên tiền tệ”
+## 1. Distinguish Three Meanings of "Currency Name"
 
-Khi phần mềm hiển thị một số tiền cho người dùng, thường có ít nhất ba biểu diễn liên quan đến **cùng một đơn vị tiền tệ**:
+When software displays a monetary amount to a user, there are typically at least three representations related to **the same currency unit**:
 
-1. **Mã chữ ISO 4217:** ví dụ `USD`, `VND`, `AUD`. Đây là định danh dạng ba chữ cái, phù hợp trao đổi dữ liệu giữa các hệ thống.
-2. **Mã số ISO 4217:** ví dụ `840`, `704`, `036`. Đây là mã định danh ba chữ số, **không phải số tiền, tỷ giá hay số chữ số thập phân**.
-3. **Tên hiển thị bản địa hóa:** ví dụ USD có thể được hiển thị là `US Dollar` với `Locale.US` và `Đô la Mỹ` với locale tiếng Việt theo dữ liệu bản địa hóa của JDK đang chạy.
+1. **ISO 4217 alphabetic code:** e.g. `USD`, `VND`, `AUD`. This is a three-letter identifier suited for data exchange between systems.
+2. **ISO 4217 numeric code:** e.g. `840`, `704`, `036`. This is a three-digit identifier, **not a monetary amount, exchange rate, or fraction-digit count**.
+3. **Localized display name:** e.g., USD may be displayed as `US Dollar` for `Locale.US` and `Đô la Mỹ` for a Vietnamese locale depending on the running JDK's localization data.
 
-Một biểu diễn thứ tư là **ký hiệu tiền tệ** — `$`, `₫`, `¥`, `€`… — nhưng ký hiệu có thể dùng chung giữa nhiều đồng tiền hoặc thay đổi tùy locale; không dùng nó làm ID.
+A fourth representation is the **currency symbol** — `$`, `₫`, `¥`, `€`… — yet symbols can be shared across multiple currencies or vary by locale; never use them as IDs.
 
-**`Currency` chỉ mô tả đơn vị tiền tệ** (ISO code, name/symbol, minor units); bản thân nó không chứa giá trị tiền, không tính tỷ giá và không xác minh giao dịch thanh toán. Nếu ứng dụng nhận “12.50 USD”, số `12.50` nên được lưu trong `BigDecimal` hoặc một kiểu money chuyên biệt, còn `USD` là định danh của `Currency`.
+**`Currency` describes only the currency unit** (ISO code, name/symbol, minor units); it holds no monetary amount, computes no FX rates, and validates no payment transactions. If an application receives "12.50 USD," the number `12.50` belongs in `BigDecimal` or a dedicated money type, while `USD` identifies the `Currency`.
 
-### 1.1. Cách nhìn đúng về dữ liệu
+### 1.1. The Right Way to View the Data
 
 ```text
-                  Một Currency: USD
+                  A Currency: USD
                          |
       +------------------+--------------------+
       |                  |                    |
@@ -27,51 +27,51 @@ getCurrencyCode()  getNumericCode()  getDisplayName(locale)
       |                  |                    |
      "USD"              840          "US Dollar" / "Đô la Mỹ" ...
       |                  |                    |
-  định danh chữ     định danh số       nhãn hiển thị cho UI
+ alphabetic ID       numeric ID       UI display label
       |
-      +-- getSymbol(locale) -> ký hiệu phụ thuộc ngữ cảnh
-      +-- getDefaultFractionDigits() -> minor unit gợi ý, không là tỷ giá
+      +-- getSymbol(locale) -> context-dependent symbol
+      +-- getDefaultFractionDigits() -> suggested minor units, not FX rate
 ```
 
-**Trọng tâm bài:** hiểu rõ `Currency.getDisplayName(Locale)` và **mã tiền tệ dạng số**, bao gồm tình huống mã số có số `0` đầu, mối quan hệ với `Locale` và Unicode, những lỗi định dạng/lưu trữ thường gặp và các cách dùng API đúng trong ứng dụng hiện đại.
+**Lesson focus:** understanding `Currency.getDisplayName(Locale)` and **numeric currency codes**, including leading-zero numeric codes, relationships with `Locale` and Unicode, common formatting/storage pitfalls, and proper API usage in modern applications.
 
-## 2. API java.util.Currency còn được hỗ trợ
+## 2. Currently Supported java.util.Currency APIs
 
-`java.util.Currency` là `final class` trong `java.base`. Nó có cơ chế quản lý instance theo từng code, không có public constructor; lấy qua các factory `Currency.getInstance(...)`.
+`java.util.Currency` is a `final class` in `java.base`. It manages singleton instances per currency code with no public constructor; obtain instances via `Currency.getInstance(...)` factories.
 
-| Method | Kết quả và ý nghĩa | Lưu ý |
+| Method | Result and meaning | Notes |
 | --- | --- | --- |
-| `getInstance("USD")` | Lấy Currency theo mã chữ ISO 4217 | Code phải được JDK hỗ trợ; input sai → exception |
-| `getInstance(Locale.US)` | Lấy tiền tệ gắn với vùng/lãnh thổ của locale | Khác việc dịch tên; có thể trả `null` cho vùng không có tiền tệ |
-| `getCurrencyCode()` | `String` mã chữ như `USD` | ID để lưu/trao đổi dữ liệu |
-| `getNumericCode()` | `int` như `36` cho AUD | Có từ Java 7; **không giữ số 0 đầu** |
-| `getNumericCodeAsString()` | `String` ba chữ số như `036` | Có từ Java 9; **giữ đủ ba ký tự** |
-| `getDisplayName()` | Tên hiển thị theo default `DISPLAY` locale | Có từ Java 7; phụ thuộc global display locale |
-| `getDisplayName(Locale locale)` | Tên hiển thị theo locale chỉ định | Nên ưu tiên cho request/user cụ thể |
-| `getSymbol(Locale locale)` | Ký hiệu của đơn vị tiền tệ trong locale | Ký hiệu không bảo đảm duy nhất |
-| `getDefaultFractionDigits()` | Số chữ số sau dấu phân cách theo default minor unit | Có thể trả `-1` cho pseudo-currency |
-| `getAvailableCurrencies()` | Tập codes mà runtime biết | Có thể chứa code cũ/không còn giao dịch |
-| `toString()` | Mã chữ ISO 4217 | Không phải tên hiển thị |
+| `getInstance("USD")` | Gets Currency by ISO 4217 alphabetic code | Code must be supported by JDK; invalid input → exception |
+| `getInstance(Locale.US)` | Gets currency tied to locale's country/region | Different from translating names; may return `null` for territories without a currency |
+| `getCurrencyCode()` | `String` alphabetic code like `USD` | ID for storage and data exchange |
+| `getNumericCode()` | `int` like `36` for AUD | Since Java 7; **drops leading zeros** |
+| `getNumericCodeAsString()` | Three-digit `String` like `036` | Since Java 9; **preserves all three digits** |
+| `getDisplayName()` | Display name per default `DISPLAY` locale | Since Java 7; depends on global display locale |
+| `getDisplayName(Locale locale)` | Display name per specified locale | Prefer for per-request/user context |
+| `getSymbol(Locale locale)` | Currency symbol in the specified locale | Symbols are not guaranteed unique |
+| `getDefaultFractionDigits()` | Default minor-unit decimal digits | Can return `-1` for pseudo-currencies |
+| `getAvailableCurrencies()` | Set of codes known to runtime | May contain obsolete or non-transactable codes |
+| `toString()` | ISO 4217 alphabetic code | Not a display name |
 
-**Về mốc phiên bản:** Java 7 đã có `getNumericCode()`, `getDisplayName()` và `getDisplayName(Locale)`. `getNumericCodeAsString()` xuất hiện **từ Java 9** — vì vậy dự án chạy Java 17+ nên dùng phương thức hiện đại này khi cần đúng chuỗi ba chữ số; không viết bài Java 7 mà khẳng định method đó tồn tại từ Java 7.
+**Version milestones:** Java 7 introduced `getNumericCode()`, `getDisplayName()`, and `getDisplayName(Locale)`. `getNumericCodeAsString()` appeared **in Java 9** — projects on Java 17+ should use this modern method when an exact three-character string is needed; do not claim in a Java 7 lesson that `getNumericCodeAsString()` existed in Java 7.
 
-### 2.1. Định danh tiền tệ khác dữ liệu ngôn ngữ
+### 2.1. Currency Identity Differs from Linguistic Data
 
-`Currency.getInstance("USD")` không mang theo ngôn ngữ English/Vietnamese. Tên chỉ xuất hiện khi bạn hỏi `currency.getDisplayName(locale)`. Cùng một Currency có thể có tên khác nhau với các locale khác nhau, nhưng code `USD` và numeric code `840` không thay đổi chỉ vì đổi ngôn ngữ hiển thị.
+`Currency.getInstance("USD")` carries neither English nor Vietnamese. A name appears only when you query `currency.getDisplayName(locale)`. The same Currency has different names across locales, while code `USD` and numeric code `840` never change when display language changes.
 
-### 2.2. Không tạo object Currency bằng new
+### 2.2. Do Not Instantiate Currency with new
 
-Không có public `new Currency(...)`. Nếu cần một đơn vị tiền tệ được JDK biết tới, dùng:
+There is no public `new Currency(...)`. To obtain a JDK-recognized currency unit, use:
 
 ```java
 Currency currency = Currency.getInstance("VND");
 ```
 
-Đây là **snippet** trong class có `import java.util.Currency;`. `Currency` được thiết kế để cùng mã tiền tệ chỉ có một instance do factory quản lý; không tự tự định nghĩa/deserialize một object giả thay vì dùng factory.
+This is a **snippet** inside a class with `import java.util.Currency;`. `Currency` is designed so each currency code has a single factory-managed instance; never craft or deserialize a fake object instead of using the factory.
 
-## 3. Chương trình 1 — mã chữ, mã số và bản sắc Currency
+## 3. Program 1 — Alphabetic Code, Numeric Code, and Currency Identity
 
-Tạo file `CurrencyBasicDemo.java`:
+Create file `CurrencyBasicDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -94,7 +94,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyBasicDemo.java
 java CurrencyBasicDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 code=USD
@@ -104,25 +104,25 @@ same-currency-instance=true
 toString-is-code=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `getInstance("USD")` chọn đơn vị USD trực tiếp.
-- `getInstance(Locale.US)` tìm tiền tệ theo vùng US; trong dữ liệu hiện hành là USD.
-- Cả hai factory trả cùng object Currency cho cùng code.
-- `getCurrencyCode()` trả mã chữ; `getNumericCode()` trả số nguyên; `getNumericCodeAsString()` trả chuỗi ba ký tự.
-- `toString()` là code `USD`; **không thay thế `getDisplayName(locale)`** trong một UI đa ngôn ngữ.
+- `getInstance("USD")` selects USD directly.
+- `getInstance(Locale.US)` looks up the currency for region US; in current data that is USD.
+- Both factories return the exact same `Currency` instance for the same code.
+- `getCurrencyCode()` returns the alphabetic code; `getNumericCode()` returns an integer; `getNumericCodeAsString()` returns a three-character string.
+- `toString()` returns code `USD`; **it does not substitute for `getDisplayName(locale)`** in a multilingual UI.
 
-**Không suy rằng `getInstance(Locale)` phải luôn trả một currency**: một số vùng lãnh thổ không có đơn vị tiền tệ hoặc dữ liệu runtime có thể thay đổi theo thời gian.
+**Do not assume `getInstance(Locale)` always returns a currency**: some territories have no currency, and runtime data can change over time.
 
-## 4. ISO 4217 numeric code: số 36 không phải chuỗi "036"
+## 4. ISO 4217 Numeric Code: Number 36 Is Not String "036"
 
-Đây là lỗi quan trọng nhất khi dùng mã số tiền tệ.
+This is the most critical pitfall when working with numeric currency codes.
 
-ISO 4217 có **numeric currency code ba chữ số**. Một số mã bắt đầu bằng `0`. Nhưng `int` không ghi nhớ độ rộng ban đầu: giá trị `036` nếu diễn giải theo “số nguyên” về mặt ý nghĩa chỉ còn `36`.
+ISO 4217 defines **three-digit numeric currency codes**. Some codes start with `0`. Yet an `int` does not retain leading padding: `036` as an integer has value `36`.
 
-Ví dụ thường dùng:
+Common examples:
 
-| Mã chữ | Mã số ISO 4217 dạng text | `getNumericCode()` | `getNumericCodeAsString()` |
+| Alphabetic code | Text ISO 4217 numeric code | `getNumericCode()` | `getNumericCodeAsString()` |
 | --- | --- | ---: | --- |
 | `USD` | `840` | `840` | `"840"` |
 | `VND` | `704` | `704` | `"704"` |
@@ -132,19 +132,19 @@ Ví dụ thường dùng:
 | `KWD` | `414` | `414` | `"414"` |
 | `XXX` | `999` | `999` | `"999"` |
 
-**Bảng là các mã cụ thể được JDK thử nghiệm hỗ trợ; mọi danh mục currency và country assignment phải được cập nhật theo ISO/JDK hiện hành.** Không hard-code toàn bộ bảng tiền tệ thế giới rồi dùng mãi mãi.
+**The table shows specific codes supported by the tested JDK; any catalog of currencies and country assignments must follow current ISO/JDK updates.** Never hardcode a static table of world currencies permanently.
 
-### 4.1. Khi nào lấy int và khi nào lấy String?
+### 4.1. When to Use int vs. String?
 
-- Nếu một API nội bộ thật sự định nghĩa numeric currency ID dưới dạng **number** và không yêu cầu giữ ký tự số 0 đầu, có thể dùng `getNumericCode()`.
-- Nếu giao thức trao đổi hoặc cơ sở dữ liệu yêu cầu **đúng ba chữ số ISO**, dùng `getNumericCodeAsString()`.
-- Nếu đang dùng Java 7/8 cũ trong môi trường phải hỗ trợ legacy, có thể zero-pad với `String.format(Locale.ROOT, "%03d", getNumericCode())`; nhưng bài tập trung Java 17+, nên **không cần fallback lỗi thời**.
-- Không tính toán `036 + 1` như “mã tiền tệ tiếp theo”: numeric code chỉ là **ID**, không chứa thứ tự nghiệp vụ.
-- Không coi numeric code là country ISO 3166 numeric code; dù dữ liệu có liên quan lịch sử, **hai bộ định danh không phải một loại**.
+- If an internal API truly defines numeric currency ID as an **integer** and does not require leading zeros, `getNumericCode()` can work.
+- If an exchange protocol or database schema requires **exact three ISO digits**, use `getNumericCodeAsString()`.
+- On legacy Java 7/8 environments that must be supported, you can zero-pad via `String.format(Locale.ROOT, "%03d", getNumericCode())`; this lesson targets Java 17+, so **legacy workarounds are unnecessary**.
+- Never compute `036 + 1` as "the next currency": numeric codes are **identifiers**, not arithmetic sequences.
+- Never equate currency numeric codes with ISO 3166 numeric country codes; despite historical ties, **they are two distinct identifier sets**.
 
-### 4.2. Chương trình 2 — giữ số 0 đầu
+### 4.2. Program 2 — Preserving Leading Zeros
 
-Tạo `CurrencyLeadingZeroDemo.java`:
+Create `CurrencyLeadingZeroDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -172,7 +172,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyLeadingZeroDemo.java
 java CurrencyLeadingZeroDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 AUD-int=36
@@ -183,21 +183,21 @@ zero-pad-match=true
 all-three-digits=true
 ```
 
-**Vì sao cách này đáng học?** Nếu một hệ thống gửi `"036"` mà hệ thống nhận parse thành int rồi serialize lại thành `"36"`, định danh không còn đúng schema ISO dạng ba chữ số. Trong XML/JSON, hãy giữ numeric code dạng **string** khi giao thức yêu cầu fixed width; không lẫn chuỗi ba chữ số với giá trị monetary amount.
+**Why does this matter?** If one system sends `"036"` and the receiver parses it as an `int` then serializes it back as `"36"`, the identifier violates the fixed-width three-digit ISO schema. In XML/JSON, keep numeric codes as **strings** when fixed width is required, and never confuse the three-digit string with a monetary amount.
 
-### 4.3. Tránh phụ thuộc default locale khi format numeric ID
+### 4.3. Avoid Default-Locale Dependence When Formatting Numeric IDs
 
-`String.format("%03d", n)` có thể chịu tác động locale/default formatting. Nếu phải định dạng thủ công, truyền `Locale.ROOT`. Nhưng với Java 17+ ưu tiên `getNumericCodeAsString()`: đơn giản, đúng contract, không phụ thuộc default display locale của hệ thống.
+`String.format("%03d", n)` can be affected by default locale formatting. If manual formatting is ever needed, pass `Locale.ROOT`. On Java 17+, prefer `getNumericCodeAsString()`: it is concise, matches the contract, and does not depend on the system's default display locale.
 
-## 5. getDisplayName(Locale): tên phù hợp với ngôn ngữ UI
+## 5. getDisplayName(Locale): Names Matching the UI Language
 
-`Currency.getDisplayName(Locale locale)` trả tên tiền tệ **phù hợp để hiển thị** bằng locale được yêu cầu. Ví dụ cùng USD có thể được hiển thị khác nhau cho tiếng Anh và tiếng Việt.
+`Currency.getDisplayName(Locale locale)` returns a currency name **suitable for display** in the requested locale. For example, USD can appear differently in English vs. Vietnamese.
 
-**Điều mà API bảo đảm:** tên hiển thị thích hợp theo locale nếu dữ liệu có; nếu không tìm thấy tên thích hợp, **trả về mã chữ ISO 4217**. API không hứa một chuỗi văn bản cụ thể sẽ luôn như nhau trên mọi JDK, locale provider hay mọi năm.
+**What the API guarantees:** an appropriate display name for the locale if data exists; otherwise **it falls back to the ISO 4217 alphabetic code**. The API does not promise that any exact text string remains identical across all JDKs, locale providers, or years.
 
-### 5.1. Chương trình 3 — xem tên USD bằng English và tiếng Việt
+### 5.1. Program 3 — Viewing USD Names in English and Vietnamese
 
-Tạo `CurrencyDisplayNamesDemo.java`:
+Create `CurrencyDisplayNamesDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -222,7 +222,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyDisplayNamesDemo.java
 java CurrencyDisplayNamesDemo
 ```
 
-**stdout đã kiểm thử trên JDK có dữ liệu CLDR tiếng Việt:**
+**Verified stdout on a JDK with Vietnamese CLDR data:**
 
 ```text
 english-name=US Dollar
@@ -231,53 +231,53 @@ both-nonempty=true
 identifier-unchanged=true
 ```
 
-**Quan trọng:** hai dòng tên hiển thị là **đầu ra từ bộ dữ liệu locale của JDK trong lần chạy thử**, không phải chuỗi cứng để assert trên mọi phiên bản. Nếu JDK/CLDR thay đổi thuật ngữ, chính tả, dấu hoặc format bản địa hóa, bản dịch có thể khác mà API vẫn đúng. Tránh unit test `assertEquals("Đô la Mỹ", usd.getDisplayName(vi))` trừ khi đang kiểm soát cố định locale data version và đó chính là đối tượng kiểm thử.
+**Important:** those two display-name lines are **outputs from the JDK's locale dataset in that test run**, not hardcoded constants to assert across every version. If JDK/CLDR updates terminology, spelling, diacritics, or localization style, the wording can change while the API remains correct. Avoid unit tests like `assertEquals("Đô la Mỹ", usd.getDisplayName(vi))` unless you pin the locale data version and specifically intend to test that data.
 
-### 5.2. Không suy tiền tệ từ ngôn ngữ hiển thị
+### 5.2. Do Not Infer Currency from Display Language
 
-`Locale.forLanguageTag("vi-VN")` có thể là locale hiển thị của một người dùng Việt Nam, nhưng người đó vẫn có thể trả USD. Vì vậy:
+`Locale.forLanguageTag("vi-VN")` may be a Vietnamese user's display locale, yet that user can still pay in USD. Thus:
 
 ```java
 Currency chargeCurrency = Currency.getInstance("USD");
 String label = chargeCurrency.getDisplayName(Locale.forLanguageTag("vi-VN"));
 ```
 
-đúng khi muốn **hiển thị USD bằng tiếng Việt**. Thay thành `Currency.getInstance(Locale.forLanguageTag("vi-VN"))` lại chọn **VND theo vùng** — đó là một bước **thay đổi đơn vị tiền tệ**, không phải dịch tên.
+is right when you want to **display USD in Vietnamese**. Calling `Currency.getInstance(Locale.forLanguageTag("vi-VN"))` instead selects **VND by region**—that **changes the currency unit**, rather than translating the name.
 
-### 5.3. Tên hiển thị không phải định danh bền vững
+### 5.3. Display Names Are Not Durable Identifiers
 
-Không lưu “US Dollar” hoặc “Đô la Mỹ” làm key trong database/bộ định tuyến payment. Các chuỗi có thể thay đổi do:
+Never store "US Dollar" or "Đô la Mỹ" as a database or payment-routing key. Strings can vary due to:
 
-- Ngôn ngữ, vùng, variant hoặc Unicode extensions của locale.
-- Bản dịch từ CLDR, bản vá dữ liệu locale/JDK.
-- Lựa chọn locale provider ở runtime.
-- Fallback khi thiếu bản dịch.
-- Yêu cầu copywriting/UI của sản phẩm.
+- Language, region, variant, or Unicode extensions in the locale.
+- CLDR translations and JDK/locale data patches.
+- Runtime locale provider selection.
+- Fallbacks when translations are missing.
+- Product copywriting/UI requirements.
 
-Lưu `currency.getCurrencyCode()`, và tạo display label ở UI/server presentation layer theo ngôn ngữ người dùng.
+Persist `currency.getCurrencyCode()`, and compute display labels in the UI/presentation layer for the user's language.
 
-## 6. getDisplayName() không tham số và default DISPLAY locale
+## 6. No-Arg getDisplayName() and the Default DISPLAY Locale
 
-Overload không tham số:
+The no-argument overload:
 
 ```java
 currency.getDisplayName()
 ```
 
-theo JavaDoc tương đương:
+is equivalent per Javadoc to:
 
 ```java
 currency.getDisplayName(Locale.getDefault(Locale.Category.DISPLAY))
 ```
 
-Tương tự, `getSymbol()` cũng dùng **default DISPLAY locale**, không nhất thiết trùng `Locale.Category.FORMAT`. Hai categories có mục đích khác nhau:
+Likewise, `getSymbol()` uses the **default DISPLAY locale**, which need not match `Locale.Category.FORMAT`. The two categories have different roles:
 
-- `DISPLAY`: tên gọi để hiển thị trong giao diện.
-- `FORMAT`: quy ước định dạng số, ngày, tiền cho người dùng.
+- `DISPLAY`: names displayed in the UI.
+- `FORMAT`: conventions for formatting numbers, dates, and money.
 
-### 6.1. Chương trình 4 — hai default locale categories độc lập
+### 6.1. Program 4 — Two Independent Default Locale Categories
 
-Tạo `CurrencyDisplayDefaultDemo.java`:
+Create `CurrencyDisplayDefaultDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -310,7 +310,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyDisplayDefaultDemo.java
 java CurrencyDisplayDefaultDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 display-uses-display-category=true
@@ -319,25 +319,25 @@ format-category-remains-france=true
 currency-code-stable=true
 ```
 
-**Cảnh báo production:** `Locale.setDefault(...)` thay đổi global JVM default, có thể ảnh hưởng threads/requests khác. Demo dùng một process thử nghiệm và **restore bằng finally**. Trong ứng dụng đa người dùng, hãy truyền `Locale` **tường minh theo từng request** vào `getDisplayName(locale)` và formatter thay vì sửa global default locale trong request handler.
+**Production warning:** `Locale.setDefault(...)` mutates global JVM state and can affect other threads/requests. This demo runs in a single test process and **restores defaults in `finally`**. In multi-user applications, pass `Locale` **explicitly per request** to `getDisplayName(locale)` and formatters instead of mutating the global default inside request handlers.
 
-### 6.2. Locale.ROOT dùng để làm gì?
+### 6.2. What Is Locale.ROOT Used For?
 
-`Locale.ROOT` hữu ích cho phép xử lý chuỗi/định dạng máy không gắn ngôn ngữ của người dùng (ví dụ zero-pad ID). Nó **không** có nghĩa một display name tiếng Anh tiêu chuẩn bất biến. Để hiển thị cho người dùng English-US, hãy truyền `Locale.US`; đối với Việt Nam, truyền `Locale.forLanguageTag("vi-VN")`.
+`Locale.ROOT` is useful for language-neutral machine formatting/string processing (such as zero-padding IDs). It does **not** mean an immutable standard English display name. To display to US English users, pass `Locale.US`; for Vietnam, pass `Locale.forLanguageTag("vi-VN")`.
 
-## 7. Locale vùng quốc gia và Unicode extensions: cu, rg
+## 7. Regional Locales and Unicode Extensions: cu and rg
 
-`Currency.getInstance(Locale)` mặc định chọn đơn vị theo **vùng/quốc gia** của locale. Nhưng Unicode locale extensions có thể ảnh hưởng kết quả:
+`Currency.getInstance(Locale)` defaults to selecting a unit by the locale's **country/region**. However, Unicode locale extensions can override that result:
 
-- `u-cu-usd`: currency override, yêu cầu chọn USD.
-- `u-rg-uszzzz`: region override, ví dụ vùng effective US khi dữ liệu hỗ trợ.
-- Nếu có **cả `cu` và `rg`**, currency từ `cu` được ưu tiên khi xác định Currency.
+- `u-cu-usd`: currency override, requesting USD.
+- `u-rg-uszzzz`: region override, e.g., effective region US when supported by data.
+- When **both `cu` and `rg`** are present, currency from `cu` takes precedence when resolving `Currency`.
 
-**Đừng nhầm:** `getDisplayName(locale)` dùng locale để lấy tên hiển thị; còn `Currency.getInstance(locale)` dùng locale để xác định Currency. Hai method giải quyết hai câu hỏi khác nhau.
+**Do not confuse:** `getDisplayName(locale)` uses the locale to obtain a display name, whereas `Currency.getInstance(locale)` uses the locale to resolve a `Currency`. The two methods answer different questions.
 
-### 7.1. Chương trình 5 — Unicode cu thắng rg
+### 7.1. Program 5 — Unicode cu Takes Precedence Over rg
 
-Tạo `CurrencyUnicodeExtensionDemo.java`:
+Create `CurrencyUnicodeExtensionDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -363,7 +363,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyUnicodeExtensionDemo.java
 java CurrencyUnicodeExtensionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 country-currency=VND
@@ -373,39 +373,39 @@ cu-wins-over-rg=JPY
 selected-name-localized=true
 ```
 
-**Lý giải từng trường hợp:**
+**Explaining each case:**
 
-1. `vi-VN` → theo vùng VN, mặc định VND.
-2. `vi-VN-u-cu-usd` → explicit currency USD, dù language/country vẫn là vi/VN.
-3. `vi-VN-u-rg-uszzzz` → effective region override US, mặc định USD.
-4. `vi-VN-u-cu-jpy-rg-uszzzz` → cả hai có mặt, `cu=jpy` được ưu tiên, nên JPY.
+1. `vi-VN` → by region VN, defaults to VND.
+2. `vi-VN-u-cu-usd` → explicit currency USD, even though language/country remain vi/VN.
+3. `vi-VN-u-rg-uszzzz` → effective region override US, defaults to USD.
+4. `vi-VN-u-cu-jpy-rg-uszzzz` → both present, `cu=jpy` wins, yielding JPY.
 
-Trong nghiệp vụ, một request đã chỉ định đơn vị `USD` qua field riêng thì **không nên suy lại** từ locale và ghi đè nó. Unicode extension có thể là một lựa chọn presentation hoặc currency preference, nhưng việc **thu phí đồng tiền nào** phải theo business contract.
+In business logic, when a request explicitly specifies `USD` in a dedicated field, **never re-derive it** from locale and overwrite it. Unicode extensions can express a presentation or currency preference, while **which currency to charge** must follow the business contract.
 
-### 7.2. BCP 47 và input không tin cậy
+### 7.2. BCP 47 and Untrusted Input
 
-`Locale.forLanguageTag(tag)` parse language tag, nhưng chỉ parse được không nghĩa tag có đủ country/currency data hay được ứng dụng chấp nhận. Validate supported locale list/policy; không lấy user locale string làm bằng chứng authorization hoặc jurisdiction.
+`Locale.forLanguageTag(tag)` parses a language tag, yet merely parsing does not mean the tag carries valid country/currency data or is accepted by the application. Validate against a supported locale allowlist/policy; never treat a user locale string as proof of authorization or jurisdiction.
 
-Với locale không có country hợp lệ, `Currency.getInstance(locale)` có thể ném `IllegalArgumentException`; với territory không có currency, có thể trả `null`. Hai trường hợp này **khác nhau**.
+For a locale lacking a valid country, `Currency.getInstance(locale)` throws `IllegalArgumentException`; for a territory with no currency, it returns `null`. Those two outcomes **are distinct**.
 
-## 8. Nhận biết đầu vào sai: NullPointerException và IllegalArgumentException
+## 8. Identifying Invalid Input: NullPointerException and IllegalArgumentException
 
-`Currency.getInstance(String currencyCode)` nhận mã chữ được JDK hỗ trợ. Các input sai thường gặp:
+`Currency.getInstance(String currencyCode)` accepts JDK-supported alphabetic codes. Common invalid inputs:
 
-- `"usd"`: sai format/case khi contract yêu cầu ISO alphabetic code.
-- `"840"`: đây là **numeric code**, không phải tham số alphabetic của `getInstance(String)`.
-- `"US"`: không đủ ba chữ cái.
-- `"ZZZ"`: không phải code được JDK thử nghiệm hỗ trợ.
-- `null`: ném `NullPointerException`.
-- `Currency.getInstance((Locale)null)`: ném `NullPointerException`.
-- `usd.getDisplayName(null)`: ném `NullPointerException`.
-- Locale với country `ZZ` không được hỗ trợ: `IllegalArgumentException` khi tìm Currency.
+- `"usd"`: invalid format/case when the contract requires uppercase ISO alphabetic codes.
+- `"840"`: this is a **numeric code**, not the alphabetic parameter expected by `getInstance(String)`.
+- `"US"`: fewer than three letters.
+- `"ZZZ"`: not a code supported by the tested JDK.
+- `null`: throws `NullPointerException`.
+- `Currency.getInstance((Locale)null)`: throws `NullPointerException`.
+- `usd.getDisplayName(null)`: throws `NullPointerException`.
+- Locale with unsupported country `ZZ`: `IllegalArgumentException` when looking up Currency.
 
-**Không gọi `Currency.getInstance("840")` để “giải ngược” numeric code.** Factory đó nhận **mã chữ**, không phải chuỗi numeric code. Nếu protocol đầu vào là numeric code, ứng dụng cần mapping đã được quản lý, có version và chính sách xử lý trường hợp không nhận diện được/không còn hiệu lực.
+**Do not call `Currency.getInstance("840")` to "reverse-lookup" a numeric code.** That factory accepts **alphabetic codes**, not numeric code strings. If an incoming protocol sends numeric codes, the application needs a managed, versioned mapping with a clear policy for unrecognized or retired codes.
 
-### 8.1. Chương trình 6 — kiểm thử lỗi rõ từng nhóm
+### 8.1. Program 6 — Testing Error Groups Explicitly
 
-Tạo `CurrencyInputErrorsDemo.java`:
+Create `CurrencyInputErrorsDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -440,7 +440,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyInputErrorsDemo.java
 java CurrencyInputErrorsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 invalid-codes=4
@@ -450,9 +450,9 @@ null-display-rejected=true
 unsupported-country-rejected=true
 ```
 
-### 8.2. Catch đúng ngoại lệ, không biến mọi lỗi thành USD
+### 8.2. Catch Specific Exceptions; Never Turn Every Error into USD
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 try {
@@ -462,30 +462,30 @@ try {
 }
 ```
 
-Đây là **snippet sai** nếu `rawCode` được người dùng dùng để chỉ định đồng tiền giao dịch: invalid input bị biến âm thầm thành USD, có thể tạo thanh toán bằng sai đơn vị. Hãy trả validation error và yêu cầu sửa input; chỉ áp dụng default currency nếu business contract rõ ràng cho phép một default.
+This is a **wrong snippet** if `rawCode` specifies a transaction currency: invalid input silently turns into USD, risking charges in the wrong unit. Return a validation error requiring valid input; fall back to a default currency only if the business contract explicitly allows a default.
 
-### 8.3. Thông báo lỗi không cần tiết lộ nội bộ
+### 8.3. Error Messages Need Not Expose Internals
 
-Một API có thể trả `{"error":"UNSUPPORTED_CURRENCY_CODE"}` hoặc thông báo tương đương. Không cần lộ full classpath, JVM internal locale data file, stack trace hay cấu hình environment trong response công khai. Logs có thể giữ error classification nhưng cần giới hạn input length và tránh payload logging nhạy cảm.
+An API can return `{"error":"UNSUPPORTED_CURRENCY_CODE"}` or equivalent. Never leak full classpaths, internal JVM locale data paths, stack traces, or environment configs in public responses. Logs may record the error classification while bounding input length and omitting sensitive payloads.
 
-## 9. Numeric code không liên quan tới số chữ số thập phân
+## 9. Numeric Code Is Unrelated to Fraction Digits
 
-`Currency.getDefaultFractionDigits()` trả **ISO 4217 minor units mặc định**; khác hoàn toàn `getNumericCode()`.
+`Currency.getDefaultFractionDigits()` returns **default ISO 4217 minor units**, completely unrelated to `getNumericCode()`.
 
-Ví dụ:
+Examples:
 
-| Currency | Numeric code | Default fraction digits | Ý nghĩa |
+| Currency | Numeric code | Default fraction digits | Meaning |
 | --- | ---: | ---: | --- |
-| USD | 840 | 2 | Thông thường 1 USD = 100 đơn vị cent |
-| JPY | 392 | 0 | Đồng yên thông thường không có phần lẻ trong minor-unit convention |
-| KWD | 414 | 3 | Ba chữ số phần lẻ theo ISO minor unit |
-| XXX | 999 | -1 | Pseudo code / không có minor unit xác định |
+| USD | 840 | 2 | Typically 1 USD = 100 cents |
+| JPY | 392 | 0 | Yen typically has no fractional minor-unit digits |
+| KWD | 414 | 3 | Three decimal digits per ISO minor unit |
+| XXX | 999 | -1 | Pseudo-code / no defined minor unit |
 
-Các values này minh họa theo dữ liệu đã kiểm thử. Không dùng minor units để **suy tỷ giá**, không coi mọi settlement service đều cho phép đúng mức precision mặc định, và lưu ý quy tắc tiền mặt/rounding của một số thị trường có thể khác minor unit của ISO.
+These values reflect tested data. Never use minor units to **infer exchange rates**, never assume every settlement service enforces the default precision, and note that cash/rounding rules in some markets can differ from ISO minor units.
 
-### 9.1. Chương trình 7 — fraction digits và pseudo-currency XXX
+### 9.1. Program 7 — Fraction Digits and Pseudo-Currency XXX
 
-Tạo `CurrencyFractionDemo.java`:
+Create `CurrencyFractionDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -511,7 +511,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyFractionDemo.java
 java CurrencyFractionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 USD-digits=2
@@ -522,44 +522,44 @@ XXX-numeric=999
 numeric-is-not-fraction-digits=true
 ```
 
-**Giải thích:** `XXX` là special/pseudo currency code ISO khi không có một đơn vị tiền tệ cụ thể. Việc runtime biết `XXX` không làm nó phù hợp cho giao dịch; nếu business chỉ cho phép USD/EUR/VND, phải có **allowlist riêng**. Nếu `getDefaultFractionDigits()==-1`, không tự `setScale(-1)` rồi coi đây là quy tắc tiền tệ hợp lệ.
+**Explanation:** `XXX` is the ISO special/pseudo currency code indicating no specific currency. The runtime knowing `XXX` does not make it valid for transactions; if business allows only USD/EUR/VND, enforce an **explicit allowlist**. If `getDefaultFractionDigits()==-1`, never blindly call `setScale(-1)` as a currency rule.
 
-### 9.2. Vì sao không khẳng định mọi currency đều có hai chữ số?
+### 9.2. Why Not Assume Every Currency Has Two Decimal Digits?
 
-Nhiều ví dụ UI in `$12.34` khiến người mới học tưởng mọi tiền tệ có 2 phần lẻ. Điều này sai: `JPY` có default 0, `KWD` có 3, pseudo-currencies có thể trả -1. Ứng dụng còn có domain-specific precision/rounding/settlement constraints riêng.
+Many UI demos printing `$12.34` mislead beginners into thinking every currency has 2 decimal places. That is false: `JPY` defaults to 0, `KWD` to 3, and pseudo-currencies can return `-1`. Applications also have domain-specific precision, rounding, and settlement constraints.
 
-## 10. getSymbol(Locale) khác getDisplayName(Locale)
+## 10. getSymbol(Locale) Differs from getDisplayName(Locale)
 
-Một Currency có thể có:
+A Currency can have:
 
-- Mã chữ: `USD`.
-- Mã số: `840`.
-- Tên: `US Dollar`/`Đô la Mỹ` tùy locale.
-- Ký hiệu: ví dụ `$`/`US$` tùy locale và cách ký hiệu currency được localize.
+- Alphabetic code: `USD`.
+- Numeric code: `840`.
+- Name: `US Dollar`/`Đô la Mỹ` depending on locale.
+- Symbol: e.g. `$`/`US$` depending on locale and currency symbol localization.
 
-`currency.getSymbol(locale)` cho **ký hiệu phù hợp** với locale; JavaDoc nói nếu không xác định được ký hiệu thì **fallback về mã ISO 4217**. `currency.getDisplayName(locale)` cũng fallback code nếu không có tên hiển thị thích hợp. Nhưng hai phương thức phục vụ nhu cầu UI khác nhau.
+`currency.getSymbol(locale)` returns the **symbol appropriate** for the locale; Javadoc states that if no symbol can be determined, **it falls back to the ISO 4217 code**. `currency.getDisplayName(locale)` also falls back to the code if no suitable display name exists. However, the two methods serve different UI purposes.
 
-**Không dùng ký hiệu làm định danh:** `$` có thể được dùng cho USD, CAD, AUD và nhiều currency khác trong các ngữ cảnh. Khi in lịch sử giao dịch hoặc hợp đồng, nên hiển thị cả mã `USD` khi cần tránh mơ hồ.
+**Never use symbols as identifiers:** `$` can represent USD, CAD, AUD, and several other currencies depending on context. When printing transaction histories or contracts, include the `USD` code as well when ambiguity must be avoided.
 
-### 10.1. Đừng giả định một tên tiếng Anh cố định
+### 10.1. Do Not Assume a Fixed English Name
 
-Ngay trong tiếng Anh, cách đặt tên có thể khác theo locale, kiểu tiếng Anh địa phương, nguồn dữ liệu CLDR, thay đổi quy ước và JDK version. Với tiếng Việt, Unicode accents, capitalization, spacing và cách gọi có thể thay đổi. **Không viết bài test so chính tả của bản dịch khi mục tiêu thực sự là xác minh mã tiền tệ và pipeline localization.**
+Even within English, naming can vary by regional English locale, CLDR data sources, evolving conventions, and JDK versions. In Vietnamese, Unicode accents, capitalization, spacing, and phrasing can change. **Do not write tests asserting exact translation spelling when the real goal is verifying currency codes and the localization pipeline.**
 
-### 10.2. Unicode và font
+### 10.2. Unicode and Fonts
 
-Ký hiệu `₫`, `€`, `¥` cần font có glyph phù hợp. Một app có thể thấy ô vuông/tofu nếu font không hỗ trợ. Đây là vấn đề **font rendering**, không phải Currency.getCurrencyCode. Tên bản địa hóa có thể chứa nhiều code points Unicode, combining marks hoặc script không Latin; đừng cắt label theo độ dài byte UTF-8 hay giả định `String.length()` bằng số ký tự người dùng nhìn thấy.
+Symbols like `₫`, `€`, and `¥` require fonts with matching glyphs. An app may show boxes/tofu if the font lacks support. That is a **font rendering** issue, not `Currency.getCurrencyCode`. Localized names may contain multiple Unicode code points, combining marks, or non-Latin scripts; never truncate labels by UTF-8 byte length or assume `String.length()` equals the number of user-visible characters.
 
-## 11. NumberFormat.getCurrencyInstance và Currency.setCurrency
+## 11. NumberFormat.getCurrencyInstance and Currency.setCurrency
 
-`NumberFormat.getCurrencyInstance(locale)` tạo formatter tiền tệ theo quy ước **FORMAT locale** được chỉ định. Một formatter mang currency setting, grouping, decimal separator, prefix/suffix, fraction digits... Tên hiển thị là một hoạt động **khác**: `currency.getDisplayName(locale)`.
+`NumberFormat.getCurrencyInstance(locale)` creates a currency formatter using the specified **FORMAT locale** conventions. A formatter holds currency settings, grouping, decimal separator, prefix/suffix, fraction digits, and so forth. Display names are a **separate** operation: `currency.getDisplayName(locale)`.
 
-### 11.1. Bẫy: setCurrency không nhất thiết cập nhật fraction digits
+### 11.1. Pitfall: setCurrency Does Not Necessarily Update Fraction Digits
 
-Một đối tượng `NumberFormat` tạo từ `Locale.US` có thể đang dùng min/max fraction digits 2. Nếu bạn `setCurrency(JPY)`, JavaDoc của `DecimalFormat.setCurrency` nói nó **không tự cập nhật minimum/maximum fraction digits**. Nếu muốn hiển thị JPY không có số thập phân, phải cấu hình fraction digit policy rõ ràng.
+A `NumberFormat` created from `Locale.US` may start with min/max fraction digits of 2. If you call `setCurrency(JPY)`, the `DecimalFormat.setCurrency` Javadoc notes that it **does not automatically update minimum/maximum fraction digits**. To render JPY with zero decimals, configure the fraction-digit policy explicitly.
 
-### 11.2. Chương trình 8 — tách currency unit và formatter precision
+### 11.2. Program 8 — Separating Currency Unit and Formatter Precision
 
-Tạo `CurrencyFormatDemo.java`:
+Create `CurrencyFormatDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -592,7 +592,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyFormatDemo.java
 java CurrencyFormatDemo
 ```
 
-**stdout đã kiểm thử với default locale data của JDK:**
+**Verified stdout with JDK's default locale data:**
 
 ```text
 usd-locale-fractions=2
@@ -602,29 +602,29 @@ formatted-nonempty=true
 currency-code=JPY
 ```
 
-**Lưu ý:** số 2 trong dòng đầu là default của currency format `Locale.US` ở JDK đã thử nghiệm. Đừng assert mọi locale/JDK luôn có hai fraction digits. Demo không in nguyên văn string `rendered` vì separator, ký hiệu, vị trí currency và nonbreaking spaces có thể tùy dữ liệu formatter.
+**Note:** the `2` on the first line is the default for `Locale.US` currency format on the tested JDK. Do not assert that every locale/JDK always defaults to two fraction digits. The demo avoids printing the literal `rendered` string because separators, symbols, currency placement, and nonbreaking spaces vary with formatter data.
 
-### 11.3. Không dùng chung một NumberFormat mutable giữa threads
+### 11.3. Never Share a Mutable NumberFormat Across Threads
 
-`NumberFormat`/`DecimalFormat` thường có mutable state và **không mặc định thread-safe**. Đừng cache một `NumberFormat` toàn cục rồi gọi `setCurrency`/`format` đồng thời cho nhiều requests. Có thể tạo formatter theo request, theo thread có lifecycle đúng, hoặc dùng strategy immutable phù hợp.
+`NumberFormat`/`DecimalFormat` hold mutable state and **are not thread-safe by default**. Never cache a global `NumberFormat` and call `setCurrency`/`format` concurrently across requests. Create formatters per request, per appropriately scoped thread, or via an immutable strategy.
 
-**`Currency` là đối tượng mã tiền tệ khác `NumberFormat`**, tránh nhầm tính ổn định của Currency với tính đồng bộ của formatter.
+**`Currency` is a currency-code metadata object, unlike `NumberFormat`**; do not confuse Currency's safety with formatter synchronization.
 
-## 12. BigDecimal cho số tiền: Currency không lưu amount
+## 12. BigDecimal for Monetary Amounts: Currency Does Not Store Amounts
 
-Đối với giá trị tài chính, nên dùng `BigDecimal` được tạo từ **chuỗi decimal**, hoặc một money library phù hợp. Binary floating-point kiểu `double` có thể không biểu diễn chính xác số thập phân thường gặp như `0.1`.
+For financial values, use `BigDecimal` constructed from **decimal strings**, or an appropriate money library. Binary floating-point types like `double` cannot represent common decimal fractions like `0.1` exactly.
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal amount = new BigDecimal("0.10").add(new BigDecimal("0.20"));
 ```
 
-cho `0.30` về giá trị decimal. Nhưng không tự động cho phép cộng USD với JPY: **currency unit phải được kiểm tra** ở domain layer. Cần chính sách rounding/scale gắn với hợp đồng thanh toán.
+produces exact decimal `0.30`. Still, never blindly add USD to JPY: **currency units must be verified** at the domain layer, along with rounding/scale policies tied to payment contracts.
 
-### 12.1. Chương trình 9 — scale theo minor units và fail fast
+### 12.1. Program 9 — Scaling by Minor Units and Failing Fast
 
-Tạo `CurrencyBigDecimalDemo.java`:
+Create `CurrencyBigDecimalDemo.java`:
 
 ```java
 import java.math.*;
@@ -654,7 +654,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyBigDecimalDemo.java
 java CurrencyBigDecimalDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 exact-sum=0.30
@@ -662,32 +662,32 @@ excess-fraction-rejected=true
 pseudo-minor-unit-rejected=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `BigDecimal("0.10")` và `BigDecimal("0.20")` cộng chính xác ra `0.30`.
-- `RoundingMode.UNNECESSARY` khiến đầu vào có phần thập phân vượt precision và làm mất giá trị bị reject, không tự cắt.
-- `XXX` có `-1` fraction digits, nên helper báo lỗi thay vì gọi `setScale(-1)` một cách mù quáng.
+- `BigDecimal("0.10")` and `BigDecimal("0.20")` add cleanly to `0.30`.
+- `RoundingMode.UNNECESSARY` rejects input whose fractional digits would lose precision rather than silently truncating.
+- `XXX` has `-1` fraction digits, so the helper throws instead of blindly calling `setScale(-1)`.
 
-Đây là **ví dụ policy nghiêm ngặt**: có hệ thống cho phép internal calculations có precision cao hơn ISO minor units rồi chỉ làm tròn lúc settlement. Điều đó hợp lệ nếu domain đã định nghĩa rõ. Không lấy `getDefaultFractionDigits` làm luật bất biến cho mọi ngành hoặc mọi kênh thanh toán.
+This is a **strict policy example**: some systems permit higher precision in internal calculations and round only at settlement. That is valid when explicitly defined by the domain. Do not treat `getDefaultFractionDigits` as an unbreakable rule for every industry or payment rail.
 
-### 12.2. Currency không hỗ trợ FX conversion
+### 12.2. Currency Does Not Support FX Conversion
 
-`BigDecimal("100.00")` USD và `BigDecimal("100.00")` EUR không cùng giá trị kinh tế. Không tự chuyển bằng phép cộng/trừ amount khi units khác nhau. FX cần rate, nguồn cung cấp, ngày/giờ định giá, spread, fees, precision và reconciliation policy.
+`BigDecimal("100.00")` USD and `BigDecimal("100.00")` EUR do not have the same economic value. Never combine amounts across different currency units directly. FX conversion requires exchange rates, rate sources, pricing timestamps, spreads, fees, precision, and reconciliation policies.
 
-## 13. Validate mã tiền tệ theo hai tầng
+## 13. Validating Currency Codes in Two Layers
 
-Một chuỗi khớp regex `[A-Z]{3}` **không bảo đảm là ISO code được JDK biết**. Một code được JDK biết **không bảo đảm business chấp nhận thanh toán** bằng code đó. Tách rõ:
+A string matching `[A-Z]{3}` **is not guaranteed to be a JDK-recognized ISO code**. A JDK-recognized code **is not guaranteed to be accepted for payment by business rules**. Separate clearly:
 
-1. **Syntax:** đúng ba ký tự Latin uppercase.
-2. **Recognition:** `Currency.getInstance(code)` chấp nhận.
-3. **Business allowlist:** có được dùng trong nghiệp vụ hiện tại không?
-4. **Scope/availability:** khu vực, PSP, method, ngày hiệu lực, version, user account... nếu ứng dụng cần.
+1. **Syntax:** exact three uppercase Latin letters.
+2. **Recognition:** `Currency.getInstance(code)` accepts it.
+3. **Business allowlist:** permitted in current operations?
+4. **Scope/availability:** region, PSP, payment method, effective date, version, user account, etc. as required.
 
-Không dùng `Currency.getAvailableCurrencies()` như danh sách auto-allow-all, vì có thể chứa obsolete/pseudo codes.
+Never treat `Currency.getAvailableCurrencies()` as an auto-allow-all list, as it can contain obsolete or pseudo codes.
 
-### 13.1. Chương trình 10 — allowlist bảo vệ nghiệp vụ
+### 13.1. Program 10 — Allowlist Protecting Business Logic
 
-Tạo `CurrencyCodeGuardDemo.java`:
+Create `CurrencyCodeGuardDemo.java`:
 
 ```java
 import java.util.*;
@@ -718,7 +718,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyCodeGuardDemo.java
 java CurrencyCodeGuardDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 accepted-usd=true
@@ -726,30 +726,30 @@ rejected-inputs=6
 supported-vnd=true
 ```
 
-**Vì sao reject `XXX` dù Currency.getInstance nhận?** `XXX` đại diện tình trạng không có đồng tiền cụ thể; nó không phù hợp làm đơn vị charge trong policy minh họa. Một công ty dùng các đồng tiền khác có thể xây allowlist khác; không copy danh sách `USD/EUR/VND` này thành “danh sách ISO hợp lệ toàn cầu”.
+**Why reject `XXX` even though `Currency.getInstance` accepts it?** `XXX` represents the absence of a specific currency; it is inappropriate as a charge unit under this illustrative policy. A company operating with other currencies uses a different allowlist; do not copy `USD/EUR/VND` as "the global valid ISO list."
 
-### 13.2. Có nên uppercase input "usd" tự động?
+### 13.2. Should `"usd"` Input Be Uppercased Automatically?
 
-Tùy giao thức. Nếu API tuyên bố nhận case-insensitive, có thể chuẩn hóa `raw.trim().toUpperCase(Locale.ROOT)` **trước validation**, nhưng phải định nghĩa rõ xử lý whitespace, Unicode lookalikes và security policy. Nếu API đòi canonical ISO code, reject input không canonical giúp tránh mơ hồ.
+It depends on the protocol. If the API documents case-insensitive input, normalize via `raw.trim().toUpperCase(Locale.ROOT)` **before validation**, while defining whitespace handling, Unicode lookalikes, and security policy. If the API demands canonical ISO codes, rejecting non-canonical input prevents ambiguity.
 
-**Không dùng `toUpperCase()` thiếu `Locale.ROOT`** trong logic định danh có thể phụ thuộc quy tắc ngôn ngữ của máy/chủ tài khoản.
+**Never use `toUpperCase()` without `Locale.ROOT`** in identifier logic that could be altered by the server's default language rules.
 
-## 14. getAvailableCurrencies: danh mục runtime không đồng nghĩa danh mục hoạt động
+## 14. getAvailableCurrencies: Runtime Catalog Does Not Mean Active Catalog
 
-`Currency.getAvailableCurrencies()` trả một `Set<Currency>` các currencies mà JDK biết. Theo JavaDoc, tập này **có thể chứa những mã ISO 4217 đã lỗi thời**. Có thể sửa set được trả về mà **không thay đổi tập currencies bên trong runtime**.
+`Currency.getAvailableCurrencies()` returns a `Set<Currency>` of currencies known to the JDK. Per Javadoc, this set **may include obsolete ISO 4217 codes**. Modifying the returned set **does not alter the runtime's internal set of currencies**.
 
-Điều này quan trọng khi bạn muốn tạo dropdown tiền tệ:
+This matters when building a currency dropdown:
 
-- **Đừng** hiển thị toàn bộ set mà không lọc.
-- **Đừng** giả định thứ tự iteration cố định.
-- **Đừng** dùng current count như hằng số trong unit tests.
-- **Đừng** biến “runtime biết code” thành “giao dịch được bằng code”.
-- **Đừng** tự viết hệ thống thanh toán chỉ dựa trên numeric code và JDK data.
-- Nếu cần danh mục thực sự active, dùng nguồn dữ liệu và version quy định rõ bởi nghiệp vụ/PSP/ISO.
+- **Do not** display the entire set unfiltered.
+- **Do not** assume fixed iteration order.
+- **Do not** hardcode the current count as a constant in unit tests.
+- **Do not** equate "runtime knows the code" with "able to transact in the code."
+- **Do not** build a payment system solely from numeric codes and JDK data.
+- For a truly active catalog, use a data source and version explicitly governed by business/PSP/ISO rules.
 
-### 14.1. Chương trình 11 — set copy không sửa registry
+### 14.1. Program 11 — Modifying the Returned Set Does Not Mutate the Registry
 
-Tạo `CurrencyAvailableSetDemo.java`:
+Create `CurrencyAvailableSetDemo.java`:
 
 ```java
 import java.util.*;
@@ -773,7 +773,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyAvailableSetDemo.java
 java CurrencyAvailableSetDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 USD-in-available=true
@@ -782,25 +782,23 @@ copy-cleared=true
 fresh-still-has-USD=true
 ```
 
-**Lưu ý:** thao tác `clear()` chỉ thực hiện trên **bản set được trả về** để minh họa API; trong ứng dụng thực thường nên giữ bản copy immutable/sắp xếp khi xây UI. Không có lý do nghiệp vụ để gọi `clear()` trước mỗi request.
+**Note:** `clear()` is called only on **the returned set copy** to illustrate the API; in real applications, keep an immutable/sorted copy when building UIs. There is no business reason to call `clear()` on every request.
 
-### 14.2. Không xây reverse map numeric→alphabetic một cách ngây thơ
+### 14.2. Do Not Naively Build a Numeric→Alphabetic Reverse Map
 
-Mã số ISO 4217 là identifier, nhưng mapping cần data version/time context, có thể bao gồm pseudo/obsolete codes. Một map `Map<Integer,Currency>` dựng tự động từ toàn `getAvailableCurrencies` có thể bỏ qua collision, giá trị lịch sử hoặc domain unsupported. Nếu protocol của bạn nhận numeric code:
+ISO 4217 numeric codes are identifiers, yet mapping requires data-version/time context and can involve pseudo or obsolete codes. Building `Map<Integer,Currency>` automatically from all of `getAvailableCurrencies()` can miss historical collisions or retired currencies. Maintain an explicit, versioned, reviewed mapping when converting numeric codes to alphabetic codes.
 
-- Xác định chuẩn/version/nguồn dữ liệu mapping được chấp nhận.
-- Lưu numeric code dạng ba ký tự nếu schema yêu cầu.
-- Xử lý mã không nhận diện/obsolete/pseudo theo policy.
-- Xác định timezone/effective date nếu liên quan đổi currency theo quốc gia.
-- Không dùng numeric code làm phép toán/“mã kế tiếp”.
+## 15. Region and Language in Locale: Two Different Things
 
-## 15. Locale quốc gia chọn currency; locale ngôn ngữ chọn cách hiển thị
+With `Currency.getInstance(Locale)`:
 
-Một người có thể sống ở VN nhưng sử dụng giao diện English; hoặc sống ở US nhưng chọn Vietnamese UI. `Currency.getInstance(Locale)` dựa chủ yếu vào **territory**, không phải dịch tên theo ngôn ngữ. `getDisplayName(Locale)` lại dùng locale làm **đích bản địa hóa**.
+- The **region** (`VN`, `US`, `JP`) chooses the currency (absent `cu`/`rg` overrides).
+- The **language** (`en`, `vi`, `fr`) does not change the territory's currency.
+- When calling `currency.getDisplayName(locale)`, the **language** and display locale conventions choose the localized text.
 
-### 15.1. Chương trình 12 — cùng VN, hai languages
+### 15.1. Program 12 — Same VN Region, Two Languages
 
-Tạo `CurrencyRegionAndLanguageDemo.java`:
+Create `CurrencyRegionAndLanguageDemo.java`:
 
 ```java
 import java.util.Currency;
@@ -826,7 +824,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyRegionAndLanguageDemo.java
 java CurrencyRegionAndLanguageDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 same-region-ignores-language=true
@@ -835,27 +833,27 @@ no-currency-AQ=true
 locale-display-uses-specified-language=true
 ```
 
-**Không hiểu dòng `no-currency-AQ` là mọi vùng địa lý đều có một currency code:** JavaDoc nêu các territories không có currency, ví dụ Antarctica, có thể trả `null`. Nếu code trực tiếp gọi `Currency.getInstance(locale).getCurrencyCode()` mà không kiểm null, sẽ gặp NPE. Trong production, quản lý cả cases thiếu country, unsupported country và no-currency territory.
+**Do not interpret `no-currency-AQ` as meaning every territory has a currency code:** Javadoc explicitly notes that territories without a currency, such as Antarctica, can return `null`. Calling `Currency.getInstance(locale).getCurrencyCode()` directly without a null check will cause an NPE. In production, handle missing country, unsupported country, and no-currency territory cases.
 
-### 15.2. Country assignment thay đổi theo thời gian
+### 15.2. Country Assignments Change Over Time
 
-Quốc gia có thể đổi đơn vị tiền tệ. JavaDoc của `Currency.getInstance(Locale)` nói kết quả có thể thay đổi theo thời gian. Đừng dùng phương thức này để tái tạo lịch sử “đồng tiền pháp định ở quốc gia X vào ngày Y” nếu thiếu dữ liệu lịch sử/effective dates. Lưu currency code cụ thể cho **mỗi giao dịch**.
+Countries can change currencies. The `Currency.getInstance(Locale)` Javadoc notes results may change over time. Never use this method to reconstruct historical "legal tender in country X on date Y" without historical/effective-date tables. Persist the explicit currency code on **every transaction**.
 
-## 16. Unicode: tên hiển thị là văn bản ngôn ngữ, không phải ID
+## 16. Unicode: Display Names Are Natural-Language Text, Not IDs
 
-Tên như `Đô la Mỹ` gồm Unicode characters có dấu, khác với mã máy `USD`. Khi lưu/truyền UI string:
+Names like `Đô la Mỹ` contain accented Unicode characters, unlike machine code `USD`. When storing or transmitting UI strings:
 
-- Dùng encoding UTF-8 cho IO/JSON.
-- Không giả định chuỗi toàn ASCII.
-- Không phân loại một currency theo cách so display name/casefold.
-- Nếu cần normalize để so text theo quy tắc UI, dùng `java.text.Normalizer` với một normalization form có chủ đích; **không biến display name thành primary key**.
-- Không cắt chuỗi theo số byte hoặc UTF-16 code units mà tưởng bằng số grapheme clusters.
-- Với ký hiệu/tiếng Ả Rập, tiếng Hindi, tiếng Việt, dựa vào UI layout/font/bidi đúng ngôn ngữ.
-- Kiểm tra font fallback; bản dịch từ JDK/CLDR có thể đổi giữa versions.
+- Use UTF-8 encoding for I/O and JSON.
+- Do not assume strings are pure ASCII.
+- Never classify currencies by comparing display names or casefolding.
+- If normalization is needed for UI text comparison, use `java.text.Normalizer` with an intentional normalization form; **never make display names primary keys**.
+- Never slice strings by byte count or UTF-16 code units thinking that equals grapheme clusters.
+- For Arabic, Hindi, or Vietnamese symbols/names, rely on proper UI layout, fonts, and bidi support.
+- Verify font fallback; JDK/CLDR translations can change across versions.
 
-### 16.1. Chương trình 13 — Unicode normalization không thay đổi currency identity
+### 16.1. Program 13 — Unicode Normalization Does Not Change Currency Identity
 
-Tạo `CurrencyUnicodeNormalizationDemo.java`:
+Create `CurrencyUnicodeNormalizationDemo.java`:
 
 ```java
 import java.text.Normalizer;
@@ -881,7 +879,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyUnicodeNormalizationDemo.java
 java CurrencyUnicodeNormalizationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 localized-name-present=true
@@ -891,21 +889,21 @@ numeric-not-display-text=true
 unicode-codepoints-positive=true
 ```
 
-**Giới hạn:** chương trình chỉ chứng minh normalization form của chuỗi kết quả và rằng metadata `EUR/978` không phụ thuộc tên localized. Nó **không** chứng minh mọi ngôn ngữ đều có bản dịch cụ thể, hoặc `String.length()` bằng số chữ/grapheme mà người dùng nhìn thấy.
+**Limits:** this program only proves the normalization form of the resulting string and that `EUR/978` metadata does not depend on localized names. It **does not** prove every language has a specific translation, or that `String.length()` equals visible graphemes.
 
-### 16.2. Cần tên chính xác theo thương hiệu?
+### 16.2. Need Exact Brand-Approved Names?
 
-Nếu một sản phẩm bắt buộc dùng copywriting riêng (ví dụ tên thân thiện rút gọn, nhãn danh mục, tên áp dụng trong hợp đồng), xây translation resources/ICU message catalog có version riêng, nhưng **vẫn lưu Currency code** làm định danh và phải giữ cách mapping rõ. `getDisplayName(locale)` phù hợp cho tên chung theo JDK locale data, không phải nguồn duy nhất cho mọi yêu cầu pháp lý/marketing.
+If a product mandates specific copywriting (e.g., short friendly names, catalog labels, or contract wording), maintain versioned translation resources or an ICU message catalog, while **still storing Currency codes** as identifiers and keeping mappings clear. `getDisplayName(locale)` fits general names from JDK locale data, not every legal or marketing requirement.
 
-## 17. Kết hợp amount và Currency bằng một value object
+## 17. Combining Amount and Currency in a Value Object
 
-Cách trình bày dữ liệu tiền gọn và ít lỗi là tách **amount** và **currency** thành hai trường bất biến, kiểm tra cùng đơn vị trước khi cộng.
+A clean, low-bug way to represent money is separating **amount** and **currency** into two immutable fields, verifying matching units before adding.
 
-Trong Java 17 có thể dùng `record` để giữ logic đúng scope. `Currency` không tự làm arithmetic; record định nghĩa trách nhiệm nghiệp vụ rõ.
+In Java 17, a `record` keeps this logic well-scoped. `Currency` performs no arithmetic itself; the record enforces domain invariants cleanly.
 
-### 17.1. Chương trình 14 — Money record kiểm tra mismatch
+### 17.1. Program 14 — Money Record Checking Currency Mismatch
 
-Tạo `CurrencyMoneyRecordDemo.java`:
+Create `CurrencyMoneyRecordDemo.java`:
 
 ```java
 import java.math.*;
@@ -944,7 +942,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyMoneyRecordDemo.java
 java CurrencyMoneyRecordDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 sum=11.00
@@ -953,11 +951,11 @@ numeric-id=840
 mixed-currencies-rejected=true
 ```
 
-**Đọc đúng:** trong ví dụ, `Money.plus` chỉ cho cộng hai amounts cùng Currency, không tự chuyển JPY thành USD. Record không tự enforce fraction digits/negative amount/currency allowlist; các validations đó phải được đưa vào constructor/use case theo business contract.
+**Proper interpretation:** in this example, `Money.plus` permits adding only two amounts with the same `Currency`, without converting JPY to USD. The record does not automatically enforce fraction digits, non-negativity, or currency allowlists; add those validations in constructors or use cases per business contract.
 
-### 17.2. JSON/API response đề xuất
+### 17.2. Recommended JSON/API Response
 
-Ví dụ một payload nguyên tắc:
+Example principled payload:
 
 ```json
 {
@@ -971,37 +969,37 @@ Ví dụ một payload nguyên tắc:
 }
 ```
 
-**Ví dụ dữ liệu**; nội dung `display.currencyName` là minh họa có thể thay đổi theo phiên bản data/locale. Hãy ưu tiên `"amount"` ở dạng decimal string hoặc minor-unit integer theo API contract, `"currency"` là ISO chữ; `"numericCurrencyCode"` là **chuỗi ba chữ số** để không mất 0 đầu. Không cho client ghi đè `display.currencyName` rồi coi đó là currency ID.
+**Sample data**; `display.currencyName` is illustrative and may change across data/locale versions. Prefer `"amount"` as a decimal string or minor-unit integer per API contract, `"currency"` as the alphabetic ISO code, and `"numericCurrencyCode"` as a **three-digit string** to preserve leading zeros. Never allow clients to pass back `display.currencyName` as a currency ID.
 
-### 17.3. Database schema
+### 17.3. Database Schema
 
-Một thiết kế phổ biến:
+A common layout:
 
 ```text
-payment_amount_decimal  DECIMAL(...)     -- hoặc minor units theo contract
-currency_code_alpha     CHAR(3)          -- ví dụ USD
-currency_code_numeric   CHAR(3)          -- chỉ lưu nếu protocol thực sự yêu cầu
-locale_tag              VARCHAR(...)     -- ví dụ vi-VN, dùng cho presentation
+payment_amount_decimal  DECIMAL(...)     -- or minor units per contract
+currency_code_alpha     CHAR(3)          -- e.g. USD
+currency_code_numeric   CHAR(3)          -- store only if protocol truly requires it
+locale_tag              VARCHAR(...)     -- e.g. vi-VN, used for presentation
 ```
 
-Đây là **schema minh họa**, không phải cú pháp SQL portable cho mọi database. Nếu chỉ cần một ID tiền tệ, lưu alphabetic code là đủ trong nhiều hệ thống; không bắt buộc lưu cả hai loại code. Display name thường được **tạo khi render**, không cần persist cùng giao dịch.
+This is an **illustrative schema**, not portable SQL across every database. When only one currency ID is needed, storing the alphabetic code suffices in most systems; storing both codes is not mandatory. Display names are typically **generated at render time**, not persisted with every transaction.
 
-## 18. Xây bảng tên/biểu tượng theo nhiều locale
+## 18. Building Name/Symbol Tables Across Multiple Locales
 
-Một UI có thể cho user chọn ngôn ngữ độc lập với loại tiền. Để tạo danh sách:
+A UI may let users select language independently from currency. To build the list:
 
-1. Xác định danh mục Currency code được **business hỗ trợ**.
-2. Lấy Currency từng code bằng `getInstance(String)`.
-3. Với locale UI, dùng `getDisplayName(locale)` và `getSymbol(locale)`.
-4. Dùng `Collator` của locale khi cần sort tên theo ngôn ngữ, không sort theo byte UTF-8.
-5. Giữ ID/code trong value của option; label chỉ là presentation.
-6. Tránh dùng symbols làm duy nhất option label nếu có thể mơ hồ.
-7. Test display fallback/code khi thiếu dữ liệu bản dịch.
-8. Cache theo locale + code + version nếu có yêu cầu ổn định, không giả định labels bất biến mãi.
+1. Determine the catalog of Currency codes **supported by the business**.
+2. Obtain each `Currency` via `getInstance(String)`.
+3. For the UI locale, call `getDisplayName(locale)` and `getSymbol(locale)`.
+4. Use the locale's `Collator` when sorting names linguistically rather than by UTF-8 bytes.
+5. Keep the ID/code in the option's `value`; the label is strictly for presentation.
+6. Avoid using symbols alone as option labels when ambiguous.
+7. Test display/code fallbacks when translation data is absent.
+8. Cache by locale + code + version if stability is required; never assume labels stay immutable forever.
 
-### 18.1. Chương trình 15 — display matrix với ba locale
+### 18.1. Program 15 — Display Matrix with Three Locales
 
-Tạo `CurrencyDisplayMatrixDemo.java`:
+Create `CurrencyDisplayMatrixDemo.java`:
 
 ```java
 import java.util.*;
@@ -1028,7 +1026,7 @@ javac -encoding UTF-8 -Xlint:all CurrencyDisplayMatrixDemo.java
 java CurrencyDisplayMatrixDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 view-locales=3
@@ -1038,52 +1036,52 @@ fixed-identifier=USD
 fixed-numeric-string=840
 ```
 
-**Đặc tính của unit test:** các nhãn cụ thể có thể thay đổi nhưng **ID `USD` và numeric code `840`** không phụ thuộc vào locale hiển thị. Tests kiểm tra labels/symbols tồn tại thay vì hard-code toàn bộ bản dịch.
+**Unit test property:** specific labels may vary, while **ID `USD` and numeric code `840`** never depend on the display locale. Tests verify that labels/symbols are present without hardcoding full translations.
 
-### 18.2. Nếu cần render đúng mẫu cho giao diện
+### 18.2. When Exact UI Rendering Must Be Verified
 
-UI thực tế phải kiểm tra cùng một JDK build/CLDR provider và locale settings như production. Một golden test có thể snapshot output **kèm version** của dữ liệu; khi nâng JDK, review bản dịch và thông báo thay đổi thay vì coi đó luôn là bug.
+Actual UI tests must run against the same JDK build, CLDR provider, and locale settings as production. Golden tests can snapshot output **alongside the data version**; when upgrading the JDK, review diffs and update expectations instead of assuming every change is a bug.
 
-## 19. CLDR, ISO và sự thay đổi dữ liệu theo phiên bản JDK
+## 19. CLDR, ISO, and Data Changes Across JDK Versions
 
-Ba nguồn khái niệm không được nhập nhằng:
+Three conceptual sources must not be conflated:
 
-- **ISO 4217:** tiêu chuẩn cho các mã chữ, mã số và minor units.
-- **Locale/CLDR:** dữ liệu bản địa hóa tên, ký hiệu và quy ước hiển thị theo ngôn ngữ/vùng.
-- **Java runtime/JDK version:** cung cấp implementation và bản dữ liệu đã đóng gói; có thể được cập nhật theo release/patch/configuration.
+- **ISO 4217:** standard defining alphabetic codes, numeric codes, and minor units.
+- **Locale/CLDR:** localization data for names, symbols, and formatting conventions per language/region.
+- **Java runtime/JDK version:** ships the implementation and bundled datasets; may be updated via releases, patches, or configuration.
 
-JavaDoc của `Currency` cho biết Java runtime có thể được điều chỉnh currency data bằng system property `java.util.currency.data` khi khởi động. Đây là một khả năng configuration đặc biệt, **không phải lời khuyên cho ứng dụng tự ý ghi đè ISO data trong runtime**. Nếu doanh nghiệp buộc dùng currency metadata khác tiêu chuẩn, cần quy trình quản trị dữ liệu/version/audit riêng.
+The `Currency` Javadoc notes that the Java runtime's currency data can be overridden at startup via the `java.util.currency.data` system property. This is a specialized configuration capability, **not advice for applications to arbitrarily override ISO data at runtime**. If a business must use custom currency metadata, maintain proper data governance, versioning, and auditing.
 
-### 19.1. Hệ quả đối với test
+### 19.1. Implications for Testing
 
-- Unit tests cho logic ID: assert `USD`, `getNumericCodeAsString()` ba ký tự và input validation trong tập dữ liệu được kiểm soát.
-- Unit tests cho localization: kiểm nonempty, fallback và render behavior theo locale; tránh exact strings nếu dữ liệu có thể đổi.
-- Integration tests: so behavior trên JDK/vendor/locale providers mà production chạy thực tế.
-- Snapshot tests có thể giữ localized labels, nhưng phải ghi rõ locale data/JDK version và chuẩn review khi nâng cấp.
-- Lịch sử tiền tệ: `Currency.getInstance(Locale)` chọn currency **hiện theo runtime**, không phải historical lookup theo ngày bất kỳ.
+- Unit tests for ID logic: assert `USD`, three-character `getNumericCodeAsString()`, and input validation on controlled datasets.
+- Unit tests for localization: verify non-empty output, fallback, and locale-aware behavior; avoid exact strings if data can evolve.
+- Integration tests: compare behavior on the actual JDK, vendor, and locale providers used in production.
+- Snapshot tests can capture localized labels, provided locale data/JDK versions are documented and reviewed on upgrades.
+- Currency history: `Currency.getInstance(Locale)` resolves the currency **current in the runtime**, not a historical lookup for an arbitrary past date.
 
-### 19.2. Đừng suy “tên dịch chính xác” từ numeric code
+### 19.2. Do Not Derive "Exact Translated Names" from Numeric Codes
 
-Không có phép toán từ `840` ra “US Dollar” mà không có bảng metadata/localization. Numeric code là identifier; tên được lookup từ data provider. Việc format `String.format("%03d",840)` chỉ ra `"840"`, **không dịch tên**. Đó là lý do API tách `getNumericCodeAsString` và `getDisplayName(locale)`.
+No computation turns `840` into "US Dollar" without localization metadata tables. Numeric codes are identifiers; names are looked up from a data provider. Formatting `String.format("%03d",840)` yields `"840"`, **it does not translate the name**. That is why the API separates `getNumericCodeAsString` from `getDisplayName(locale)`.
 
-## 20. Tiền tệ, locale và Unicode trong hệ thống phân tán
+## 20. Currencies, Locales, and Unicode in Distributed Systems
 
-Giả sử máy chủ A chạy JDK có nhãn hiển thị Vietnamese là “Đô la Mỹ” nhưng máy chủ B đã nâng locale data và dùng một biến thể khác. Nếu database lưu **tên hiển thị làm key**, hai máy có thể không đồng ý. Nếu database lưu `USD`, cả hai đều hiểu cùng identifier và chỉ render label riêng.
+Suppose Server A runs a JDK whose Vietnamese label is "Đô la Mỹ," whereas Server B upgraded its locale data and uses a different variant. If the database uses the **display name as a key**, the two servers will disagree. If the database stores `USD`, both agree on the identifier and render labels independently.
 
-### 20.1. Quy tắc an toàn khi giao tiếp qua services
+### 20.1. Safe Rules for Inter-Service Communication
 
-- **Payload machine:** ISO chữ, hoặc numeric code **string đúng ba ký tự** nếu contract yêu cầu.
-- **Payload amount:** decimal string/typed amount với precision và rounding policy.
-- **Locale UI:** BCP 47 language tag, độc lập với currency.
-- **Presentation:** display name/symbol/format được tạo từ locale cụ thể.
-- **Versioning:** schema và currency directory có version khi cần historical correctness.
-- **Idempotency:** cùng currency/amount phải được kiểm tra consistency khi retry.
-- **Security:** validate currency input, allowlist business units; không tin client gửi tên dịch.
-- **Observability:** log canonical code thay vì chỉ ký hiệu `$` hoặc tên đa ngôn ngữ.
-- **Privacy:** không in amount/token/transaction ID nhạy cảm trong demo/log tùy tiện.
-- **Fail closed:** unsupported currency không tự biến thành USD để chạy tiếp.
+- **Machine payload:** alphabetic ISO code, or **exact three-character string** numeric code if required by contract.
+- **Amount payload:** decimal string or typed amount with explicit precision and rounding policy.
+- **UI locale:** BCP 47 language tag, independent of currency.
+- **Presentation:** display name/symbol/format generated for the specific locale.
+- **Versioning:** version schemas and currency directories when historical accuracy matters.
+- **Idempotency:** verify currency/amount consistency across retries.
+- **Security:** validate currency input against business allowlists; never trust client-submitted translated names.
+- **Observability:** log canonical codes instead of only `$` or multilingual names.
+- **Privacy:** avoid logging sensitive amounts, tokens, or transaction IDs casually in demos/logs.
+- **Fail closed:** never silently turn an unsupported currency into USD to keep going.
 
-### 20.2. Thiết kế API “chọn tiền tệ rồi hiển thị”
+### 20.2. Designing a "Select Currency Then Display" API
 
 ```text
 Client sends currencyCode="AUD", displayLocale="vi-VN"
@@ -1106,159 +1104,159 @@ Currency.getInstance("AUD")   ---> machine code "AUD"
 Return structured payload; keep machine identifiers separate from labels
 ```
 
-**Điểm quyết định:** không bao giờ parse localized label trở lại thành currency code bằng split/replace thủ công. Với nhiều currency share symbol hoặc localized names đổi theo version, suy ngược không bảo đảm duy nhất.
+**Decision rule:** never parse a localized label back into a currency code using manual split/replace. Since multiple currencies share symbols and localized names evolve across versions, reverse inference cannot guarantee uniqueness.
 
-## 21. Hai loại “mã dạng số” dễ bị nhầm
+## 21. Two Kinds of "Numeric Codes" Frequently Confused
 
-Đối với ISO 4217, **numeric code** được biểu diễn bằng ba ký tự decimal khi dùng ở dạng chuỗi. Điều đó khác:
+In ISO 4217, a **numeric code** is represented as three decimal characters when serialized as text. That differs from:
 
-1. **ISO 3166 numeric country code:** mã định danh quốc gia, không phải mã currency.
-2. **Minor units:** số chữ số thập phân theo tiền tệ, ví dụ USD là 2.
-3. **Payment gateway internal currency ID:** có thể là integer riêng của nhà cung cấp, không chắc trùng ISO 4217.
-4. **FX rate:** giá một đơn vị tiền tệ theo đơn vị tiền khác, thay đổi theo thời điểm.
-5. **Số tiền:** BigDecimal/minor-unit amount, hoàn toàn không phải code.
+1. **ISO 3166 numeric country code:** country identifier, not a currency code.
+2. **Minor units:** decimal digits for the currency, e.g., 2 for USD.
+3. **Payment gateway internal currency ID:** provider-specific integer that need not match ISO 4217.
+4. **FX rate:** price of one currency in another, changing over time.
+5. **Monetary amount:** BigDecimal/minor-unit amount, never a code.
 
-Một user nhìn mã `036` của AUD có thể hiểu sai nó là “36 xu” hoặc “36 nước Úc”; bài toán nghiệp vụ phải đặt tên field rõ như `numericCurrencyCode` thay vì `currencyNumber` mơ hồ.
+A user seeing AUD's code `036` might misread it as "36 cents" or "36 Australia"; business models should use unambiguous field names like `numericCurrencyCode` instead of vague names like `currencyNumber`.
 
-## 22. Những lỗi phổ biến và hướng sửa
+## 22. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| `getNumericCode()` rồi serialize `AUD` thành `36` khi schema yêu cầu ba số | Mất `0` đầu | `getNumericCodeAsString()` → `"036"` |
-| Gọi `Currency.getInstance("840")` | Factory nhận mã chữ, không numeric string | Dùng `USD` hoặc mapping chuẩn có version |
-| Coi `getDisplayName()` là English ở mọi server | Dùng default DISPLAY locale | `getDisplayName(userLocale)` |
-| Lưu display name vào database làm primary key | Bản dịch có thể đổi | Lưu `getCurrencyCode()` |
-| Coi symbol `$` là duy nhất | Nhiều currencies share symbol | Hiển thị thêm ISO code khi cần |
-| Giả định all currencies có 2 fraction digits | JPY=0, KWD=3, XXX=-1 | Dùng metadata + domain policy |
-| Lẫn numeric code với fraction digits | `840` không phải `2` | Phân biệt fields |
-| Chọn currency theo `Locale.forLanguageTag("vi-VN")` thay vì explicit charge unit | Đổi USD thành VND ngoài ý định | Currency field độc lập với locale |
-| Không kiểm `Currency.getInstance(Locale)` có thể null | Territories không có currency | Handle null/unsupported country |
-| Tin `getAvailableCurrencies()` là tập đang được PSP chấp nhận | Có obsolete/pseudo codes | Business allowlist |
-| Không phân biệt `cu` và `rg` | Có currency/region overrides | Tuân theo Unicode extension precedence |
-| Set default locale trong request thread | Thay global process state | Explicit per-request Locale |
-| `NumberFormat.setCurrency(JPY)` rồi nghĩ fraction digits tự thành 0 | Formatter giữ min/max digits | Cấu hình fraction digits/rounding |
-| Dùng `double` cho tiền | Floating point precision | `BigDecimal`/money type |
-| Cộng USD với JPY | Khác đơn vị | Kiểm currency, có FX policy nếu chuyển |
-| Dùng `String.format("%03d",n)` thiếu locale trong máy xử lý ID | Locale có thể ảnh hưởng digits | `getNumericCodeAsString()` |
-| Đồng nhất “runtime biết” với “được phép charge” | ISO != business policy | Validate syntax, recognition, allowlist |
-| Dùng regex `[A-Z]{3}` là đủ | ZZZ hợp pattern nhưng không recognized | `Currency.getInstance` + allowlist |
-| Catch mọi lỗi và default USD | Nguy cơ giao dịch sai currency | Fail fast, validation response |
-| Hard-code “Đô la Mỹ” trong test không kiểm soát CLDR | Nhãn đổi khi nâng JDK | Test stable properties/versioned snapshot |
-| Bỏ qua Unicode accents/glyph/bidi | Lỗi render UI | UTF-8/font/bidi và locale-aware testing |
-| Parse ký hiệu thành code | Ký hiệu không duy nhất | Value field là ISO alphabetic code |
-| Xem `getNumericCode` là exchange rate | Code là định danh | FX service/data policy |
-| Dùng `XXX` như currency thanh toán thật | Pseudo-currency không phù hợp charge | Chặn theo business policy |
-| Không versioning lịch sử currency | Country assignment đổi theo năm | Lưu code per transaction + lịch sử |
-| Chia sẻ mutable NumberFormat giữa threads | Formatting state không thread-safe | Formatter per-use hoặc đồng bộ |
-| Cache display names vĩnh viễn không kèm locale | Dữ liệu localized/version-dependent | Cache theo locale/version, invalidate khi cần |
+| Calling `getNumericCode()` and serializing `AUD` as `36` when 3 digits are required | Drops leading `0` | `getNumericCodeAsString()` → `"036"` |
+| Calling `Currency.getInstance("840")` | Factory takes alphabetic codes, not numeric strings | Use `USD` or a versioned standard mapping |
+| Assuming `getDisplayName()` is always English on every server | Uses default DISPLAY locale | `getDisplayName(userLocale)` |
+| Storing display name as database primary key | Translations can change | Store `getCurrencyCode()` |
+| Assuming symbol `$` is unique | Many currencies share `$` | Include ISO code where needed |
+| Assuming all currencies have 2 fraction digits | JPY=0, KWD=3, XXX=-1 | Use metadata + domain policy |
+| Confusing numeric code with fraction digits | `840` is not `2` | Separate fields |
+| Picking currency from `Locale.forLanguageTag("vi-VN")` instead of explicit charge unit | Switches USD to VND unintentionally | Keep currency field independent of locale |
+| Not checking `Currency.getInstance(Locale)` for `null` | Territories without currencies | Handle null/unsupported countries |
+| Treating `getAvailableCurrencies()` as PSP-accepted currencies | Contains obsolete/pseudo codes | Enforce business allowlist |
+| Ignoring `cu` vs. `rg` distinction | Currency/region overrides exist | Follow Unicode extension precedence |
+| Mutating default locale in a request thread | Changes global process state | Pass explicit per-request `Locale` |
+| Calling `NumberFormat.setCurrency(JPY)` assuming fraction digits become 0 | Formatter keeps prior min/max digits | Configure fraction digits and rounding |
+| Using `double` for money | Binary floating-point inaccuracy | `BigDecimal`/money type |
+| Adding USD and JPY directly | Different units | Verify currency; require FX policy to convert |
+| Using `String.format("%03d",n)` without locale in ID logic | Locale can affect digits | `getNumericCodeAsString()` |
+| Equating "runtime recognizes code" with "allowed to charge" | ISO != business policy | Validate syntax, recognition, and allowlist |
+| Treating regex `[A-Z]{3}` as sufficient | `ZZZ` matches pattern yet is unrecognized | `Currency.getInstance` + allowlist |
+| Catching all errors and defaulting to USD | Risks charging wrong currency | Fail fast with validation response |
+| Hardcoding "Đô la Mỹ" in tests without pinning CLDR | Labels change on JDK upgrades | Test stable properties / versioned snapshots |
+| Ignoring Unicode accents/glyphs/bidi | UI rendering glitches | UTF-8/font/bidi and locale-aware testing |
+| Parsing symbols into currency codes | Symbols are ambiguous | Option values must be ISO alphabetic codes |
+| Treating `getNumericCode` as an exchange rate | Code is an identifier | Dedicated FX service/data policy |
+| Using `XXX` for real payments | Pseudo-currency invalid for charging | Block via business policy |
+| Neglecting currency history versioning | Country assignments change over years | Store code per transaction + history |
+| Sharing mutable `NumberFormat` across threads | Formatting state is not thread-safe | Per-use formatter or synchronization |
+| Caching display names forever without locale | Data is localized/version-dependent | Key cache by locale/version; invalidate as needed |
 
-## 23. Checklist review trước khi phát hành
+## 23. Pre-Release Review Checklist
 
-1. Currency được lấy bằng `Currency.getInstance(String)` từ mã chữ đã validate chưa?
-2. Có kiểm currency được JDK hỗ trợ và business chấp nhận không?
-3. Nếu input numeric, schema có giữ đủ **ba chữ số** kể cả `0` đầu không?
-4. Có phân biệt `getNumericCodeAsString()` (Java 9+) và `getNumericCode()` (Java 7+) không?
-5. Có tránh dùng display name/symbol làm key trong database không?
-6. Display label có được tạo bằng `getDisplayName(userLocale)` không?
-7. Có truyền explicit Locale thay vì phụ thuộc process default locale không?
-8. Có phân biệt `Locale.Category.DISPLAY` và `FORMAT` không?
-9. Có kiểm code không đổi khi user đổi ngôn ngữ hiển thị không?
-10. Nếu dùng `Currency.getInstance(Locale)`, có hiểu country/`cu`/`rg` selection không?
-11. Có xử lý locale không có country, unsupported country, territory without currency không?
-12. Có tách amount (BigDecimal) khỏi currency identifier không?
-13. Có validate amount scale/rounding theo đúng domain không, không chỉ minor unit mặc định?
-14. Có phân biệt numeric code với fraction digits và exchange rate không?
-15. Có tránh mixed-currency arithmetic khi chưa chuyển đổi theo FX policy không?
-16. Nếu dùng `NumberFormat.setCurrency`, fraction digits đã cấu hình phù hợp chưa?
-17. Có không chia sẻ mutable NumberFormat giữa threads không?
-18. Có test Unicode names, accents, glyph/bidi/font trong UI locales hỗ trợ không?
-19. Có xử lý bản dịch không có, fallback về ISO code không?
-20. Có không hard-code exact translated strings nếu JDK locale data có thể thay đổi không?
-21. Có đưa ISO 4217/JDK currency data update vào quy trình upgrade/release không?
-22. Có không lấy obsolete/pseudo codes làm danh mục active mặc định không?
-23. Có thiết kế API fields có tên rõ `currencyCode` và `numericCurrencyCode` không?
-24. Có không tự ý uppercase theo default language của server không?
-25. Có tránh global `Locale.setDefault` trong web request không?
-26. Có unit test mã AUD `036` không bị thành `36` khi serialize không?
-27. Có logging canonical code thay vì chỉ ký hiệu `$` không?
-28. Có document rõ JDK version và locale provider cho snapshot tests không?
-29. Có không tự coi một currency code là thuộc một quốc gia vĩnh viễn không?
-30. Có thực hiện input validation độc lập với người dùng chọn ngôn ngữ nào không?
+1. Are currencies obtained via `Currency.getInstance(String)` from validated alphabetic codes?
+2. Are currencies verified to be both JDK-supported and business-accepted?
+3. If numeric input/output is used, does the schema preserve **all three digits** including leading `0`?
+4. Do you distinguish `getNumericCodeAsString()` (Java 9+) from `getNumericCode()` (Java 7+)?
+5. Have you avoided display names and symbols as database keys?
+6. Are display labels generated via `getDisplayName(userLocale)`?
+7. Are explicit Locales passed instead of relying on process default locales?
+8. Are `Locale.Category.DISPLAY` and `FORMAT` clearly separated?
+9. Have you verified currency codes remain unchanged when users switch display languages?
+10. When using `Currency.getInstance(Locale)`, are country/`cu`/`rg` rules understood?
+11. Are missing-country, unsupported-country, and no-currency-territory cases handled?
+12. Is amount (`BigDecimal`) kept separate from currency identifier?
+13. Are amount scale and rounding validated per domain rules rather than relying solely on default minor units?
+14. Are numeric codes kept distinct from fraction digits and exchange rates?
+15. Is mixed-currency arithmetic blocked unless converted under an FX policy?
+16. If `NumberFormat.setCurrency` is used, are fraction digits configured properly?
+17. Are mutable `NumberFormat` instances prevented from being shared across threads?
+18. Are Unicode names, accents, glyphs, bidi, and fonts tested in supported UI locales?
+19. Are missing translations handled cleanly, falling back to the ISO code?
+20. Have exact translated strings been avoided in assertions where JDK locale data can evolve?
+21. Are ISO 4217 / JDK currency data updates included in upgrade/release checklists?
+22. Are obsolete/pseudo codes excluded from active catalogs by default?
+23. Do API schemas use unambiguous names like `currencyCode` and `numericCurrencyCode`?
+24. Do you avoid uppercasing codes with the server's default language rules?
+25. Is global `Locale.setDefault` avoided inside web requests?
+26. Is there a unit test verifying AUD `036` does not turn into `36` during serialization?
+27. Do logs record canonical codes instead of `$` symbols alone?
+28. Are JDK versions and locale providers documented for snapshot tests?
+29. Have you avoided assuming a currency code belongs to a country permanently?
+30. Is input validation performed independently of the user's selected UI language?
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Currency instance.** Chạy `CurrencyBasicDemo`. Giải thích vì sao `getInstance("USD")` và `getInstance(Locale.US)` cho cùng instance trong dữ liệu hiện hành.
+**Exercise 1 — Currency instance.** Run `CurrencyBasicDemo`. Explain why `getInstance("USD")` and `getInstance(Locale.US)` return the same instance in current data.
 
-**Bài 2 — Mã số ba chữ số.** Chạy `CurrencyLeadingZeroDemo`; vì sao `AUD-int=36` nhưng `AUD-string=036`? Viết JSON payload giữ numeric ID đúng ba ký tự.
+**Exercise 2 — Three-digit numeric code.** Run `CurrencyLeadingZeroDemo`; why is `AUD-int=36` while `AUD-string=036`? Write a JSON payload preserving the three-character numeric ID.
 
-**Bài 3 — Tên bản địa hóa.** Chạy `CurrencyDisplayNamesDemo` với `Locale.FRANCE`, `Locale.GERMANY` và `vi-VN`. Tại sao không dùng bản dịch làm database key?
+**Exercise 3 — Localized names.** Run `CurrencyDisplayNamesDemo` with `Locale.FRANCE`, `Locale.GERMANY`, and `vi-VN`. Why should translations never be used as database keys?
 
-**Bài 4 — DISPLAY vs FORMAT.** Chạy `CurrencyDisplayDefaultDemo`. Tại sao `getDisplayName()` theo DISPLAY locale mà `NumberFormat` có thể theo FORMAT locale?
+**Exercise 4 — DISPLAY vs FORMAT.** Run `CurrencyDisplayDefaultDemo`. Why does `getDisplayName()` follow the DISPLAY locale while `NumberFormat` can follow the FORMAT locale?
 
-**Bài 5 — Unicode cu extension.** Chạy `CurrencyUnicodeExtensionDemo`, thay `cu-jpy` bằng `cu-eur`; giải thích precedence so với `rg-uszzzz`.
+**Exercise 5 — Unicode cu extension.** Run `CurrencyUnicodeExtensionDemo`, replacing `cu-jpy` with `cu-eur`; explain its precedence over `rg-uszzzz`.
 
-**Bài 6 — Input errors.** Chạy `CurrencyInputErrorsDemo`, bổ sung unsupported code và xử lý NPE/IAE riêng. Không swallow exception bằng cách tự chuyển sang USD.
+**Exercise 6 — Input errors.** Run `CurrencyInputErrorsDemo`, add another unsupported code, and handle NPE/IAE separately. Never swallow exceptions by defaulting to USD.
 
-**Bài 7 — Fraction digits.** Chạy `CurrencyFractionDemo`; so USD/JPY/KWD/XXX. Vì sao numeric code không suy ra được minor unit?
+**Exercise 7 — Fraction digits.** Run `CurrencyFractionDemo`; compare USD/JPY/KWD/XXX. Why can't minor units be derived from numeric codes?
 
-**Bài 8 — NumberFormat.** Chạy `CurrencyFormatDemo` và cố bỏ `setMaximumFractionDigits(0)`; quan sát output và giải thích lý do.
+**Exercise 8 — NumberFormat.** Run `CurrencyFormatDemo` and try removing `setMaximumFractionDigits(0)`; observe the output and explain why.
 
-**Bài 9 — BigDecimal.** Chạy `CurrencyBigDecimalDemo`. Thêm test xử lý `"12.340"` theo `RoundingMode.UNNECESSARY` và giải thích ý nghĩa không mất giá trị.
+**Exercise 9 — BigDecimal.** Run `CurrencyBigDecimalDemo`. Add a test handling `"12.340"` under `RoundingMode.UNNECESSARY` and explain why no precision is lost.
 
-**Bài 10 — Allowlist.** Chạy `CurrencyCodeGuardDemo`, sửa allowlist theo một danh mục test khác, reject `XXX` và unsupported codes.
+**Exercise 10 — Allowlist.** Run `CurrencyCodeGuardDemo`, adapt the allowlist to another test catalog, and reject `XXX` and unsupported codes.
 
-**Bài 11 — Available set.** Chạy `CurrencyAvailableSetDemo`. Vì sao thay đổi bản copy không làm `Currency.getInstance("USD")` ngừng hoạt động?
+**Exercise 11 — Available set.** Run `CurrencyAvailableSetDemo`. Why doesn't mutating the returned copy break `Currency.getInstance("USD")`?
 
-**Bài 12 — Locale region.** Chạy `CurrencyRegionAndLanguageDemo`. Giải thích vì sao người dùng English ở VN vẫn có VND mặc định, còn tiếng Việt ở US có thể dùng USD.
+**Exercise 12 — Locale region.** Run `CurrencyRegionAndLanguageDemo`. Explain why an English speaker in VN still defaults to VND, while a Vietnamese speaker in the US can default to USD.
 
-**Bài 13 — Unicode NFC.** Chạy `CurrencyUnicodeNormalizationDemo`. Phân biệt code point, UTF-16 code unit và giao diện grapheme cluster.
+**Exercise 13 — Unicode NFC.** Run `CurrencyUnicodeNormalizationDemo`. Distinguish code points, UTF-16 code units, and visual grapheme clusters.
 
-**Bài 14 — Money record.** Chạy `CurrencyMoneyRecordDemo`, thêm JPY và thử cộng với USD; thiết kế thông báo lỗi nghiệp vụ rõ.
+**Exercise 14 — Money record.** Run `CurrencyMoneyRecordDemo`, add JPY and attempt adding it to USD; design a clear domain error message.
 
-**Bài 15 — Locale matrix.** Chạy `CurrencyDisplayMatrixDemo`, thêm `Locale.JAPAN` và `Locale.KOREA`. Assert các labels không rỗng, không assert một bản dịch exact cố định.
+**Exercise 15 — Locale matrix.** Run `CurrencyDisplayMatrixDemo`, adding `Locale.JAPAN` and `Locale.KOREA`. Assert labels are non-blank without pinning exact translation strings.
 
-**Bài 16 — Numeric code key.** Thiết kế database có `CHAR(3)` cho numeric currency identifier; chứng minh `"036"` được giữ nguyên khi serialize roundtrip.
+**Exercise 16 — Numeric code key.** Design a database table using `CHAR(3)` for the numeric currency identifier; prove `"036"` survives round-trip serialization intact.
 
-**Bài 17 — Sorting UI.** Xây danh sách dropdown currency dùng `Collator.getInstance(locale)` để sort theo localized display names, nhưng value của option vẫn là mã chữ.
+**Exercise 17 — UI sorting.** Build a currency dropdown list using `Collator.getInstance(locale)` to sort localized display names while keeping the alphabetic code as the option value.
 
-**Bài 18 — Fallback.** Giả lập locale thiếu bản dịch và kiểm tra UI hiển thị ISO currency code, không trắng màn hình.
+**Exercise 18 — Fallback.** Simulate a locale missing translations and verify the UI falls back to the ISO currency code instead of rendering blank text.
 
-**Bài 19 — History.** Mô tả vì sao lịch sử giao dịch phải lưu explicit currency code, không suy ra lại từ quốc gia hiện tại.
+**Exercise 19 — History.** Explain why transaction history must store the explicit currency code instead of re-deriving it from the current country.
 
-**Bài 20 — Exchange rate.** Thiết kế một FX conversion DTO có source/target ISO code, rate, timestamp, source, rounding policy. Không tự lấy tỷ giá từ `Currency`.
+**Exercise 20 — Exchange rate.** Design an FX conversion DTO containing source/target ISO codes, rate, timestamp, source, and rounding policy. Never attempt to read exchange rates from `Currency`.
 
-**Bài 21 — CLDR upgrade test.** Tạo snapshot tên hiển thị ba locale trên một JDK cố định; khi nâng JDK, review diff và chỉ chấp nhận thay đổi được kỳ vọng.
+**Exercise 21 — CLDR upgrade test.** Capture a snapshot of display names in three locales on a pinned JDK; when upgrading the JDK, review diffs and approve only expected updates.
 
-**Bài 22 — Security.** Thiết kế validation pipeline cho đầu vào `currencyCode` và `displayLocale`, phân biệt lỗi syntax, unsupported, forbidden by business.
+**Exercise 22 — Security.** Design a validation pipeline for `currencyCode` and `displayLocale` inputs separating syntax errors, unsupported codes, and business-forbidden codes.
 
-**Bài 23 — Pseudo currency.** Dùng `Currency.getInstance("XXX")`, giải thích vì sao ISO có special code nhưng PSP không nên chấp nhận charge.
+**Exercise 23 — Pseudo-currency.** Use `Currency.getInstance("XXX")` and explain why ISO defines the special code while a PSP should reject charging it.
 
-**Bài 24 — Multi-thread.** Tạo nhiều tasks format money với `NumberFormat` riêng theo request locale; giải thích vì sao không nên share một mutable formatter.
+**Exercise 24 — Multi-threading.** Create concurrent tasks formatting money with separate `NumberFormat` instances per request locale; explain why a mutable formatter must not be shared.
 
-## 25. Tổng kết
+## 25. Summary
 
-- `Currency` là **metadata về đơn vị tiền tệ**, không phải money amount, không phải FX rate.
-- `getDisplayName(Locale)` trả tên bản địa hóa **cho UI**; đầu ra phụ thuộc locale/JDK data và có thể fallback về mã ISO.
-- `getNumericCode()` (Java 7+) trả `int`; vì vậy `AUD=036` sẽ hiện thành `36` nếu serialize thẳng.
-- `getNumericCodeAsString()` (Java 9+, sẵn trong Java 17) trả **chuỗi ba chữ số**: lựa chọn ưu tiên cho ISO numeric ID dạng fixed width.
-- `getCurrencyCode()` trả mã chữ như `USD`, rất phù hợp làm canonical storage/API ID.
-- `getSymbol(Locale)` là ký hiệu presentation, **không duy nhất**.
-- `getDisplayName()`/`getSymbol()` không tham số dùng default `Locale.Category.DISPLAY`; trong ứng dụng nhiều users nên truyền locale tường minh.
-- `getInstance(Locale)` dựa vào country và Unicode `cu`/`rg` overrides; đây không phải dịch tên.
-- `getDefaultFractionDigits()` chỉ là minor units mặc định, không liên quan numeric code và có thể là `-1` cho pseudo-currency.
-- `Currency.getAvailableCurrencies()` có thể chứa obsolete codes; cần business allowlist.
-- Dùng `BigDecimal` và policy tiền tệ rõ cho số tiền; tránh cộng trộn currencies/rounding ngầm.
-- Bản dịch, Unicode và CLDR có thể thay đổi; test stable properties và quản lý locale data version.
-- Những API giới thiệu đều **còn áp dụng trong Java 17+**; không cần kiến thức legacy.
+- `Currency` is **currency-unit metadata**, not a monetary amount and not an FX rate.
+- `getDisplayName(Locale)` returns a localized name **for the UI**; output depends on locale/JDK data and can fall back to the ISO code.
+- `getNumericCode()` (Java 7+) returns an `int`; thus `AUD=036` becomes `36` if serialized directly.
+- `getNumericCodeAsString()` (Java 9+, available in Java 17) returns a **three-digit string**: the preferred choice for fixed-width ISO numeric IDs.
+- `getCurrencyCode()` returns alphabetic codes like `USD`, ideal as canonical storage/API IDs.
+- `getSymbol(Locale)` is a presentation symbol and is **not unique**.
+- No-arg `getDisplayName()`/`getSymbol()` use default `Locale.Category.DISPLAY`; multi-user apps should pass explicit locales.
+- `getInstance(Locale)` relies on country and Unicode `cu`/`rg` overrides; it is not name translation.
+- `getDefaultFractionDigits()` indicates default minor units, unrelated to numeric code, and can be `-1` for pseudo-currencies.
+- `Currency.getAvailableCurrencies()` may contain obsolete codes; enforce a business allowlist.
+- Use `BigDecimal` and explicit monetary policies for amounts; avoid mixing currencies or implicit rounding.
+- Translations, Unicode, and CLDR can evolve; test stable properties and manage locale data versions.
+- All APIs covered remain **applicable in Java 17+**; no legacy knowledge is needed.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Currency — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html): `getDisplayName`, `getNumericCode`, `getNumericCodeAsString`, `getInstance`, `getSymbol`, `getDefaultFractionDigits`.
-- [Currency — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Currency.html): đối chiếu API hiện hành và mốc `since 1.7`/`since 9`.
-- [Locale — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.html): BCP 47, `Locale.Category`, Unicode `cu`/`rg` extensions, ngôn ngữ và vùng.
-- [NumberFormat — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/NumberFormat.html): currency format, min/max fraction digits.
-- [DecimalFormat — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/DecimalFormat.html): `setCurrency` không tự đổi min/max fraction digits, formatting và thread safety.
+- [Currency — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Currency.html): current API reference and `since 1.7`/`since 9` milestones.
+- [Locale — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.html): BCP 47, `Locale.Category`, Unicode `cu`/`rg` extensions, language, and region.
+- [NumberFormat — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/NumberFormat.html): currency formatting, min/max fraction digits.
+- [DecimalFormat — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/DecimalFormat.html): `setCurrency` not updating min/max fraction digits, formatting, and thread safety.
 - [BigDecimal — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic, scale, rounding.
 - [Normalizer — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html): Unicode normalization.
-- [JDK 21 Supported Locales — Oracle](https://www.oracle.com/java/technologies/javase/jdk21-supported-locales.html): locale data providers, CLDR và phạm vi hỗ trợ.
-- [ISO 4217 currency codes — ISO](https://www.iso.org/iso-4217-currency-codes.html): chuẩn định danh tiền tệ.
+- [JDK 21 Supported Locales — Oracle](https://www.oracle.com/java/technologies/javase/jdk21-supported-locales.html): locale data providers, CLDR, and support scope.
+- [ISO 4217 currency codes — ISO](https://www.iso.org/iso-4217-currency-codes.html): currency identification standard.

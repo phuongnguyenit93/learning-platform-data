@@ -1,14 +1,14 @@
-# Xử lý null, exception và hợp đồng dữ liệu phát ra
+# Handling null, Exceptions, and Emitted Data Contracts
 
-`Stream.mapMulti` cho phép mapper phát không, một hoặc nhiều phần tử đầu ra cho mỗi phần tử nguồn. Khi thiết kế mapper, cần xác định rõ dữ liệu null được xử lý thế nào, lỗi nào làm pipeline thất bại và các giá trị được phát phải tuân thủ những điều kiện gì.
+`Stream.mapMulti` lets a mapper emit zero, one, or many output elements for each source element. When designing a mapper, clearly define how null data is handled, which errors fail the pipeline, and what conditions emitted values must satisfy.
 
-`mapMulti` không tự lọc null, không tự chuyển exception thành phần tử lỗi và cũng không bảo đảm một nhóm kết quả được phát theo kiểu giao dịch. Mapper phải thực hiện đúng chính sách dữ liệu của ứng dụng và phát kết quả đồng bộ qua Consumer trong lần gọi hiện tại.
+`mapMulti` does not automatically filter nulls, does not automatically turn exceptions into error elements, and does not guarantee transactional emission for a group of results. The mapper must implement the application's data policy accurately and emit results synchronously through the Consumer within the current invocation.
 
-## 1. Null ở phần tử nguồn
+## 1. Null in Source Elements
 
-Stream tham chiếu có thể chứa phần tử null nếu nguồn cho phép. Vì vậy, mapper có thể nhận null ở tham số phần tử nguồn.
+Reference Streams can contain null elements if the source permits them. Therefore, the mapper may receive null in the source element parameter.
 
-Ví dụ, `Arrays.asList` cho phép chứa null:
+For example, `Arrays.asList` allows nulls:
 
 ```java
 import java.util.Arrays;
@@ -17,17 +17,17 @@ import java.util.List;
 List<String> names = Arrays.asList("An", null, "Binh");
 ```
 
-Trước khi gọi phương thức trên phần tử nguồn, hãy xác định chính sách null. Có ba lựa chọn thường gặp:
+Before calling methods on a source element, decide the null policy. There are three common options:
 
-- Bỏ qua phần tử null nếu nó có nghĩa là dữ liệu không có và nghiệp vụ cho phép bỏ qua.
-- Từ chối dữ liệu bằng exception nếu null vi phạm hợp đồng đầu vào.
-- Chuyển null thành một biểu diễn miền dữ liệu rõ ràng nếu nghiệp vụ cần giữ lại trạng thái thiếu dữ liệu.
+- Skip the null element if it means missing data and business rules allow skipping it.
+- Reject the data with an exception if null violates the input contract.
+- Convert null into an explicit domain representation if business logic needs to retain the missing-data state.
 
-Không nên vô tình gọi phương thức trên tham chiếu null rồi để `NullPointerException` xuất hiện ở một vị trí khó xác định.
+Avoid accidentally invoking a method on a null reference and letting a `NullPointerException` surface in an unclear location.
 
-## 2. Bỏ qua phần tử nguồn null một cách tường minh
+## 2. Explicitly Skipping Null Source Elements
 
-Nếu null được xem là phần tử không có dữ liệu và có thể bỏ qua, kiểm tra trước khi xử lý:
+If null is treated as an element without data and can be skipped, check before processing:
 
 ```java
 import java.util.Arrays;
@@ -50,11 +50,11 @@ List<String> normalized = names.stream()
     .toList();
 ```
 
-Mapper không phát kết quả cho phần tử null hoặc chuỗi rỗng. Các tên hợp lệ được chuẩn hóa rồi phát đồng bộ.
+The mapper emits no results for null elements or empty strings. Valid names are normalized and emitted synchronously.
 
-Trong mapper dạng block lambda, `return;` chỉ kết thúc lần gọi mapper hiện tại. Nó không kết thúc toàn bộ Stream và cũng không dừng xử lý các phần tử nguồn tiếp theo.
+Inside a block-lambda mapper, `return;` ends only the current mapper invocation. It does not terminate the entire Stream and does not stop processing subsequent source elements.
 
-Nếu mục tiêu chỉ là bỏ qua null rồi biến đổi một giá trị thành một giá trị, có thể dùng `filter` và `map` để diễn đạt đơn giản hơn:
+If the goal is merely skipping null and transforming one value into one value, `filter` and `map` can express it more simply:
 
 ```java
 List<String> normalized = names.stream()
@@ -64,11 +64,11 @@ List<String> normalized = names.stream()
     .toList();
 ```
 
-Dùng `mapMulti` khi ngoài việc bỏ qua phần tử, một phần tử nguồn còn có thể phát nhiều giá trị.
+Use `mapMulti` when, in addition to skipping elements, a single source element can also emit multiple values.
 
-## 3. Từ chối null bằng fail-fast
+## 3. Rejecting Null with Fail-Fast
 
-Nếu null vi phạm hợp đồng đầu vào, nên báo lỗi ngay tại ranh giới xử lý:
+If null violates the input contract, report an error right at the processing boundary:
 
 ```java
 import java.util.Arrays;
@@ -85,15 +85,15 @@ List<String> normalized = names.stream()
     .toList();
 ```
 
-`Objects.requireNonNull` trả lại tham chiếu nếu nó khác null và ném `NullPointerException` nếu tham chiếu null. Dùng thông điệp phù hợp giúp xác định trường dữ liệu vi phạm.
+`Objects.requireNonNull` returns the reference if non-null and throws `NullPointerException` if null. Using a clear message helps identify the offending data field.
 
-Các factory như `List.of` từ chối null ngay khi tạo nguồn. Với nguồn đến từ API, file hoặc dữ liệu bên ngoài có thể chứa null, kiểm tra tại ranh giới tiếp nhận giúp phát hiện vi phạm sớm.
+Factories such as `List.of` reject null right when creating the source. For sources coming from APIs, files, or external data that may contain null, checking at the ingestion boundary catches violations early.
 
-Fail-fast phù hợp khi tiếp tục xử lý dữ liệu thiếu có thể tạo kết quả sai hoặc che giấu lỗi dữ liệu. Nếu cần báo lỗi nghiệp vụ cụ thể hơn, có thể ném một exception không kiểm tra riêng của ứng dụng.
+Fail-fast fits when continuing to process missing data could produce wrong results or mask data errors. If you need a more specific business error, you can throw an application-specific unchecked exception.
 
-## 4. Null được phát ra khác với không phát kết quả
+## 4. Emitting null Differs from Emitting Nothing
 
-Với Stream tham chiếu, `emit.accept(null)` là một lần phát phần tử có giá trị null. Nó không tương đương với việc không gọi `emit.accept`.
+With a reference Stream, `emit.accept(null)` is an emission of an element whose value is null. It is not equivalent to not calling `emit.accept`.
 
 ```java
 import java.util.List;
@@ -107,20 +107,20 @@ List<String> values = Stream.of("A", "B")
     .toList();
 ```
 
-Mỗi phần tử nguồn phát hai phần tử: giá trị ban đầu và một tham chiếu null. Kết quả của `Stream.toList()` có thể chứa null.
+Each source element emits two elements: the original value and a null reference. The result of `Stream.toList()` can contain null.
 
-Điều này có thể gây lỗi ở các bước sau nếu chúng không chấp nhận null. Ví dụ:
+This can cause failures in subsequent steps if they do not accept null. For example:
 
-- `value.length()` ném `NullPointerException` khi value là null.
-- `findFirst()` ném `NullPointerException` nếu phần tử được chọn là null vì `Optional` không biểu diễn một giá trị null.
-- `List.of(...)` và `Collectors.toUnmodifiableList()` không chấp nhận phần tử null.
+- `value.length()` throws `NullPointerException` when `value` is null.
+- `findFirst()` throws `NullPointerException` if the selected element is null because `Optional` cannot represent a null value.
+- `List.of(...)` and `Collectors.toUnmodifiableList()` do not accept null elements.
 
-Nếu ý nghĩa của null là "không có kết quả", hãy không gọi Consumer. Nếu null là một trạng thái nghiệp vụ cần giữ, nên cân nhắc một kiểu kết quả tường minh như record chứa trạng thái hoặc `Optional` thay vì phát null không có ngữ nghĩa rõ ràng.
+If the meaning of null is "no result", do not call the Consumer. If null represents a business state that must be preserved, consider an explicit result type such as a status-bearing record or `Optional` rather than emitting an ambiguous null.
 
 
-## 5. Dùng Optional để biểu diễn kết quả có thể không tồn tại
+## 5. Using Optional to Represent Potentially Absent Results
 
-`Optional` giúp thể hiện rõ một phép biến đổi có thể không tạo ra giá trị. Mapper có thể phát phần tử khi Optional có giá trị và không phát gì khi Optional rỗng:
+`Optional` clearly expresses that a transformation may not produce a value. The mapper can emit an element when the Optional has a value and emit nothing when it is empty:
 
 ```java
 import java.util.List;
@@ -137,13 +137,13 @@ List<String> normalized = inputs.stream()
     .toList();
 ```
 
-Trong ví dụ, `Optional.filter` tạo `Optional.empty()` cho chuỗi rỗng và giữ giá trị cho chuỗi hợp lệ. `ifPresent(emit)` gọi Consumer đồng bộ khi có giá trị.
+In the example, `Optional.filter` yields `Optional.empty()` for empty strings and keeps the value for valid strings. `ifPresent(emit)` invokes the Consumer synchronously when a value is present.
 
-Nếu một phương thức trả về chính tham chiếu Optional null, đó là vi phạm hợp đồng của phương thức; cần xác thực bằng `Objects.requireNonNull` thay vì gọi `ifPresent` trên tham chiếu null.
+If a method returns a null `Optional` reference itself, that violates the method's contract; validate with `Objects.requireNonNull` rather than calling `ifPresent` on a null reference.
 
-Với quan hệ một đầu vào tạo tối đa một đầu ra, `flatMap` cùng Optional có thể diễn đạt tự nhiên hơn:
+For a relationship where one input yields at most one output, `flatMap` with Optional may express it more naturally:
 
-Giả sử `MyNormalizer.normalize(String)` trả về một `Optional<String>` không null:
+Assume `MyNormalizer.normalize(String)` returns a non-null `Optional<String>`:
 
 ```java
 List<String> normalized = inputs.stream()
@@ -152,15 +152,15 @@ List<String> normalized = inputs.stream()
     .toList();
 ```
 
-`Optional.stream()` có từ Java 9 và vẫn là API hiện hành. Dùng cách viết phù hợp với hình dạng phép biến đổi và khả năng đọc của pipeline.
+`Optional.stream()` has been available since Java 9 and remains current API. Use the style that best fits the transformation shape and pipeline readability.
 
-## 6. Null với primitive output và unboxing
+## 6. Null with Primitive Output and Unboxing
 
-Các biến thể `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble` phát kiểu nguyên thủy thông qua `IntConsumer`, `LongConsumer` và `DoubleConsumer`. Primitive không thể chứa null.
+The `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` variants emit primitive types via `IntConsumer`, `LongConsumer`, and `DoubleConsumer`. Primitives cannot hold null.
 
-Nếu nguồn là wrapper như `Integer` hoặc `Long`, việc truyền null vào primitive Consumer sẽ cần unboxing và gây `NullPointerException`.
+If the source consists of wrappers such as `Integer` or `Long`, passing null to a primitive Consumer triggers unboxing and causes `NullPointerException`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 import java.util.Arrays;
@@ -175,11 +175,11 @@ int[] numbers = values.stream()
     .toArray();
 ```
 
-Khi mapper nhận phần tử null, Java không thể unbox nó thành `int` để gọi `accept(int)`.
+When the mapper receives the null element, Java cannot unbox it to `int` to call `accept(int)`.
 
-Cách an toàn nếu null được phép bỏ qua:
+Safe approach if null is allowed to be skipped:
 
-Tiếp tục dùng danh sách `values` đã khai báo trong ví dụ ngay trên:
+Continuing with the `values` list declared in the example right above:
 
 ```java
 int[] numbers = values.stream()
@@ -191,25 +191,25 @@ int[] numbers = values.stream()
     .toArray();
 ```
 
-Nếu null vi phạm hợp đồng, hãy import `java.util.Objects` và dùng `Objects.requireNonNull(value, "...")` trước khi unbox để báo lỗi ngay tại điểm xác thực.
+If null violates the contract, import `java.util.Objects` and use `Objects.requireNonNull(value, "...")` before unboxing to report the error right at validation.
 
-Primitive Stream như `IntStream`, `LongStream` và `DoubleStream` không chứa phần tử null. Null chỉ có thể xuất hiện ở nguồn tham chiếu trước khi chuyển sang primitive Stream hoặc ở một kiểu dữ liệu tham chiếu khác trong pipeline.
+Primitive Streams such as `IntStream`, `LongStream`, and `DoubleStream` do not contain null elements. Null can appear only in a reference source before converting to a primitive Stream or in another reference type in the pipeline.
 
-## 7. Xác định hợp đồng của dữ liệu được phát
+## 7. Defining the Contract for Emitted Data
 
-Mapper nên có hợp đồng rõ ràng về hình dạng đầu ra. Với mỗi phần tử nguồn, hãy xác định:
+A mapper should have a clear contract for its output shape. For each source element, determine:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to answer |
 |---|---|
-| Số lượng | Có thể phát 0, 1 hay nhiều phần tử? Có giới hạn tối đa không? |
-| Null | Đầu ra có được phép null không? |
-| Kiểu dữ liệu | Mọi giá trị phát ra có cùng kiểu và ý nghĩa không? |
-| Miền giá trị | Có giới hạn min/max, định dạng hoặc đơn vị không? |
-| Thứ tự | Thứ tự phát trong một nhóm có ý nghĩa không? |
-| Trùng lặp | Các giá trị trùng có hợp lệ không? |
-| Lỗi | Dữ liệu sai bị bỏ qua, chuyển thành lỗi dữ liệu hay làm pipeline thất bại? |
+| Cardinality | Can it emit 0, 1, or many elements? Is there a maximum bound? |
+| Nullability | Is null allowed in the output? |
+| Data type | Do all emitted values share the same type and meaning? |
+| Value domain | Are there min/max bounds, formats, or units? |
+| Ordering | Does emission order within a group matter? |
+| Duplicates | Are duplicate values valid? |
+| Errors | Is invalid data skipped, turned into an error value, or does it fail the pipeline? |
 
-Ví dụ, một dòng đơn hàng có thể phát một sự kiện cho mỗi đơn vị hàng:
+For example, an order line can emit one event per unit of item:
 
 ```java
 import java.util.Objects;
@@ -241,22 +241,22 @@ List<String> unitIds = lines.stream()
     .toList();
 ```
 
-Hợp đồng của ví dụ:
+Contract of the example:
 
-- Số lượng âm là dữ liệu không hợp lệ và làm pipeline thất bại.
-- Số lượng bằng không phát không phần tử.
-- Số lượng dương phát đúng số lượng mã đơn vị.
-- Mỗi mã được phát theo thứ tự chỉ số tăng dần.
-- SKU không được null hoặc rỗng theo quy tắc dữ liệu của ứng dụng.
+- A negative quantity is invalid data and fails the pipeline.
+- Zero quantity emits zero elements.
+- A positive quantity emits that exact number of unit IDs.
+- Each ID is emitted in ascending index order.
+- SKU must not be null or blank under application data rules.
 
-Nếu SKU có thể null, cần xác thực trước khi nối chuỗi. Không nên để chuỗi `"null#1"` trở thành dữ liệu hợp lệ ngoài ý muốn.
+If SKU can be null, validate it before string concatenation. Never let `"null#1"` become valid data unintentionally.
 
 
-## 8. Kiểm tra dữ liệu trước khi phát
+## 8. Validating Data Before Emitting
 
-Khi một phần tử nguồn có thể tạo nhiều đầu ra, hãy kiểm tra các điều kiện cần thiết trước khi gọi Consumer. Điều này giúp tránh phát một phần kết quả rồi mới phát hiện phần dữ liệu còn lại không hợp lệ.
+When a single source element can produce multiple outputs, check the necessary conditions before calling the Consumer. This prevents emitting partial results only to discover later that the remaining data is invalid.
 
-Ví dụ, mỗi batch chứa danh sách chuỗi số. Chính sách là toàn bộ batch phải hợp lệ mới được phát các số:
+For example, each batch contains a list of numeric strings. The policy is that the entire batch must be valid before its numbers are emitted:
 
 ```java
 import java.util.ArrayList;
@@ -284,17 +284,17 @@ List<Integer> values = batches.stream()
     .toList();
 ```
 
-`Integer.parseInt` ném `NumberFormatException` nếu token không phải số nguyên hợp lệ. Với batch lỗi, vòng lặp phân tích thất bại trước khi mapper phát bất kỳ giá trị nào của batch đó.
+`Integer.parseInt` throws `NumberFormatException` if a token is not a valid integer. For a faulty batch, the parsing loop fails before the mapper emits any value from that batch.
 
-Cách này tạo một danh sách tạm cho từng batch. Đổi lại, nó tách rõ hai giai đoạn: xác thực toàn bộ dữ liệu của một phần tử nguồn, rồi mới phát kết quả. Những batch trước đó có thể đã được xử lý; Stream không cung cấp giao dịch rollback cho toàn bộ pipeline.
+This approach creates a temporary list per batch. In return, it cleanly separates two phases: validating all data of one source element, then emitting results. Earlier batches may already have been processed; Streams do not provide transactional rollback for the entire pipeline.
 
-Nếu batch rất lớn, cân nhắc xác thực ở ranh giới nhập dữ liệu hoặc dùng một mô hình kết quả riêng để tránh giữ thêm toàn bộ danh sách tạm trong bộ nhớ.
+If batches are very large, consider validating at the data ingestion boundary or using a separate result model to avoid holding an extra full temporary list in memory.
 
-## 9. Exception không kiểm tra được truyền ra khỏi mapper
+## 9. Unchecked Exceptions Propagate Out of the Mapper
 
-Mapper của `mapMulti` có kiểu functional interface không khai báo checked exception. Những exception không kiểm tra như `IllegalArgumentException`, `NumberFormatException` hoặc `NullPointerException` có thể được ném trực tiếp.
+The `mapMulti` mapper's functional interface declares no checked exceptions. Unchecked exceptions such as `IllegalArgumentException`, `NumberFormatException`, or `NullPointerException` can be thrown directly.
 
-Ví dụ, nếu một token không hợp lệ thì chọn chính sách fail-fast:
+For example, if a token is invalid and a fail-fast policy is chosen:
 
 ```java
 import java.util.List;
@@ -309,15 +309,15 @@ int[] numbers = tokens.stream()
     .toArray();
 ```
 
-`Integer.parseInt` ném `NumberFormatException` khi gặp token sai. Terminal operation `toArray()` không hoàn tất bình thường và exception được truyền ra nơi gọi terminal operation.
+`Integer.parseInt` throws `NumberFormatException` upon encountering a bad token. The terminal operation `toArray()` does not complete normally and the exception propagates to the caller of the terminal operation.
 
-Do Stream là lazy, mapper thường chỉ được thực thi khi terminal operation bắt đầu tiêu thụ pipeline. Vì vậy, lỗi dữ liệu có thể xuất hiện ở `toArray()`, `sum()` hoặc terminal operation khác chứ không nhất thiết ở dòng tạo Stream.
+Because Streams are lazy, the mapper usually executes only when the terminal operation begins consuming the pipeline. Therefore, data errors can surface at `toArray()`, `sum()`, or another terminal operation rather than necessarily on the line creating the Stream.
 
-Không nên bắt mọi `RuntimeException` rồi bỏ qua. Việc đó có thể che giấu cả lỗi lập trình như null ngoài dự kiến, chỉ số sai hoặc vi phạm invariant.
+Do not catch every `RuntimeException` and ignore it. Doing so can hide programming bugs such as unexpected nulls, invalid indices, or invariant violations.
 
-## 10. Bỏ qua dữ liệu lỗi khi nghiệp vụ cho phép
+## 10. Skipping Invalid Data When Business Rules Permit
 
-Có những luồng nhập liệu mà một bản ghi sai không nên làm hỏng toàn bộ batch. Khi chính sách nghiệp vụ cho phép bỏ qua bản ghi sai định dạng, hãy bắt đúng loại exception tại phạm vi nhỏ:
+There are input flows where one bad record should not fail the entire batch. When business policy permits skipping malformed records, catch the exact exception type in a narrow scope:
 
 ```java
 import java.util.List;
@@ -330,7 +330,7 @@ int[] validNumbers = tokens.stream()
         try {
             parsed = Integer.parseInt(token);
         } catch (NumberFormatException ignored) {
-            // Chính sách của ví dụ: bỏ qua token không phải số nguyên.
+            // Policy of this example: skip non-integer tokens.
             return;
         }
 
@@ -339,13 +339,13 @@ int[] validNumbers = tokens.stream()
     .toArray();
 ```
 
-Kết quả là `[10, 20, 40]`. Exception chỉ bị bắt cho lỗi chuyển chuỗi thành số nguyên. Những lỗi khác vẫn được truyền ra ngoài.
+The result is `[10, 20, 40]`. The exception is caught only for integer-parsing errors. Other errors still propagate out.
 
-Không dùng cách bỏ qua này nếu dữ liệu lỗi phải được báo cho người gửi hoặc cần kiểm toán. Khi cần lưu cả thành công và thất bại, hãy phát một kiểu kết quả thể hiện rõ hai trạng thái thay vì âm thầm loại bỏ lỗi.
+Do not use this skipping approach if invalid data must be reported to the sender or requires auditing. When both successes and failures need to be recorded, emit a result type that explicitly represents both states instead of silently dropping errors.
 
-## 11. Giữ lại thông tin lỗi bằng kiểu kết quả rõ ràng
+## 11. Retaining Error Information Using an Explicit Result Type
 
-Nếu ứng dụng cần tiếp tục xử lý các bản ghi hợp lệ đồng thời giữ thông tin về bản ghi lỗi, hãy biểu diễn kết quả bằng một kiểu dữ liệu riêng:
+If the application needs to continue processing valid records while keeping details about failed records, represent the result with a dedicated data type:
 
 ```java
 import java.util.List;
@@ -384,15 +384,15 @@ List<ParseResult> results = tokens.stream()
     .toList();
 ```
 
-Mỗi token tạo đúng một `ParseResult`. Kết quả hợp lệ có `OptionalInt.of(value)`; kết quả lỗi có giá trị rỗng và thông tin lỗi. Không dùng null để phân biệt hai trường hợp.
+Each token produces exactly one `ParseResult`. Valid results have `OptionalInt.of(value)`; error results have an empty value and error details. Do not use null to distinguish the two cases.
 
-Nếu một token có thể không tạo ra bất kỳ kết quả nào theo nghiệp vụ, mapper có thể không phát. Nhưng khi cần báo lỗi, hãy giữ lỗi trong dữ liệu hoặc gửi tới cơ chế ghi nhận lỗi được thiết kế riêng, không trộn lỗi với việc bỏ qua.
+If a token may legitimately produce no result under business rules, the mapper can choose not to emit. However, when an error needs to be reported, keep the error inside the data or send it to a dedicated error-recording mechanism rather than conflating errors with skipping.
 
-## 12. Checked exception cần được chuyển đổi rõ ràng
+## 12. Checked Exceptions Must Be Converted Explicitly
 
-Các functional interface mà Stream sử dụng như `BiConsumer` không khai báo checked exception. Vì vậy, mapper không thể trực tiếp ném một checked exception như `IOException` ra ngoài mà không xử lý.
+The functional interfaces used by Streams such as `BiConsumer` declare no checked exceptions. Therefore, a mapper cannot directly throw a checked exception like `IOException` without handling it.
 
-Nếu một phương thức được gọi trong mapper có thể ném checked exception, có thể bắt và bọc nó trong unchecked exception phù hợp:
+If a method called inside the mapper can throw a checked exception, you can catch and wrap it in an appropriate unchecked exception:
 
 ```java
 import java.io.IOException;
@@ -420,16 +420,16 @@ List<ParsedRecord> parsed = records.stream()
     .toList();
 ```
 
-Trong ví dụ, `parseRecord` là phương thức ứng dụng có chữ ký ném `IOException` và `ParsedRecord` là kiểu kết quả đã định nghĩa. `UncheckedIOException` giữ exception gốc làm cause để tầng gọi có thể kiểm tra nguyên nhân.
+In the example, `parseRecord` is an application method declared to throw `IOException`, and `ParsedRecord` is a defined result type. `UncheckedIOException` preserves the original exception as its cause so callers can inspect the root cause.
 
-Nếu công việc thực chất là đọc file hoặc gọi mạng, thường nên thực hiện I/O ở một tầng riêng có chính sách retry, timeout và xử lý lỗi rõ ràng. Không biến mapper của Stream thành nơi điều phối I/O bất đồng bộ hoặc side effect phức tạp.
+If the work actually involves reading files or making network calls, it is usually better to perform I/O in a separate layer with clear retry, timeout, and error-handling policies. Do not turn a Stream mapper into a coordinator for asynchronous I/O or complex side effects.
 
 
-## 13. Nếu mapper phát một phần rồi ném exception
+## 13. If the Mapper Emits Partially and Then Throws an Exception
 
-`mapMulti` không cung cấp cơ chế transaction cho các lần gọi `accept`. Nếu mapper phát một hoặc nhiều giá trị rồi sau đó ném exception, pipeline có thể đã chuyển các giá trị trước đó tới những bước downstream.
+`mapMulti` provides no transaction mechanism for `accept` calls. If a mapper emits one or more values and then throws an exception, the pipeline may already have forwarded those earlier values to downstream steps.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -449,35 +449,35 @@ List<String> result = values.stream()
     .toList();
 ```
 
-Terminal operation thất bại và không trả về danh sách kết quả bình thường. Không có bảo đảm rollback cho những tác động phụ downstream đã xảy ra trước lúc exception được ném.
+The terminal operation fails and does not return a normal result list. There is no rollback guarantee for downstream side effects that already occurred before the exception was thrown.
 
-Điều này đặc biệt quan trọng nếu downstream có `forEach` ghi file, gửi message hoặc cập nhật hệ thống bên ngoài. Một phần tác động phụ có thể đã xảy ra trước khi lỗi làm pipeline thất bại.
+This is especially important if downstream includes `forEach` writing files, sending messages, or updating external systems. Partial side effects may already have happened before the error fails the pipeline.
 
-Nếu cần bảo đảm tất cả giá trị của một phần tử nguồn hợp lệ trước khi phát, hãy xác thực và chuẩn bị kết quả trong biến cục bộ trước, rồi mới gọi Consumer. Nếu cần tính nguyên tử cho toàn bộ batch hoặc toàn bộ quy trình, hãy dùng transaction hoặc cơ chế commit phù hợp ở tầng nghiệp vụ; Stream không tự cung cấp transaction.
+If you need to ensure all values from a source element are valid before emitting, validate and prepare results in a local variable first, then call the Consumer. If atomicity is needed for an entire batch or workflow, use transactions or appropriate commit mechanisms at the business layer; Streams do not provide transactions themselves.
 
-## 14. Không nuốt exception phát sinh từ downstream
+## 14. Do Not Swallow Exceptions Thrown by Downstream
 
-Lời gọi `emit.accept(value)` chuyển giá trị vào phần còn lại của pipeline. Một thao tác downstream có thể ném exception khi xử lý giá trị đó.
+The call `emit.accept(value)` passes the value into the rest of the pipeline. A downstream operation may throw an exception while processing that value.
 
-Không nên bao toàn bộ mapper bằng một khối catch rộng rồi bỏ qua mọi lỗi:
+Do not wrap the entire mapper in a broad catch block and ignore all errors:
 
-Giả sử `stream`, `transform` và các kiểu liên quan đã được khai báo trong lớp ứng dụng:
+Assume `stream`, `transform`, and related types are declared in the application class:
 
 ```java
 stream.mapMulti((input, emit) -> {
     try {
         emit.accept(transform(input));
     } catch (RuntimeException ignored) {
-        // Không nên nuốt mọi lỗi ở đây.
+        // Do not swallow all errors here.
     }
 });
 ```
 
-Khối catch có thể vô tình bắt cả exception do thao tác downstream ném ra thông qua lời gọi Consumer. Điều này che giấu lỗi ở giai đoạn sau và làm pipeline tiếp tục trong trạng thái khó dự đoán.
+The catch block can accidentally catch exceptions thrown by downstream operations through the Consumer call. This hides errors at later stages and leaves the pipeline in an unpredictable state.
 
-Hãy đặt try/catch quanh đúng thao tác có thể lỗi và có chính sách xử lý cụ thể:
+Place try/catch around only the operation that can fail and define a specific handling policy:
 
-Ví dụ sau cũng giả sử `stream`, `parse`, `Result` và `InvalidInputException` đã được khai báo:
+The following example also assumes `stream`, `parse`, `Result`, and `InvalidInputException` are already declared:
 
 ```java
 stream.mapMulti((input, emit) -> {
@@ -493,87 +493,86 @@ stream.mapMulti((input, emit) -> {
 });
 ```
 
-Ở đây chỉ lỗi phân tích đầu vào được xử lý. Nếu downstream ném exception trong lúc `emit.accept` chạy, lỗi đó không bị khối catch bắt nhầm.
+Here only input-parsing errors are handled. If downstream throws an exception while `emit.accept` runs, that error is not mistakenly caught by the catch block.
 
-## 15. Exception trong parallel Stream
+## 15. Exceptions in Parallel Streams
 
-Với parallel Stream, nhiều mapper invocation có thể đang chạy khi một mapper ném exception. Terminal operation sẽ không hoàn tất bình thường, nhưng không nên giả định mọi tác vụ đang chạy lập tức bị hủy hoặc không có tác động phụ nào đã xảy ra.
+With a parallel Stream, multiple mapper invocations may be running when one mapper throws an exception. The terminal operation will not complete normally, but do not assume all running tasks are immediately cancelled or that no side effects occurred.
 
-Không dựa vào một thứ tự cố định để xác định mapper nào được chạy trước, exception nào xuất hiện trước hoặc bao nhiêu phần tử đã được xử lý. Những chi tiết đó có thể phụ thuộc cách pipeline được phân chia và thực thi.
+Do not rely on a fixed order to determine which mapper runs first, which exception appears first, or how many elements were processed. Those details can depend on how the pipeline is split and executed.
 
-Vì vậy, mapper chạy song song nên:
+Therefore, a mapper running in parallel should:
 
-- Xác thực dữ liệu độc lập theo từng phần tử.
-- Tránh cập nhật trạng thái mutable dùng chung.
-- Không thực hiện side effect bên ngoài mà không có cơ chế idempotency hoặc transaction phù hợp.
-- Không nuốt exception ngoài chính sách nghiệp vụ đã xác định.
-- Không dựa vào việc tất cả phần tử sẽ được xử lý sau khi một lỗi xảy ra.
+- Validate data independently per element.
+- Avoid updating shared mutable state.
+- Not perform external side effects without appropriate idempotency or transaction mechanisms.
+- Not swallow exceptions outside the defined business policy.
+- Not rely on all elements being processed after an error occurs.
 
-Nếu cần tổng hợp nhiều lỗi từ nhiều bản ghi, có thể chuyển từng bản ghi thành một kết quả thành công/thất bại rồi thu thập, sau đó xử lý danh sách lỗi ở một bước riêng.
+If you need to aggregate multiple errors from many records, you can turn each record into a success/failure result and collect them, then handle the error list in a separate step.
 
-## 16. Hợp đồng thứ tự, số lượng và trùng lặp
+## 16. Contracts for Order, Cardinality, and Duplicates
 
-Mỗi lần gọi `emit.accept` phát một phần tử theo đúng thứ tự lệnh được thực thi trong mapper. Với nguồn có encounter order và pipeline giữ thứ tự, các phần tử đầu ra được kết hợp theo thứ tự nguồn và thứ tự phát trong từng mapper.
+Each `emit.accept` call emits one element in the exact order statements execute in the mapper. With an encounter-ordered source and an order-preserving pipeline, output elements are combined according to source order and emission order within each mapper.
 
-Tuy nhiên, mapper của parallel Stream không nhất thiết được gọi theo thứ tự nguồn. Nếu thứ tự nghiệp vụ quan trọng, hãy dựa vào encounter order của pipeline và terminal operation bảo toàn thứ tự, không dựa vào thời điểm mapper bắt đầu hoặc kết thúc.
+However, mappers of a parallel Stream are not necessarily invoked in source order. If business order matters, rely on the pipeline's encounter order and order-preserving terminal operations, not on when mappers start or finish.
 
-Ngoài thứ tự, hãy xác định:
+Beyond order, specify:
 
-- Số lần phát tối đa từ một phần tử nguồn.
-- Có cho phép phát giá trị trùng lặp hay không.
-- Giá trị đầu ra có cần duy nhất theo khóa hay không.
-- Các giá trị có cùng đơn vị, miền giá trị và quy tắc chuẩn hóa hay không.
+- Maximum emissions per source element.
+- Whether duplicate values are permitted.
+- Whether output values must be unique by key.
+- Whether values share the same unit, value domain, and normalization rules.
 
-`mapMulti` không tự loại bỏ giá trị trùng. Nếu cần duy nhất, dùng `distinct()` khi định nghĩa equality của kiểu đầu ra phù hợp, hoặc áp dụng quy tắc duy nhất theo khóa bằng collector hay logic miền dữ liệu.
+`mapMulti` does not remove duplicate values automatically. If uniqueness is required, use `distinct()` when the output type's equality definition fits, or apply key-based uniqueness using a collector or domain logic.
 
-## 17. Checklist xử lý null và exception
+## 17. Null and Exception Handling Checklist
 
-Trước khi hoàn tất mapper, hãy kiểm tra:
+Before finalizing a mapper, check:
 
-1. **Nguồn có thể null không?** Nếu có, quyết định bỏ qua, từ chối hay chuyển thành trạng thái dữ liệu rõ ràng.
-2. **Đầu ra có được phép null không?** Nếu không, xác thực trước khi gọi Consumer.
-3. **Đầu ra primitive có thể nhận wrapper null không?** Kiểm tra null trước khi unbox sang int, long hoặc double.
-4. **Mapper có thể phát 0..n giá trị không?** Ghi rõ ý nghĩa của trường hợp không phát và giới hạn fan-out.
-5. **Exception nào có thể xuất hiện?** Phân biệt lỗi dữ liệu dự kiến với lỗi lập trình và lỗi hệ thống.
-6. **Chính sách khi một phần tử sai là gì?** Fail-fast, bỏ qua có chủ đích hay phát một kết quả lỗi tường minh.
-7. **Có phát trước khi xác thực xong không?** Nếu cần tránh kết quả một phần cho từng đầu vào, hãy chuẩn bị và xác thực cục bộ trước khi phát.
-8. **Có side effect downstream không?** Không giả định pipeline rollback khi exception xảy ra.
-9. **Có chạy parallel không?** Không dựa vào thứ tự lỗi hoặc số mapper đã chạy.
-10. **Có bắt exception quá rộng không?** Chỉ bắt loại lỗi mà ứng dụng thực sự có thể xử lý.
+1. **Can the source be null?** If so, decide whether to skip, reject, or convert to an explicit data state.
+2. **Is null allowed in the output?** If not, validate before calling the Consumer.
+3. **Can primitive outputs receive null wrappers?** Check for null before unboxing to int, long, or double.
+4. **Can the mapper emit 0..n values?** Document the meaning of emitting zero elements and bound fan-out.
+5. **Which exceptions can occur?** Distinguish expected data errors from programming bugs and system failures.
+6. **What is the policy when an element is invalid?** Fail-fast, deliberate skipping, or emitting an explicit error result.
+7. **Is it emitting before validation finishes?** If partial results per input must be avoided, prepare and validate locally before emitting.
+8. **Are there downstream side effects?** Do not assume the pipeline rolls back when an exception occurs.
+9. **Does it run in parallel?** Do not rely on error order or the number of mappers executed.
+10. **Is exception catching too broad?** Catch only the error types the application can actually handle.
 
-## 18. Lỗi thường gặp
+## 18. Common Mistakes
 
-**Gọi phương thức trên phần tử nguồn mà không kiểm tra null.** Mapper có thể nhận null nếu nguồn cho phép. Hãy xác định chính sách null trước khi xử lý.
+**Calling methods on source elements without checking for null.** The mapper can receive null if the source permits it. Define the null policy before processing.
 
-**Nghĩ rằng không phát kết quả và phát null là như nhau.** Không gọi Consumer tạo ra zero output; gọi `accept(null)` tạo một phần tử null trong reference Stream.
+**Thinking emitting nothing and emitting null are the same.** Not calling the Consumer yields zero output; calling `accept(null)` creates a null element in a reference Stream.
 
-**Đưa wrapper null vào primitive Consumer.** Unboxing null gây `NullPointerException`. Kiểm tra trước khi gọi `IntConsumer`, `LongConsumer` hoặc `DoubleConsumer`.
+**Passing null wrappers into a primitive Consumer.** Unboxing null throws `NullPointerException`. Check before calling `IntConsumer`, `LongConsumer`, or `DoubleConsumer`.
 
-**Bắt mọi RuntimeException rồi bỏ qua.** Điều này có thể che giấu lỗi lập trình và exception từ downstream. Chỉ bắt loại lỗi dữ liệu có chính sách xử lý cụ thể.
+**Catching every RuntimeException and ignoring it.** This can mask programming bugs and downstream exceptions. Catch only data errors that have a specific handling policy.
 
-**Để checked exception thoát trực tiếp khỏi mapper.** Functional interface không khai báo checked exception. Hãy xử lý hoặc bọc bằng unchecked exception phù hợp như `UncheckedIOException`.
+**Letting checked exceptions escape directly from the mapper.** Functional interfaces do not declare checked exceptions. Handle or wrap them in an appropriate unchecked exception such as `UncheckedIOException`.
 
-**Phát kết quả rồi mới kiểm tra phần dữ liệu còn lại.** Mapper có thể đã gửi một phần đầu ra trước khi gặp lỗi. Nếu cần xác thực toàn bộ nhóm, hãy chuẩn bị kết quả cục bộ trước khi phát.
+**Emitting results and only then validating the rest of the data.** The mapper may already have sent partial output before hitting an error. If the whole group must be validated, prepare results locally before emitting.
 
-**Giả định exception làm rollback pipeline.** Stream không cung cấp transaction. Side effect đã xảy ra trước lỗi không tự được hoàn tác.
+**Assuming exceptions roll back the pipeline.** Streams do not provide transactions. Side effects that happened before the error are not automatically undone.
 
-**Âm thầm bỏ qua bản ghi lỗi khi nghiệp vụ cần kiểm toán.** Hãy phát một kiểu kết quả thể hiện thành công/thất bại hoặc ghi nhận lỗi qua cơ chế phù hợp.
+**Silently dropping bad records when business logic needs auditing.** Emit a result type representing success/failure or record errors through a suitable mechanism.
 
-**Giả định parallel Stream xử lý lỗi theo thứ tự nguồn.** Mapper có thể chạy đồng thời; không dựa vào thứ tự exception hoặc số phần tử đã xử lý.
+**Assuming parallel Streams process errors in source order.** Mappers can run concurrently; do not rely on exception order or the count of processed elements.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Xác định rõ chính sách null ở cả đầu vào và đầu ra.
-- Không phát kết quả khác với phát một phần tử null.
-- Kiểm tra wrapper null trước khi unbox sang primitive Consumer.
-- Dùng `Optional` hoặc kiểu kết quả rõ ràng khi cần biểu diễn dữ liệu có thể vắng mặt.
-- Mapper có thể ném unchecked exception; lỗi thường xuất hiện khi terminal operation thực thi pipeline.
-- Checked exception cần được xử lý hoặc chuyển thành unchecked exception có giữ nguyên cause.
-- Chỉ bắt exception cụ thể mà ứng dụng có thể xử lý; tránh nuốt exception từ downstream.
-- `mapMulti` không cung cấp rollback hoặc transaction cho các giá trị đã phát.
-- Nếu cần xác thực toàn bộ nhóm trước khi phát, chuẩn bị kết quả cục bộ rồi mới gọi Consumer.
-- Xác định rõ cardinality, nullability, miền giá trị, thứ tự và quy tắc trùng lặp của đầu ra.
-- Với parallel Stream, không dựa vào thứ tự mapper hoặc thứ tự exception.
+- Explicitly define null policies on both input and output.
+- Emitting no result differs from emitting a null element.
+- Check nullable wrappers before unboxing into primitive Consumers.
+- Use `Optional` or an explicit result type when potentially absent data must be represented.
+- Mappers can throw unchecked exceptions; errors typically surface when the terminal operation executes the pipeline.
+- Checked exceptions must be handled or converted into unchecked exceptions preserving the cause.
+- Catch only specific exceptions the application can handle; avoid swallowing downstream exceptions.
+- `mapMulti` provides neither rollback nor transactions for emitted values.
+- If a whole group must be validated before emitting, prepare results locally and only then call the Consumer.
+- Clearly define cardinality, nullability, value domain, ordering, and duplicate rules for the output.
+- With parallel Streams, do not rely on mapper order or exception order.
 
-Một mapper `mapMulti` đáng tin cậy có chính sách null và exception rõ ràng, xác thực dữ liệu trước khi phát khi cần, đồng thời tuân thủ hợp đồng về số lượng, kiểu, thứ tự và miền giá trị đầu ra. Điều đó giúp pipeline dễ kiểm tra, tránh null ngoài ý muốn và xử lý lỗi theo đúng quy tắc nghiệp vụ.
-
+A reliable `mapMulti` mapper has clear null and exception policies, validates data before emitting when needed, and obeys contracts for output count, type, order, and value domain. That makes pipelines easier to test, avoids unintended nulls, and handles errors according to business rules.

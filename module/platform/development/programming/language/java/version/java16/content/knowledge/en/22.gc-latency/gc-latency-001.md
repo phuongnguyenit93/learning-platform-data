@@ -1,35 +1,35 @@
-# ZGC concurrent thread-stack processing được cải tiến trong Java 16
+# Improved ZGC Concurrent Thread-Stack Processing in Java 16
 
-Java 16 đưa một thay đổi quan trọng vào Z Garbage Collector (ZGC): xử lý stack của các Java thread được chuyển khỏi phần lớn công việc tại safepoint sang các giai đoạn concurrent. Trước thay đổi này, ZGC phải dừng ứng dụng để quét thread stack; thời gian pause vì vậy có thể tăng theo số lượng thread và lượng frame cần kiểm tra. Từ Java 16, ZGC dùng cơ chế **stack watermark** để xử lý stack theo cách lazy, cooperative, concurrent và incremental.
+Java 16 introduced an important change to the Z Garbage Collector (ZGC): processing Java thread stacks was moved out of most safepoint work into concurrent phases. Before this change, ZGC had to pause the application to scan thread stacks; pause times could therefore grow with the number of threads and the number of frames to inspect. Starting in Java 16, ZGC uses a **stack watermark** mechanism to process stacks lazily, cooperatively, concurrently, and incrementally.
 
-Cải tiến này vẫn là một phần nền tảng của ZGC hiện đại. Ứng dụng không cần sửa code hoặc bật một flag riêng cho thread-stack processing; khi chọn ZGC, JVM tự áp dụng cơ chế này. Bài học giải thích vì sao thread stack là GC root, cách stack watermark hoạt động, ảnh hưởng tới pause time và cách đánh giá ZGC trên workload thực tế.
+This improvement remains a foundational part of modern ZGC. Applications do not need code changes or a separate flag for thread-stack processing; when ZGC is selected, the JVM applies this mechanism automatically. This lesson explains why thread stacks are GC roots, how stack watermarks work, the impact on pause times, and how to evaluate ZGC on real workloads.
 
-## 1. ZGC và mục tiêu giảm độ trễ
+## 1. ZGC and the Goal of Reducing Latency
 
-ZGC là garbage collector hướng tới ứng dụng cần thời gian phản hồi thấp. Collector thực hiện phần lớn công việc nặng đồng thời với ứng dụng, nhờ đó giảm thời gian Java thread phải dừng để GC hoàn thành một giai đoạn.
+ZGC is a garbage collector aimed at applications that require low response times. The collector performs most of its heavy work concurrently with the application, thereby reducing the time Java threads must pause for GC to finish a phase.
 
-ZGC phù hợp để đánh giá trong các hệ thống như:
+ZGC is suitable to evaluate in systems such as:
 
-- API hoặc dịch vụ cần giữ p99 và p99.9 latency thấp.
-- Ứng dụng có heap lớn và tập dữ liệu sống lớn.
-- Dịch vụ xử lý nhiều request đồng thời.
-- Hệ thống có nhiều thread hoạt động và yêu cầu tránh các đợt pause dài.
-- Ứng dụng có mục tiêu latency rõ ràng hơn mục tiêu throughput tối đa.
+- APIs or services that need to keep p99 and p99.9 latency low.
+- Applications with large heaps and large live datasets.
+- Services handling many concurrent requests.
+- Systems with many active threads that need to avoid long pauses.
+- Applications with clearer latency targets than maximum throughput targets.
 
-Không phải ứng dụng Java nào cũng cần ZGC. Nếu pause của collector mặc định đã đáp ứng SLA và throughput là ưu tiên chính, hãy đo trước khi đổi collector. ZGC dùng tài nguyên CPU để làm việc concurrent, nên lợi ích latency cần được cân nhắc cùng chi phí throughput và bộ nhớ.
+Not every Java application needs ZGC. If the default collector's pauses already meet your SLA and throughput is the primary priority, measure before switching collectors. ZGC uses CPU resources for concurrent work, so latency benefits must be weighed against throughput and memory costs.
 
-## 2. Vì sao GC phải quét thread stack?
+## 2. Why Must GC Scan Thread Stacks?
 
-GC cần xác định object nào còn reachable để giữ lại, object nào không còn được tham chiếu để thu hồi. Những tham chiếu trực tiếp hoặc gián tiếp mà GC phải bắt đầu truy vết được gọi là **GC roots**.
+GC needs to determine which objects are still reachable to retain them and which objects are no longer referenced to reclaim them. Direct or indirect references from which GC must begin tracing are called **GC roots**.
 
-Thread stack là một nguồn GC root quan trọng. Stack của mỗi Java thread chứa các frame của những method đang hoạt động. Frame có thể giữ tham chiếu tới object thông qua:
+Thread stacks are an important source of GC roots. Each Java thread's stack contains frames of active methods. A frame can hold references to objects through:
 
-- Biến local đang sống.
-- Tham số của method.
-- Giá trị tạm được giữ trong frame.
-- Tham chiếu được lưu trong các vùng stack mà JVM quản lý.
+- Live local variables.
+- Method parameters.
+- Temporary values held in the frame.
+- References stored in stack areas managed by the JVM.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class OrderService {
@@ -44,171 +44,171 @@ public final class OrderService {
     }
 
     private void validate(Order order) {
-        // Kiểm tra dữ liệu.
+        // Validate data.
     }
 
     private void persist(Order order) {
-        // Ghi dữ liệu.
+        // Persist data.
     }
 }
 ~~~
 
-Khi thread đang thực thi trong **process()**, các frame đang hoạt động có thể giữ tham chiếu tới đối tượng Order. GC phải nhận diện các tham chiếu còn sống này để không thu hồi nhầm object mà ứng dụng vẫn cần.
+When a thread is executing inside **process()**, active frames may hold a reference to the `Order` object. GC must identify these live references so it does not mistakenly reclaim objects the application still needs.
 
-Nếu JVM không xử lý đúng stack roots, object đang được dùng có thể bị coi nhầm là garbage. Vì vậy, quét stack là một phần cần thiết của quá trình xác định object sống.
+If the JVM does not handle stack roots properly, objects in use could be misidentified as garbage. Therefore, scanning stacks is a necessary part of identifying live objects.
 
-## 3. Safepoint và chi phí quét stack trước Java 16
+## 3. Safepoints and Stack-Scanning Costs Before Java 16
 
-Safepoint là trạng thái mà JVM có thể tạm dừng các Java thread tại những điểm an toàn để thực hiện một số thao tác quản lý runtime. Trong một số pha GC, JVM cần đưa các thread tới safepoint trước khi xử lý dữ liệu nội bộ.
+A safepoint is a state in which the JVM can pause Java threads at safe points to perform certain runtime management operations. In some GC phases, the JVM needs to bring threads to a safepoint before processing internal data.
 
-Trước cải tiến của Java 16, ZGC thực hiện xử lý thread stack trong các safepoint của một số pha GC. Thời gian quét phụ thuộc vào lượng stack phải xử lý. Ứng dụng càng có nhiều thread hoặc stack càng sâu thì công việc này có thể càng lớn.
+Before the Java 16 improvement, ZGC performed thread-stack processing during safepoints of certain GC phases. Scan duration depended on the amount of stack to process. The more threads an application had or the deeper the stacks, the larger this work could become.
 
-Luồng khái quát trước Java 16:
+High-level flow before Java 16:
 
 ~~~text
-GC yêu cầu safepoint
+GC requests safepoint
         |
         v
-Java threads tạm dừng
+Java threads pause
         |
         v
-ZGC quét thread stacks
+ZGC scans thread stacks
         |
         v
-Hoàn tất xử lý stack roots
+Finish processing stack roots
         |
         v
-Java threads tiếp tục chạy
+Java threads resume execution
 ~~~
 
-Dù ZGC đã thực hiện nhiều công việc concurrent, phần quét stack tại safepoint vẫn tạo ra một thành phần pause gắn với root set của các thread.
+Even though ZGC already performed much of its work concurrently, stack scanning at safepoints still created a pause component tied to the threads' root set.
 
-Vấn đề này đặc biệt đáng chú ý với dịch vụ có nhiều thread. Heap lớn không phải yếu tố duy nhất ảnh hưởng tới pause; lượng root cần xử lý cũng có thể tác động tới thời gian dừng ứng dụng.
+This issue was especially noticeable for services with many threads. A large heap is not the only factor affecting pauses; the number of roots to process can also impact application pause times.
 
-## 4. Java 16 thay đổi điều gì?
+## 4. What Does Java 16 Change?
 
-JEP 376 đưa **Concurrent Thread-Stack Processing** vào ZGC. Mục tiêu là chuyển xử lý thread stack ra khỏi safepoint, đồng thời làm cho công việc này có thể diễn ra theo cách:
+JEP 376 introduces **Concurrent Thread-Stack Processing** into ZGC. The goal is to move thread-stack processing out of safepoints while allowing this work to proceed in a way that is:
 
-- **Lazy:** chỉ xử lý phần stack sâu hơn khi thực sự cần.
-- **Cooperative:** thread ứng dụng và GC phối hợp để bảo đảm frame được xử lý trước khi sử dụng.
-- **Concurrent:** xử lý diễn ra trong khi ứng dụng tiếp tục chạy.
-- **Incremental:** chia công việc thành các phần nhỏ thay vì quét toàn bộ stack trong một pause.
+- **Lazy:** deeper parts of the stack are processed only when actually needed.
+- **Cooperative:** application threads and GC cooperate to ensure frames are processed before use.
+- **Concurrent:** processing occurs while the application continues running.
+- **Incremental:** work is broken into small pieces instead of scanning the entire stack in a single pause.
 
-Thay đổi này giúp loại bỏ phần quét thread stack khỏi thời gian dừng tại safepoint của ZGC. Các per-thread roots cũng có thể được xử lý trong pha concurrent.
+This change eliminates thread-stack scanning from ZGC's safepoint pause time. Per-thread roots can also be processed during concurrent phases.
 
-Luồng khái quát từ Java 16:
+High-level flow from Java 16 onward:
 
 ~~~text
-GC bắt đầu một checkpoint ngắn
+GC starts a short checkpoint
         |
         v
-JVM đánh dấu trạng thái stack cần xử lý
+JVM marks stack state as needing processing
         |
         v
-Java threads tiếp tục chạy
+Java threads resume execution
         |
         +-------------------------------+
         |                               |
         v                               v
-Thread dùng hoặc unwind frame      GC xử lý frame còn lại
+Thread uses or unwinds frame        GC processes remaining frames
         |                               |
         +---------------+---------------+
                         |
                         v
-           Stack được xử lý theo nhu cầu
+           Stack is processed on demand
 ~~~
 
-Công việc xử lý stack không biến mất. JVM thay đổi thời điểm và cách phân phối công việc để phần quét lớn không còn nằm trong safepoint như trước.
+The stack processing work does not disappear. The JVM changes when and how the work is distributed so that bulk scanning no longer sits inside safepoints as before.
 
-## 5. Stack watermark hoạt động như thế nào?
+## 5. How Do Stack Watermarks Work?
 
-Để trì hoãn việc quét toàn bộ stack mà vẫn bảo đảm an toàn, ZGC dùng cơ chế **stack watermark**.
+To defer scanning the entire stack while remaining safe, ZGC uses a **stack watermark** mechanism.
 
-Có thể hình dung stack watermark là một ranh giới trên stack, phân biệt:
+You can picture a stack watermark as a boundary on the stack distinguishing:
 
-- Các frame đã được xử lý và có thể được sử dụng an toàn.
-- Các frame chưa được xử lý đầy đủ và cần xử lý trước khi được đưa vào sử dụng hoặc được stack walker đọc.
+- Frames that have been processed and can be used safely.
+- Frames that have not yet been fully processed and must be processed before entering execution or being read by a stack walker.
 
-Khi một GC checkpoint xảy ra, JVM cập nhật trạng thái xử lý của stack. Một phần nhỏ ở đỉnh stack được xử lý ban đầu để thread có thể tiếp tục. Các frame sâu hơn được xử lý khi cần.
+When a GC checkpoint occurs, the JVM updates the stack's processing state. A small portion at the top of the stack is processed initially so the thread can continue. Deeper frames are processed as needed.
 
-Ví dụ minh họa:
+Illustration:
 
 ~~~text
-Đỉnh stack
+Top of stack
 +---------------------------+
-| Frame A: đã xử lý         |
+| Frame A: processed        |
 +---------------------------+
-| Frame B: đã xử lý         |
+| Frame B: processed        |
 +---------------------------+
 | ---- Stack watermark ---- |
 +---------------------------+
-| Frame C: chờ xử lý        |
+| Frame C: pending          |
 +---------------------------+
-| Frame D: chờ xử lý        |
+| Frame D: pending          |
 +---------------------------+
-| Frame E: chờ xử lý        |
+| Frame E: pending          |
 +---------------------------+
-Đáy stack
+Bottom of stack
 ~~~
 
-Watermark không phải một vùng nhớ chứa object. Nó là trạng thái quản lý để JVM biết frame nào đã được xử lý trong pha GC hiện tại.
+A watermark is not a memory region holding objects. It is management state allowing the JVM to know which frames have been processed in the current GC phase.
 
-### Khi thread chuẩn bị quay về frame sâu hơn
+### When a Thread Prepares to Return to a Deeper Frame
 
-Khi method kết thúc, thread có thể chuẩn bị quay về caller frame. Nếu frame sắp được đưa trở lại luồng thực thi vẫn nằm dưới watermark, JVM phải xử lý frame đó trước khi tiếp tục.
+When a method finishes, the thread may prepare to return to the caller frame. If the frame about to re-enter execution still lies below the watermark, the JVM must process that frame before continuing.
 
-Cơ chế barrier ở đường return/unwind kiểm tra trạng thái watermark. Nếu frame chưa an toàn, JVM thực hiện phần xử lý cần thiết rồi mới cho phép thread tiếp tục.
+A barrier mechanism on the return/unwind path checks the watermark state. If the frame is not yet safe, the JVM performs the required processing before allowing the thread to proceed.
 
-### Khi stack walker cần đọc stack
+### When a Stack Walker Needs to Read the Stack
 
-Một số thành phần JVM cần duyệt stack, ví dụ công cụ runtime hoặc cơ chế lấy stack trace. Nếu stack walker muốn truy cập frame chưa được xử lý, JVM phải bảo đảm frame đó được xử lý trước khi tham chiếu trong frame được đọc.
+Some JVM components need to traverse the stack, such as runtime tools or stack-trace capture mechanisms. If a stack walker wants to access an unprocessed frame, the JVM must ensure that frame is processed before references inside the frame are read.
 
-Nhờ vậy, xử lý lazy không làm thay đổi quy tắc an toàn của GC. JVM trì hoãn công việc nhưng vẫn xử lý trước thời điểm frame cần được quan sát hoặc thực thi.
+As a result, lazy processing does not alter GC safety rules. The JVM defers the work while still processing frames before they need to be observed or executed.
 
-## 6. Vì sao xử lý lazy giúp giảm pause?
+## 6. Why Does Lazy Processing Reduce Pauses?
 
-Nếu quét mọi frame trong tất cả thread tại một safepoint, pause phải chờ phần công việc này hoàn tất. Với cách mới, JVM chỉ cần thực hiện phần khởi tạo nhỏ tại checkpoint; phần còn lại được phân phối sang giai đoạn concurrent.
+If every frame across all threads is scanned at a safepoint, the pause must wait for that work to complete. With the new approach, the JVM only needs to perform minimal initialization at the checkpoint; the rest is distributed to concurrent phases.
 
-Điều này đem lại hai thay đổi chính:
+This brings two main changes:
 
-1. Pause không phải chờ quét toàn bộ thread stack.
-2. Thời gian pause không còn tăng theo root-set size chỉ vì phần quét stack nằm trong safepoint.
+1. Pauses no longer have to wait for scanning entire thread stacks.
+2. Pause times no longer grow with root-set size merely because stack scanning sits inside safepoints.
 
-So sánh:
+Comparison:
 
-| Trước Java 16 | Từ Java 16 |
+| Before Java 16 | From Java 16 Onward |
 | --- | --- |
-| Quét thread stack trong safepoint | Thread-stack processing được chuyển sang concurrent phase |
-| Pause chịu ảnh hưởng của lượng stack phải quét | Phần pause liên quan tới quét stack được loại bỏ |
-| Xử lý stack theo đợt lớn tại checkpoint | Xử lý lazy và incremental |
-| Thread phải chờ phần quét stack hoàn tất tại safepoint | Thread tiếp tục chạy, barrier bảo đảm frame được xử lý khi cần |
+| Thread stacks scanned in safepoints | Thread-stack processing moved to concurrent phases |
+| Pauses affected by amount of stack to scan | Pause portion related to stack scanning removed |
+| Large-batch stack processing at checkpoints | Lazy and incremental processing |
+| Threads wait for stack scanning to finish at safepoint | Threads resume; barriers ensure frames are processed when needed |
 
-Cải tiến này đặc biệt hữu ích cho workload có nhiều thread hoặc stack sâu. Với ứng dụng chỉ có ít thread và stack ngắn, mức cải thiện thực tế có thể nhỏ hơn.
+This improvement is especially useful for workloads with many threads or deep stacks. For applications with only a few threads and short stacks, the practical improvement may be smaller.
 
-## 7. Xử lý concurrent không có nghĩa là miễn phí
+## 7. Concurrent Processing Does Not Mean Free
 
-Khi chuyển công việc ra khỏi safepoint, JVM vẫn phải dùng CPU để xử lý stack. Công việc được phân phối trong thời gian ứng dụng đang chạy.
+When moving work out of safepoints, the JVM still must use CPU to process stacks. The work is distributed while the application is running.
 
-Điều đó có nghĩa:
+This means:
 
-- GC và ứng dụng có thể cạnh tranh CPU.
-- Nếu CPU đã bão hòa, concurrent work có thể ảnh hưởng throughput hoặc latency của thread ứng dụng.
-- Nếu allocation rate quá cao, ZGC cần đủ heap headroom để thu gom trong khi ứng dụng tiếp tục cấp phát.
-- Workload có live set lớn cần heap đủ để chứa dữ liệu sống và phần cấp phát mới trong thời gian GC chạy.
+- GC and the application can compete for CPU.
+- If CPU is already saturated, concurrent work can affect application thread throughput or latency.
+- If the allocation rate is too high, ZGC needs enough heap headroom to collect while the application continues allocating.
+- Workloads with a large live set need a heap large enough to hold live data plus new allocations while GC runs.
 
-Concurrent processing giảm thời gian dừng, nhưng không làm tổng công việc GC biến mất.
+Concurrent processing reduces pause times, but it does not make total GC work disappear.
 
-## 8. Cách bật ZGC trong Java 16
+## 8. How to Enable ZGC in Java 16
 
-Concurrent thread-stack processing là một phần của triển khai ZGC từ Java 16. Không có tùy chọn riêng để bật hoặc tắt JEP 376.
+Concurrent thread-stack processing is part of the ZGC implementation starting in Java 16. There is no separate option to enable or disable JEP 376.
 
-Trên Java 16, có thể bật ZGC bằng:
+On Java 16, you can enable ZGC with:
 
 ~~~bash
 java -XX:+UseZGC -jar application.jar
 ~~~
 
-Ví dụ bật ZGC và ghi log GC cùng safepoint:
+Example enabling ZGC and logging GC along with safepoints:
 
 ~~~bash
 java -XX:+UseZGC \
@@ -218,64 +218,64 @@ java -XX:+UseZGC \
   -jar application.jar
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **-XX:+UseZGC** chọn ZGC.
-- **-Xms2g** đặt heap ban đầu.
-- **-Xmx4g** đặt heap tối đa.
-- **-Xlog:gc*,safepoint=info** ghi thông tin GC và safepoint để phục vụ phân tích.
+- **-XX:+UseZGC** selects ZGC.
+- **-Xms2g** sets the initial heap size.
+- **-Xmx4g** sets the maximum heap size.
+- **-Xlog:gc*,safepoint=info** logs GC and safepoint information for analysis.
 
-Các giá trị heap chỉ là ví dụ. Cần chọn theo live set, allocation rate, giới hạn bộ nhớ và đặc điểm workload.
+The heap values are only examples. Choose them according to live set, allocation rate, memory limits, and workload characteristics.
 
-## 9. Cấu hình ZGC trên JDK hiện đại
+## 9. Configuring ZGC on Modern JDKs
 
-Cơ chế concurrent thread-stack processing được duy trì trong ZGC hiện đại. Khi dùng JDK mới, vẫn chọn ZGC bằng:
+The concurrent thread-stack processing mechanism is retained in modern ZGC. When using newer JDKs, still select ZGC with:
 
 ~~~bash
 java -XX:+UseZGC -jar application.jar
 ~~~
 
-Có một khác biệt lịch sử cần biết: ZGC trong Java 16 chưa có generational mode. Từ JDK 24, ZGC chỉ còn chế độ generational. Khi dùng JDK hiện đại, hãy theo tài liệu của đúng phiên bản runtime; không mang cấu hình lịch sử của Java 16 sang bản JDK mới.
+There is a historical difference to be aware of: ZGC in Java 16 did not yet have a generational mode. Starting in JDK 24, ZGC only has generational mode. When using modern JDKs, follow the documentation for that exact runtime version; do not carry historical Java 16 configurations over to newer JDKs.
 
-Điểm quan trọng của bài học vẫn giữ nguyên: stack watermark và concurrent thread-stack processing là một phần của ZGC, không phải một chế độ GC riêng cần bật.
+The key takeaway of this lesson remains unchanged: stack watermarks and concurrent thread-stack processing are part of ZGC, not a separate GC mode to enable.
 
-## 10. Chọn heap đủ headroom cho concurrent GC
+## 10. Sizing Heap with Enough Headroom for Concurrent GC
 
-ZGC thực hiện công việc đồng thời với ứng dụng, vì vậy heap phải đủ chỗ cho:
+ZGC performs work concurrently with the application, so the heap must have enough room for:
 
-- Live set hiện tại.
-- Object mới được cấp phát trong lúc GC đang chạy.
-- Biến động allocation rate trong giờ cao điểm.
-- Khoảng trống cần thiết để GC hoàn tất chu kỳ thu gom.
+- The current live set.
+- New objects allocated while GC is running.
+- Allocation rate spikes during peak hours.
+- Space needed for GC to complete a collection cycle.
 
-Nếu heap quá nhỏ so với live set và allocation rate, ứng dụng có thể phải chờ GC xử lý đủ bộ nhớ để tiếp tục cấp phát. Đây là vấn đề sizing và khả năng xử lý allocation, không phải lỗi riêng của thread-stack processing.
+If the heap is too small relative to the live set and allocation rate, the application may have to wait for GC to free enough memory to continue allocating. This is a sizing and allocation-handling issue, not a bug specific to thread-stack processing.
 
-Cách tiếp cận:
+Approach:
 
-1. Đo live set sau khi ứng dụng ổn định.
-2. Đo allocation rate trong tải bình thường và tải đỉnh.
-3. Đặt max heap đủ chứa live set cùng headroom.
-4. Chạy workload đại diện và theo dõi GC cycle, pause, CPU.
-5. Điều chỉnh heap sau khi có số liệu.
+1. Measure the live set after the application stabilizes.
+2. Measure the allocation rate under normal and peak load.
+3. Set max heap large enough to hold the live set plus headroom.
+4. Run a representative workload and monitor GC cycles, pauses, and CPU.
+5. Adjust the heap once you have measurements.
 
-Oracle khuyến nghị chọn max heap đủ cho live set và headroom để allocation tiếp tục được phục vụ trong lúc GC chạy. Càng nhiều headroom thường càng giúp ZGC dễ theo kịp allocation, nhưng vẫn phải cân bằng với giới hạn bộ nhớ của máy.
+Oracle recommends sizing max heap large enough for the live set plus headroom so allocations can continue being served while GC runs. More headroom generally makes it easier for ZGC to keep up with allocations, though it must still be balanced against machine memory limits.
 
-## 11. CPU và số lượng concurrent GC threads
+## 11. CPU and Concurrent GC Thread Count
 
-ZGC có thể tự chọn số concurrent GC threads dựa trên môi trường và workload. Tùy chọn **-XX:ConcGCThreads** điều chỉnh số thread GC chạy concurrent.
+ZGC can automatically select the number of concurrent GC threads based on the environment and workload. The **-XX:ConcGCThreads** option adjusts the number of GC threads running concurrently.
 
-Không nên đặt số thread tùy ý ngay từ đầu:
+Do not set an arbitrary thread count up front:
 
-- Quá nhiều thread GC có thể lấy CPU khỏi ứng dụng.
-- Quá ít thread GC có thể khiến GC xử lý không kịp tốc độ cấp phát.
-- CPU quota trong container có thể khiến hành vi khác với máy vật lý có cùng số core.
-- Tải ứng dụng thay đổi theo thời gian, nên kết quả benchmark phải phản ánh cả giờ cao điểm.
+- Too many GC threads can take CPU away from the application.
+- Too few GC threads can prevent GC from keeping up with the allocation rate.
+- CPU quotas in containers can make behavior differ from physical machines with the same core count.
+- Application load varies over time, so benchmark results must reflect peak hours as well.
 
-Hãy bắt đầu bằng cấu hình tự động của JVM. Chỉ điều chỉnh số concurrent GC threads khi log và benchmark cho thấy CPU hoặc tốc độ thu gom là nút thắt.
+Start with the JVM's automatic configuration. Only tune the concurrent GC thread count when logs and benchmarks show that CPU or collection speed is the bottleneck.
 
-## 12. Quan sát pause và safepoint
+## 12. Observing Pauses and Safepoints
 
-Có thể bật unified logging để ghi GC và safepoint:
+You can enable unified logging to record GC and safepoints:
 
 ~~~bash
 java -XX:+UseZGC \
@@ -283,112 +283,112 @@ java -XX:+UseZGC \
   -jar application.jar
 ~~~
 
-Khi đọc log, tập trung vào:
+When reading logs, focus on:
 
-- Thời lượng các pause của ZGC.
-- Thời gian safepoint.
-- Thời lượng các pha concurrent.
-- Tần suất và khoảng cách giữa các chu kỳ GC.
-- Dấu hiệu ứng dụng phải chờ cấp phát vì GC chưa thu hồi kịp.
-- CPU sử dụng bởi tiến trình trong và ngoài chu kỳ GC.
+- Duration of ZGC pauses.
+- Safepoint times.
+- Duration of concurrent phases.
+- Frequency and interval between GC cycles.
+- Signs that the application had to wait for allocation because GC had not reclaimed memory in time.
+- CPU used by the process inside and outside GC cycles.
 
-Không nên chỉ nhìn tổng thời gian GC. Với ứng dụng latency-sensitive, cần quan sát cả thời gian dừng, phân phối latency của request và throughput.
+Do not look only at total GC time. For latency-sensitive applications, observe pause durations, request latency distribution, and throughput together.
 
-Có thể xem các flag JVM đang chạy bằng:
+You can inspect running JVM flags with:
 
 ~~~bash
 jcmd <pid> VM.flags
 ~~~
 
-Và xem thông tin heap:
+And inspect heap information:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 ~~~
 
-Các diagnostic command có thể khác giữa JVM vendor và phiên bản. Kiểm tra danh sách hỗ trợ trên runtime đang chạy nếu cần thêm dữ liệu.
+Diagnostic commands may vary across JVM vendors and versions. Check the supported list on the running runtime if additional data is needed.
 
-## 13. Đánh giá tác động bằng workload thực tế
+## 13. Evaluating Impact with Real Workloads
 
-Để biết concurrent thread-stack processing có đem lại lợi ích cho ứng dụng hay không, cần đo trên workload đại diện.
+To know whether concurrent thread-stack processing benefits your application, measure on a representative workload.
 
-Một quy trình benchmark có thể gồm:
+A benchmark procedure can include:
 
-1. Chọn kịch bản có số lượng thread gần với production.
-2. Dùng cùng dữ liệu, allocation pattern và request mix.
-3. Chạy đủ thời gian để JVM warm up và workload ổn định.
-4. Ghi GC log và safepoint log.
-5. Thu thập p50, p95, p99 và p99.9 latency.
-6. Ghi throughput, CPU utilization và heap occupancy.
-7. Lặp lại nhiều lần để tránh kết luận từ một lần chạy.
-8. So sánh kết quả với SLA thực tế.
+1. Choosing a scenario with thread counts close to production.
+2. Using the same data, allocation patterns, and request mix.
+3. Running long enough for the JVM to warm up and the workload to stabilize.
+4. Recording GC logs and safepoint logs.
+5. Collecting p50, p95, p99, and p99.9 latency.
+6. Recording throughput, CPU utilization, and heap occupancy.
+7. Repeating multiple times to avoid drawing conclusions from a single run.
+8. Comparing results against real SLAs.
 
-Nếu hệ thống có nhiều thread, có thể kiểm tra xu hướng pause khi số thread tăng trong môi trường thử nghiệm. Không cần tạo số lượng thread cực lớn trong production chỉ để tận dụng tính năng này.
+If the system has many threads, you can test pause trends as thread counts increase in a test environment. There is no need to spawn huge numbers of threads in production just to exercise this feature.
 
-Khi so sánh các bản JDK, giữ nguyên cấu hình heap, phần cứng, container quota, dữ liệu và workload càng nhiều càng tốt. JDK mới có thể chứa nhiều thay đổi khác ngoài JEP 376, nên không quy toàn bộ chênh lệch hiệu năng cho một cải tiến.
+When comparing JDK versions, keep heap configuration, hardware, container quotas, data, and workload as identical as possible. A newer JDK may contain many changes besides JEP 376, so do not attribute the entire performance difference to one improvement.
 
-## 14. Giới hạn cần hiểu đúng
+## 14. Limitations to Understand Correctly
 
-Concurrent thread-stack processing giải quyết một thành phần pause của ZGC. Nó không bảo đảm mọi thao tác trong JVM đều không dừng thread.
+Concurrent thread-stack processing addresses one pause component of ZGC. It does not guarantee that every operation in the JVM never pauses threads.
 
-Các pause khác vẫn có thể tồn tại do checkpoint hoặc công việc runtime khác. Ngoài GC, latency của ứng dụng còn phụ thuộc:
+Other pauses can still exist due to checkpoints or other runtime work. Beyond GC, application latency also depends on:
 
-- Scheduler và mức tranh chấp CPU.
-- Lock contention và synchronization.
-- I/O, network và database.
-- JIT compilation và class loading.
-- Stop-the-world work của các thành phần JVM khác.
-- Tạm dừng của hệ điều hành hoặc môi trường ảo hóa.
+- Scheduler behavior and CPU contention.
+- Lock contention and synchronization.
+- I/O, network, and database latency.
+- JIT compilation and class loading.
+- Stop-the-world work from other JVM components.
+- Pauses from the operating system or virtualization environment.
 
-Tài liệu ZGC hiện đại mô tả pause time ở mức dưới một millisecond trong điều kiện phù hợp, nhưng đây không phải cam kết rằng p99.9 latency của toàn bộ request luôn dưới một millisecond. Hãy đo end-to-end latency trên môi trường triển khai.
+Modern ZGC documentation describes pause times under one millisecond under suitable conditions, but this is not a guarantee that end-to-end p99.9 request latency is always under one millisecond. Measure end-to-end latency in your deployment environment.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| ZGC không còn safepoint | ZGC vẫn có safepoint; cải tiến này chuyển thread-stack processing ra khỏi phần pause |
-| Thread stack không còn cần quét | Stack vẫn chứa GC roots và vẫn phải được xử lý |
-| Concurrent nghĩa là không tốn CPU | Công việc vẫn cần CPU, chỉ được phân phối concurrent |
-| Có thể bật riêng JEP 376 bằng một flag | Đây là hành vi tích hợp trong ZGC từ Java 16 |
-| Chỉ heap size quyết định pause | Root processing, thread stack và các công việc runtime khác cũng quan trọng |
-| ZGC bảo đảm toàn bộ request latency dưới 1 ms | Tài liệu mô tả pause của GC; latency ứng dụng còn nhiều thành phần khác |
-| Tăng số GC threads luôn làm latency tốt hơn | Quá nhiều GC threads có thể tranh CPU với ứng dụng |
-| JDK 16 và JDK hiện đại có cùng mô hình generation của ZGC | ZGC đã chuyển sang generational-only từ JDK 24 |
+| ZGC no longer has safepoints | ZGC still has safepoints; this improvement moves thread-stack processing out of the pause portion |
+| Thread stacks no longer need scanning | Stacks still contain GC roots and still must be processed |
+| Concurrent means zero CPU cost | Work still requires CPU; it is just distributed concurrently |
+| JEP 376 can be enabled separately via a flag | It is built-in ZGC behavior starting in Java 16 |
+| Only heap size determines pauses | Root processing, thread stacks, and other runtime work also matter |
+| ZGC guarantees all request latency under 1 ms | Documentation describes GC pauses; application latency has many other components |
+| Increasing GC threads always improves latency | Too many GC threads can compete with the application for CPU |
+| JDK 16 and modern JDKs share the same ZGC generational model | ZGC switched to generational-only starting in JDK 24 |
 
-## 16. Khi nào nên đánh giá ZGC?
+## 16. When Should You Evaluate ZGC?
 
-ZGC đáng được benchmark khi ứng dụng có mục tiêu latency nghiêm ngặt và các pause GC đang ảnh hưởng rõ tới tail latency.
+ZGC is worth benchmarking when an application has strict latency targets and GC pauses are visibly affecting tail latency.
 
-Các dấu hiệu nên điều tra:
+Signs worth investigating:
 
-- GC pause xuất hiện trong những request chậm nhất.
-- Ứng dụng có nhiều thread hoạt động đồng thời.
-- Workload có stack sâu hoặc nhiều frame đang hoạt động.
-- Heap lớn và live set cao.
-- G1 hoặc collector hiện tại không đạt mục tiêu latency dù đã được cấu hình hợp lý.
+- GC pauses appear during the slowest requests.
+- The application has many concurrently active threads.
+- Workloads have deep stacks or many active frames.
+- Large heap and high live set.
+- G1 or the current collector misses latency goals even after reasonable tuning.
 
-Nếu throughput là ưu tiên lớn nhất và pause hiện tại đã đáp ứng yêu cầu, ZGC có thể không phải lựa chọn tốt hơn. Quyết định cần dựa trên benchmark có cùng workload và giới hạn tài nguyên.
+If throughput is the top priority and current pauses already meet requirements, ZGC may not be the better choice. Decisions should be based on benchmarks with identical workloads and resource limits.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- [ ] Đã xác định pause GC có ảnh hưởng tới p99/p99.9 latency hay không.
-- [ ] Đã xác nhận ZGC được hỗ trợ trên runtime và nền tảng triển khai.
-- [ ] Đã chọn ZGC bằng **-XX:+UseZGC** khi cần.
-- [ ] Heap đủ chứa live set và headroom cho allocation trong lúc GC chạy.
-- [ ] Đã bật log GC và safepoint trong môi trường kiểm thử.
-- [ ] Đã theo dõi CPU và throughput khi GC chạy concurrent.
-- [ ] Đã benchmark với số lượng thread gần với production.
-- [ ] Đã kiểm tra plugin, native code và framework có ảnh hưởng đến stack walking nếu ứng dụng sử dụng.
-- [ ] Đã đánh giá trên đúng phiên bản JDK dự kiến triển khai.
-- [ ] Đã kiểm tra end-to-end latency thay vì chỉ dựa vào GC pause.
+- [ ] Determined whether GC pauses impact p99/p99.9 latency.
+- [ ] Confirmed ZGC is supported on the runtime and deployment platform.
+- [ ] Selected ZGC with **-XX:+UseZGC** when needed.
+- [ ] Heap is large enough for the live set plus headroom for allocations while GC runs.
+- [ ] Enabled GC and safepoint logs in test environments.
+- [ ] Monitored CPU and throughput while GC runs concurrently.
+- [ ] Benchmarked with thread counts close to production.
+- [ ] Checked plugins, native code, and frameworks that affect stack walking if used by the application.
+- [ ] Evaluated on the exact JDK version planned for deployment.
+- [ ] Checked end-to-end latency rather than relying solely on GC pauses.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Java 16 cải tiến ZGC bằng cách chuyển xử lý thread stack ra khỏi safepoint. Cơ chế stack watermark đánh dấu frame đã xử lý và frame còn chờ, cho phép JVM xử lý phần sâu của stack theo cách lazy, cooperative, concurrent và incremental. Nhờ đó, phần pause do quét thread stack không còn tăng theo kích thước root set như trước.
+Java 16 improved ZGC by moving thread-stack processing out of safepoints. The stack watermark mechanism marks processed and pending frames, allowing the JVM to process deeper parts of the stack lazily, cooperatively, concurrently, and incrementally. As a result, the pause component from scanning thread stacks no longer scales with root-set size as before.
 
-Cải tiến này vẫn có ý nghĩa trong ZGC hiện đại và không cần cấu hình riêng. Để tận dụng đúng, hãy chọn ZGC khi workload cần latency thấp, cung cấp đủ heap headroom, theo dõi CPU và đo pause cùng latency thực tế. Concurrent processing giảm thời gian dừng ứng dụng, nhưng công việc GC vẫn cần tài nguyên và các thành phần khác của hệ thống vẫn có thể ảnh hưởng tới thời gian phản hồi.
+This improvement remains relevant in modern ZGC and requires no separate configuration. To take proper advantage of it, choose ZGC when workloads need low latency, provide sufficient heap headroom, monitor CPU, and measure actual pauses alongside application latency. Concurrent processing reduces application pause times, but GC work still consumes resources and other parts of the system can still affect response times.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 376: ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376)
 - [The Z Garbage Collector — Java SE 16](https://docs.oracle.com/en/java/javase/16/gctuning/z-garbage-collector.html)
@@ -398,4 +398,3 @@ Cải tiến này vẫn có ý nghĩa trong ZGC hiện đại và không cần c
 - [The Z Garbage Collector — Java SE 24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html)
 - [Available Collectors — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html)
 - [Significant Changes in JDK 24 Release — Oracle Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html)
-

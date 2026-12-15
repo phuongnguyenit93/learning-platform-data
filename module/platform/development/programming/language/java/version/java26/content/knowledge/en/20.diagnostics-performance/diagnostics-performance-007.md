@@ -1,78 +1,78 @@
-# Đo G1, AOT và HTTP/3 theo các mục tiêu riêng
+# Measuring G1, AOT, and HTTP/3 Against Separate Goals
 
-Java 26 có ba cải tiến thường được nhắc cùng nhau khi tối ưu ứng dụng: G1 giảm đồng bộ để tăng throughput, AOT cache hỗ trợ mọi garbage collector để cải thiện startup/warmup, và `HttpClient` bổ sung HTTP/3 để giao tiếp qua QUIC. Ba thay đổi này tác động lên ba phần khác nhau của hệ thống. Nếu chỉ nhìn một con số “ứng dụng nhanh hơn”, rất khó biết cải tiến nào tạo ra kết quả và có đáng giữ trong production hay không.
+Java 26 includes three improvements often mentioned together when optimizing applications: G1 reduced synchronization to increase throughput, AOT cache support for any garbage collector to improve startup/warm-up, and `HttpClient` adding HTTP/3 for communication over QUIC. These three changes affect three different parts of a system. Looking only at a single “the application is faster” number makes it hard to tell which improvement delivered the result and whether it is worth keeping in production.
 
-Hãy đo từng mục tiêu riêng:
+Measure each goal separately:
 
-- **G1:** ứng dụng xử lý được bao nhiêu công việc, latency và pause GC thay đổi ra sao, GC tiêu thụ bao nhiêu CPU.
-- **AOT:** tiến trình sẵn sàng phục vụ nhanh hơn bao nhiêu, request đầu tiên và giai đoạn warmup cải thiện thế nào.
-- **HTTP/3:** request thực sự dùng phiên bản HTTP nào, thời gian nhận response và truyền body thay đổi ra sao trên cùng điều kiện mạng.
+- **G1:** how much work the application processes, how latency and GC pauses change, and how much CPU GC consumes.
+- **AOT:** how much faster the process becomes ready to serve traffic, and how the first request and warm-up phase improve.
+- **HTTP/3:** which HTTP version requests actually use, and how response receipt and body transfer times change under identical network conditions.
 
-JEP 522, JEP 516 và JEP 517 đã được tích hợp trong JDK 26. HTTP/3 và hai cải tiến runtime này không yêu cầu preview flag. AOT cache và G1 là tính năng HotSpot; HTTP/3 được cung cấp qua API chuẩn `java.net.http` của Java SE 26.
+JEP 522, JEP 516, and JEP 517 are integrated in JDK 26. HTTP/3 and these two runtime improvements require no preview flags. AOT cache and G1 are HotSpot features; HTTP/3 is provided through the standard Java SE 26 `java.net.http` API.
 
-## 1. Không dùng một phép đo cho cả ba mục tiêu
+## 1. Do Not Use One Measurement for All Three Goals
 
-Mỗi cải tiến có một câu hỏi hiệu năng khác nhau. Chọn sai metric có thể dẫn tới kết luận sai, ví dụ dùng thời gian pause để kết luận G1 throughput, dùng throughput steady-state để kết luận AOT startup, hoặc chỉ nhìn `HttpClient.version()` để khẳng định request đã đi qua HTTP/3.
+Each improvement answers a different performance question. Picking the wrong metric leads to false conclusions, such as using pause times to judge G1 throughput, using steady-state throughput to judge AOT startup, or looking only at `HttpClient.version()` to claim requests used HTTP/3.
 
-| Thành phần | Mục tiêu chính | Metric cần ưu tiên | Không thể kết luận chỉ từ |
+| Component | Primary Goal | Priority Metrics | Cannot Conclude Solely From |
 |---|---|---|---|
-| G1 – JEP 522 | Giảm overhead đồng bộ, tăng throughput | Operations/second, latency p50/p95/p99, GC CPU, pause distribution, allocation rate | Một GC pause đơn lẻ hoặc heap usage hiện tại |
-| AOT – JEP 516 | Giảm thời gian khởi động và warmup | Process start → readiness, first-request latency, thời gian đạt throughput ổn định, cache load/fallback | Thời gian chạy một request sau khi ứng dụng đã warm |
-| HTTP/3 – JEP 517 | Đánh giá hiệu quả HTTP qua QUIC/UDP | Protocol thực tế, time-to-headers, time-to-first-body-byte, full-body time, throughput, lỗi và latency theo mạng | Phiên bản được yêu cầu ở client hoặc thời gian một lần gọi trên mạng khác |
+| G1 – JEP 522 | Reduce synchronization overhead, increase throughput | Operations/second, p50/p95/p99 latency, GC CPU, pause distribution, allocation rate | A single GC pause or current heap usage |
+| AOT – JEP 516 | Reduce startup and warm-up time | Process start → readiness, first-request latency, time to steady throughput, cache load/fallback | Execution time of one request after the app is warm |
+| HTTP/3 – JEP 517 | Evaluate HTTP efficiency over QUIC/UDP | Actual protocol, time-to-headers, time-to-first-body-byte, full-body time, throughput, errors, and latency by network | Version requested on the client or a single call over a different network |
 
 ```mermaid
 flowchart TB
-    T[Chọn mục tiêu cần đo] --> G[G1: hiệu năng trong lúc chạy]
-    T --> A[AOT: startup và warmup]
-    T --> H[HTTP/3: trao đổi qua mạng]
-    G --> GM[Throughput · latency · GC CPU · pause]
-    A --> AM[Readiness · first request · warmup ramp]
-    H --> HM[HTTP version thực tế · TTFB · body · network errors]
-    GM --> C[So sánh cùng workload và môi trường]
+    T[Choose measurement goal] --> G[G1: runtime performance]
+    T --> A[AOT: startup and warm-up]
+    T --> H[HTTP/3: network exchange]
+    G --> GM[Throughput · latency · GC CPU · pauses]
+    A --> AM[Readiness · first request · warm-up ramp]
+    H --> HM[Actual HTTP version · TTFB · body · network errors]
+    GM --> C[Compare with identical workload and environment]
     AM --> C
     HM --> C
 ```
 
-## 2. Chuẩn bị baseline có thể lặp lại
+## 2. Prepare a Repeatable Baseline
 
-Trước khi đo, cố định những yếu tố có thể làm thay đổi kết quả:
+Before measuring, fix factors that can alter results:
 
-- Cùng artifact ứng dụng, dependency, dữ liệu đầu vào và workload.
-- Cùng phần cứng, hệ điều hành, CPU quota, memory limit và cấu hình container.
-- Cùng JDK vendor/build khi so sánh hai cấu hình của cùng một release; ghi rõ phiên bản khi so sánh JDK 25 với JDK 26.
-- Cùng `-Xms`, `-Xmx`, collector và các JVM options không thuộc biến đang thử nghiệm.
-- Cùng số request, payload, concurrency, thời gian warmup và khoảng thời gian đo.
-- Chạy đủ nhiều lần để giảm ảnh hưởng của JIT warmup, filesystem page cache, DNS cache và biến động mạng.
+- Identical application artifact, dependencies, input data, and workload.
+- Identical hardware, operating system, CPU quota, memory limit, and container configuration.
+- Identical JDK vendor/build when comparing two configurations of the same release; record exact versions when comparing JDK 25 against JDK 26.
+- Identical `-Xms`, `-Xmx`, collector, and JVM options not belonging to the variable under test.
+- Identical request count, payload, concurrency, warm-up duration, and measurement window.
+- Enough repetitions to reduce the impact of JIT warm-up, filesystem page cache, DNS cache, and network jitter.
 
-Mỗi lần thử chỉ nên thay đổi một nhóm cấu hình. Ví dụ khi đo JEP 522, giữ nguyên workload và heap rồi so sánh G1 trên JDK 25 với G1 trên JDK 26. Khi đo AOT, giữ nguyên JDK, GC và ứng dụng rồi so sánh cache tắt với cache bật. Khi đo HTTP/3, giữ nguyên server, endpoint, payload và mạng rồi so sánh response thực sự dùng HTTP/2 với response thực sự dùng HTTP/3.
+Change only one configuration group per trial. For instance, when measuring JEP 522, hold workload and heap constant and compare G1 on JDK 25 against G1 on JDK 26. When measuring AOT, hold JDK, GC, and application constant and compare cache off against cache on. When measuring HTTP/3, hold server, endpoint, payload, and network constant and compare responses that actually used HTTP/2 against responses that actually used HTTP/3.
 
-Không chạy cả ba thay đổi cùng lúc trong lần benchmark đầu tiên. Nếu đồng thời đổi collector, bật AOT và chuyển giao thức HTTP, kết quả tổng hợp không chỉ ra được yếu tố nào tạo lợi ích hoặc gây regression.
+Do not run all three changes together in the first benchmark. If you simultaneously switch collectors, enable AOT, and change HTTP protocols, aggregate results cannot identify which factor yielded gains or caused regressions.
 
-## 3. Đo G1: throughput, latency và chi phí GC
+## 3. Measuring G1: Throughput, Latency, and GC Cost
 
-JEP 522 cải thiện G1 bằng cách giảm đồng bộ giữa application thread và các thread tối ưu card table. G1 dùng hai card table: application thread ghi vào bảng active, còn refinement thread xử lý bảng còn lại; khi cần, JVM hoán đổi vai trò hai bảng. Mục tiêu là giảm chi phí write barrier và tăng throughput, đặc biệt ở workload cập nhật nhiều object reference.
+JEP 522 improves G1 by reducing synchronization between application threads and card-table refinement threads. G1 uses two card tables: application threads write to the active table while refinement threads process the other; when needed, the JVM swaps the roles of the two tables. The goal is to lower write-barrier cost and increase throughput, particularly on workloads updating many object references.
 
-Đây là thay đổi nội bộ của G1 trong JDK 26. Ứng dụng không cần API hoặc JVM flag riêng để bật JEP 522. Khi đo, hãy dùng cùng collector G1 và cùng workload reference-heavy trên JDK so sánh.
+This is an internal G1 change in JDK 26. Applications need no separate API or JVM flag to enable JEP 522. When measuring, use the same G1 collector and the same reference-heavy workload across the compared JDKs.
 
-### 3.1. Chọn metric G1
+### 3.1. Choose G1 Metrics
 
-| Metric | Câu hỏi cần trả lời | Nguồn đo |
+| Metric | Question to Answer | Measurement Source |
 |---|---|---|
-| Throughput ứng dụng | Mỗi giây xử lý được bao nhiêu request/job? | Application metrics hoặc load test |
-| Latency p50/p95/p99 | Người dùng chịu độ trễ trung vị và tail latency nào? | Histogram ở client hoặc server |
-| GC pause distribution | Pause thường và pause dài diễn ra bao lâu? | GC Unified Logging hoặc JFR |
-| GC CPU time | GC tiêu thụ bao nhiêu CPU tích lũy? | `MemoryMXBean.getTotalGcCpuTime()` trên JDK 26; process CPU metrics |
-| Allocation rate | Ứng dụng tạo object nhanh đến mức nào? | JFR hoặc profiler |
-| Heap after GC/live set | Bao nhiêu dữ liệu còn sống sau collection? | GC log, JFR và heap metrics |
-| CPU process | Phần CPU tổng thể thay đổi thế nào? | OS/process metrics |
+| Application throughput | How many requests/jobs are processed per second? | Application metrics or load test |
+| Latency p50/p95/p99 | What median and tail latency do users experience? | Client or server histograms |
+| GC pause distribution | How long do typical and long pauses last? | GC Unified Logging or JFR |
+| GC CPU time | How much cumulative CPU does GC consume? | `MemoryMXBean.getTotalGcCpuTime()` on JDK 26; process CPU metrics |
+| Allocation rate | How fast does the application create objects? | JFR or profiler |
+| Heap after GC/live set | How much live data remains after collection? | GC logs, JFR, and heap metrics |
+| Process CPU | How does overall CPU share change? | OS/process metrics |
 
-Throughput cần đo ở tầng ứng dụng. Một GC pause ngắn hơn không tự động có nghĩa throughput cao hơn; ngược lại, throughput có thể tăng trong khi pause distribution gần như không đổi. Luôn xem cả latency percentile để phát hiện trường hợp throughput tăng nhưng tail latency xấu đi.
+Throughput should be measured at the application layer. Shorter GC pauses do not automatically mean higher throughput; conversely, throughput can rise while pause distribution stays nearly unchanged. Always inspect latency percentiles to catch cases where throughput increases while tail latency degrades.
 
-`MemoryMXBean.getTotalGcCpuTime()` đo CPU time tích lũy cho hoạt động GC theo implementation. Nó không phải pause duration. `GarbageCollectorMXBean.getCollectionTime()` là elapsed time tích lũy theo collector, cũng không phải tổng CPU của các GC worker. Dùng GC log/JFR khi cần thời gian pause cụ thể.
+`MemoryMXBean.getTotalGcCpuTime()` measures cumulative CPU time for GC activity per the implementation. It is not pause duration. `GarbageCollectorMXBean.getCollectionTime()` is cumulative elapsed time per collector, nor is it total GC worker CPU. Use GC logs/JFR when specific pause times are needed.
 
-### 3.2. Bật log và JFR khi đo G1
+### 3.2. Enable Logs and JFR When Measuring G1
 
-Chạy ứng dụng với G1 rõ ràng và bật log GC/safepoint:
+Run the application explicitly with G1 and enable GC/safepoint logging:
 
 ```bash
 java \
@@ -82,7 +82,7 @@ java \
   -jar app.jar
 ```
 
-Để ghi thêm JFR:
+To also record JFR:
 
 ```bash
 java \
@@ -93,49 +93,49 @@ java \
   -jar app.jar
 ```
 
-Trên Windows PowerShell, có thể giữ các JVM options trên cùng một dòng hoặc dùng dấu backtick để xuống dòng. Chỉ bật mức log chi tiết trong khoảng đo cần thiết vì log và JFR cũng tiêu thụ CPU, I/O và dung lượng lưu trữ.
+On Windows PowerShell, keep JVM options on a single line or use the backtick character for line continuation. Enable detailed logging only during the required measurement window because logs and JFR also consume CPU, I/O, and storage.
 
-Khi phân tích, xem pause distribution, các pha GC, số lượng collection, heap trước/sau GC, allocation và CPU. Nếu `Merge Heap Roots` hoặc `Scan Heap Roots` chiếm nhiều thời gian, hãy kiểm tra quan hệ cross-region và remembered set; đừng tự động tăng heap hoặc region size khi chưa có bằng chứng.
+When analyzing, check pause distribution, GC phases, collection count, heap before/after GC, allocation, and CPU. If `Merge Heap Roots` or `Scan Heap Roots` takes significant time, inspect cross-region references and remembered sets; do not automatically increase heap or region size without evidence.
 
-### 3.3. Benchmark JEP 522
+### 3.3. Benchmarking JEP 522
 
-Tạo ít nhất hai workload:
+Create at least two workloads:
 
-1. **Reference-heavy:** cập nhật nhiều field tham chiếu, ví dụ cache, object graph, queue hoặc cấu trúc dữ liệu liên kết.
-2. **Reference-light:** workload đại diện production có ít thay đổi reference hoặc chủ yếu xử lý primitive.
+1. **Reference-heavy:** updates many reference fields, such as caches, object graphs, queues, or linked data structures.
+2. **Reference-light:** a production-representative workload with few reference updates or primarily primitive processing.
 
-Đo cùng số request và thời gian ở JDK 25/G1 và JDK 26/G1. Ghi throughput, p95/p99 latency, GC CPU share, pause distribution, allocation rate và CPU tổng. Kết quả benchmark được công bố cho JEP 522 cho thấy workload reference-heavy có thể tăng throughput khoảng 5–15%; đó là kết quả theo workload và môi trường đo cụ thể, không phải cam kết cho mọi ứng dụng.
+Measure identical request counts and durations on JDK 25/G1 and JDK 26/G1. Record throughput, p95/p99 latency, GC CPU share, pause distribution, allocation rate, and total CPU. Published benchmarks for JEP 522 show reference-heavy workloads can see roughly 5–15% throughput improvements; those numbers are tied to specific workloads and environments, not guarantees for every application.
 
-Nếu throughput tăng nhưng p99 latency không cải thiện, điều đó vẫn có thể là kết quả tốt khi mục tiêu là xử lý nhiều công việc hơn. Nếu throughput tăng nhưng p99 xấu đi, kiểm tra CPU contention, pause dài, queueing và mức đồng thời trước khi kết luận.
+If throughput rises without p99 latency improving, that can still be a positive outcome when the goal is processing more work. If throughput rises while p99 worsens, check CPU contention, long pauses, queueing, and concurrency levels before concluding.
 
-## 4. Đo AOT: startup và warmup
+## 4. Measuring AOT: Startup and Warm-Up
 
-JEP 516 mở rộng AOT cache của HotSpot để lưu object theo định dạng GC-agnostic, giúp cache dùng được với các collector như G1 và ZGC. AOT cache hướng tới giảm công việc chuẩn bị class/object lúc khởi động và giúp ứng dụng đạt trạng thái hoạt động ổn định sớm hơn.
+JEP 516 extends HotSpot's AOT cache to store objects in a GC-agnostic format, enabling the cache to work with collectors such as G1 and ZGC. The AOT cache targets reducing class/object preparation work at startup and helping applications reach steady-state operation sooner.
 
-Đừng dùng throughput steady-state làm metric chính cho AOT. Khi JIT đã warm và ứng dụng chạy lâu, lợi ích AOT có thể ít rõ hơn. Hãy đo từ lúc tạo process đến khi sẵn sàng nhận traffic, request đầu tiên và tốc độ tăng throughput trong giai đoạn warmup.
+Do not use steady-state throughput as the primary metric for AOT. Once JIT is warm and the application runs for a long time, AOT benefits may be less apparent. Measure from process creation until readiness to serve traffic, the first request, and the throughput ramp during warm-up.
 
-### 4.1. Phân biệt các mốc thời gian
+### 4.1. Distinguish Time Milestones
 
-| Mốc | Định nghĩa thực tế | Ý nghĩa |
+| Milestone | Practical Definition | Meaning |
 |---|---|---|
-| Process start | Hệ điều hành tạo tiến trình Java | Bao gồm khởi tạo JVM và startup ứng dụng |
-| Main entered | Ứng dụng bắt đầu thực thi `main()` | Không bao gồm phần JVM khởi động trước `main()` |
-| Ready | Health/readiness endpoint báo ứng dụng nhận traffic được | Mốc phù hợp cho startup trong triển khai |
-| First request | Request nghiệp vụ đầu tiên hoàn tất | Phản ánh đường xử lý đầu tiên sau readiness |
-| Warmup complete | Throughput/latency đạt vùng ổn định theo ngưỡng đã định | Phản ánh tốc độ đạt hiệu năng ổn định |
-| Steady state | Ứng dụng chạy ổn định sau warmup | Dùng để kiểm tra AOT không gây regression dài hạn |
+| Process start | OS creates the Java process | Includes JVM initialization and application startup |
+| Main entered | Application begins executing `main()` | Excludes JVM startup prior to `main()` |
+| Ready | Health/readiness endpoint reports the app can take traffic | Appropriate milestone for deployment startup |
+| First request | First business request completes | Reflects the first execution path after readiness |
+| Warm-up complete | Throughput/latency reaches a defined stability band | Reflects speed to steady performance |
+| Steady state | Application runs stably post warm-up | Used to verify AOT introduces no long-term regression |
 
-Để đo startup thật, ghi timestamp khi process được tạo ở bên ngoài JVM và timestamp khi readiness endpoint sẵn sàng. Log ngay đầu `main()` không đo được thời gian JVM nạp class trước khi gọi `main()`. Đối với ứng dụng server chạy lâu dài, không dùng thời gian từ lúc chạy command đến khi command thoát; hãy đo tới readiness.
+To measure true startup, record the process creation timestamp outside the JVM and the timestamp when the readiness endpoint reports ready. Logging at the top of `main()` misses the time spent loading JVM classes before `main()` runs. For long-lived server applications, do not measure from command launch to process exit; measure until readiness.
 
-### 4.2. Tạo các cấu hình AOT để so sánh
+### 4.2. Create AOT Configurations for Comparison
 
-Đầu tiên, đo baseline không dùng cache:
+First, measure a baseline without cache:
 
 ```bash
 java -XX:AOTMode=off -jar app.jar
 ```
 
-Tạo file cấu hình bằng workload training đại diện:
+Record a configuration file using a representative training workload:
 
 ```bash
 java \
@@ -144,7 +144,7 @@ java \
   -jar app.jar
 ```
 
-Trong lần chạy training, gửi các request và thao tác nghiệp vụ thường gặp. Sau đó assembly cache:
+During the training run, send common business requests and operations. Then assemble the cache:
 
 ```bash
 java \
@@ -154,7 +154,7 @@ java \
   -jar app.jar
 ```
 
-Đo trong staging với cache được yêu cầu phải nạp:
+Measure in staging with cache loading required:
 
 ```bash
 java \
@@ -164,7 +164,7 @@ java \
   -jar app.jar
 ```
 
-`AOTMode=on` hữu ích cho kiểm thử fail-fast: nếu cache không thể nạp, JVM báo lỗi thay vì âm thầm chạy không cache. Khi triển khai production, `AOTMode=auto` cho phép JVM fallback nếu cache không hợp lệ hoặc không có sẵn:
+`AOTMode=on` is useful for fail-fast testing: if the cache fails to load, the JVM reports an error instead of silently running uncached. In production deployments, `AOTMode=auto` lets the JVM fall back if the cache is invalid or unavailable:
 
 ```bash
 java \
@@ -174,32 +174,32 @@ java \
   -jar app.jar
 ```
 
-`-Xlog:aot` là log chẩn đoán, không phải bằng chứng duy nhất về mức cải thiện. Dùng `AOTMode=on` trong staging/CI để xác nhận cache thực sự nạp được; sau đó đo startup/readiness và warmup bằng cùng workload.
+`-Xlog:aot` is a diagnostic log, not sole proof of improvement. Use `AOTMode=on` in staging/CI to verify the cache actually loads; then measure startup/readiness and warm-up using the same workload.
 
-### 4.3. Mappable và streamable ảnh hưởng phép đo ra sao?
+### 4.3. How Mappable and Streamable Formats Affect Measurements
 
-JDK 26 có hai cách lưu object trong AOT cache:
+JDK 26 has two ways to store objects in the AOT cache:
 
-| Định dạng | Đặc điểm | Phép đo cần tách riêng |
+| Format | Characteristics | Measurements to Separate |
 |---|---|---|
-| Mappable (GC-specific) | Có thể memory-map object cache vào heap tương thích; warm start nhanh khi file đã ở filesystem page cache | Cold start và warm start, đặc biệt khi cache nằm/không nằm trong page cache |
-| Streamable (GC-agnostic) | JVM đọc biểu diễn trung lập GC và materialize object vào heap; hỗ trợ các GC khác nhau | CPU materialization, cold start, khả năng che giấu I/O và CPU headroom |
+| Mappable (GC-specific) | Can memory-map object cache into a compatible heap; fast warm start when the file is already in the filesystem page cache | Cold start and warm start, especially when cache is in vs. out of page cache |
+| Streamable (GC-agnostic) | JVM reads a GC-neutral representation and materializes objects into the heap; supports different GCs | Materialization CPU, cold start, I/O overlap, and CPU headroom |
 
-JDK 26 có thể chọn định dạng theo heuristic dựa trên training và cấu hình heap/GC. Có thể ép streamable khi tạo cache bằng `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`. Đừng so sánh một cache mappable warm với một cache streamable cold rồi kết luận định dạng nào nhanh hơn. Phải ghi lại trạng thái filesystem cache và dùng cùng điều kiện.
+JDK 26 can pick the format heuristically based on training and heap/GC configuration. You can force streamable during cache creation with `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`. Do not compare a warm mappable cache against a cold streamable cache and conclude which format is faster. Record filesystem cache state and use identical conditions.
 
-Cache AOT phụ thuộc ứng dụng, JDK release, hệ điều hành và kiến trúc CPU. Khi thay JDK, dependency, classpath/module path hoặc nền tảng triển khai, cần tạo cache phù hợp và kiểm tra lại bằng `AOTMode=on`.
+The AOT cache depends on the application, JDK release, operating system, and CPU architecture. When changing JDK, dependencies, classpath/module path, or deployment platform, regenerate the appropriate cache and re-verify with `AOTMode=on`.
 
-### 4.4. Đo warmup theo request
+### 4.4. Measuring Warm-Up by Requests
 
-Trong một lần chạy, gửi cùng workload theo các cửa sổ thời gian liên tiếp, ví dụ mỗi 10 giây. Ghi throughput và p95/p99 latency theo từng cửa sổ cho đến khi đạt ngưỡng ổn định. Đặt định nghĩa warmup complete trước khi chạy, ví dụ throughput dao động dưới 5% qua ba cửa sổ liên tiếp và p95 không còn giảm đáng kể.
+In a single run, send the same workload across consecutive time windows, such as every 10 seconds. Record throughput and p95/p99 latency per window until the stability threshold is met. Define warm-up completion beforehand, e.g., throughput varies by less than 5% across three consecutive windows and p95 stops dropping appreciably.
 
-Đo cả first-request latency sau readiness. Nếu AOT giảm thời gian readiness nhưng request đầu tiên vẫn chậm, có thể workload training chưa bao phủ đường code đó hoặc JIT vẫn cần thời gian biên dịch các method nóng. AOT cache không có nghĩa toàn bộ method đã được biên dịch thành native code; JIT vẫn hoạt động khi ứng dụng chạy.
+Also measure first-request latency after readiness. If AOT shortens readiness time while the first request remains slow, the training workload may not have covered that code path, or JIT still needs time to compile hot methods. An AOT cache does not mean every method is compiled to native code; JIT continues operating while the application runs.
 
-## 5. Đo HTTP/3: xác nhận protocol thực tế trước khi so sánh
+## 5. Measuring HTTP/3: Verify the Actual Protocol Before Comparing
 
-JEP 517 bổ sung HTTP/3 cho `java.net.http.HttpClient` trong Java 26. HTTP/3 chạy trên QUIC/UDP, trong khi HTTP/1.1 và HTTP/2 thường chạy trên TCP. `HttpClient` vẫn ưu tiên HTTP/2 theo mặc định; HTTP/3 chỉ được chọn khi ứng dụng đặt preferred version là `HttpClient.Version.HTTP_3`.
+JEP 517 adds HTTP/3 to `java.net.http.HttpClient` in Java 26. HTTP/3 runs over QUIC/UDP, whereas HTTP/1.1 and HTTP/2 typically run over TCP. `HttpClient` still prefers HTTP/2 by default; HTTP/3 is selected only when the application sets the preferred version to `HttpClient.Version.HTTP_3`.
 
-Đặt HTTP/3 làm preferred version không bảo đảm response sẽ dùng HTTP/3. Built-in `HttpClient` có thể chọn HTTP/2 hoặc HTTP/1.1 tùy server, khả năng kết nối, discovery mode và môi trường mạng. Vì vậy, phải kiểm tra `HttpResponse.version()` trên từng response.
+Setting HTTP/3 as the preferred version does not guarantee responses will use HTTP/3. The built-in `HttpClient` can select HTTP/2 or HTTP/1.1 depending on the server, connectivity, discovery mode, and network environment. Therefore, check `HttpResponse.version()` on each response.
 
 ```java
 import java.net.URI;
@@ -229,19 +229,19 @@ System.out.println("Actually used: " + response.version());
 System.out.println("Status: " + response.statusCode());
 ```
 
-`client.version()` và `request.version()` là phiên bản được yêu cầu; `response.version()` mới là phiên bản được dùng cho response đó. Nếu benchmark yêu cầu HTTP/3, chỉ tính mẫu có `response.version() == HttpClient.Version.HTTP_3` vào nhóm HTTP/3. Ghi riêng số mẫu fallback để hiểu khả năng triển khai thực tế.
+`client.version()` and `request.version()` are the requested versions; `response.version()` is the version actually used for that response. If a benchmark requires HTTP/3, count only samples with `response.version() == HttpClient.Version.HTTP_3` in the HTTP/3 group. Record fallback counts separately to understand real deployment feasibility.
 
-## 6. Chọn HTTP/3 discovery mode phù hợp
+## 6. Choosing the Right HTTP/3 Discovery Mode
 
-JDK 26 cung cấp `HttpOption.H3_DISCOVERY` và ba mode:
+JDK 26 provides `HttpOption.H3_DISCOVERY` and three modes:
 
-| Mode | Cách tìm HTTP/3 | Phù hợp khi |
+| Mode | How HTTP/3 Is Discovered | Suitable When |
 |---|---|---|
-| `ANY` | Thuật toán implementation-specific; thường có thể thử QUIC và TLS/TCP rồi dùng kết nối thành công trước | Muốn ưu tiên kết nối hoạt động và chấp nhận HTTP/2 hoặc HTTP/1.1 fallback |
-| `ALT_SVC` | Chỉ tìm endpoint HTTP/3 qua header HTTP Alternative Services | Muốn dùng HTTP/2/HTTP/1.1 trước, sau khi server quảng bá `h3` thì các request tiếp theo mới thử HTTP/3 |
-| `HTTP_3_URI_ONLY` | Chỉ thử HTTP/3 tại đúng host/port trong URI; không dùng Alt-Svc | Benchmark bắt buộc HTTP/3 hoặc kiểm tra endpoint QUIC trực tiếp |
+| `ANY` | Implementation-specific algorithm; typically races QUIC and TLS/TCP and uses whichever connects first | Prioritizing working connections and accepting HTTP/2 or HTTP/1.1 fallback |
+| `ALT_SVC` | Discovers HTTP/3 endpoints only via the HTTP Alternative Services header | Wanting HTTP/2/HTTP/1.1 first, then trying HTTP/3 on subsequent requests after the server advertises `h3` |
+| `HTTP_3_URI_ONLY` | Attempts HTTP/3 only at the exact host/port in the URI; does not use Alt-Svc | Strict HTTP/3 benchmarks or directly testing a QUIC endpoint |
 
-Ví dụ yêu cầu chỉ HTTP/3:
+Example requiring HTTP/3 only:
 
 ```java
 import java.net.http.HttpOption;
@@ -256,19 +256,19 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-Nếu endpoint không lắng nghe HTTP/3/QUIC tại authority trong URI, request sẽ thất bại. Mode này hữu ích cho benchmark nghiêm ngặt vì không âm thầm đo HTTP/2 thay cho HTTP/3. Với ứng dụng production cần khả năng tương thích rộng, `ANY` hoặc `ALT_SVC` có thể phù hợp hơn.
+If the endpoint is not listening for HTTP/3/QUIC at the authority in the URI, the request fails. This mode is useful for strict benchmarks because it does not silently measure HTTP/2 instead of HTTP/3. For production applications needing broad compatibility, `ANY` or `ALT_SVC` may be more appropriate.
 
-Một số điều kiện cần kiểm tra trên built-in `HttpClient` của JDK 26:
+Conditions to check on JDK 26's built-in `HttpClient`:
 
-- Request phải dùng URI scheme `https`; HTTP/3 không được dùng cho URI `http`.
-- HTTP/3 không được dùng khi một proxy được chọn trong implementation này. Với `HTTP_3_URI_ONLY`, cấu hình proxy có thể làm request thất bại.
-- Firewall, NAT hoặc network policy phải cho phép UDP tới endpoint QUIC. Nếu UDP bị chặn, mode có fallback có thể dùng TCP; mode URI-only sẽ không thành công.
-- `SSLContext` hoặc `SSLParameters` tùy chỉnh không tương thích có thể làm client ném `UnsupportedProtocolVersionException`.
-- `Http3DiscoveryMode` bị bỏ qua nếu cả client và request đều không đặt preferred version là HTTP/3.
+- Requests must use the `https` URI scheme; HTTP/3 is not used for `http` URIs.
+- HTTP/3 is not used when a proxy is selected in this implementation. With `HTTP_3_URI_ONLY`, proxy configuration can cause requests to fail.
+- Firewalls, NAT, or network policies must allow UDP to the QUIC endpoint. If UDP is blocked, fallback-capable modes may use TCP; URI-only mode will fail.
+- Incompatible custom `SSLContext` or `SSLParameters` can cause the client to throw `UnsupportedProtocolVersionException`.
+- `Http3DiscoveryMode` is ignored if neither the client nor the request sets the preferred version to HTTP/3.
 
-## 7. Đo thời gian response HTTP/3
+## 7. Measuring HTTP/3 Response Timing
 
-Một phép đo hữu ích cần tách thời gian nhận response headers, byte đầu tiên của body và thời gian đọc hết body. `BodyHandlers.ofInputStream()` cho phép đo riêng phần đọc body thay vì chỉ đo tổng thời gian đến khi toàn bộ `String` hoặc `byte[]` đã được tạo.
+A useful measurement separates response header receipt, first body byte, and reading the full body. `BodyHandlers.ofInputStream()` allows measuring body reading separately rather than only total time until a full `String` or `byte[]` is constructed.
 
 ```java
 import java.io.InputStream;
@@ -313,13 +313,13 @@ static void measure(HttpClient client, URI uri) throws Exception {
 }
 ```
 
-Các mốc trên dùng `System.nanoTime()` vì đây là đồng hồ monotonic phù hợp đo khoảng thời gian. `headers_ms` là thời gian đến lúc response headers và stream body sẵn sàng; `first_body_byte_ms` là thời gian đến byte body đầu tiên được đọc; `full_body_ms` là thời gian hoàn tất đọc body. Với body rỗng, first byte được ghi là `-1`.
+These checkpoints use `System.nanoTime()` because it is a monotonic clock suited to interval timing. `headers_ms` is the time until response headers and the body stream are ready; `first_body_byte_ms` is the time until the first body byte is read; `full_body_ms` is the time to finish reading the body. For empty bodies, first byte is recorded as `-1`.
 
-Đóng hoặc đọc stream tới EOF sau khi nhận response. Không bỏ quên response body stream vì request có thể chưa hoàn tất và connection không được tái sử dụng đúng cách. Với benchmark tải lớn, không in từng sample ra console; ghi vào histogram hoặc metrics collector để tránh I/O log làm sai số đo.
+Close or drain the stream to EOF after receiving the response. Never abandon the response body stream, as the request may remain incomplete and connections may not be reused properly. In high-load benchmarks, do not print each sample to the console; record to a histogram or metrics collector so logging I/O does not skew measurements.
 
-## 8. So sánh HTTP/2 và HTTP/3 công bằng
+## 8. Comparing HTTP/2 and HTTP/3 Fairly
 
-Một thử nghiệm tối thiểu nên có hai nhóm client với cùng cấu hình timeout và cùng endpoint:
+A minimal experiment should have two client groups with identical timeout configuration and the same endpoint:
 
 ```java
 HttpClient http2 = HttpClient.newBuilder()
@@ -333,98 +333,98 @@ HttpClient http3 = HttpClient.newBuilder()
         .build();
 ```
 
-Với nhóm HTTP/3 cần xác nhận giao thức, đặt `HTTP_3_URI_ONLY` trên request. Với nhóm HTTP/2, kiểm tra `response.version()` để chắc rằng response không bị downgrade về HTTP/1.1. Nếu server không hỗ trợ HTTP/2 hoặc HTTP/3, ghi nhận là không đủ điều kiện so sánh thay vì gộp vào số liệu của protocol khác.
+For the HTTP/3 group needing protocol verification, set `HTTP_3_URI_ONLY` on requests. For the HTTP/2 group, check `response.version()` to confirm responses were not downgraded to HTTP/1.1. If the server does not support HTTP/2 or HTTP/3, record it as ineligible for comparison rather than mixing it into another protocol's metrics.
 
-Để tránh sai lệch:
+To prevent skew:
 
-- Dùng cùng server, region, URI, response body, request headers và TLS certificate.
-- Dùng cùng client host, CPU quota, DNS resolver và firewall/network route.
-- Tách cold connection khỏi warm persistent connection; connection reuse có thể thay đổi kết quả lớn hơn protocol.
-- Warmup mỗi client theo cùng số request trước khi đo steady state.
-- Chạy cùng concurrency và cùng tốc độ phát request; không để một nhóm bị giới hạn bởi client generator.
-- Đổi thứ tự các lượt chạy hoặc xen kẽ hai protocol để giảm ảnh hưởng thời gian/ngẫu nhiên mạng.
-- Ghi số request fallback, timeout, connection error và retry; không chỉ tính những request thành công.
-- Đo p50/p95/p99, throughput, time-to-headers, first-byte, full-body và CPU client/server.
+- Use the same server, region, URI, response body, request headers, and TLS certificate.
+- Use the same client host, CPU quota, DNS resolver, and firewall/network route.
+- Separate cold connections from warm persistent connections; connection reuse can shift results more than the protocol itself.
+- Warm up each client with the same request count before measuring steady state.
+- Run with identical concurrency and request issue rate; do not let either group be bottlenecked by the client generator.
+- Alternate run order or interleave both protocols to reduce time-of-day and random network effects.
+- Record fallbacks, timeouts, connection errors, and retries; do not count only successful requests.
+- Measure p50/p95/p99, throughput, time-to-headers, first-byte, full-body, and client/server CPU.
 
-HTTP/3 không bảo đảm luôn nhanh hơn HTTP/2. QUIC có thể cải thiện một số tình huống mạng có packet loss hoặc nhiều stream, nhưng lợi ích phụ thuộc RTT, mất gói, server, thiết bị trung gian, congestion control và workload. Một mạng LAN ổn định với payload nhỏ có thể không cho thấy chênh lệch đáng kể.
+HTTP/3 is not guaranteed to always be faster than HTTP/2. QUIC can improve scenarios with packet loss or many concurrent streams, yet benefits depend on RTT, loss rate, server, middleboxes, congestion control, and workload. A stable LAN with small payloads may show negligible difference.
 
-## 9. Ma trận phép đo đề xuất
+## 9. Recommended Measurement Matrix
 
-| Lần đo | Cấu hình | Workload | Metric kết luận |
+| Run | Configuration | Workload | Concluding Metrics |
 |---|---|---|---|
-| G1 baseline | JDK 25 + G1, heap cố định | Reference-heavy và workload production | Throughput, p95/p99, pause, GC CPU |
-| G1 JDK 26 | JDK 26 + G1, cùng heap/options | Cùng workload baseline | Chênh lệch throughput, latency, GC CPU và pause |
-| AOT off | JDK 26, `AOTMode=off` | Khởi động mới, readiness, first request và warmup | Startup, first-request latency, warmup ramp |
-| AOT on | JDK 26, cache hợp lệ và `AOTMode=on` | Cùng workload, cùng môi trường | Chênh lệch startup/warmup; xác nhận cache load |
-| AOT auto | JDK 26, `AOTMode=auto` | Cấu hình production | Tính ổn định khi cache thiếu/mismatch và fallback |
-| HTTP/2 | `HttpClient.Version.HTTP_2` | Cùng endpoint/payload/concurrency | Actual version, TTFB, full body, throughput, p99 |
-| HTTP/3 | `HTTP_3` + `HTTP_3_URI_ONLY` cho phép đo strict | Cùng endpoint/payload/concurrency | Actual version, TTFB, full body, throughput, p99 và lỗi QUIC |
+| G1 baseline | JDK 25 + G1, fixed heap | Reference-heavy and production workload | Throughput, p95/p99, pauses, GC CPU |
+| G1 JDK 26 | JDK 26 + G1, identical heap/options | Same baseline workload | Differences in throughput, latency, GC CPU, and pauses |
+| AOT off | JDK 26, `AOTMode=off` | Fresh start, readiness, first request, and warm-up | Startup, first-request latency, warm-up ramp |
+| AOT on | JDK 26, valid cache and `AOTMode=on` | Same workload, same environment | Startup/warm-up delta; verify cache load |
+| AOT auto | JDK 26, `AOTMode=auto` | Production configuration | Stability on missing/mismatched cache and fallback |
+| HTTP/2 | `HttpClient.Version.HTTP_2` | Same endpoint/payload/concurrency | Actual version, TTFB, full body, throughput, p99 |
+| HTTP/3 | `HTTP_3` + `HTTP_3_URI_ONLY` for strict measurement | Same endpoint/payload/concurrency | Actual version, TTFB, full body, throughput, p99, and QUIC errors |
 
-Đo cold start và warm start riêng. Đo AOT với cache mappable/streamable riêng nếu ứng dụng có lý do dùng cả hai. Đo HTTP/3 trên mạng có điều kiện khác nhau nếu sản phẩm phục vụ người dùng qua nhiều loại mạng; không khái quát từ một mạng nội bộ.
+Measure cold starts and warm starts separately. Measure AOT with mappable/streamable caches separately if your application has a reason to use both. Measure HTTP/3 across different network conditions if your product serves users over diverse networks; do not generalize from a single internal network.
 
-## 10. Cách đọc kết quả và quyết định triển khai
+## 10. Interpreting Results and Deployment Decisions
 
 ### G1
 
-- Throughput tăng, p95/p99 giữ ổn định hoặc giảm: cải tiến phù hợp workload.
-- Throughput tăng nhưng p99 tăng mạnh: xem queueing, CPU contention và pause dài.
-- GC CPU giảm nhưng throughput không đổi: GC có thể không phải nút thắt chính.
-- Pause giảm nhưng GC CPU tăng: collector có thể đang làm nhiều công việc concurrent; kiểm tra CPU headroom.
+- Throughput increases while p95/p99 stays stable or decreases: the improvement fits the workload.
+- Throughput increases while p99 increases sharply: inspect queueing, CPU contention, and long pauses.
+- GC CPU drops while throughput stays flat: GC may not be the main bottleneck.
+- Pauses drop while GC CPU rises: the collector may be doing more concurrent work; check CPU headroom.
 
 ### AOT
 
-- Readiness nhanh hơn nhưng first request chậm: workload training có thể chưa bao phủ code path đầu tiên.
-- Startup nhanh hơn, warmup không đổi: cache giúp khởi động nhưng JIT vẫn cần thời gian tối ưu method nóng.
-- Cache không được nạp ở `auto`: xem `-Xlog:aot`, xác minh JDK/app/OS/CPU và tạo lại cache; không tính lần chạy fallback là lần đo AOT thành công.
-- Streamable cold start dùng nhiều CPU: kiểm tra CPU quota và chi phí materialization; đo thêm mappable warm start nếu phù hợp.
+- Readiness is faster while first request is slow: the training workload may have missed the first-request code path.
+- Startup is faster while warm-up is unchanged: the cache speeds up startup, yet JIT still needs time to optimize hot methods.
+- Cache fails to load under `auto`: check `-Xlog:aot`, verify JDK/app/OS/CPU, and rebuild the cache; do not count fallback runs as successful AOT runs.
+- Streamable cold start uses high CPU: check CPU quota and materialization cost; measure mappable warm start as well if applicable.
 
 ### HTTP/3
 
-- Request đặt HTTP/3 nhưng `response.version()` là HTTP/2: đó là fallback hoặc kết quả discovery, không phải sample HTTP/3.
-- HTTP/3 giảm first-byte nhưng full-body không đổi: lợi ích nằm ở thiết lập kết nối/response start, không nhất thiết tăng throughput body.
-- HTTP/3 chậm hơn trong mạng ít mất gói: kiểm tra RTT, QUIC path, CPU và connection reuse; không mặc định protocol mới luôn nhanh hơn.
-- Strict HTTP/3 lỗi: kiểm tra UDP, HTTPS, authority/port, proxy và SSL configuration trước khi quy kết cho server.
+- Request asks for HTTP/3 but `response.version()` is HTTP/2: that is a fallback or discovery result, not an HTTP/3 sample.
+- HTTP/3 improves first-byte while full-body is unchanged: gains lie in connection setup/response start rather than body throughput.
+- HTTP/3 is slower on low-loss networks: check RTT, QUIC path, CPU, and connection reuse; never assume the newer protocol is always faster.
+- Strict HTTP/3 errors: check UDP, HTTPS, authority/port, proxy, and SSL configuration before blaming the server.
 
-## 11. Các sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng GC pause để kết luận throughput G1 | Bỏ qua chi phí CPU và application work | Đo throughput, latency, GC CPU và pause cùng lúc |
-| Dùng `getCollectionTime()` làm tổng GC CPU | Nhầm elapsed time với CPU cộng dồn của nhiều thread | Dùng `getTotalGcCpuTime()` và GC log theo mục tiêu |
-| Đo AOT bằng một request sau warmup | Không đo startup/warmup | Đo process start, readiness, first request và warmup ramp |
-| Đo AOT khi cache không được nạp | Kết quả bị nhầm với baseline | Xác nhận bằng `AOTMode=on` và `-Xlog:aot` trong staging |
-| So sánh cold cache với warm cache | Filesystem page cache làm sai lệch kết quả | Tách cold/warm run và ghi rõ điều kiện |
-| Cho rằng preferred HTTP/3 đồng nghĩa actual HTTP/3 | Fallback HTTP/2/1.1 bị tính nhầm | Kiểm tra `HttpResponse.version()` |
-| Dùng proxy khi benchmark HTTP/3 với built-in client | HTTP/3 không được dùng hoặc strict mode thất bại | Kiểm tra direct route hoặc ghi nhận proxy là giới hạn triển khai |
-| Gộp handshake và connection reuse trong một số đo | Không biết lợi ích đến từ protocol hay connection | Tách cold connection và warm persistent connection |
-| Chỉ báo cáo trung bình | Che mất tail latency và lỗi hiếm | Báo p50/p95/p99, error rate và fallback rate |
-| Thay nhiều cấu hình cùng lúc | Không quy được nguyên nhân | Thay một biến mỗi lượt và giữ baseline |
+| Using GC pauses to judge G1 throughput | Ignores CPU cost and application work | Measure throughput, latency, GC CPU, and pauses together |
+| Treating `getCollectionTime()` as total GC CPU | Confuses elapsed time with multi-thread cumulative CPU | Use `getTotalGcCpuTime()` and GC logs as appropriate |
+| Measuring AOT with a single post-warm-up request | Misses startup/warm-up | Measure process start, readiness, first request, and warm-up ramp |
+| Measuring AOT when the cache failed to load | Results are confused with baseline | Verify with `AOTMode=on` and `-Xlog:aot` in staging |
+| Comparing cold cache against warm cache | Filesystem page cache skews results | Separate cold/warm runs and record conditions |
+| Assuming preferred HTTP/3 equals actual HTTP/3 | HTTP/2/1.1 fallbacks are miscounted | Check `HttpResponse.version()` |
+| Using a proxy when benchmarking HTTP/3 with built-in client | HTTP/3 is bypassed or strict mode fails | Verify a direct route or note proxy as a deployment constraint |
+| Mixing handshake and connection reuse in one metric | Unclear if gains come from protocol or connection | Separate cold connections and warm persistent connections |
+| Reporting only averages | Hides tail latency and rare errors | Report p50/p95/p99, error rate, and fallback rate |
+| Changing multiple settings at once | Cannot attribute causality | Change one variable per pass and maintain a baseline |
 
-## 12. Trạng thái tính năng trên JDK 26
+## 12. Feature Status on JDK 26
 
-| Cải tiến | JEP | Trạng thái trên JDK 26 | Điều kiện sử dụng |
+| Improvement | JEP | Status in JDK 26 | Usage Conditions |
 |---|---|---|---|
-| G1 giảm đồng bộ | JEP 522 | Tích hợp chính thức trong HotSpot | Dùng G1; không cần preview flag |
-| AOT object caching với mọi GC | JEP 516 | Tích hợp chính thức trong HotSpot | Tạo/triển khai cache phù hợp JDK, ứng dụng, OS và CPU; không cần preview flag |
-| HTTP/3 cho HttpClient | JEP 517 | API Java SE 26 chính thức | `HttpClient.Version.HTTP_3`, HTTPS và đường mạng QUIC phù hợp; không cần preview flag |
+| G1 reduced synchronization | JEP 522 | Official integration in HotSpot | Use G1; no preview flag needed |
+| AOT object caching with any GC | JEP 516 | Official integration in HotSpot | Create/deploy cache matching JDK, app, OS, and CPU; no preview flag needed |
+| HTTP/3 for HttpClient | JEP 517 | Official Java SE 26 API | `HttpClient.Version.HTTP_3`, HTTPS, and valid QUIC network path; no preview flag needed |
 
-JEP 522 và JEP 516 là cải tiến HotSpot; runtime vendor khác có thể có hành vi hoặc tùy chọn riêng. HTTP/3 là phần mở rộng của API chuẩn `java.net.http`; `HttpClient.Version.HTTP_3`, `HttpOption.H3_DISCOVERY` và `Http3DiscoveryMode` có từ JDK 26. Không cần `--enable-preview` hoặc incubator module cho ba nội dung này.
+JEP 522 and JEP 516 are HotSpot improvements; other runtime vendors may have distinct behaviors or options. HTTP/3 is an extension of the standard `java.net.http` API; `HttpClient.Version.HTTP_3`, `HttpOption.H3_DISCOVERY`, and `Http3DiscoveryMode` are available from JDK 26. Neither `--enable-preview` nor an incubator module is needed for these three topics.
 
-## 13. Checklist trước khi chốt một kết quả benchmark
+## 13. Checklist Before Finalizing Benchmark Results
 
-- [ ] Xác định rõ đang đo throughput GC, startup AOT hay hiệu năng HTTP/3.
-- [ ] Có baseline và thay đổi một nhóm cấu hình mỗi lần.
-- [ ] Cố định JDK build, phần cứng, CPU/memory quota, workload và dữ liệu.
-- [ ] G1: thu throughput, latency percentile, GC CPU, pause distribution và allocation rate.
-- [ ] AOT: xác nhận cache load, đo process start → readiness, first request và warmup ramp.
-- [ ] AOT: tách cold/warm filesystem cache và ghi lại mappable/streamable format.
-- [ ] HTTP/3: kiểm tra `HttpResponse.version()` cho từng sample.
-- [ ] HTTP/3: đo HTTPS, QUIC/UDP, cùng endpoint, cùng payload và cùng concurrency.
-- [ ] HTTP/3: tách time-to-headers, first body byte, full-body time và fallback/error rate.
-- [ ] Báo p50/p95/p99, throughput, error rate và số lần chạy; không chỉ báo một trung bình.
-- [ ] Lưu command line, log, JFR, cache artifact và metadata môi trường để tái lập.
+- [ ] Clearly defined whether measuring GC throughput, AOT startup, or HTTP/3 performance.
+- [ ] Baseline established and only one configuration group changed per run.
+- [ ] JDK build, hardware, CPU/memory quota, workload, and data fixed.
+- [ ] G1: collected throughput, latency percentiles, GC CPU, pause distribution, and allocation rate.
+- [ ] AOT: verified cache load, measured process start → readiness, first request, and warm-up ramp.
+- [ ] AOT: separated cold/warm filesystem cache and recorded mappable/streamable format.
+- [ ] HTTP/3: checked `HttpResponse.version()` for every sample.
+- [ ] HTTP/3: measured HTTPS, QUIC/UDP, same endpoint, same payload, and same concurrency.
+- [ ] HTTP/3: separated time-to-headers, first body byte, full-body time, and fallback/error rate.
+- [ ] Reported p50/p95/p99, throughput, error rate, and run count; never just a single mean.
+- [ ] Saved command line, logs, JFR, cache artifacts, and environment metadata for reproducibility.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 522: G1 GC – Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522)
 - [JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516)

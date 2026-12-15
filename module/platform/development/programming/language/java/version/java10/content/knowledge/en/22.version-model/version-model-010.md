@@ -1,87 +1,87 @@
-# Java 10 – Mô hình phiên bản: Xác định yêu cầu JDK của thư viện và công cụ xây dựng
+# Java 10 – Version Model: Determining JDK Requirements of Libraries and Build Tools
 
-> **Ngữ cảnh:** Java 10 → **Mô hình phiên bản** → **Xác định yêu cầu JDK của thư viện và công cụ xây dựng**. Bài học hướng dẫn cách xác định một dự án cần **JDK nào để chạy Maven/Gradle**, **JDK nào để biên dịch và test**, và **phiên bản Java tối thiểu mà sản phẩm/thư viện có thể chạy**. Java 10 là mốc minh họa cụ thể: class-file major version **54**, `var` cục bộ và `List.copyOf` từ Java 10. Các phương pháp `javac --release`, Java toolchains, bytecode inspection, dependency validation và CI matrix vẫn đang được sử dụng trên Java 17+ và các JDK hiện đại. **Không khuyến nghị bắt đầu dự án mới trên một JDK không còn được nhà cung cấp hỗ trợ; lựa chọn bản JDK hiện hành có hỗ trợ và phù hợp yêu cầu triển khai.**
+> **Context:** Java 10 → **Version Model** → **Determining JDK Requirements of Libraries and Build Tools**. This lesson teaches how to determine **which JDK a project needs to run Maven/Gradle**, **which JDK to compile and test with**, and **the minimum Java version on which a product/library can run**. Java 10 serves as the concrete milestone: class-file major version **54**, local `var`, and `List.copyOf` from Java 10. Techniques including `javac --release`, Java toolchains, bytecode inspection, dependency validation, and CI matrices remain in active use on Java 17+ and modern JDKs. **Starting new projects on a JDK no longer supported by vendors is not recommended; choose a current supported JDK suited to deployment requirements.**
 
-## 1. Mục tiêu và câu trả lời cốt lõi
+## 1. Objectives and core answer
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu sự khác nhau giữa **JDK chạy build tool**, **JDK mà compiler/toolchain sử dụng**, **Java language/API target**, **JDK chạy test** và **JDK chạy sản phẩm**.
-2. Xác định yêu cầu JDK từ tài liệu chính thức, version của framework, build tool wrapper, plugin, thư viện trực tiếp và **dependency bắc cầu**.
-3. Kiểm tra class-file version bằng `javap -verbose`; hiểu Java 10 ứng với **major 54**, Java 17 với **major 61**, và vì sao đó mới là điều kiện cần.
-4. Dùng `javac --release 10` để kiểm tra **cú pháp Java 10 + API nền tảng Java 10 + bytecode đích 10**, thay vì chỉ chỉnh `source`/`target`.
-5. Biết vì sao một library xây bằng JDK 17 **vẫn có thể** phát hành class chạy trên JDK 10 nếu nó được cross-compile đúng, nhưng không thể suy ra điều đó từ `Build-Jdk` trong manifest.
-6. Đọc cấu hình `maven.compiler.release`, Gradle `java.toolchain` và `options.release`; phân biệt JDK chạy Maven/Gradle với compiler được chọn.
-7. Hiểu Maven/Gradle plugins và annotation processors có thể đòi một JDK **cao hơn** target runtime của artifact.
-8. Xử lý multi-release JAR (`META-INF/versions/N`), module metadata và những điểm mà một lần đọc classfile không xác minh hết.
-9. Xác minh run trên JVM thấp nhất được sản phẩm hỗ trợ và kiểm tra lỗi `UnsupportedClassVersionError`, `NoSuchMethodError`, `ClassNotFoundException`/`NoClassDefFoundError`, `InaccessibleObjectException` theo đúng nguyên nhân.
-10. Tổ chức build tái lập được với Maven Wrapper/Gradle Wrapper, toolchains, dependency versions, CI matrix và thử nghiệm trên runtime thực tế.
-11. Biết kiểm tra yêu cầu JDK khi nâng version thư viện, plugin, framework, Gradle/Maven hoặc JDK.
-12. Biên dịch, chạy demo Java 10 bằng compiler hiện đại để thấy class major 54 và cơ chế `--release` kiểm soát Java API.
+1. State the difference between **the JDK running the build tool**, **the JDK used by the compiler/toolchain**, **the Java language/API target**, **the test JDK**, and **the production JDK**.
+2. Determine JDK requirements from official documentation, framework versions, build tool wrappers, plugins, direct libraries, and **transitive dependencies**.
+3. Inspect class-file versions with `javap -verbose`; understand that Java 10 corresponds to **major 54**, Java 17 to **major 61**, and why that is only a necessary condition.
+4. Use `javac --release 10` to enforce **Java 10 syntax + Java 10 platform APIs + bytecode target 10**, rather than adjusting only `source`/`target`.
+5. Explain why a library built with JDK 17 **can still** emit classes runnable on JDK 10 if properly cross-compiled, yet you cannot infer that from `Build-Jdk` in the manifest.
+6. Read `maven.compiler.release`, Gradle `java.toolchain`, and `options.release` configurations; distinguish the JDK running Maven/Gradle from the selected compiler.
+7. Understand that Maven/Gradle plugins and annotation processors can require a **higher** JDK than the artifact's target runtime.
+8. Handle multi-release JARs (`META-INF/versions/N`), module metadata, and aspects a single class-file inspection cannot fully verify.
+9. Verify execution on the product's lowest supported JVM and diagnose `UnsupportedClassVersionError`, `NoSuchMethodError`, `ClassNotFoundException`/`NoClassDefFoundError`, and `InaccessibleObjectException` by root cause.
+10. Organize reproducible builds using Maven Wrapper/Gradle Wrapper, toolchains, dependency versions, CI matrices, and testing on real runtimes.
+11. Know how to check JDK requirements when upgrading library, plugin, framework, Gradle/Maven, or JDK versions.
+12. Compile and run a Java 10 demo with a modern compiler to observe class major 54 and how `--release` restricts Java APIs.
 
-**Nguyên tắc đầu tiên:** **Không có một “Java version” duy nhất cho mọi phần của dự án.** Một dự án có thể **chạy Gradle trên JDK 17**, dùng **compiler toolchain JDK 17**, biên dịch code bằng **`--release 10`**, rồi **chạy integration test trên JDK 17**. Tuy nhiên điều này **không chứng minh** thư viện và toàn bộ dependency chạy được trên Java 10; để cam kết Java 10 runtime phải kiểm tra các dependency và **thử trực tiếp trên JVM Java 10** hoặc một môi trường kiểm chứng tương thích thích hợp.
+**First principle:** **There is no single "Java version" for every part of a project.** A project may **run Gradle on JDK 17**, use a **JDK 17 compiler toolchain**, compile code with **`--release 10`**, and then **run integration tests on JDK 17**. However, this **does not prove** libraries and all dependencies run on Java 10; to commit to a Java 10 runtime, you must verify dependencies and **test directly on a Java 10 JVM** or a suitable compatibility verification environment.
 
-## 2. Năm “phiên bản Java” cần tách bạch
+## 2. Five "Java versions" to keep distinct
 
-| Lớp quyết định | Câu hỏi cần trả lời | Nơi xác định |
+| Decision layer | Question to answer | Where determined |
 | --- | --- | --- |
-| **Build tool runtime JDK** | Maven/Gradle daemon đang chạy **bằng JVM nào**, phiên bản tool/plugin yêu cầu JVM tối thiểu nào? | `mvn -version`, `./gradlew --version`, compatibility matrix |
-| **Build/compiler toolchain JDK** | Task `JavaCompile` hoặc `maven-compiler-plugin` thực sự chạy compiler từ JDK nào? | Gradle `java.toolchain`, `javaToolchains`, Maven Toolchains |
-| **Language/API/bytecode target** | Code được phép dùng cú pháp/API Java phiên bản nào và tạo classfile version nào? | `javac --release N`, `options.release`, `maven.compiler.release` |
-| **Test JVM** | Unit/integration tests chạy trên JVM nào? | Gradle Test launcher, Maven Surefire/Failsafe toolchain/fork settings, CI jobs |
-| **Production runtime JDK** | Server/container/function thật dùng JVM nào? Nó có chạy được mọi class và dependency không? | Docker image, deployment manifest, `java -version` trên runtime, startup/functional tests |
+| **Build tool runtime JDK** | Which JVM runs the Maven/Gradle daemon, and what minimum JVM do the tool/plugin versions require? | `mvn -version`, `./gradlew --version`, compatibility matrix |
+| **Build/compiler toolchain JDK** | Which JDK's compiler does `JavaCompile` or `maven-compiler-plugin` actually invoke? | Gradle `java.toolchain`, `javaToolchains`, Maven Toolchains |
+| **Language/API/bytecode target** | Which Java syntax/APIs may code use and what class-file version is emitted? | `javac --release N`, `options.release`, `maven.compiler.release` |
+| **Test JVM** | Which JVM runs unit/integration tests? | Gradle Test launcher, Maven Surefire/Failsafe toolchain/fork settings, CI jobs |
+| **Production runtime JDK** | Which JVM runs on the real server/container/function? Can it run all classes and dependencies? | Docker image, deployment manifest, `java -version` on runtime, startup/functional tests |
 
-Một mục tiêu triển khai chính xác nên có **bộ ràng buộc**, không phải một con số:
+An accurate deployment target should be a **set of constraints**, not a single number:
 
 ~~~text
-Build tool: Gradle bản X (đối chiếu compatibility matrix của X)
-Build JVM: JDK 17 (ví dụ)
-Compiler JDK: JDK 17 thông qua toolchain
-Source/API target: --release 10 (chỉ là mục tiêu minh họa)
-Test JVMs: 10 và 17 nếu thực sự cam kết hỗ trợ Java 10
-Deploy JVM: một phiên bản đang được nhà cung cấp hỗ trợ
-Library A: minimum runtime JDK do release cụ thể công bố
-Library B / plugin C: requirement riêng, có thể khác Library A
+Build tool: Gradle version X (checked against X's compatibility matrix)
+Build JVM: JDK 17 (example)
+Compiler JDK: JDK 17 via toolchain
+Source/API target: --release 10 (illustrative target only)
+Test JVMs: 10 and 17 if genuinely committing to Java 10 support
+Deploy JVM: a version currently supported by a vendor
+Library A: minimum runtime JDK published by the specific release
+Library B / plugin C: separate requirement, may differ from Library A
 ~~~
 
-**Không nhầm các khái niệm:**
+**Do not confuse these concepts:**
 
-- **“Built with JDK 17”** không đồng nghĩa **“requires Java 17 to run”**.
-- **“Bytecode 54”** không đồng nghĩa toàn bộ chương trình đã chứng minh an toàn trên Java 10.
-- **“Source compatibility 10”** không đồng nghĩa platform API thực sự giới hạn ở Java 10.
-- **“IDE Project SDK 17”** không bảo đảm Gradle daemon/test/toolchain cũng dùng 17.
-- **“JDK 10 library”** không có nghĩa các bản phát hành mới nhất của chính library vẫn còn hỗ trợ JDK 10.
+- **"Built with JDK 17"** does not mean **"requires Java 17 to run"**.
+- **"Bytecode 54"** does not mean the entire program is proven safe on Java 10.
+- **"Source compatibility 10"** does not mean platform APIs are truly restricted to Java 10.
+- **"IDE Project SDK 17"** does not guarantee the Gradle daemon/tests/toolchain also use 17.
+- **"JDK 10 library"** does not mean the latest releases of that library still support JDK 10.
 
-## 3. Bắt đầu từ yêu cầu sản phẩm, rồi truy ngược
+## 3. Start from product requirements and work backward
 
-Trước khi sửa `pom.xml` hoặc `build.gradle.kts`, xác định:
+Before editing `pom.xml` or `build.gradle.kts`, determine:
 
-1. **Runtime thấp nhất mà sản phẩm buộc hỗ trợ là bao nhiêu?** Đây là yêu cầu của khách hàng/hạ tầng hoặc hợp đồng thư viện. Nếu không có yêu cầu backward compatibility, chọn một JDK được hỗ trợ hiện nay và version được framework khuyến nghị, thay vì giữ Java 10 như target mặc định chỉ vì đang học Java 10.
-2. **Framework/app server/servlet container yêu cầu phiên bản nào?** Ví dụ các major version của một framework có thể nâng baseline JDK. Kiểm tra release notes và bảng hỗ trợ **đúng major/minor version sử dụng**.
-3. **Các dependency trực tiếp và bắc cầu có baseline nào?** Một dependency đã nâng tối thiểu Java 17 có thể khiến toàn bộ ứng dụng không thể chạy Java 10.
-4. **Build tool và plugins có đủ mới để chạy với JDK build đã chọn?** Gradle có bảng tương thích **theo từng Gradle version**; Maven core, compiler plugin, test plugin và static analyzers có yêu cầu khác nhau.
-5. **Compiler có hỗ trợ target `--release N` không?** Một JDK hiện đại chỉ hỗ trợ một số release cũ giới hạn; kiểm tra `javac --help` thực tế.
-6. **Tests, plugins và tooling có hỗ trợ toolchain/run JVM khác nhau không?** Một số plugin hoặc code generation task dùng JVM của build tool.
-7. **Sản phẩm phân phối dạng gì?** Executable JAR, library JAR, module/JMOD, image tạo bởi `jlink`, Android, native image hoặc Docker có ràng buộc khác nhau.
+1. **What is the lowest runtime the product must support?** This comes from customer/infrastructure requirements or library contracts. Without a backward-compatibility requirement, pick a currently supported JDK and framework-recommended version rather than keeping Java 10 as a default target merely because you are studying Java 10.
+2. **Which version does the framework/app server/servlet container require?** For instance, new major versions of a framework may raise the JDK baseline. Check release notes and support tables for **the exact major/minor version used**.
+3. **What baseline do direct and transitive dependencies require?** A single dependency raising its minimum to Java 17 can prevent the whole application from running on Java 10.
+4. **Are the build tool and plugins recent enough to run on the chosen build JDK?** Gradle publishes compatibility matrices **per Gradle version**; Maven core, compiler plugin, test plugins, and static analyzers each have different requirements.
+5. **Does the compiler support the `--release N` target?** A modern JDK supports only a limited set of older releases; verify with actual `javac --help`.
+6. **Do tests, plugins, and tooling support separate toolchain/run JVMs?** Some plugins or code-generation tasks run inside the build tool's JVM.
+7. **How is the product packaged?** Executable JARs, library JARs, modules/JMODs, `jlink` images, Android, native images, or Docker carry different constraints.
 
-### 3.1. Ma trận thông tin cần ghi lại cho một quyết định
+### 3.1. Information matrix to record for a decision
 
-| Nguồn | Điều cần trích xuất | Ràng buộc suy ra |
+| Source | What to extract | Inferred constraint |
 | --- | --- | --- |
-| README/docs của thư viện đúng bản | Minimum Java/JDK, supported releases | Runtime baseline được **nhà phát hành cam kết** |
-| Release notes/migration guide | Yêu cầu tăng JDK khi nâng version | Rủi ro của dependency update |
-| `pom.xml`/POM được publish | Dependency versions, plugin/config có liên quan | Bằng chứng hỗ trợ điều tra, chưa đủ để cam kết runtime |
-| Gradle module metadata | Variant/capability hoặc Java compatibility attribute khi có | Giúp Gradle chọn variant phù hợp; cần kiểm chứng |
-| Class files trong JAR | Major/minor, preview marker, class entries | Giới hạn bytecode ít nhất của các class được tải |
-| `META-INF/versions/N` | Class variant cho JDK ≥N | Có thể chạy baseline thấp hơn **một số variant mới** |
-| Test suite trên runtime thấp nhất | Linkage, API, ServiceLoader, code path thực tế | Bằng chứng vận hành đáng tin |
-| CI/build log | Toolchain thực tế, lệnh compiler, test JVM | Chứng minh build không bị “vô tình” chạy bằng JDK khác |
+| Library README/docs for exact version | Minimum Java/JDK, supported releases | Runtime baseline **committed by the publisher** |
+| Release notes/migration guide | JDK bump requirements across upgrades | Dependency update risks |
+| Published `pom.xml`/POM | Dependency versions, relevant plugin/config | Evidence aiding investigation, insufficient to guarantee runtime |
+| Gradle module metadata | Variant/capability or Java compatibility attributes if present | Helps Gradle pick a matching variant; verify in practice |
+| Class files inside JAR | Major/minor, preview markers, class entries | Minimum bytecode limit of loaded classes |
+| `META-INF/versions/N` | Class variants for JDK ≥N | Can run on a lower baseline than **some newer variants** |
+| Test suite on lowest runtime | Linkage, APIs, ServiceLoader, real code paths | Reliable operational evidence |
+| CI/build logs | Actual toolchain, compiler flags, test JVM | Proves the build did not accidentally use another JDK |
 
-**Thứ tự ưu tiên:** tài liệu chính thức và compatibility matrix của **phiên bản đang dùng** → cấu hình build/metadata → kiểm tra classfile/JAR → chạy thử với runtime thật. Không dừng ở một suy đoán từ classfile hoặc README chung.
+**Priority order:** official docs and compatibility matrices for **the version in use** → build config/metadata → class-file/JAR inspection → testing on a real runtime. Do not stop at guessing from a class file or generic README.
 
-## 4. Kiểm tra môi trường thực tế trước khi đoán
+## 4. Inspect the actual environment before guessing
 
-Trong terminal dự án:
+In the project terminal:
 
 ~~~bash
 java -version
@@ -91,7 +91,7 @@ echo "$JAVA_HOME"
 ./gradlew --version
 ~~~
 
-Đây là các **lệnh minh họa**: chỉ chạy wrapper nào dự án có (`mvnw` cho Maven, `gradlew` cho Gradle). Không cần và thường không có cả hai. Trên Windows PowerShell:
+These are **illustrative commands**: run only whichever wrapper the project has (`mvnw` for Maven, `gradlew` for Gradle). Projects rarely need or include both. In Windows PowerShell:
 
 ~~~powershell
 java -version
@@ -101,30 +101,30 @@ $env:JAVA_HOME
 .\gradlew.bat --version
 ~~~
 
-Các bản in cần so sánh:
+Outputs to compare:
 
-- `java -version`: launcher đầu tiên trên `PATH`, có thể khác compiler hoặc daemon.
-- `javac -version`: compiler mà terminal tìm thấy; nếu project dùng toolchains, compiler của task **có thể khác**.
-- `JAVA_HOME`: default mà nhiều công cụ tham khảo, nhưng **không đủ chứng minh** Maven/Gradle/test/IDE sẽ dùng JDK đó.
-- `mvnw -version`/`mvn -version`: Maven version và Java runtime Maven đang chạy.
-- `gradlew --version`: Gradle version, JVM/daemon/runtime thông tin liên quan. Cần xem log/task configuration để biết compiler toolchain.
-- `gradlew -q javaToolchains`: liệt kê những Java toolchains Gradle phát hiện, nếu plugin/task phù hợp.
-- Image/container có thể dùng JDK khác với máy phát triển; kiểm tra **bên trong runtime container** hoặc CI chứ không chỉ laptop.
+- `java -version`: first launcher on `PATH`, which may differ from the compiler or daemon.
+- `javac -version`: compiler found by the terminal; if the project uses toolchains, a task's compiler **may differ**.
+- `JAVA_HOME`: default consulted by many tools, yet **insufficient to prove** Maven/Gradle/tests/IDE use that JDK.
+- `mvnw -version`/`mvn -version`: Maven version and Java runtime executing Maven.
+- `gradlew --version`: Gradle version and JVM/daemon/runtime details. Check logs/task config to see compiler toolchains.
+- `gradlew -q javaToolchains`: lists Java toolchains detected by Gradle, when applicable plugins/tasks exist.
+- Images/containers may use a different JDK than a developer machine; check **inside the runtime container** or CI, not only on a laptop.
 
-### 4.1. Wrapper là một phần của tính tái lập
+### 4.1. Wrappers are part of reproducibility
 
-- **Gradle Wrapper** (`gradlew`, `gradle-wrapper.properties`) xác định Gradle distribution mà project dùng. Chạy lệnh bằng wrapper thay vì tin bản `gradle` global không kiểm soát.
-- **Maven Wrapper** (`mvnw`, `maven-wrapper.properties`) đóng vai trò tương tự đối với Maven version.
-- Wrapper **không tự cố định compiler JDK**, Java runtime của wrapper và tất cả dependencies/plugins; toolchains, CI image và dependency version vẫn cần cấu hình.
-- Trên CI, cố định/discover JDK theo chính sách dự án, log runtime/versions và phát hiện khác biệt sớm.
+- **Gradle Wrapper** (`gradlew`, `gradle-wrapper.properties`) pins the Gradle distribution used by the project. Run commands via the wrapper instead of relying on an uncontrolled global `gradle`.
+- **Maven Wrapper** (`mvnw`, `maven-wrapper.properties`) serves the same role for the Maven version.
+- Wrappers **do not automatically pin the compiler JDK**, the wrapper's Java runtime, or all dependencies/plugins; toolchains, CI images, and dependency versions still require configuration.
+- On CI, pin/discover JDKs per project policy, log runtimes/versions, and catch mismatches early.
 
-**Thực tiễn:** Một dự án build thành công trong IDE nhưng thất bại trên CI thường là do Gradle JVM/Maven JVM, compiler toolchain hoặc plugin khác phiên bản — không phải Java “biên dịch ngẫu nhiên”.
+**In practice:** A project that builds cleanly in an IDE yet fails in CI is usually caused by differing Gradle JVM/Maven JVM, compiler toolchain, or plugin versions—not Java "compiling randomly."
 
-## 5. Class-file major version: bước chẩn đoán nhanh
+## 5. Class-file major version: a quick diagnostic step
 
-Mỗi `.class` chứa header nhị phân với magic `0xCAFEBABE`, **minor version** và **major version**. JVM kiểm tra class format version trước khi load. Class được biên dịch cho release mới hơn runtime có thể tạo `UnsupportedClassVersionError`.
+Every `.class` file starts with a binary header containing magic `0xCAFEBABE`, **minor version**, and **major version**. The JVM checks the class format version before loading. Classes compiled for a newer release than the runtime throw `UnsupportedClassVersionError`.
 
-| Java SE release | Class-file major (thông dụng) |
+| Java SE release | Class-file major (common) |
 | --- | ---: |
 | 8 | 52 |
 | 9 | 53 |
@@ -135,7 +135,7 @@ Mỗi `.class` chứa header nhị phân với magic `0xCAFEBABE`, **minor versi
 | 25 | 69 |
 | 26 | 70 |
 
-Với các Java release **từ Java 5 trở lên**, quy tắc major cơ bản là:
+For Java releases **from Java 5 onward**, the basic major rule is:
 
 ~~~text
 class-file major = 44 + Java feature version
@@ -143,58 +143,58 @@ Java 10 → 44 + 10 = 54
 Java 17 → 44 + 17 = 61
 ~~~
 
-Đây là quy tắc thuận tiện để nhận diện classfile **thông thường**, không phải công thức bảo đảm chạy được mọi class/feature trên mọi runtime. Classfile từ **preview features** của các Java release áp dụng có thể dùng minor `65535`; khi đó có thêm ràng buộc với release **đúng phiên bản** và `--enable-preview`. Đừng chỉ lấy major rồi kết luận preview bytecode hoạt động trên mọi JVM mới hơn.
+This is a handy rule for recognizing **standard** class files, not a formula guaranteeing every class/feature runs on every runtime. Class files using **preview features** in applicable Java releases can set minor `65535`; those carry extra constraints tying them to **that exact release** and `--enable-preview`. Never read only the major version and assume preview bytecode runs on any newer JVM.
 
-### 5.1. Kiểm tra `.class` đã biên dịch
+### 5.1. Inspecting a compiled `.class`
 
 ~~~bash
 javap -verbose -classpath target/classes com.example.App
 ~~~
 
-Trong output:
+In the output:
 
 ~~~text
 minor version: 0
 major version: 54
 ~~~
 
-Trên Windows có thể lọc:
+On Windows you can filter:
 
 ~~~powershell
 javap -verbose -classpath target/classes com.example.App |
   Select-String "major version"
 ~~~
 
-Trên POSIX:
+On POSIX:
 
 ~~~bash
 javap -verbose -classpath target/classes com.example.App |
   grep "major version"
 ~~~
 
-Nếu `major version: 54`, class đã được phát hành theo format Java 10. Nhưng hãy nhớ:
+If `major version: 54`, the class was emitted in Java 10 format. Still, remember:
 
-- Nó vẫn có thể gọi code của dependency Java 17 mà không hiện trong **chính class** đó.
-- Nó có thể dùng Java API không có ở Java 10 nếu biên dịch sai cách chỉ với `-target`.
-- Nó có thể dùng reflection, JNI, native library hay resource không phù hợp runtime.
-- Một số class của library có thể có **major cao hơn** class bạn đã kiểm tra.
-- Multi-release JAR có cơ chế chọn class variant theo runtime.
-- Tool classfile cũ quá có thể không parse class format mới dù JVM có thể chạy; cập nhật công cụ kiểm tra khi cần.
+- It can still call code in a Java 17 dependency that does not show up in **that class itself**.
+- It may call Java APIs absent from Java 10 if miscompiled using only `-target`.
+- It may rely on reflection, JNI, native libraries, or resources incompatible with the runtime.
+- Other classes in the library may have a **higher major version** than the one you inspected.
+- Multi-release JARs have rules selecting class variants by runtime.
+- Too-old class-file tools may fail to parse newer class formats even when the JVM can run them; update inspection tools when needed.
 
-### 5.2. Kiểm tra một class bên trong library JAR
+### 5.2. Inspecting a class inside a library JAR
 
 ~~~bash
 jar --list --file my-library.jar
 javap -verbose -classpath my-library.jar com.example.lib.PublicApi
 ~~~
 
-`com.example.lib.PublicApi` phải thay bằng **tên class thật được biết trước** trong JAR. Các lệnh không có tác dụng tự tìm tất cả class Java requirements. Để kiểm toàn bộ library cần quét các `.class` liên quan, phụ thuộc trực tiếp/bắc cầu và các class runtime có thể được nạp.
+`com.example.lib.PublicApi` must be replaced with a **known real class name** in the JAR. These commands do not automatically discover all Java requirements across all classes. Checking an entire library requires scanning relevant `.class` files, direct/transitive dependencies, and dynamically loaded runtime classes.
 
-**Bẫy:** Nếu thư viện chứa nhiều class, `javap` trên đúng một class có major 54 chỉ chứng minh thông tin của **class đó**. Không đủ để tuyên bố tất cả classes trong JAR và toàn bộ dependency graph chạy trên JDK 10.
+**Trap:** If a library contains many classes, running `javap` on a single class with major 54 proves info only for **that class**. It is insufficient to claim every class in the JAR and its full dependency graph run on JDK 10.
 
-## 6. `UnsupportedClassVersionError`: chẩn đoán đúng
+## 6. `UnsupportedClassVersionError`: diagnosing accurately
 
-Một thông báo thường có dạng:
+A typical error message looks like:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -203,51 +203,51 @@ java.lang.UnsupportedClassVersionError:
   recognizes class file versions up to 54.0
 ~~~
 
-Đây là **ví dụ cấu trúc lỗi**, không phải stdout của demo cuối bài.
+This is an **error-structure example**, not stdout from the end-of-lesson demo.
 
-Giải thích:
+Explanation:
 
-- `61.0` nghĩa class được phát hành theo **Java 17 class-file format**.
-- JVM chỉ nhận đến `54.0` tương ứng **Java 10**.
-- Lỗi là về **khả năng đọc format class**, không trực tiếp nói mọi dòng nguồn dùng tính năng Java 17.
-- Giải pháp đúng là dùng runtime được sản phẩm/library hỗ trợ, hoặc chọn phiên bản dependency tương thích rồi rebuild/release đúng target nếu có quyền và yêu cầu.
+- `61.0` means the class was emitted using the **Java 17 class-file format**.
+- The JVM recognizes only up to `54.0`, corresponding to **Java 10**.
+- The error concerns **ability to read the class format**, not directly claiming every source line used a Java 17 language feature.
+- The right fix is running a runtime supported by the product/library, or selecting a compatible dependency version and rebuilding/releasing with the right target if permitted and required.
 
-### 6.1. Không áp dụng “sửa số byte major” như một bản vá
+### 6.1. Do not "patch the major byte" as a workaround
 
-Classfile hiện đại có thể chứa các cấu trúc/semantic/API mà JVM cũ không hiểu. Không mở class binary và đổi `major 61` thành `54` để “hạ JDK”, cũng không chỉ chỉnh metadata của JAR rồi coi là tương thích. Cần **biên dịch bằng toolchain và target thích hợp** rồi kiểm tra API, dependencies và runtime.
+Modern class files can contain structures, semantics, or APIs that older JVMs do not understand. Never hex-edit a class binary to change `major 61` to `54` to "downgrade JDK," nor merely tweak JAR metadata and treat it as compatible. You must **compile with an appropriate toolchain and target**, then verify APIs, dependencies, and runtime.
 
-### 6.2. Khi major hợp lệ nhưng vẫn lỗi
+### 6.2. When major version is valid yet execution still fails
 
-| Lỗi | Nguyên nhân thường gặp | Hướng điều tra |
+| Error | Common cause | Investigation direction |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Classfile mới hơn JVM hoặc class preview không hợp lệ | Xem major/minor, JVM chạy thật, target compile |
-| `NoSuchMethodError` | Runtime có class nhưng thiếu method/signature cần; lệch API hoặc dependency version | Kiểm dependency graph, method tồn tại trên runtime? |
-| `NoClassDefFoundError` | Class không tải/khởi tạo được, dependency thiếu hoặc lỗi khởi tạo | Đọc cause, classpath/module path, runtime logs |
-| `ClassNotFoundException` | Dynamic lookup không tìm class | Kiểm classpath/module path, service loader, shading |
-| `IllegalAccessError` | Vi phạm quyền truy cập ở liên kết runtime | Kiểm API/module exports và binary compatibility |
-| `InaccessibleObjectException` | Reflection bị encapsulation/modules chặn | Dùng public API được hỗ trợ, cập nhật thư viện |
-| `UnsupportedOperationException` | API/tính năng không hỗ trợ trong điều kiện hiện tại | Kiểm behavior/runtime contract, không coi luôn là lỗi JDK |
-| Compiler `cannot find symbol` trên API mới | `--release N` không có API trong release N | Tăng target khi được phép hoặc thay API tương thích |
+| `UnsupportedClassVersionError` | Class file newer than JVM, or invalid preview class | Check major/minor, actual running JVM, compile target |
+| `NoSuchMethodError` | Runtime has the class but lacks the needed method/signature; API or dependency version mismatch | Check dependency graph, whether method exists on runtime |
+| `NoClassDefFoundError` | Class failed to load/initialize, missing dependency, or initializer failure | Read cause, classpath/module path, runtime logs |
+| `ClassNotFoundException` | Dynamic lookup could not find class | Check classpath/module path, service loader, shading |
+| `IllegalAccessError` | Access violation at runtime linking | Check API/module exports and binary compatibility |
+| `InaccessibleObjectException` | Reflection blocked by module encapsulation | Use supported public APIs, upgrade libraries |
+| `UnsupportedOperationException` | API/capability unsupported under current conditions | Check behavior/runtime contract; do not always blame JDK |
+| Compiler `cannot find symbol` on new API | `--release N` lacks that API in release N | Raise target if allowed or switch to a compatible API |
 
-Không quy tất cả lỗi khởi động thành “cài sai Java”. Đọc **class name, stack trace, dependency provenance**, kiểm JDK thực thi và API cụ thể.
+Do not blame every startup failure on "wrong Java installed." Read **the class name, stack trace, and dependency provenance**, and inspect the executing JDK and specific APIs.
 
-## 7. `javac --release`: kiểm soát Java language + API + bytecode
+## 7. `javac --release`: controlling Java language + API + bytecode
 
-Trên compiler JDK 9+ có hỗ trợ release đích, cú pháp:
+On JDK 9+ compilers supporting the target release, syntax is:
 
 ~~~bash
 javac --release 10 -encoding UTF-8 Example.java
 ~~~
 
-`--release 10` yêu cầu compiler:
+`--release 10` instructs the compiler to:
 
-1. Áp dụng quy tắc ngôn ngữ cho **Java 10**.
-2. Tạo classfile target **Java 10** (major 54).
-3. Chỉ cho code dùng các **API nền tảng được cung cấp công khai cho Java 10** theo bộ API release target trong compiler.
+1. Apply language rules for **Java 10**.
+2. Emit class files targeting **Java 10** (major 54).
+3. Allow code to reference only **publicly available platform APIs for Java 10** per the compiler's target release API data.
 
-Đây là điểm vượt trội so với `-source 10 -target 10`: `-source` chủ yếu giới hạn cú pháp, `-target` giới hạn classfile, nhưng **không tự bảo đảm** code không tham chiếu API của JDK mới hơn đang chạy compiler.
+This is a major advantage over `-source 10 -target 10`: `-source` mainly limits syntax and `-target` limits class files, **without preventing** code from referencing APIs of the newer JDK running the compiler.
 
-### 7.1. Ví dụ API Java 11 không có trong Java 10
+### 7.1. Example of a Java 11 API absent in Java 10
 
 ~~~java
 public class NeedsJava11 {
@@ -257,51 +257,51 @@ public class NeedsJava11 {
 }
 ~~~
 
-`String.repeat(int)` được bổ sung từ **Java 11**. Nếu compiler đang dùng là JDK 17, chạy:
+`String.repeat(int)` was added in **Java 11**. If the compiler is JDK 17, running:
 
 ~~~bash
 javac --release 10 NeedsJava11.java
 ~~~
 
-sẽ **thất bại** vì `String.repeat` không thuộc API Java 10. Đây là **kiểm thử được kỳ vọng thất bại**, không phải lỗi phải sửa bằng cách bỏ `--release`. Trên hệ thống thử, compiler báo `cannot find symbol` đối với `repeat`.
+will **fail** because `String.repeat` is not in the Java 10 API. This is an **expected-failure test**, not a bug to fix by removing `--release`. On the test system, the compiler reports `cannot find symbol` for `repeat`.
 
 ~~~bash
 javac --release 17 NeedsJava11.java
 java NeedsJava11
 ~~~
 
-với JDK 17+ cho output:
+on JDK 17+ prints:
 
 ~~~text
 aa
 ~~~
 
-**Bài học:** Biên dịch một source Java 10 bằng **JDK 17** chưa đủ. Nếu không dùng `--release 10`, code có thể vô tình gọi API Java 11+ trong khi lại yêu cầu hỗ trợ Java 10.
+**Lesson:** Compiling Java 10 source on **JDK 17** is not enough. Without `--release 10`, code can accidentally call Java 11+ APIs while claiming Java 10 support.
 
-### 7.2. Giới hạn thực tế của `--release`
+### 7.2. Practical limits of `--release`
 
-- Chỉ các giá trị `--release` mà **compiler hiện có hỗ trợ** mới dùng được. Kiểm `javac --help`, không giả định JDK tương lai vẫn cho build mọi phiên bản cũ.
-- `--release` không thể được kết hợp đồng thời với `-source`/`-target` trong cùng lệnh.
-- Nó bảo vệ **API JDK/nền tảng được biên dịch theo release target**; không tự kiểm soát tất cả **thư viện ngoài JDK**, reflection, JNI, native image, OS packages, configuration hoặc annotation processor behavior.
-- Nó không tự chuyển một library Java 17 đã compile thành library Java 10 tương thích. Mọi dependency cần được kiểm tra riêng.
-- Nếu phiên bản Java target quá cũ để compiler hiện tại hỗ trợ, dùng một toolchain/compiler được hỗ trợ phù hợp hoặc nâng target theo quyết định sản phẩm; không bỏ giới hạn API bằng `-target` chỉ để build “trông thành công”.
+- Only `--release` values **supported by the available compiler** can be used. Check `javac --help`; do not assume future JDKs will keep building every old release.
+- `--release` cannot be combined with `-source`/`-target` in the same command.
+- It guards **compiled JDK/platform APIs for the target release**; it does not automatically control **third-party libraries**, reflection, JNI, native images, OS packages, configuration, or annotation processor behavior.
+- It does not convert an already-compiled Java 17 library into a Java 10-compatible library. Every dependency must be verified separately.
+- If the target Java version is too old for the current compiler to support, use an appropriate supported toolchain/compiler or raise the target by product decision; do not drop API restrictions with `-target` just to make the build "look green."
 
-### 7.3. So sánh các công tắc compile
+### 7.3. Comparing compile switches
 
-| Công cụ | Chọn compiler JDK? | Giới hạn language? | Giới hạn classfile? | Giới hạn JDK API target? |
+| Tool | Selects compiler JDK? | Limits language? | Limits class file? | Limits target JDK APIs? |
 | --- | --- | --- | --- | --- |
-| `javac --release 10` | Không | Có | Có | **Có** |
-| `javac -source 10 -target 10` | Không | Có | Có | **Không đầy đủ** |
-| Gradle `java.toolchain = 17` | **Có** | Thường mặc định theo toolchain | Thường mặc định theo toolchain | **Không tự đặt 10** |
-| Gradle `options.release = 10` | Không | Có | Có | **Có** |
-| Maven `maven.compiler.release=10` | Không | Có | Có | **Có** với compiler/plugin hỗ trợ |
-| Maven/Gradle/JAVA_HOME chạy JDK 17 | Chọn/default JVM điều khiển build | Không trực tiếp | Không trực tiếp | Không trực tiếp |
+| `javac --release 10` | No | Yes | Yes | **Yes** |
+| `javac -source 10 -target 10` | No | Yes | Yes | **Incomplete** |
+| Gradle `java.toolchain = 17` | **Yes** | Defaults to toolchain | Defaults to toolchain | **Does not set 10 automatically** |
+| Gradle `options.release = 10` | No | Yes | Yes | **Yes** |
+| Maven `maven.compiler.release=10` | No | Yes | Yes | **Yes** with supporting compiler/plugin |
+| Maven/Gradle/JAVA_HOME running JDK 17 | Selects/defaults build controller JVM | Not directly | Not directly | Not directly |
 
-**Thiết kế chuẩn:** Chọn JDK compiler bằng toolchain và chọn target bằng `--release`. Hai quyết định bổ sung cho nhau, không thay thế nhau.
+**Standard design:** Select the compiler JDK via toolchain and select the target via `--release`. The two decisions complement each other and do not replace each other.
 
-## 8. Ví dụ Java 10 vẫn biên dịch trên JDK hiện đại
+## 8. A Java 10 example that still compiles on modern JDKs
 
-Java 10 có `var` cho biến cục bộ và `List.copyOf` để tạo list unmodifiable từ collection hiện có:
+Java 10 introduced `var` for local variables and `List.copyOf` to create an unmodifiable list from an existing collection:
 
 ~~~java
 var fields = java.util.List.copyOf(
@@ -310,13 +310,13 @@ var fields = java.util.List.copyOf(
 System.out.println(fields); // [var, copyOf]
 ~~~
 
-Đoạn này dùng Java 10 API đúng phạm vi. Khi compile với `--release 10` trên compiler tương thích, output classfile là **major 54**.
+This snippet stays within Java 10 APIs. When compiled with `--release 10` on a compatible compiler, the output class file is **major 54**.
 
-**Phân biệt:** `List.of` có từ **Java 9**, còn `List.copyOf` từ **Java 10**. `var` là **suy luận kiểu biến cục bộ**, không phải dynamic type, không tự làm List bất biến và không được phép làm type của field/return method. Chi tiết này giúp nhận diện một lý do nguồn thực sự đòi Java 10 nhưng không tự quyết định min JDK của các dependency.
+**Distinction:** `List.of` arrived in **Java 9**, while `List.copyOf` arrived in **Java 10**. `var` is **local-variable type inference**, not dynamic typing; it does not make a List immutable and is disallowed for fields or method return types. This helps identify why source code actually requires Java 10 without deciding dependencies' minimum JDK.
 
-## 9. Multi-release JAR: vì sao quét JAR phải có ngữ cảnh
+## 9. Multi-release JARs: why scanning a JAR needs context
 
-Một **multi-release JAR** được chuẩn hóa từ Java 9 có thể chứa:
+A **multi-release JAR**, standardized since Java 9, may contain:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -325,18 +325,18 @@ META-INF/versions/11/com/example/Api.class
 META-INF/versions/17/com/example/Api.class
 ~~~
 
-Nếu manifest bật `Multi-Release: true`, runtime Java hỗ trợ multi-release JAR có thể chọn class variant phù hợp với **version JVM đang chạy** (ưu tiên variant cao nhất không vượt runtime), thay vì luôn dùng base class.
+If the manifest enables `Multi-Release: true`, a multi-release-capable Java runtime picks the class variant matching **the running JVM version** (preferring the highest variant not exceeding the runtime) instead of always using the base class.
 
-Điều này ảnh hưởng cách xác định minimum JDK:
+This affects how minimum JDK is determined:
 
-- Base `com/example/Api.class` có thể được compile cho một Java version cũ.
-- Variant trong `META-INF/versions/11` có thể dùng Java 11 features.
-- Variant trong `META-INF/versions/17` có thể dùng Java 17 features.
-- **Không thể kết luận min JDK = 17 chỉ vì trong JAR có class major 61** nếu nó chỉ là optional version-specific variant và base variant chạy được trên JDK thấp hơn.
-- Ngược lại, nếu **base class** hoặc dependency chung bắt buộc tải một class Java 17, baseline của toàn ứng dụng có thể vẫn là 17.
-- Muốn biết behavior ở Java 10, phải kiểm tra **đúng class variant JVM 10 sẽ chọn**, manifest và toàn bộ đường nạp class cần thiết.
+- The base `com/example/Api.class` may be compiled for an older Java version.
+- The variant in `META-INF/versions/11` may use Java 11 features.
+- The variant in `META-INF/versions/17` may use Java 17 features.
+- **You cannot conclude min JDK = 17 simply because the JAR contains a major 61 class** if it is only an optional version-specific variant and the base variant runs on lower JDKs.
+- Conversely, if **a base class** or shared dependency unconditionally loads a Java 17 class, the application baseline may still be 17.
+- To know behavior on Java 10, inspect **the exact class variant a Java 10 JVM selects**, the manifest, and all required class-loading paths.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 jar --list --file library.jar
@@ -344,108 +344,108 @@ javap --multi-release 10 -verbose -classpath library.jar com.example.Api
 javap --multi-release 17 -verbose -classpath library.jar com.example.Api
 ~~~
 
-`javap --multi-release` cho phép phân tích class variant tương ứng release, khi JAR và tool hỗ trợ. Kiểm thử trên JVM tương ứng vẫn là xác nhận cuối cùng. Không tự quét **major lớn nhất trong tất cả entries** rồi dùng làm min runtime cho multi-release JAR.
+`javap --multi-release` inspects the class variant for a given release when supported by the JAR and tool. Testing on the corresponding JVM remains the final confirmation. Never scan for **the highest major across all entries** and blindly declare it the minimum runtime for a multi-release JAR.
 
-### 9.1. Một vài tín hiệu có thể gây nhầm
+### 9.1. Signals that can mislead
 
-- `Multi-Release: true` là manifest attribute, không phải cứ có thư mục `META-INF/versions` là runtime tự dùng mọi variant trong mọi tình huống.
-- `Automatic-Module-Name` hay module descriptor giúp module naming, nhưng **không nói rõ** minimum Java runtime cho cả artifact.
-- `Build-Jdk` hoặc `Build-Jdk-Spec` trong manifest thường cho biết một phần môi trường build; **không phải cam kết** runtime minimum vì artifact có thể cross-compile với `--release`.
-- Một JAR được publish bằng CI chạy JDK 21 có thể chứa class major 54; ghi JDK 21 vào manifest **không đổi** classfile major 54.
-- Versioned service/resource behavior và runtime API vẫn cần kiểm tra theo implementation.
+- `Multi-Release: true` is a manifest attribute; merely having a `META-INF/versions` directory does not mean the runtime automatically uses every variant in all contexts.
+- `Automatic-Module-Name` or module descriptors help with module naming, yet **do not state** the minimum Java runtime for the artifact.
+- `Build-Jdk` or `Build-Jdk-Spec` in the manifest usually reflects part of the build environment; it is **not a minimum runtime commitment**, because artifacts can be cross-compiled with `--release`.
+- A JAR published from CI running JDK 21 can contain major 54 classes; recording JDK 21 in the manifest **does not change** major 54 class files.
+- Versioned service/resource behavior and runtime APIs still require checking per implementation.
 
-## 10. Xác định yêu cầu JDK của thư viện
+## 10. Determining a library's JDK requirements
 
-### 10.1. Từ tài liệu và release notes **đúng version**
+### 10.1. From documentation and release notes for **the exact version**
 
-Khi muốn thêm hoặc nâng thư viện:
+When adding or upgrading a library:
 
-1. Chốt tọa độ và version chính xác: Maven `groupId:artifactId:version` hoặc Gradle dependency notation.
-2. Đọc trang **system requirements/minimum Java**, release notes và migration guide của đúng version, không chỉ README của nhánh main.
-3. Nếu là framework, kiểm compatibility với **JDK, servlet container, bytecode enhancement, annotation processors**, build tool và plugins.
-4. Kiểm các artifact/module phụ có baseline khác nhau, ví dụ core library và optional integrations.
-5. Kiểm version được resolve thực tế và các transitive dependencies (có thể khác version bạn khai báo trực tiếp).
-6. Khi có metadata variant (`org.gradle.jvm.version`, v.v.), xem xét điều kiện lựa chọn variant; **không coi tất cả module metadata đều có thuộc tính này**.
-7. Kiểm classfile của các class code thực sự load; lưu ý multi-release JAR và dynamic loading.
-8. Chạy smoke/integration tests trên **runtime mục tiêu thấp nhất được hỗ trợ**.
+1. Pin exact coordinates and version: Maven `groupId:artifactId:version` or Gradle dependency notation.
+2. Read the **system requirements/minimum Java** page, release notes, and migration guide for that exact version, not just the `main` branch README.
+3. For frameworks, check compatibility across **JDK, servlet container, bytecode enhancement, annotation processors**, build tools, and plugins.
+4. Check secondary artifacts/modules that may have different baselines, e.g., core library vs. optional integrations.
+5. Inspect the actually resolved versions and transitive dependencies (which may differ from directly declared versions).
+6. When variant metadata (`org.gradle.jvm.version`, etc.) exists, check variant selection rules; **do not assume all module metadata includes this attribute**.
+7. Inspect class files of classes the code actually loads; watch for multi-release JARs and dynamic loading.
+8. Run smoke/integration tests on **the lowest supported target runtime**.
 
-**Tại sao phải đúng release?** Nhà cung cấp có thể tăng minimum JDK ở **major release mới**. Library X bản A chạy Java 10 không cho phép suy ra bản B phát hành sau cũng như vậy.
+**Why must it be the exact release?** Maintainers can raise minimum JDK in **a new major release**. Library X version A running on Java 10 does not imply version B released later will as well.
 
-### 10.2. Quét dependency graph
+### 10.2. Scanning the dependency graph
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw dependency:tree
 ./mvnw help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency some-library --configuration runtimeClasspath
 ~~~
 
-Đây là **lệnh minh họa**, cần thay `some-library` bằng tên thực. Dependency resolution dùng BOM/platform, dependency constraints, profiles, scopes và conflict resolution có thể chọn khác version bạn nhìn thấy trong một dòng file build.
+These are **illustrative commands**; replace `some-library` with a real name. Dependency resolution via BOMs/platforms, dependency constraints, profiles, scopes, and conflict resolution may pick a different version than what you see on one line of a build file.
 
-**Luôn kiểm tra ít nhất:**
+**Always check at least:**
 
-- `compileClasspath`: các classes cần để compile.
-- `runtimeClasspath`: các classes cần khi thực thi; có thể gồm dependency mà compile không trực tiếp thấy.
-- Test dependencies/annotation processors: có JDK yêu cầu riêng.
-- Plugin/buildscript dependencies: chạy trong JVM của build tool hoặc worker khác, không giống runtime của library thành phẩm.
+- `compileClasspath`: classes needed to compile.
+- `runtimeClasspath`: classes needed at execution time; may include dependencies not directly visible at compile time.
+- Test dependencies/annotation processors: have their own JDK requirements.
+- Plugin/buildscript dependencies: execute inside the build tool's JVM or separate workers, unlike the final library's runtime.
 
-Không chỉ chạy `dependency:tree` rồi kết luận baseline từ version name; cần tra requirements và/hoặc inspect classes.
+Do not run only `dependency:tree` and guess baselines from version names; inspect requirements and/or classes.
 
-### 10.3. Metadata có thể hữu ích, không phải bảo đảm tuyệt đối
+### 10.3. Metadata can help, but is not an absolute guarantee
 
-Maven POM có thể chứa `maven.compiler.release`, plugin Enforcer rules hoặc properties nói về Java target. Nhưng POM phát hành không nhất thiết trùng chính xác cách artifact đã được build; một parent profile hoặc build hệ thống có thể override. Gradle metadata có thể công bố JVM compatibility của variant, nhưng tùy cách library được publish. Hãy xem metadata như **một nguồn bằng chứng**, không phải thay thế test trên runtime thật.
+Maven POMs may contain `maven.compiler.release`, Enforcer plugin rules, or Java target properties. However, a published POM does not always reflect exactly how an artifact was built; parent profiles or build systems may override settings. Gradle metadata may declare JVM variant compatibility depending on how a library was published. Treat metadata as **one piece of evidence**, not a replacement for testing on a real runtime.
 
-### 10.4. Thư viện dùng reflection, JNI và classpath scanning
+### 10.4. Libraries using reflection, JNI, and classpath scanning
 
-Ngay cả khi classfile major phù hợp và compiler dùng `--release`, runtime có thể thiếu:
+Even when class-file majors match and the compiler used `--release`, the runtime may still lack:
 
-- Module/JDK service/provider mà thư viện cần.
-- Public method bị gọi bằng reflection hoặc `MethodHandle` mà kiểm tra static không thấy rõ.
-- Native library tương thích OS/architecture/JNI.
+- Modules/JDK services/providers required by the library.
+- Public methods invoked via reflection or `MethodHandle` missed by static checks.
+- Native libraries compatible with OS/architecture/JNI.
 - Resource files/ServiceLoader implementations.
-- Runtime dependencies được tải theo cấu hình/feature flags.
-- Quyền truy cập reflective bị module encapsulation hạn chế.
-- Các behavior khác nhau theo JDK/tzdb/locale/security configuration.
+- Runtime dependencies loaded conditionally via configuration/feature flags.
+- Reflective access blocked by module encapsulation.
+- Behavioral differences across JDK/tzdb/locale/security settings.
 
-Vì vậy kết luận “tương thích Java 10” cần **kiểm thử đường chạy thực**, không chỉ đọc `major version: 54`.
+Therefore, concluding "Java 10 compatible" requires **testing real execution paths**, not merely reading `major version: 54`.
 
-## 11. Gradle: JDK chạy Gradle khác Java toolchain
+## 11. Gradle: the JDK running Gradle differs from Java toolchains
 
-Gradle có **Java compatibility matrix theo từng phiên bản Gradle**, gồm hai khả năng khác nhau:
+Gradle maintains a **Java compatibility matrix per Gradle version**, covering two distinct capabilities:
 
-1. JVM được phép dùng để **chạy Gradle**.
-2. JDK có thể được dùng làm **toolchain để compile/test**.
+1. JVMs permitted to **run Gradle**.
+2. JDKs usable as a **toolchain to compile/test**.
 
-Một JDK có thể được Gradle hỗ trợ làm toolchain trước/sau thời điểm nó được hỗ trợ làm JVM chạy chính Gradle daemon. Đừng coi version cao nhất có thể dùng để compile là version daemon có thể chạy.
+A JDK may be supported by Gradle as a toolchain before or after it is supported as the JVM running the Gradle daemon itself. Do not assume the highest JDK usable for compilation can run the daemon.
 
-### 11.1. Xác minh Gradle wrapper và runtime
+### 11.1. Verifying Gradle wrapper and runtime
 
 ~~~bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ~~~
 
-Với Windows dùng `.\gradlew.bat`. Lệnh thứ nhất cho biết Gradle đang thực thi như thế nào; lệnh thứ hai liệt kê JDKs được phát hiện/cấu hình làm toolchains (khi áp dụng Java plugin).
+On Windows use `.\gradlew.bat`. The first command shows how Gradle itself is executing; the second lists JDKs detected/configured as toolchains (when the Java plugin is applied).
 
-Trước khi nâng JDK build hoặc Gradle wrapper, tra:
+Before upgrading a build JDK or Gradle wrapper, check:
 
-- [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) cho **version Gradle đã chọn**.
-- Release notes/migration guide của Gradle và các plugins quan trọng.
-- Cách thiết lập Gradle daemon JVM, Gradle toolchains, Gradle Test launchers và IDE Gradle JVM.
-- Yêu cầu JDK chạy các plugin Groovy/Kotlin/Android/annotation processors có liên quan.
+- [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) for **your chosen Gradle version**.
+- Release notes/migration guides for Gradle and critical plugins.
+- How Gradle daemon JVM, Gradle toolchains, Gradle Test launchers, and IDE Gradle JVM are configured.
+- JDK requirements for Groovy/Kotlin/Android plugins and annotation processors.
 
-Không dùng một câu tĩnh kiểu “Gradle lúc nào cũng cần Java 8/11/17” cho mọi phiên bản Gradle. Baseline **thay đổi theo Gradle release**. Đọc bảng tương thích **hiện hành ứng với wrapper version**, không dùng số trong bài blog cũ.
+Never apply a blanket claim like "Gradle always needs Java 8/11/17" across all Gradle versions. Baselines **change by Gradle release**. Read the **current compatibility table matching your wrapper version**, not numbers from an old blog post.
 
-### 11.2. Gradle Kotlin DSL: compiler JDK 17, target Java 10
+### 11.2. Gradle Kotlin DSL: JDK 17 compiler, Java 10 target
 
-Ví dụ **`build.gradle.kts`**:
+Example **`build.gradle.kts`**:
 
 ~~~kotlin
 plugins {
@@ -463,31 +463,31 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là **cấu hình ví dụ**; project thực cần bảo đảm Gradle wrapper đang dùng hỗ trợ JVM chạy Gradle và toolchain JDK 17, cài/provision JDK thích hợp, rồi đặt test JVM theo mục tiêu hỗ trợ.
+This is an **illustrative configuration**; a real project must ensure the Gradle wrapper supports the JVM running Gradle and toolchain JDK 17, install/provision the proper JDKs, and configure test JVMs to match supported targets.
 
-Ý nghĩa:
+Meaning:
 
-- `toolchain.languageVersion=17`: yêu cầu Gradle Java compile tasks dùng compiler từ toolchain 17.
-- `options.release=10`: yêu cầu `javac` nhắm cú pháp/JDK APIs/classfile Java 10.
-- **Không** có nghĩa Gradle daemon tự chạy JDK 10 hoặc production JVM phải là 17.
-- **Không** có nghĩa mọi library/annotation processor classfile đều target Java 10.
-- Nếu target Java 10 thực sự là hợp đồng, cần test trên JVM 10 đúng version (hoặc hạ/loại bỏ cam kết đó nếu không còn được hỗ trợ trong sản phẩm).
+- `toolchain.languageVersion=17`: instructs Gradle Java compile tasks to use a compiler from toolchain 17.
+- `options.release=10`: instructs `javac` to target Java 10 syntax/JDK APIs/class files.
+- Does **not** mean the Gradle daemon runs JDK 10 or production JVM must be 17.
+- Does **not** mean every library/annotation processor class file targets Java 10.
+- If Java 10 is genuinely a contracted target, test on a matching Java 10 JVM (or drop/update that commitment if no longer supported in the product).
 
-### 11.3. `sourceCompatibility`/`targetCompatibility` không thay `--release`
+### 11.3. `sourceCompatibility`/`targetCompatibility` do not replace `--release`
 
 ~~~kotlin
-// Chỉ minh họa: KHÔNG đủ để ngăn gọi JDK API mới.
+// Illustrative only: INSUFFICIENT to prevent calling newer JDK APIs.
 java {
     sourceCompatibility = JavaVersion.VERSION_10
     targetCompatibility = JavaVersion.VERSION_10
 }
 ~~~
 
-Cấu hình này **không tự đảm bảo** compile chống lại platform APIs của Java 10; compiler chạy trên JDK 17 vẫn có nguy cơ thấy API mới nếu không kiểm soát API level. Dùng `options.release` và toolchain khi cần compatibility nghiêm ngặt.
+This configuration **does not automatically ensure** compilation against Java 10 platform APIs; a compiler running on JDK 17 can still see newer APIs if API level is not constrained. Use `options.release` and toolchains when strict compatibility is required.
 
-### 11.4. Gradle Test JVM có thể cần điều chỉnh riêng
+### 11.4. Gradle Test JVM may require separate configuration
 
-Toolchain của Java plugin thường áp dụng các task Java đã biết, nhưng các task custom, plugin hoặc test launcher riêng có thể không theo mặc định. Với test matrix:
+The Java plugin's toolchain generally applies to standard Java tasks, while custom tasks, plugins, or separate test launchers might not follow defaults. For a test matrix:
 
 ~~~kotlin
 tasks.register<Test>("testOn17") {
@@ -498,28 +498,28 @@ tasks.register<Test>("testOn17") {
 }
 ~~~
 
-Đây là **đoạn minh họa**: cần dependency JUnit Platform/thiết lập `testClassesDirs` và `classpath` phù hợp nếu tạo test task riêng ngoài chuẩn project; không giả định copy nguyên vào mọi build script sẽ chạy đầy đủ. Mục đích là chỉ ra `Test.javaLauncher` có thể khác Java toolchain mặc định.
+This is an **illustrative snippet**: you need JUnit Platform dependencies and proper `testClassesDirs` and `classpath` configuration if defining a custom test task outside project defaults; do not assume pasting it verbatim into any build script runs cleanly. The point is showing `Test.javaLauncher` can differ from the default Java toolchain.
 
-### 11.5. Chú ý Kotlin/Scala/Android plugin
+### 11.5. Watch Kotlin/Scala/Android plugins
 
-Kotlin/JVM, Scala, Groovy, annotation processors, Android Gradle Plugin và các plugin bytecode enhancement có thể có yêu cầu chạy/compile riêng. Đừng suy `options.release=10` áp dụng đầy đủ cho mọi `kotlinc`/`scalac` task hoặc mọi generated class. Xem tài liệu compiler/plugin từng ngôn ngữ và kiểm final artifacts.
+Kotlin/JVM, Scala, Groovy, annotation processors, the Android Gradle Plugin, and bytecode-enhancement plugins may have separate runtime/compile requirements. Do not assume `options.release=10` applies completely to every `kotlinc`/`scalac` task or generated class. Check each language compiler/plugin's documentation and inspect final artifacts.
 
-## 12. Maven: JVM chạy Maven khác JDK được Compiler Plugin chọn
+## 12. Maven: the JVM running Maven differs from the JDK chosen by the Compiler Plugin
 
-Maven cũng có hai cấp quyết định:
+Maven also has two decision levels:
 
-- JVM dùng chạy **Maven core và plugins**.
-- JDK compiler/toolchain được một plugin **toolchain-aware** sử dụng.
+- The JVM running **Maven core and plugins**.
+- The compiler/toolchain JDK used by a **toolchain-aware** plugin.
 
-Maven Toolchains giúp chọn JDK để compile/test độc lập với JDK dùng chạy Maven, nếu plugins liên quan hỗ trợ toolchains.
+Maven Toolchains lets you pick a JDK for compiling/testing independently of the JVM running Maven, provided the relevant plugins support toolchains.
 
-### 12.1. Cấu hình Maven 3 Compiler Plugin target Java 10
+### 12.1. Configuring Maven 3 Compiler Plugin targeting Java 10
 
-Trong `pom.xml`, với Maven 3 và Maven Compiler Plugin hỗ trợ `release`:
+In `pom.xml`, with Maven 3 and a Maven Compiler Plugin supporting `release`:
 
 ~~~xml
 <project>
-  <!-- Các thông tin project thông thường -->
+  <!-- Standard project coordinates and metadata -->
   <properties>
     <maven.compiler.release>10</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -527,154 +527,154 @@ Trong `pom.xml`, với Maven 3 và Maven Compiler Plugin hỗ trợ `release`:
 </project>
 ~~~
 
-Đây là **đoạn cấu hình minh họa**, chưa phải một POM đầy đủ để build ngay; cần groupId/artifactId/version, plugin management và dependencies của project thực.
+This is an **illustrative configuration snippet**, not a complete runnable POM; a real project needs `groupId`/`artifactId`/`version`, plugin management, and dependencies.
 
-Tùy Maven major/Compiler Plugin version, syntax khuyến nghị có thể thay; xem trang [Maven Compiler Plugin – Set Compiler Release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) cùng tài liệu đúng **phiên bản plugin**. Đừng đặt một property rồi giả định plugin cũ không hỗ trợ sẽ tự làm điều cần thiết.
+Depending on Maven major/Compiler Plugin version, recommended syntax may evolve; check [Maven Compiler Plugin – Set Compiler Release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) and documentation for **the exact plugin version**. Never set a property and assume an older unsupported plugin does what you expect.
 
 ### 12.2. Maven toolchains
 
-Maven có plugin/toolchains mechanism để một build yêu cầu JDK compiler riêng (ví dụ 17), khác runtime của Maven. Tùy Maven/plugin version, có thể cấu hình `maven-toolchains-plugin`/toolchain selection trong POM, cùng toolchains được cài hoặc được phát hiện.
+Maven provides a plugin/toolchains mechanism so a build can request a specific compiler JDK (e.g., 17) distinct from Maven's runtime. Depending on Maven/plugin versions, configure `maven-toolchains-plugin`/toolchain selection in the POM alongside installed or discovered toolchains.
 
-Tài liệu chính thức: [Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains).
+Official documentation: [Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains).
 
-**Điểm cần xác minh:**
+**What to verify:**
 
-1. `./mvnw -version` cho biết Maven core đang chạy với Java nào.
-2. Compiler plugin version đã chọn, `release` và toolchain requirements hiện hành.
-3. Compiler thực sự được sử dụng ở task, không chỉ `JAVA_HOME`.
-4. Surefire/Failsafe/test fork JVM có dùng phiên bản được yêu cầu không.
-5. Các plugins Maven khác như shading, static analysis, codegen, formatter, annotation processors đòi JDK nào.
-6. `effective-pom` và build logs có cấu hình bị override bởi parent/plugin management/profiles không.
+1. `./mvnw -version` shows which Java runs Maven core.
+2. Selected Compiler Plugin version, `release`, and active toolchain requirements.
+3. Which compiler the task actually uses, not just `JAVA_HOME`.
+4. Whether Surefire/Failsafe/test forked JVMs use the requested version.
+5. Which JDKs other Maven plugins (shading, static analysis, codegen, formatting, annotation processors) require.
+6. Whether `effective-pom` and build logs show settings overridden by parent POMs, plugin management, or profiles.
 
-**Không có luật “Maven chạy JDK 17 thì mọi artifact build ra buộc Java 17”.** Target và toolchain quyết định việc biên dịch; dependencies và runtime testing quyết định mức hỗ trợ thực tế.
+**There is no rule saying "if Maven runs on JDK 17, every built artifact targets Java 17."** Targets and toolchains govern compilation; dependencies and runtime testing govern actual support.
 
-### 12.3. Enforcer rules và kiểm soát environment
+### 12.3. Enforcer rules and environment control
 
-Nếu dự án muốn fail fast khi Maven JVM không đạt ràng buộc, Maven Enforcer Plugin có rule như `requireJavaVersion`. Đây là **cơ chế bảo vệ môi trường build**, không phải bằng chứng rằng output library đã target cùng Java version. Cần cấu hình thêm Compiler Plugin release, toolchains và test runtime.
+If a project wants to fail fast when Maven's JVM violates constraints, the Maven Enforcer Plugin offers rules such as `requireJavaVersion`. This is a **build-environment guard**, not proof that the output library targets that same Java version. You must still configure Compiler Plugin release, toolchains, and test runtimes.
 
-Không nhầm “Maven itself phải chạy JDK N” với “artifact cần JDK N”. Một plugin Enforcer có thể đòi Maven JVM cao hơn app runtime một cách hợp lệ.
+Do not confuse "Maven itself must run on JDK N" with "the artifact requires JDK N." An Enforcer rule may legitimately require a higher Maven JVM than the app runtime.
 
-## 13. Plugin, annotation processor và code generator cũng là phụ thuộc JDK
+## 13. Plugins, annotation processors, and code generators are also JDK dependencies
 
-Khi đánh giá yêu cầu JDK, thường bỏ sót các thành phần **không nằm trong compile/runtime dependencies** thông thường:
+When assessing JDK requirements, components **outside ordinary compile/runtime dependencies** are often overlooked:
 
-| Thành phần | Có thể chạy ở đâu | Vấn đề hay gặp |
+| Component | Where it can run | Common issue |
 | --- | --- | --- |
-| Gradle plugin | JVM của Gradle daemon | Plugin mới nâng minimum JVM và build dừng từ lúc cấu hình |
-| Maven plugin | JVM chạy Maven hoặc fork/toolchain | Plugin không nạp được dù project target thấp |
-| Annotation processor | JVM/compiler process | Processor cần JDK cao hơn compiler toolchain |
-| Kotlin/Scala/Groovy compiler | Toolchain/daemon/worker riêng | Java target và plugin JVM yêu cầu khác |
-| Unit test engine/runner | Test JVM riêng | Không chạy được test trên JVM cũ dù code app chạy được |
-| Code generator | Build process hoặc executable ngoài | Generated source/API/bytecode đòi target khác |
-| Bytecode transformer/shader | Build tool process | Công cụ không parse classfile version mới |
-| Coverage/test instrumentation | Test JVM, agents hoặc build plugins | Agent không hỗ trợ JVM/bytecode đã chọn |
-| Docker/base image | Deployment runtime | JVM thật của container thấp hơn artifact |
-| JNI/native libraries | Runtime theo OS/architecture | Java bytecode đúng nhưng native binding sai |
+| Gradle plugin | Gradle daemon JVM | Newer plugin raises minimum JVM and breaks build at configuration time |
+| Maven plugin | Maven JVM or fork/toolchain | Plugin fails to load even when project target is low |
+| Annotation processor | Compiler JVM/process | Processor requires a higher JDK than the compiler toolchain |
+| Kotlin/Scala/Groovy compiler | Separate toolchain/daemon/worker | Java target and plugin JVM requirement differ |
+| Unit test engine/runner | Separate test JVM | Cannot run tests on an older JVM even if app code runs |
+| Code generator | Build process or external executable | Generated source/API/bytecode requires another target |
+| Bytecode transformer/shader | Build tool process | Tool cannot parse newer class-file versions |
+| Coverage/test instrumentation | Test JVM, agents, or build plugins | Agent does not support chosen JVM/bytecode |
+| Docker/base image | Deployment runtime | Container's real JVM is lower than artifact's |
+| JNI/native libraries | Runtime per OS/architecture | Java bytecode matches yet native binding fails |
 
-Các thành phần trên có **version compatibility matrices riêng**; không chỉ cần Java compiler hỗ trợ `--release 10`. Một lỗi kiểu “Unsupported class file major version” trong Gradle/Groovy/bytecode parser có thể là lỗi **công cụ phân tích classfile cũ** chứ không phải JVM chạy artifact không đủ; đọc stack trace để phân biệt.
+These components have **their own version compatibility matrices**; it is not enough that the Java compiler supports `--release 10`. An "Unsupported class file major version" error in Gradle/Groovy/bytecode parsers may be **an outdated class-file analysis tool** rather than an insufficient runtime JVM; read the stack trace to distinguish them.
 
-### 13.1. Tại sao annotation processor cần xem riêng?
+### 13.1. Why inspect annotation processors separately?
 
-Code của sản phẩm compile bằng `--release 10` nhưng annotation processor chạy trong **compiler process hiện đại**, có thể cần API của JDK 17. Nó không nhất thiết được đóng vào runtime artifact; điều đó có thể hoàn toàn hợp lệ. Ngược lại, generated classes/sources do processor tạo ra có thể gọi library API không tồn tại trên runtime mục tiêu. Phải kiểm tra cả output và test.
+Production code compiles with `--release 10`, yet an annotation processor runs inside **the modern compiler process** and may require JDK 17 APIs. It is not necessarily packaged into the runtime artifact; that setup can be completely valid. Conversely, classes/sources generated by a processor might invoke library APIs absent from the target runtime. Verify both output and tests.
 
-### 13.2. Đừng “nâng cả JDK runtime” chỉ để chữa mọi plugin issue
+### 13.2. Do not "upgrade the runtime JDK" just to fix every plugin issue
 
-Nếu plugin build yêu cầu JDK cao hơn nhưng app vẫn cần target thấp, đôi khi có thể nâng **JDK của build tool hoặc compiler** và giữ `--release` để xây artifact cho target thấp. Nhưng chỉ làm như vậy khi phiên bản Gradle/Maven/plugin hỗ trợ cách kết hợp, và có tests thực tế trên runtime target. Không dùng một Java version cho mọi công cụ chỉ vì đơn giản hóa sơ đồ.
+If a build plugin requires a newer JDK while the app must keep a lower target, you can sometimes upgrade **the build tool or compiler JDK** and retain `--release` to emit artifacts for the lower target. Do so only when Gradle/Maven/plugin versions support that combination and you have real tests on the target runtime. Never force one Java version across all tools merely to simplify a diagram.
 
-## 14. `jdeps` giúp tìm phụ thuộc tĩnh, không thể tự chứng minh minimum runtime
+## 14. `jdeps` finds static dependencies, cannot prove minimum runtime alone
 
-`jdeps` là công cụ phân tích dependency Java class/archive. Ví dụ:
+`jdeps` analyzes Java class/archive dependencies. Examples:
 
 ~~~bash
 jdeps --multi-release 10 --jdk-internals library.jar
 jdeps --multi-release 10 --print-module-deps library.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- `--multi-release 10` yêu cầu phân tích multi-release JAR theo version tương ứng, khi JAR và tool hỗ trợ.
-- `--jdk-internals` hỗ trợ phát hiện phụ thuộc vào **JDK internal APIs** ở mức tĩnh.
-- `--print-module-deps` có thể giúp xác định các module cần thiết cho một phân tích hợp lệ; nó **không cam kết** lắp đủ toàn bộ runtime động.
-- Với dependencies bên ngoài, có thể cần `--class-path`/`--module-path` phù hợp để kết quả không đầy unresolved references.
-- Code dùng reflection/ServiceLoader, dynamic proxy, native code, dependency loading theo condition và configuration có thể không hiện hết qua static analyzer.
+- `--multi-release 10` analyzes multi-release JARs for that release, when supported by the JAR and tool.
+- `--jdk-internals` helps detect static dependencies on **JDK internal APIs**.
+- `--print-module-deps` helps identify needed modules for a valid analysis; it **does not promise** to assemble every dynamic runtime dependency.
+- For external dependencies, pass appropriate `--class-path`/`--module-path` so output is not filled with unresolved references.
+- Code using reflection/`ServiceLoader`, dynamic proxies, native code, or conditional/config-driven loading may not appear in static analysis.
 
-Không lấy kết quả `jdeps` như một chứng nhận “đã tương thích Java 10” hoặc thay integration tests. Dùng nó để thu hẹp phần cần điều tra, nhất là khi migrate modularization hoặc JDK internals.
+Do not treat `jdeps` output as a "Java 10 compatibility certificate" or a substitute for integration tests. Use it to narrow investigation, especially during modularization or migrating off JDK internals.
 
-### 14.1. Module path và JDK internals
+### 14.1. Module path and JDK internals
 
-Java Platform Module System có từ Java 9. Một library có classfile major 54 nhưng lại sử dụng non-exported JDK APIs có thể gặp lỗi access trên runtime khác. `--release` giúp ngăn sử dụng những APIs nền tảng không công khai trong quá trình compile theo target, nhưng code cũ, reflection và library bên thứ ba vẫn cần kiểm tra.
+The Java Platform Module System arrived in Java 9. A library with class-file major 54 that relies on non-exported JDK APIs may encounter access errors on another runtime. `--release` prevents compiling against non-public platform APIs for the target, yet legacy code, reflection, and third-party libraries still require inspection.
 
-Tránh xem các tùy chọn `--add-exports`/`--add-opens` để mở internals là giải pháp lâu dài cho thư viện mới; ưu tiên nâng/migrate sang public supported APIs. Tùy module/runtime, việc dùng tùy chọn này có thể bị hạn chế hoặc không phù hợp với việc compile theo `--release`.
+Avoid treating `--add-exports`/`--add-opens` to open internals as a long-term solution for new libraries; prefer upgrading/migrating to supported public APIs. Depending on modules/runtime, using those flags may be restricted or incompatible with `--release` compilation.
 
-## 15. Xây ma trận CI để xác thực tuyên bố hỗ trợ
+## 15. Building a CI matrix to validate support claims
 
-Một quy trình tốt cho library hoặc ứng dụng:
+A solid workflow for a library or application:
 
-1. **Xây trên JDK build được hỗ trợ**, với wrapper/plugin versions cố định.
-2. Cài/chọn **compiler toolchain** tường minh và `--release` theo baseline đã công bố.
-3. Xác minh classfile major của artifact xuất ra.
-4. Phân tích direct/transitive dependencies và multi-release JAR.
-5. Chạy unit và integration tests trên **runtime thấp nhất được cam kết** (nếu vẫn có môi trường hợp lệ để hỗ trợ).
-6. Chạy thêm trên một hoặc vài JVM mới hơn mà sản phẩm hỗ trợ.
-7. Thử startup, class loading/ServiceLoader, serialization, reflection, database drivers, network/TLS, time zones, Unicode và native integrations khi liên quan.
-8. Lưu ma trận kết quả trong CI thay vì chỉ ghi “works on my machine”.
+1. **Build on a supported build JDK**, with pinned wrapper/plugin versions.
+2. Install/select an explicit **compiler toolchain** and `--release` matching the declared baseline.
+3. Verify the class-file major version of produced artifacts.
+4. Analyze direct/transitive dependencies and multi-release JARs.
+5. Run unit and integration tests on **the lowest committed runtime** (if a valid supported environment still exists).
+6. Run additionally on one or more newer JVMs supported by the product.
+7. Exercise startup, class loading/`ServiceLoader`, serialization, reflection, database drivers, networking/TLS, time zones, Unicode, and native integrations where relevant.
+8. Preserve the matrix results in CI instead of relying on "works on my machine."
 
-### 15.1. Ví dụ ma trận có chủ đích
+### 15.1. Example intentional matrix
 
-| Job | Build JDK | Compiler target | Test JVM | Ý nghĩa |
+| Job | Build JDK | Compiler target | Test JVM | Meaning |
 | --- | --- | --- | --- | --- |
-| Compile baseline | 17 | `--release 10` | 17 | Chứng minh source + Java platform API của target và tạo major 54 |
-| Runtime compatibility | 17 | Dùng artifact đã build | 10 **nếu được cam kết và được tổ chức chấp nhận hỗ trợ** | Xác nhận dependency và code path trên JVM thấp nhất |
-| Newer runtime | 17 | Dùng artifact đã build | 17 | Kiểm tính tương thích xuôi lên JVM mới |
-| Tooling verification | Theo Gradle/Maven matrix | Theo build file | Theo yêu cầu plugin | Xác minh build tool/plugins hoạt động với JDK được chọn |
+| Compile baseline | 17 | `--release 10` | 17 | Enforces target source + Java platform APIs and produces major 54 |
+| Runtime compatibility | 17 | Uses built artifact | 10 **if committed and organizationally accepted for support** | Verifies dependencies and code paths on lowest JVM |
+| Newer runtime | 17 | Uses built artifact | 17 | Checks forward compatibility on newer JVMs |
+| Tooling verification | Per Gradle/Maven matrix | Per build file | Per plugin requirements | Verifies build tool/plugins work with the chosen JDK |
 
-**Lưu ý:** Java 10 là release cũ không phải bản bảo trì dài hạn. Ma trận Java 10 chỉ phù hợp làm **ví dụ đào tạo** hoặc dự án có hợp đồng rõ về nền tảng cũ và phương án bảo mật được phê duyệt. Với dự án mới, nên đặt minimum runtime là **một bản JDK còn được hỗ trợ** và đưa chính phiên bản đó vào CI.
+**Note:** Java 10 is an old non-LTS release. A Java 10 matrix suits only **training examples** or projects with explicit legacy-platform contracts and approved security mitigations. For new projects, set the minimum runtime to **an actively supported JDK** and include that exact version in CI.
 
-### 15.2. Tại sao thử trên JDK 17 không chứng minh chạy được Java 10?
+### 15.2. Why testing on JDK 17 does not prove Java 10 compatibility
 
-JDK 17 có thể tải class major 54, nhưng JDK 10 có thể không tải dependency major 61 hoặc không có một method JDK được một thư viện gọi động. Test “chạy được trên JDK mới” chỉ chứng minh trường hợp JVM mới trong matrix, **không** chứng minh backward compatibility.
+JDK 17 can load major 54 classes, whereas JDK 10 cannot load major 61 dependencies and lacks newer JDK methods a library might invoke dynamically. Testing "passes on the new JDK" proves only the new-JVM case in the matrix, **not** backward compatibility.
 
-Ngược lại, một số vấn đề chỉ xảy ra trên JDK mới vì module encapsulation, thay đổi policy bảo mật, TLS defaults, tzdb hoặc code xử lý reflection cũ. Vì thế nếu thư viện công bố hỗ trợ nhiều JVM, phải test cả **min** và **các phiên bản cao hơn quan trọng**.
+Conversely, some issues occur only on newer JVMs due to module encapsulation, security policy changes, TLS defaults, tzdb updates, or legacy reflection code. Therefore, if a library declares multi-JVM support, test both **min** and **key newer versions**.
 
-## 16. Phát hành library: công bố minimum JDK tường minh
+## 16. Publishing libraries: declare minimum JDK explicitly
 
-Khi bạn là tác giả thư viện, nên:
+As a library author, you should:
 
-1. Công bố trong README/release notes: **Minimum supported Java runtime** và các JVM được test.
-2. Ghi rõ compiler/target language và toolchain trong build config, không chỉ trong tài liệu.
-3. Pin/plugin-manage Gradle/Maven versions để CI tái lập được.
-4. Xác minh artifact thực tế sau build (`javap`/bytecode scanner/gradle metadata).
-5. Kiểm dependencies không vượt baseline đã hứa, kể cả khi dependency resolution đổi phiên bản.
-6. Ghi thay đổi minimum Java như **breaking change/migration requirement** khi nâng major/minor version.
-7. Với multi-release JAR, công bố base runtime baseline và các enhanced implementations theo version.
-8. Kiểm runtime integrations và system requirements không thuộc classfile như OS/architecture/JNI.
-9. Không đưa `Build-Jdk-Spec` vào README dưới dạng “bằng chứng Java runtime tối thiểu”.
-10. Không quảng cáo Java 10 compatibility nếu không còn test hoặc không thể hỗ trợ security requirements.
+1. Publish in README/release notes: **Minimum supported Java runtime** and tested JVMs.
+2. Specify compiler/target language and toolchains in build config, not solely in docs.
+3. Pin/manage Gradle/Maven versions so CI builds stay reproducible.
+4. Verify actual built artifacts (`javap`/bytecode scanner/Gradle metadata).
+5. Ensure dependencies do not exceed the promised baseline, even as dependency resolution shifts versions.
+6. Document minimum-Java bumps as **breaking changes/migration requirements** across major/minor releases.
+7. For multi-release JARs, document the base runtime baseline and version-specific enhanced implementations.
+8. Check runtime integrations and non-class-file requirements like OS/architecture/JNI.
+9. Never cite `Build-Jdk-Spec` in a README as "proof of minimum Java runtime."
+10. Never advertise Java 10 compatibility if you no longer test it or cannot meet security requirements.
 
-Ví dụ tuyên bố tốt:
+Example of a clear declaration:
 
 ~~~text
 Library 2.x:
-- minimum runtime: JDK N (theo chính sách hỗ trợ của thư viện)
+- minimum runtime: JDK N (per library support policy)
 - compiled/tested using: compiler/toolchain JDK M, --release N
-- tested JVMs: N, ... [versions thực tế trong CI]
-- build requires: Gradle/Maven + JDK đáp ứng compatibility matrix tương ứng
-- special requirements: modules/native support/Android/etc. nếu có
+- tested JVMs: N, ... [actual versions in CI]
+- build requires: Gradle/Maven + JDK satisfying the corresponding compatibility matrix
+- special requirements: modules/native support/Android/etc. if any
 ~~~
 
-Đây là **mẫu tài liệu**, không phải tuyên bố về một library thật. Tránh dùng một số Java version mơ hồ “Java 10+” mà không nói rõ plugin/framework/runtime matrix và không duy trì test cho baseline.
+This is a **documentation template**, not a claim about a real library. Avoid vague labels like "Java 10+" without specifying plugin/framework/runtime matrices and maintaining baseline tests.
 
-## 17. Demo Java 10 chạy trên JDK hiện đại: đọc version của chính class
+## 17. Java 10 demo runnable on modern JDKs: reading a class's own version
 
-Ví dụ này dùng:
+This example uses:
 
-- `var` và `List.copyOf` — hai điểm nhận diện Java 10.
-- `DataInputStream` đọc 8 byte đầu classfile (`CAFEBABE`, minor, major).
-- `Class.getResourceAsStream` mở bytecode của chính class được load.
-- `Runtime.version().feature()` kiểm JVM hiện tại thuộc Java 10+ mà **không in số JDK môi trường tùy biến**, giúp stdout ổn định.
-- Một phép so sánh mô phỏng: JVM Java 10 không thể nạp class major 61, còn JVM Java 17 có thể nhận format major 54. **Mô phỏng này chỉ xét giới hạn class-file major**, không tự bảo đảm API/dependency compatibility.
+- `var` and `List.copyOf` — two Java 10 markers.
+- `DataInputStream` to read the first 8 bytes of a class file (`CAFEBABE`, minor, major).
+- `Class.getResourceAsStream` to open the bytecode of the loaded class itself.
+- `Runtime.version().feature()` to verify the current JVM is Java 10+ without **printing an environment-specific JDK number**, keeping stdout deterministic.
+- A simulated comparison: a Java 10 JVM cannot load major 61 classes, while a Java 17 JVM accepts standard major 54 format. **This simulation checks only class-file major bounds**, without guaranteeing API/dependency compatibility.
 
-Lưu file **`JdkRequirementDemo.java`**:
+Save **`JdkRequirementDemo.java`**:
 
 ~~~java
 import java.io.DataInputStream;
@@ -731,7 +731,7 @@ public class JdkRequirementDemo {
 }
 ~~~
 
-Biên dịch bằng **JDK 17+ có hỗ trợ `--release 10`**:
+Compile with **JDK 17+ supporting `--release 10`**:
 
 ~~~bash
 javac --release 10 -encoding UTF-8 JdkRequirementDemo.java
@@ -739,9 +739,9 @@ java JdkRequirementDemo
 javap -verbose JdkRequirementDemo
 ~~~
 
-Nếu compile vào thư mục riêng, dùng `javac --release 10 -d out ...` và `java -cp out JdkRequirementDemo`; `javap -verbose -classpath out JdkRequirementDemo`.
+If compiling into a separate directory, use `javac --release 10 -d out ...` and `java -cp out JdkRequirementDemo`; `javap -verbose -classpath out JdkRequirementDemo`.
 
-**Stdout của chương trình, đã được kiểm thử:**
+**Verified program stdout:**
 
 ~~~text
 features=[var, copyOf]
@@ -757,41 +757,41 @@ running-jdk-at-least-10=true
 java10-list-copy=true
 ~~~
 
-Với `javap -verbose`, phần đầu metadata có:
+With `javap -verbose`, the header metadata includes:
 
 ~~~text
 minor version: 0
 major version: 54
 ~~~
 
-### 17.1. Giải thích từng nhóm stdout
+### 17.1. Explaining each group of stdout
 
-1. `features=[var, copyOf]`: code dùng local-variable inference và immutable list factory phù hợp Java 10.
-2. `self-class-major=54`: compiler đã phát hành bytecode target Java 10.
-3. `self-minimum-java=10`: lấy `54-44`. Đây là **giới hạn từ classfile của chính demo**, không phải một bản phân tích runtime dependency.
-4. `java-10-major=54`, `java-11-major=55`, `java-17-major=61`: mỗi Java feature release mới hơn tăng major theo quy tắc classfile.
-5. `jdk10-loads-class54=true`: chỉ mô phỏng **điều kiện phiên bản bytecode** để load.
-6. `jdk10-loads-class61=false`: JVM Java 10 không hiểu classfile Java 17.
-7. `jdk17-loads-class54=true`: Java 17 có thể hiểu classfile Java 10 thông thường.
-8. `running-jdk-at-least-10=true`: chương trình đang chạy trên JDK >=10, phù hợp việc dùng các API nguồn.
-9. `java10-list-copy=true`: `List.copyOf` đã hoạt động theo logic ví dụ.
+1. `features=[var, copyOf]`: code uses local-variable inference and the immutable list factory appropriate for Java 10.
+2. `self-class-major=54`: compiler emitted bytecode targeting Java 10.
+3. `self-minimum-java=10`: computed as `54 - 44`. This is **a bound from the demo's own class file**, not a runtime dependency analysis.
+4. `java-10-major=54`, `java-11-major=55`, `java-17-major=61`: each new Java feature release increases major per the class-file rule.
+5. `jdk10-loads-class54=true`: simulates only the **bytecode version condition** for loading.
+6. `jdk10-loads-class61=false`: a Java 10 JVM cannot understand Java 17 class files.
+7. `jdk17-loads-class54=true`: Java 17 understands ordinary Java 10 class files.
+8. `running-jdk-at-least-10=true`: program is running on JDK >= 10, supporting the source APIs used.
+9. `java10-list-copy=true`: `List.copyOf` worked as expected.
 
-### 17.2. Giới hạn của detector demo
+### 17.2. Limitations of the detector demo
 
-`majorOf` đọc đúng class có thể tìm qua `getResourceAsStream`, nhưng:
+`majorOf` reads the exact class reachable via `getResourceAsStream`, yet:
 
-- Không quét mọi class của ứng dụng hay dependency transitive.
-- Không kiểm `minor=65535`/preview feature.
-- Không xử lý mọi packaging như JMOD/nested JAR/fat JAR.
-- Không đọc release-specific variant cho multi-release JAR một cách tổng quát.
-- Không chứng minh không tham chiếu API Java 11/17, reflection, JNI hoặc module runtime restrictions.
-- Không dùng để xác định chính xác “min JDK của một sản phẩm” chỉ bằng công thức `major-44`.
+- It does not scan every application class or transitive dependency.
+- It does not check `minor=65535`/preview features.
+- It does not handle all packaging formats like JMOD/nested JAR/fat JAR.
+- It does not read release-specific variants of multi-release JARs generally.
+- It does not prove absence of Java 11/17 API references, reflection, JNI, or module runtime restrictions.
+- It must not be used to determine "a product's exact min JDK" solely by `major - 44`.
 
-Với ứng dụng thực, kết hợp **metadata → classfile scan → source/API target → dependency graph → CI runtime**.
+For real applications, combine **metadata → class-file scan → source/API target → dependency graph → CI runtime**.
 
-## 18. Ví dụ kiểm thử biên dịch API: Java 11 `String.repeat`
+## 18. API compilation test example: Java 11 `String.repeat`
 
-File phụ dùng để kiểm compiler target, không trộn vào demo chạy Java 10:
+Auxiliary file used to test compiler targets, not mixed into the Java 10 runnable demo:
 
 ~~~java
 public class NeedsJava11 {
@@ -801,203 +801,203 @@ public class NeedsJava11 {
 }
 ~~~
 
-Kết quả kiểm chứng thực tế:
+Actual verification results:
 
-| Lệnh | Kết quả |
+| Command | Result |
 | --- | --- |
-| `javac --release 10 NeedsJava11.java` | **FAIL đúng kỳ vọng**: compiler không tìm thấy method `String.repeat(int)` |
+| `javac --release 10 NeedsJava11.java` | **Expected FAIL**: compiler cannot find method `String.repeat(int)` |
 | `javac --release 17 NeedsJava11.java` | **PASS** |
-| `java NeedsJava11` sau khi compile target 17 trên JVM >=17 | In `aa` |
+| `java NeedsJava11` after compiling target 17 on JVM >=17 | Prints `aa` |
 
-Không cần sửa code Java 10 bằng cách vô hiệu hóa `--release`. Nếu cần runtime Java 10 thật, đổi `String.repeat` sang API sẵn có trong Java 10; nếu sản phẩm đã quyết định Java 17 là baseline, hãy nâng target theo policy và kiểm tất cả dependencies.
+Do not "fix" Java 10 code by disabling `--release`. If a genuine Java 10 runtime is required, replace `String.repeat` with an API available in Java 10; if the product has adopted Java 17 as its baseline, raise the target per policy and verify all dependencies.
 
-**Ranh giới quan trọng:** `javac --release 10` kiểm API **JDK** ở compile time, nhưng một thư viện Java 17 được tham chiếu gián tiếp vẫn có thể gây runtime linkage errors trên JDK 10. Cần kiểm toàn dependency graph và test đúng runtime.
+**Important boundary:** `javac --release 10` checks **JDK APIs** at compile time, yet an indirectly referenced Java 17 library can still cause runtime linkage errors on JDK 10. You must inspect the full dependency graph and test on the exact runtime.
 
-## 19. Quy trình điều tra sự cố từ symptom đến quyết định
+## 19. Troubleshooting workflow from symptom to decision
 
-### Tình huống A – Ứng dụng build được nhưng chạy báo `UnsupportedClassVersionError`
+### Scenario A – Application builds yet throws `UnsupportedClassVersionError` at runtime
 
-1. Ghi lại JVM **thực sự chạy ứng dụng** (Docker/container, service launcher, CI test JVM).
-2. Đọc lỗi class major/minor và **tên class cụ thể**.
-3. Xác định class đến từ project output hay dependency JAR nào.
-4. Kiểm build target `--release` và plugin/compiler toolchain.
-5. Nếu là dependency: tra minimum JDK của version đang resolve, classfile/MR-JAR variants.
-6. Chọn runtime được hỗ trợ hoặc dependency compatible; không hex-edit classfile.
-7. Chạy integration tests trên runtime đã chọn.
+1. Record the JVM **actually running the application** (Docker/container, service launcher, CI test JVM).
+2. Read the error's class major/minor and **exact class name**.
+3. Identify whether the class comes from project output or a dependency JAR.
+4. Check `--release` build target and plugin/compiler toolchains.
+5. If a dependency: look up the minimum JDK of the resolved version and class-file/MR-JAR variants.
+6. Choose a supported runtime or compatible dependency; never hex-edit class files.
+7. Run integration tests on the selected runtime.
 
-### Tình huống B – Gradle/Maven khởi động không được sau khi đổi JDK
+### Scenario B – Gradle/Maven fails to start after switching JDKs
 
-1. Chạy wrapper version và xem yêu cầu JDK **chạy build tool**, khác yêu cầu app runtime.
-2. Đọc compatibility matrix đúng Gradle/Maven version.
-3. Kiểm plugins/annotation processors đã tương thích JDK mới không.
-4. Kiểm `JAVA_HOME`, daemon JVM, IDE Gradle JVM, Maven JVM, toolchains.
-5. Cập nhật wrapper/plugin theo kế hoạch có test; không chỉ chỉnh `sourceCompatibility`.
-6. Nếu product target thấp, vẫn có thể giữ `--release` và runtime test cho baseline.
+1. Run wrapper version and inspect the JDK requirement for **running the build tool**, which differs from app runtime requirements.
+2. Check the compatibility matrix for your exact Gradle/Maven version.
+3. Verify whether plugins/annotation processors support the new JDK.
+4. Inspect `JAVA_HOME`, daemon JVM, IDE Gradle JVM, Maven JVM, and toolchains.
+5. Upgrade wrapper/plugins under a tested plan; do not tweak only `sourceCompatibility`.
+6. If the product target remains lower, you can still keep `--release` and runtime tests for the baseline.
 
-### Tình huống C – Chạy được trên JDK 17, lỗi `NoSuchMethodError` trên JDK thấp
+### Scenario C – Runs on JDK 17, throws `NoSuchMethodError` on an older JDK
 
-1. Xem method/class bị thiếu có thuộc Java Platform API mới hơn target hay dependency bên ngoài.
-2. Kiểm source có bị compile bằng `-source/-target` mà không có `--release` không.
-3. Nếu dependency ngoài JDK, kiểm version/variant ở runtime classpath.
-4. Cần rebuild source đúng target và chọn library hỗ trợ runtime đó.
-5. Test trên JVM minimum trước khi phát hành.
+1. Check whether the missing method/class belongs to a Java Platform API newer than target or an external dependency.
+2. Check whether source was compiled with `-source/-target` without `--release`.
+3. If an external dependency, check resolved version/variant on the runtime classpath.
+4. Rebuild source with the proper target and pick library versions supporting that runtime.
+5. Test on the minimum JVM prior to release.
 
-### Tình huống D – Build plugin báo không hiểu classfile major mới
+### Scenario D – Build plugin reports it cannot understand a newer class-file major
 
-1. Xác định ai ném lỗi: JVM loader, Groovy/ASM/Javassist/Byte Buddy/test agent hay compiler.
-2. So sánh parser/tool/plugin version với classfile Java version được nó hỗ trợ.
-3. Nâng công cụ/agent tương thích hoặc dùng toolchain/target phù hợp.
-4. Đừng kết luận source code ứng dụng sai chỉ vì plugin instrumentation cũ không đọc bytecode mới.
+1. Identify who threw the error: JVM loader, Groovy/ASM/Javassist/Byte Buddy/test agent, or compiler.
+2. Compare the parser/tool/plugin version against the Java class-file version it supports.
+3. Upgrade the compatible tool/agent or adjust toolchain/target appropriately.
+4. Never blame application source code simply because an older instrumentation plugin cannot parse newer bytecode.
 
-### Tình huống E – Plugin mới yêu cầu JDK 17 nhưng ứng dụng target Java 10
+### Scenario E – New plugin requires JDK 17 while application targets Java 10
 
-Có thể hoàn toàn hợp lệ khi **plugin chạy trên build JVM 17**, compiler target `--release 10`, miễn là plugin/toolchain có thể build và tests trên Java 10 thành công. Nếu có JDK/Gradle/Maven constraint xung đột, cần quyết định version combinations được support chính thức. Không hứa một plugin build trên JDK 17 biến mọi dependency runtime thành Java 10-compatible.
+This can be completely valid when **the plugin runs on build JVM 17** and the compiler targets `--release 10`, provided plugins/toolchains support the build and Java 10 tests pass. If JDK/Gradle/Maven constraints conflict, agree on officially supported version combinations. Never claim that a plugin running on JDK 17 turns all runtime dependencies into Java 10-compatible ones.
 
-## 20. Các lỗi suy luận phổ biến
+## 20. Common reasoning errors
 
-| Kết luận sai | Tại sao sai | Cách làm đúng |
+| Wrong conclusion | Why it is wrong | Correct practice |
 | --- | --- | --- |
-| “Chạy `java -version` thấy 17 nên compiler cũng là 17” | PATH, toolchain và build daemon có thể khác | Kiểm JavaCompile/Maven compiler thực tế |
-| “`mvn -version` thấy 17 tức artifact target 17” | Maven JVM khác compiler target | Kiểm `maven.compiler.release` và toolchain |
-| “`sourceCompatibility=10` bảo đảm không dùng API 11” | Source compatibility không giới hạn JDK API đủ nghiêm | `options.release=10` |
-| “`-target 10` là Java 10 compatible hoàn toàn” | Bytecode target không chặn API mới | `--release 10` và runtime tests |
-| “Major 54 chứng minh toàn bộ library Java 10 compatible” | Dependency/reflection/native/MR-JAR có thể khác | Scan artifact graph + CI runtime |
-| “Có class Java 17 ở META-INF/versions/17 thì min Java=17” | Multi-release JAR có base variant thấp | Kiểm manifest và variant theo runtime |
-| “Manifest Build-Jdk-Spec là minimum runtime” | Mô tả môi trường build, không phải public runtime contract | Docs + target + runtime tests |
-| “Một dependency trực tiếp hỗ trợ Java 10 là đủ” | Transitive dep có thể nâng baseline | Kiểm runtimeClasspath/graph |
-| “Maven/Gradle mới lúc nào cũng chạy trên mọi Java” | Tool version có support range | Xem compatibility matrix phiên bản cụ thể |
-| “JDK compiler cao thì không thể build target thấp” | `--release` và toolchains hỗ trợ cross-compile | Phân biệt build JDK với target |
-| “Plugin chạy JDK cao bắt buộc app runtime cũng cao” | Plugin thường không đóng vào artifact | Phân biệt plugin/build classpath với runtime classpath |
-| “Test trên JDK 17 chứng minh hỗ trợ Java 10” | JVM mới có API/bytecode hỗ trợ rộng hơn | Test JVM baseline |
-| “Compiler `--release` chắc chắn kiểm tất cả native/reflection” | Chỉ kiểm JDK APIs/language/classfile | Integration test và dependency audit |
-| “JDK 10 cũ thì cứ deploy mới ở Java 10 để học” | Bản JDK cũ có rủi ro maintenance/security | Học semantics Java 10, deploy JDK đang được hỗ trợ |
-| “Tự đổi major binary đủ để hạ runtime” | Format/API semantic có thể không tương thích | Recompile đúng target |
-| “Gradle Java toolchain tự sửa target runtime API” | Toolchain chọn compiler, không giới hạn API target khác | Dùng `options.release` |
-| “Một con số Java version giải quyết mọi constraint” | Build JVM, compiler, test JVM, runtime và plugin độc lập | Lập ma trận ràng buộc |
+| "`java -version` shows 17, so the compiler is also 17" | PATH, toolchains, and build daemons can differ | Inspect actual `JavaCompile`/Maven compiler |
+| "`mvn -version` shows 17, so artifacts target 17" | Maven JVM differs from compiler target | Check `maven.compiler.release` and toolchains |
+| "`sourceCompatibility=10` guarantees no Java 11 APIs are used" | Source compatibility does not strictly restrict JDK APIs | `options.release=10` |
+| "`-target 10` means full Java 10 compatibility" | Bytecode target does not block newer APIs | `--release 10` and runtime tests |
+| "Major 54 proves the whole library is Java 10 compatible" | Dependencies/reflection/native/MR-JARs may differ | Scan artifact graph + CI runtime |
+| "Having Java 17 classes in `META-INF/versions/17` means min Java=17" | Multi-release JARs can have a lower base variant | Check manifest and variant per runtime |
+| "Manifest `Build-Jdk-Spec` is the minimum runtime" | Describes the build environment, not public runtime contract | Docs + target + runtime tests |
+| "One direct dependency supporting Java 10 is enough" | Transitive dependencies can raise the baseline | Inspect `runtimeClasspath`/graph |
+| "New Maven/Gradle always runs on every Java" | Tool versions have support ranges | Check version-specific compatibility matrix |
+| "A high compiler JDK cannot build lower targets" | `--release` and toolchains support cross-compilation | Separate build JDK from target |
+| "A plugin requiring a high JDK forces the app runtime higher" | Plugins usually are not packaged into the artifact | Separate plugin/build classpath from runtime classpath |
+| "Testing on JDK 17 proves Java 10 support" | Newer JVMs support broader APIs/bytecode | Test the baseline JVM |
+| "Compiler `--release` definitely checks all native/reflection" | Checks only JDK APIs/language/class files | Integration tests and dependency audits |
+| "JDK 10 is old, so deploy new apps on Java 10 to learn" | Old JDKs carry maintenance/security risks | Learn Java 10 semantics, deploy a supported JDK |
+| "Changing the binary major version downgrades the runtime" | Format/API semantics may be incompatible | Recompile with the right target |
+| "Gradle Java toolchain automatically changes target runtime API" | Toolchain selects compiler, does not restrict target APIs | Use `options.release` |
+| "One Java version number solves every constraint" | Build JVM, compiler, test JVM, runtime, and plugins are independent | Build a constraint matrix |
 
-## 21. Bài tập tự kiểm tra và đáp án
+## 21. Self-check exercises and answers
 
-**Bài 1.** Một JAR có class `major 54`. Nó được compile cho Java nào ở mức classfile?
+**Exercise 1.** A JAR contains a `major 54` class. Which Java version was it compiled for at the class-file level?
 
-**Đáp án:** Java 10. Đây là thông tin bytecode format, **không phải** một bằng chứng tự động về toàn bộ dependency runtime.
+**Answer:** Java 10. That is bytecode format info, **not** automatic proof of all runtime dependencies.
 
-**Bài 2.** Class `major 61` có thể chạy trên JVM Java 10 không?
+**Exercise 2.** Can a `major 61` class run on a Java 10 JVM?
 
-**Đáp án:** Không. Java 10 nhận class format tối đa major 54; thường báo `UnsupportedClassVersionError`.
+**Answer:** No. Java 10 accepts class formats up to major 54; it typically throws `UnsupportedClassVersionError`.
 
-**Bài 3.** `javac --release 10` có giới hạn Java 10 API trong code nguồn không?
+**Exercise 3.** Does `javac --release 10` restrict Java 10 APIs in source code?
 
-**Đáp án:** Có, đối với các Java/JDK platform APIs hỗ trợ cho target, cùng cú pháp và classfile version; không tự kiểm soát mọi thư viện bên thứ ba/dynamic code.
+**Answer:** Yes, for Java/JDK platform APIs supported for that target, along with syntax and class-file version; it does not automatically control third-party libraries or dynamic code.
 
-**Bài 4.** Vì sao `javac -source 10 -target 10` chưa đủ?
+**Exercise 4.** Why is `javac -source 10 -target 10` insufficient?
 
-**Đáp án:** Nó có thể biên dịch code sử dụng API mới hơn từ JDK đang chạy compiler vì không giới hạn JDK platform API như `--release`.
+**Answer:** It can compile code using newer APIs from the JDK running the compiler because it does not constrain JDK platform APIs as `--release` does.
 
-**Bài 5.** Một ứng dụng build bằng JDK 17, artifact major 54. Nó **chắc chắn** chạy JDK 10 chứ?
+**Exercise 5.** An application is built with JDK 17, producing a major 54 artifact. Does it **definitely** run on JDK 10?
 
-**Đáp án:** Không. Cần kiểm runtime dependencies, API calls, multi-release entries, reflection/JNI và integration tests trên JVM Java 10 nếu đó là baseline được cam kết.
+**Answer:** No. You must check runtime dependencies, API calls, multi-release entries, reflection/JNI, and integration tests on a Java 10 JVM if that is the committed baseline.
 
-**Bài 6.** `String.repeat` (Java 11) có được gọi trong code target `--release 10` không?
+**Exercise 6.** Can `String.repeat` (Java 11) be called in code targeting `--release 10`?
 
-**Đáp án:** Không. Compiler từ chối reference API Java 11 khi target 10.
+**Answer:** No. The compiler rejects references to Java 11 APIs under target 10.
 
-**Bài 7.** `mvn -version` cho thấy JDK nào?
+**Exercise 7.** Which JDK does `mvn -version` show?
 
-**Đáp án:** JVM dùng chạy Maven, không nhất thiết là compiler JDK hoặc product runtime.
+**Answer:** The JVM running Maven, not necessarily the compiler JDK or product runtime.
 
-**Bài 8.** `gradlew --version` cho thấy JDK nào? Có đủ để suy JDK Test task không?
+**Exercise 8.** Which JDK does `gradlew --version` show? Is it enough to infer the Test task's JDK?
 
-**Đáp án:** Cho runtime/build tool information, nhưng Java toolchains hoặc Test Java launcher có thể khác; cần kiểm task/toolchain config.
+**Answer:** It shows build-tool runtime info, yet Java toolchains or the Test Java launcher may differ; inspect task/toolchain config.
 
-**Bài 9.** Gradle `java.toolchain.languageVersion=17` nhưng `options.release=10` nghĩa gì?
+**Exercise 9.** What do Gradle `java.toolchain.languageVersion=17` and `options.release=10` mean?
 
-**Đáp án:** Compiler toolchain Java 17, source/API/classfile target Java 10. Không tự chứng minh dependencies chạy được trên JVM Java 10.
+**Answer:** Java 17 compiler toolchain, Java 10 source/API/class-file target. Does not automatically prove dependencies run on a Java 10 JVM.
 
-**Bài 10.** Multi-release JAR có class major 61 trong `META-INF/versions/17`. Base class major 54. Min JDK chắc chắn 17 không?
+**Exercise 10.** A multi-release JAR has major 61 classes in `META-INF/versions/17` and major 54 base classes. Is the minimum JDK definitely 17?
 
-**Đáp án:** Không. Runtime Java 10 có thể dùng base variant nếu JAR có cấu hình MR hợp lệ và các dependency khác phù hợp. Cần kiểm toàn bộ JAR/runtime behavior.
+**Answer:** No. A Java 10 runtime can use the base variant if the JAR is properly configured as MR and other dependencies fit. Inspect the entire JAR and runtime behavior.
 
-**Bài 11.** Gradle 9.x/JDK version mới có chắc khởi động được trên mọi JDK không?
+**Exercise 11.** Will a new Gradle 9.x/JDK version definitely start on every JDK?
 
-**Đáp án:** Không. Xem compatibility matrix **đúng Gradle wrapper version**. Khả năng chạy Gradle khác khả năng dùng JDK làm toolchain compile/test.
+**Answer:** No. Consult the compatibility matrix for **that exact Gradle wrapper version**. Running Gradle differs from using a JDK as a compile/test toolchain.
 
-**Bài 12.** Plugin Maven yêu cầu build JVM Java 17, còn artifact target Java 10. Có thể hợp lệ không?
+**Exercise 12.** A Maven plugin requires a Java 17 build JVM while the artifact targets Java 10. Can that be valid?
 
-**Đáp án:** Có, nếu compiler/toolchain/plugins hỗ trợ cách kết hợp và artifact cùng dependencies được test đúng baseline runtime.
+**Answer:** Yes, if compiler/toolchain/plugins support that combination and the artifact plus dependencies are tested on the baseline runtime.
 
-**Bài 13.** `Build-Jdk-Spec: 17` trong manifest có đủ kết luận minimum runtime Java 17 không?
+**Exercise 13.** Does `Build-Jdk-Spec: 17` in a manifest suffice to conclude minimum runtime Java 17?
 
-**Đáp án:** Không. Nó có thể chỉ mô tả JDK tạo artifact; `--release 10` vẫn có thể xuất class major 54.
+**Answer:** No. It may describe only the JDK that built the artifact; `--release 10` can still emit major 54 classes.
 
-**Bài 14.** `jdeps` có chứng minh không còn lỗi reflection/JNI hoặc dynamic service loading không?
+**Exercise 14.** Does `jdeps` prove there are no reflection/JNI or dynamic service-loading errors?
 
-**Đáp án:** Không. Nó phân tích static dependencies; dynamic behavior và native libraries vẫn cần kiểm tra.
+**Answer:** No. It analyzes static dependencies; dynamic behavior and native libraries still need testing.
 
-**Bài 15.** Vì sao cần xem `runtimeClasspath` ngoài `compileClasspath`?
+**Exercise 15.** Why must you inspect `runtimeClasspath` in addition to `compileClasspath`?
 
-**Đáp án:** Runtime có thể chọn dependency/version khác hoặc bổ sung thư viện mà compile không dùng trực tiếp; runtime min JDK phải xét cả dependency thực tế.
+**Answer:** Runtime may select different dependency versions or add libraries not used directly at compile time; minimum runtime JDK must cover all actual dependencies.
 
-**Bài 16.** Có thể chạy các test Java 17 và tuyên bố hỗ trợ Java 10 không?
+**Exercise 16.** Can you run tests on Java 17 and claim Java 10 support?
 
-**Đáp án:** Không. Nếu cam kết Java 10, cần chạy trên Java 10 hoặc dùng quy trình tương thích có phạm vi/chứng cứ đủ, không chỉ test JDK mới.
+**Answer:** No. If committing to Java 10, test on Java 10 or follow a scoped compatibility process with sufficient evidence, not just tests on a newer JDK.
 
-**Bài 17.** Class major 54 nhưng dùng preview minor 65535 thì sao?
+**Exercise 17.** What about a major 54 class using preview minor 65535?
 
-**Đáp án:** Preview classfile có ràng buộc chặt về đúng JVM feature release và bật preview theo quy tắc của release áp dụng. Đừng chỉ kiểm major; lưu ý Java 10 không có preview features theo cơ chế các release sau, ví dụ này là cảnh báo tổng quát về minor=65535.
+**Answer:** Preview class files impose strict constraints tying them to the exact JVM feature release with preview enabled per that release's rules. Never check only major; note that Java 10 did not have preview features in the mechanism of later releases, so this example serves as a general warning about `minor=65535`.
 
-**Bài 18.** Nếu source vẫn cần Java 10 semantics để học, có nên triển khai production JDK 10 ngay hôm nay không?
+**Exercise 18.** If source still uses Java 10 semantics for learning, should you deploy production JDK 10 today?
 
-**Đáp án:** Không chỉ vì mục đích học. Chạy/vận hành bằng một JDK được nhà cung cấp hỗ trợ và kiểm policy bảo mật; Java 10 là ví dụ về mô hình phiên bản/bytecode.
+**Answer:** Not purely for learning purposes. Operate on a vendor-supported JDK and verify security policies; Java 10 is an example for the version/bytecode model.
 
-**Bài 19.** Khi một plugin bytecode parser báo “Unsupported class file major version”, có chắc runtime Java không tải được class không?
+**Exercise 19.** When a bytecode-parsing plugin reports "Unsupported class file major version," does that mean the Java runtime cannot load the class?
 
-**Đáp án:** Không. Cần xác định lỗi do JVM loader hay công cụ bên thứ ba như ASM/Groovy/agent. Parser cũ có thể không hiểu classfile mới dù JVM đích hỗ trợ.
+**Answer:** Not necessarily. Determine whether the error came from the JVM loader or a third-party tool such as ASM/Groovy/an agent. An older parser may fail to read newer class files even when the target JVM supports them.
 
-**Bài 20.** Điều kiện nào giúp tuyên bố tối thiểu Java N trở nên đáng tin?
+**Exercise 20.** What makes a "minimum Java N" claim trustworthy?
 
-**Đáp án:** Docs/release notes đúng version; build target `--release N`; compiler/toolchain và plugin phù hợp; kiểm classfile/dependency graph/multi-release; và CI test trên runtime N cùng các phiên bản khác được hỗ trợ.
+**Answer:** Version-exact docs/release notes; `--release N` build target; matching compiler/toolchain and plugins; inspecting class files/dependency graph/multi-release entries; and CI testing on runtime N plus other supported versions.
 
-## 22. Checklist dùng khi thêm thư viện hoặc nâng build tool
+## 22. Checklist when adding a library or upgrading a build tool
 
-1. **Sản phẩm cần chạy tối thiểu JDK nào?** Đây có phải version đang được hỗ trợ an toàn để vận hành?
-2. **Thư viện đúng version yêu cầu runtime JDK nào?** Đã đọc release notes/migration guide của version đó?
-3. **Framework/app server/driver/plugin có yêu cầu cao hơn không?**
-4. **Các transitive dependencies đang resolve là gì?** Có artifact runtime-only nào nâng min Java?
-5. **Có multi-release JAR không?** Đã kiểm base/variant theo JVM thực không?
-6. **Classfile major/minor của artifact và dependencies phù hợp không?** Có preview marker không?
-7. **Compiler thật dùng JDK nào?** Toolchain và `javac -version` có khớp expectation không?
-8. **Build tool thật chạy JVM nào?** `mvnw -version`/`gradlew --version` trả gì?
-9. **Gradle wrapper/Maven core/plugin versions có support JVM đó không?**
-10. **Target language/API có dùng `--release` không?** Nếu không, lý do và biện pháp thay thế là gì?
-11. **Có annotation processors/code generators/bytecode agents nào dùng JDK riêng không?**
-12. **Test JVM có đang dùng đúng phiên bản min được công bố không?**
-13. **Có integration tests cho reflection/ServiceLoader/JNI/TLS/database/native resources không?**
-14. **Có container/base image và serverless/runtime configuration phù hợp không?**
-15. **Có framework/tool version bị ghi ngầm bởi CI/IDE profile không?**
-16. **Có lỗi `UnsupportedClassVersionError`/`NoSuchMethodError` bị che bởi test trên JDK mới không?**
-17. **Có kiểm OS/CPU architecture và container libc/JNI khi native dependency hiện diện không?**
-18. **Có ghi rõ minimum runtime JDK trong README và changelog của thư viện không?**
-19. **Có lock/version quản lý dependency/wrapper để kết quả build tái lập không?**
-20. **Có kế hoạch nâng baseline và bỏ các JVM không còn được hỗ trợ thay vì phụ thuộc mãi vào Java 10 không?**
+1. **What is the lowest JDK the product must run on?** Is it a currently supported, safe version to operate?
+2. **Which runtime JDK does the exact library version require?** Have you read that version's release notes/migration guide?
+3. **Do frameworks/app servers/drivers/plugins require a higher version?**
+4. **What transitive dependencies resolve?** Does any runtime-only artifact bump min Java?
+5. **Are there multi-release JARs?** Have base/variants been checked against the real JVM?
+6. **Do class-file majors/minors of the artifact and dependencies match?** Are there preview markers?
+7. **Which JDK does the compiler actually use?** Do toolchains and `javac -version` match expectations?
+8. **Which JVM runs the build tool itself?** What do `mvnw -version`/`gradlew --version` report?
+9. **Do Gradle wrapper/Maven core/plugin versions support that JVM?**
+10. **Do language/API targets use `--release`?** If not, why, and what is the alternative?
+11. **Do any annotation processors/code generators/bytecode agents use a separate JDK?**
+12. **Is the test JVM actually running the declared minimum version?**
+13. **Are there integration tests for reflection/ServiceLoader/JNI/TLS/databases/native resources?**
+14. **Are container/base images and serverless/runtime configurations aligned?**
+15. **Is any framework/tool version implicitly overridden by a CI/IDE profile?**
+16. **Are `UnsupportedClassVersionError`/`NoSuchMethodError` bugs masked by testing only on a newer JDK?**
+17. **Have OS/CPU architecture and container libc/JNI been checked when native dependencies exist?**
+18. **Is the minimum runtime JDK clearly documented in the library's README and changelog?**
+19. **Are dependencies and wrappers locked/pinned for reproducible builds?**
+20. **Is there a plan to raise baselines and retire unsupported JVMs instead of staying tied to Java 10 forever?**
 
-## 23. Nguồn chính thức để kiểm chứng khi áp dụng
+## 23. Official sources to verify when applying
 
-1. [Oracle – `javac` command, `--release`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): khác `-source`/`-target`; giới hạn API nền tảng của target.
-2. [OpenJDK – javac command hiện hành](https://github.com/openjdk/jdk/blob/master/src/jdk.compiler/share/man/javac.md): compiler chỉ hỗ trợ một số release target giới hạn; kiểm `javac --help` của toolchain thực.
-3. [Oracle JDK 10 Release Notes – Class File Version 54.0](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): xác minh Java 10 classfile major **54**.
-4. [Java SE 17 – JVM Specification `4.1, ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.1): magic, minor và major version.
-5. [Java SE 17 – `UnsupportedClassVersionError`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): classfile version JVM không hỗ trợ.
-6. [Java SE 17 – `javap`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): xem thông tin classfile với `-verbose`.
-7. [Java SE 17 – `jar`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): tạo/liệt kê/multi-release JAR và manifest.
-8. [Java SE 17 – `jdeps`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jdeps.html): phân tích dependencies và multi-release variant.
-9. [Gradle – Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): phân biệt JVM chạy Gradle với compile/test toolchain, cập nhật theo từng Gradle release.
-10. [Gradle – Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): kết hợp toolchain JDK và `options.release`, kiểm JavaCompile/Test launchers, phát hiện toolchains.
-11. [Gradle – Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): target Java bằng toolchains/release.
-12. [Apache Maven – Compiler Plugin `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): giới hạn language/platform API/bytecode và cấu hình plugin.
-13. [Apache Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): chọn JDK compiler khác JVM chạy Maven.
-14. [Apache Maven – Enforcer requireJavaVersion](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): kiểm điều kiện JDK của môi trường build.
-15. [Java SE 17 – Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): `feature()` và versioning runtime.
-16. [Java SE 17 – `String.repeat`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#repeat(int)): API từ Java 11, dùng để chứng minh `--release 10` không cho truy cập API mới.
-17. [Java SE 17 – `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): API từ Java 10, dùng trong ví dụ chạy được.
+1. [Oracle – `javac` command, `--release`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): differs from `-source`/`-target`; restricts target platform APIs.
+2. [OpenJDK – current javac man page](https://github.com/openjdk/jdk/blob/master/src/jdk.compiler/share/man/javac.md): compiler supports only a limited set of release targets; check `javac --help` on the actual toolchain.
+3. [Oracle JDK 10 Release Notes – Class File Version 54.0](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): confirms Java 10 class-file major **54**.
+4. [Java SE 17 – JVM Specification `4.1, ClassFile Structure`](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.1): magic, minor, and major version.
+5. [Java SE 17 – `UnsupportedClassVersionError`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): class-file version unsupported by JVM.
+6. [Java SE 17 – `javap`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): inspecting class-file info with `-verbose`.
+7. [Java SE 17 – `jar`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): creating/listing/multi-release JARs and manifests.
+8. [Java SE 17 – `jdeps`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jdeps.html): analyzing dependencies and multi-release variants.
+9. [Gradle – Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): distinguishes JVM running Gradle from compile/test toolchains, updated per Gradle release.
+10. [Gradle – Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): combining JDK toolchains and `options.release`, checking `JavaCompile`/`Test` launchers, toolchain discovery.
+11. [Gradle – Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): targeting Java via toolchains/release.
+12. [Apache Maven – Compiler Plugin `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): restricting language/platform APIs/bytecode and plugin configuration.
+13. [Apache Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): selecting a compiler JDK different from Maven's runtime JVM.
+14. [Apache Maven – Enforcer requireJavaVersion](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): checking JDK conditions of the build environment.
+15. [Java SE 17 – Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): `feature()` and runtime versioning.
+16. [Java SE 17 – `String.repeat`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#repeat(int)): API from Java 11, used to show `--release 10` disallows accessing newer APIs.
+17. [Java SE 17 – `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): API from Java 10, used in the runnable example.
 
-**Tóm tắt cuối:** Để **xác định yêu cầu JDK của thư viện và công cụ xây dựng**, phải phân biệt **JVM chạy Maven/Gradle**, **compiler toolchain**, **Java language/API/bytecode target**, **test JVM** và **runtime JVM thật**. Với Java 10, classfile major là **54**; `javac --release 10` giúp phát hành code theo cú pháp/API Java 10, nhưng **không tự chứng minh** mọi dependency/reflective/native path chạy được trên JVM 10. Hãy lấy yêu cầu từ tài liệu của đúng phiên bản thư viện và build tool, kiểm JAR/multi-release/dependency graph, thiết lập toolchains/`--release` rõ, rồi **kiểm thử trên những JDK thực tế được sản phẩm cam kết hỗ trợ**. Với dự án mới, ưu tiên một JDK còn được hỗ trợ thay vì dùng Java 10 làm lựa chọn triển khai chỉ vì nó là chủ đề bài học.
+**Final summary:** To **determine JDK requirements of libraries and build tools**, separate **the JVM running Maven/Gradle**, **compiler toolchain**, **Java language/API/bytecode target**, **test JVM**, and **real runtime JVM**. For Java 10, the class-file major is **54**; `javac --release 10` emits code adhering to Java 10 syntax and APIs, yet **does not automatically prove** all dependencies, reflective calls, or native paths work on a Java 10 JVM. Obtain requirements from documentation for the exact library and build-tool versions, inspect JARs/multi-release entries/dependency graphs, configure toolchains/`--release` explicitly, and **test on the actual JDKs the product commits to support**. For new projects, prefer an actively supported JDK instead of deploying Java 10 simply because it is the lesson's subject.

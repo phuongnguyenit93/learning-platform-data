@@ -1,40 +1,40 @@
-# ModuleDescriptor và việc đọc thông tin khai báo
+# ModuleDescriptor and Reading Declaration Metadata
 
-JPMS (Java Platform Module System) mô tả một mô-đun bằng tệp `module-info.java`. Khi biên dịch, khai báo này được lưu thành `module-info.class` ở gốc mô-đun. `ModuleDescriptor` trong `java.lang.module` cung cấp mô hình bất biến để đọc những thông tin đã được biên dịch đó: tên mô-đun, phụ thuộc, package được xuất, package được mở cho reflection và khai báo dịch vụ.
+JPMS (Java Platform Module System) describes a module via a `module-info.java` file. When compiled, this declaration is stored as `module-info.class` at the module root. `ModuleDescriptor` in `java.lang.module` provides an immutable model for reading that compiled metadata: module name, dependencies, exported packages, packages opened for reflection, and service declarations.
 
-`ModuleDescriptor` vẫn là API chuẩn trong các phiên bản Java hiện hành. Khi cần kiểm tra một mô-đun nằm trên module path, cách thông dụng là dùng `ModuleFinder` để tìm mô-đun rồi lấy descriptor từ `ModuleReference`. Cách này giúp tránh tự giải mã cấu trúc nhị phân của `module-info.class`.
+`ModuleDescriptor` remains the standard API in current Java versions. When inspecting a module located on a module path, the common approach is to use `ModuleFinder` to locate the module and then retrieve its descriptor from `ModuleReference`. This avoids manually decoding the binary structure of `module-info.class`.
 
-## 1. Những thông tin có trong ModuleDescriptor
+## 1. Information contained in ModuleDescriptor
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `name()` | Tên mô-đun được khai báo. |
-| `modifiers()`, `isOpen()`, `isAutomatic()` | Các modifier và trạng thái của mô-đun. |
-| `requires()` | Những mô-đun mà mô-đun hiện tại đọc được theo khai báo phụ thuộc. |
-| `exports()` | Những package được công khai cho mô-đun khác truy cập ở mức kiểu công khai. |
-| `opens()` | Những package được mở cho truy cập reflection sâu khi chạy. |
-| `uses()` | Các service mà mô-đun cần tìm thông qua cơ chế service. |
-| `provides()` | Các service mà mô-đun cung cấp cùng lớp triển khai. |
-| `packages()` | Tập package thuộc mô-đun. |
-| `version()`, `rawVersion()` | Phiên bản mô-đun nếu descriptor có khai báo. |
-| `mainClass()` | Lớp main được khai báo nếu có. |
+| `name()` | The declared module name. |
+| `modifiers()`, `isOpen()`, `isAutomatic()` | Module modifiers and flags. |
+| `requires()` | Modules that the current module reads according to dependency declarations. |
+| `exports()` | Packages exposed to other modules for public-type access. |
+| `opens()` | Packages opened for deep reflective access at runtime. |
+| `uses()` | Services that the module looks up through the service mechanism. |
+| `provides()` | Services that the module provides along with implementation classes. |
+| `packages()` | Set of packages belonging to the module. |
+| `version()`, `rawVersion()` | Module version if declared in the descriptor. |
+| `mainClass()` | Declared main class if present. |
 
-Các thuộc tính phiên bản và main class là tùy chọn. Ứng dụng không nên suy ra phiên bản phát hành của sản phẩm chỉ từ `ModuleDescriptor.version()` nếu quá trình đóng gói không đặt module version rõ ràng.
+Version and main class attributes are optional. Applications should not infer a product's release version solely from `ModuleDescriptor.version()` unless the packaging process explicitly sets a module version.
 
-### `requires`, `exports` và `opens`
+### `requires`, `exports`, and `opens`
 
-- `requires` khai báo quan hệ phụ thuộc. `requires transitive` truyền khả năng đọc phụ thuộc đến các mô-đun phụ thuộc vào mô-đun hiện tại. `requires static` cho phép phụ thuộc chỉ cần có lúc biên dịch và có thể không hiện diện lúc chạy.
-- `exports` công khai package cho mã thuộc mô-đun khác truy cập các kiểu public. Nếu `targets()` rỗng, package được export không giới hạn tới các mô-đun khác; nếu có tên đích, đây là qualified export.
-- `opens` cho phép reflection sâu trên package trong thời gian chạy. `opens` không thay thế `exports`: một package có thể được mở để framework đọc/ghi thành viên bằng reflection mà không trở thành API compile-time công khai.
-- `open module` mở tất cả package cho reflection. `isOpen()` cho biết descriptor có modifier này; nó khác với việc chỉ mở một số package qua `opens`.
+- `requires` declares a dependency relationship. `requires transitive` propagates dependency readability to modules that depend on the current module. `requires static` allows a dependency to be required only at compile time and optionally absent at runtime.
+- `exports` exposes a package so code in other modules can access public types. If `targets()` is empty, the package is exported unqualified to other modules; if target names are present, it is a qualified export.
+- `opens` permits deep reflection on a package at runtime. `opens` does not replace `exports`: a package can be opened so frameworks can read/write members via reflection without becoming a public compile-time API.
+- `open module` opens all packages for reflection. `isOpen()` indicates whether the descriptor has this modifier; it differs from opening only selected packages via `opens`.
 
-Các tập `requires()`, `exports()`, `opens()`, `uses()` và `provides()` phản ánh descriptor đã biên dịch. Với mô-đun thông thường, descriptor cũng có thể hiển thị `java.base` là dependency có modifier `MANDATED`, dù dòng `requires java.base` không xuất hiện trong tệp nguồn.
+The `requires()`, `exports()`, `opens()`, `uses()`, and `provides()` sets reflect the compiled descriptor. For normal modules, the descriptor may also show `java.base` as a dependency with the `MANDATED` modifier, even though `requires java.base` does not appear in the source file.
 
-## 2. Tìm descriptor bằng ModuleFinder
+## 2. Finding descriptors with ModuleFinder
 
-`ModuleFinder.of(Path...)` tìm các mô-đun trong những vị trí được chỉ định, chẳng hạn modular JAR hoặc thư mục mô-đun đã biên dịch. `ModuleFinder.ofSystem()` tìm các mô-đun của JDK đang chạy. Mỗi kết quả là một `ModuleReference`; gọi `descriptor()` để lấy metadata.
+`ModuleFinder.of(Path...)` searches for modules in specified locations, such as modular JARs or compiled module directories. `ModuleFinder.ofSystem()` finds modules in the running JDK. Each result is a `ModuleReference`; call `descriptor()` to retrieve metadata.
 
-Ví dụ ngắn để đọc descriptor của mô-đun `java.sql` trong JDK hiện tại:
+Short example reading the descriptor of the `java.sql` module in the current JDK:
 
 ```java
 import java.lang.module.ModuleDescriptor;
@@ -42,7 +42,7 @@ import java.lang.module.ModuleFinder;
 
 ModuleDescriptor descriptor = ModuleFinder.ofSystem()
         .find("java.sql")
-        .orElseThrow(() -> new IllegalStateException("Không tìm thấy java.sql"))
+        .orElseThrow(() -> new IllegalStateException("java.sql not found"))
         .descriptor();
 
 System.out.println(descriptor.name());
@@ -50,11 +50,11 @@ System.out.println(descriptor.requires());
 System.out.println(descriptor.exports());
 ```
 
-Kết quả đầu tiên là `java.sql`. Các tập phụ thuộc và export phụ thuộc phiên bản JDK đang chạy, vì vậy nên đọc trực tiếp thay vì đóng đinh toàn bộ kết quả của một bản JDK vào chương trình.
+The first output is `java.sql`. Dependency and export sets depend on the running JDK version, so read them directly rather than hardcoding an entire JDK release's output into your program.
 
-## 3. Chương trình đọc descriptor từ modular JAR
+## 3. Program to read a descriptor from a modular JAR
 
-Ví dụ sau nhận một đường dẫn module path entry, tìm các mô-đun tại đó và in những phần chính của descriptor. Các tập được sắp xếp để kết quả dễ so sánh giữa các lần chạy.
+The following example takes a module path entry, locates modules there, and prints the key parts of each descriptor. Sets are sorted so output is easy to compare across runs.
 
 **ModuleDescriptorInspector.java**
 
@@ -142,9 +142,9 @@ public class ModuleDescriptorInspector {
 }
 ```
 
-### Tạo mô-đun mẫu để kiểm tra
+### Creating a sample module to inspect
 
-Tạo cấu trúc nguồn sau:
+Create the following source structure:
 
 ```text
 src/
@@ -183,7 +183,7 @@ public final class OrderRepository {
 }
 ```
 
-Trong PowerShell, chạy từ thư mục chứa `src`:
+In PowerShell, run from the directory containing `src`:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out, build | Out-Null
@@ -193,7 +193,7 @@ javac --release 17 ModuleDescriptorInspector.java
 java ModuleDescriptorInspector build/com.example.orders.jar
 ```
 
-Với mô-đun mẫu trên, kết quả của chương trình inspector là:
+With the sample module above, the inspector program output is:
 
 ```text
 Module: com.example.orders
@@ -217,30 +217,30 @@ Provides:
   (none)
 ```
 
-`java.base [MANDATED]` là dependency ngầm định của mô-đun thông thường. `java.sql []` là dependency được khai báo trực tiếp và không có modifier. `ALL` trong kết quả inspector có nghĩa `targets()` rỗng, tức export/open không giới hạn theo tên mô-đun đích.
+`java.base [MANDATED]` is the implicit dependency of a normal module. `java.sql []` is a directly declared dependency with no modifiers. `ALL` in the inspector output means `targets()` is empty, i.e., an unqualified export/open without specific target module names.
 
-## 4. Đọc descriptor khác với resolve và truy cập mô-đun
+## 4. Reading a descriptor differs from resolving and accessing a module
 
-`ModuleDescriptor` chỉ mô tả metadata của một mô-đun. Việc đọc thành công descriptor không chứng minh toàn bộ dependency đã được resolve, mô-đun đã được đưa vào runtime layer hoặc một lớp cụ thể có thể được truy cập. Quá trình tìm mô-đun, resolve đồ thị phụ thuộc và tạo `ModuleLayer` là các bước riêng của JPMS.
+`ModuleDescriptor` only describes a module's metadata. Successfully reading a descriptor does not prove that all dependencies have been resolved, that the module has been loaded into a runtime layer, or that a specific class can be accessed. Locating modules, resolving the dependency graph, and creating a `ModuleLayer` are separate JPMS steps.
 
-`ModuleReference.location()` có thể cung cấp URI vị trí mô-đun nếu có. `ModuleReference.open()` mở một `ModuleReader` để liệt kê hoặc đọc resource bên trong mô-đun. Dùng `ModuleReader` khi cần nội dung resource; dùng `descriptor()` khi cần metadata khai báo.
+`ModuleReference.location()` can supply the URI of the module's location if available. `ModuleReference.open()` opens a `ModuleReader` to list or read resources inside the module. Use `ModuleReader` when resource contents are needed; use `descriptor()` when declaration metadata is needed.
 
-Trong trường hợp đã có trực tiếp byte của tệp `module-info.class`, `ModuleDescriptor.read(InputStream)` hoặc overload nhận `ByteBuffer` có thể đọc descriptor ở mức thấp hơn. Với đường dẫn JAR hoặc module path, `ModuleFinder` thường phù hợp hơn vì nó tìm và tạo `ModuleReference` theo cơ chế của JPMS.
+When you already have the raw bytes of a `module-info.class` file, `ModuleDescriptor.read(InputStream)` or its `ByteBuffer` overload can read the descriptor at a lower level. For JAR paths or module paths, `ModuleFinder` is usually more suitable because it discovers and creates `ModuleReference` instances following JPMS rules.
 
-## 5. Công cụ dòng lệnh để kiểm tra nhanh
+## 5. Command-line tools for quick inspection
 
-- `jar --describe-module --file build/com.example.orders.jar` hiển thị descriptor được đóng gói trong JAR.
-- `java --module-path build/com.example.orders.jar --describe-module com.example.orders` yêu cầu runtime mô tả mô-đun theo module path đã chỉ định.
-- `java --describe-module java.sql` xem descriptor của mô-đun JDK có tên `java.sql` trong runtime hiện tại.
+- `jar --describe-module --file build/com.example.orders.jar` displays the descriptor packaged inside the JAR.
+- `java --module-path build/com.example.orders.jar --describe-module com.example.orders` asks the runtime to describe the module along the specified module path.
+- `java --describe-module java.sql` inspects the descriptor of the JDK module named `java.sql` in the current runtime.
 
-Các lệnh này hữu ích khi kiểm tra artifact trước khi chạy ứng dụng. Nếu kết quả khác với `module-info.java`, hãy kiểm tra đúng JAR vừa build, đường dẫn module path và artifact thực tế đang được chạy.
+These commands are useful when checking artifacts before running an application. If the result differs from `module-info.java`, verify the newly built JAR, the module path, and the actual artifact being executed.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common misconceptions
 
-1. **Xem `exports` và `opens` là tương đương:** `exports` phục vụ truy cập kiểu public giữa các mô-đun; `opens` phục vụ reflection sâu lúc chạy. Chỉ mở package khi framework hoặc use case thực sự cần.
-2. **Coi descriptor là kết quả resolve:** descriptor ghi lại khai báo của một mô-đun riêng lẻ. Muốn biết đồ thị đã resolve, cần kiểm tra `Configuration` hoặc `ModuleLayer` tương ứng.
-3. **Giả định luôn có version hoặc main class:** cả hai trường đều có thể vắng mặt. Hãy xử lý `Optional` thay vì gọi `get()` vô điều kiện.
-4. **Chỉ kiểm tra tên mô-đun:** khi chẩn đoán lỗi truy cập, cần xem cả `requires`, `exports`, `opens` và module đích. Tên mô-đun đúng chưa đủ để chứng minh package được phép truy cập.
-5. **Tự đọc cấu trúc nhị phân thay vì dùng API:** `module-info.class` có cấu trúc class-file riêng. Dùng `ModuleFinder` và `ModuleDescriptor` để tránh phụ thuộc vào chi tiết định dạng.
+1. **Treating `exports` and `opens` as equivalent:** `exports` serves public-type access across modules; `opens` serves deep reflection at runtime. Only open packages when a framework or use case genuinely requires it.
+2. **Treating a descriptor as a resolution result:** a descriptor records the declarations of an individual module. To inspect a resolved graph, examine the corresponding `Configuration` or `ModuleLayer`.
+3. **Assuming version or main class are always present:** either field may be absent. Handle `Optional` rather than calling `get()` unconditionally.
+4. **Checking only the module name:** when diagnosing access errors, inspect `requires`, `exports`, `opens`, and target modules together. A matching module name alone does not prove a package is accessible.
+5. **Parsing binary structures manually instead of using the API:** `module-info.class` has its own class-file structure. Use `ModuleFinder` and `ModuleDescriptor` to avoid depending on format details.
 
-Khi xây dựng công cụ kiểm tra dependency, audit module path hoặc chẩn đoán lỗi encapsulation, có thể dùng `ModuleDescriptor` làm nguồn metadata có cấu trúc. Nên ghi nhận cả tên mô-đun, các quan hệ `requires`, phạm vi `exports`/`opens` và nguồn JAR đang được kiểm tra để kết quả có thể đối chiếu với artifact triển khai.
+When building dependency checking tools, module path audits, or encapsulation error diagnostics, `ModuleDescriptor` can serve as a structured source of metadata. Record the module name, `requires` relationships, `exports`/`opens` scopes, and the JAR source being inspected so results can be cross-checked against deployed artifacts.

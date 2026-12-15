@@ -1,41 +1,41 @@
-# `Files` trong Java: Tạo tệp tạm và quản lý việc dọn dẹp
+# `Files` in Java: Creating Temporary Files and Managing Cleanup
 
-## 1. Mục tiêu: tài nguyên tạm phải có vòng đời rõ ràng
+## 1. Goal: Temporary Resources Must Have a Clear Lifecycle
 
-Ứng dụng Java cần tệp tạm (*temporary file*) khi tạo nội dung trung gian trước lúc xuất báo cáo, xử lý upload, giải nén trong vùng làm việc biệt lập, chuẩn bị dữ liệu cho thư viện chỉ nhận đường dẫn tệp hoặc thực hiện kiểm thử có thao tác I/O. Tệp tạm vẫn là **một tệp thật trên hệ thống tệp**, có thể chiếm dung lượng, chứa dữ liệu nhạy cảm và bị giữ lại nếu chương trình không dọn dẹp.
+Java applications need temporary files when generating intermediate content before exporting reports, handling uploads, extracting archives in an isolated workspace, preparing data for libraries that only accept file paths, or running tests involving I/O operations. A temporary file is still **a real file on the file system**—it can consume disk space, contain sensitive data, and remain behind if the program does not clean it up.
 
-Java cung cấp các API chuẩn của `java.nio.file.Files`:
+Java provides the standard APIs in `java.nio.file.Files`:
 
-- `Files.createTempFile(prefix, suffix)`: tạo **tệp rỗng** có tên do provider sinh ra trong thư mục tạm mặc định.
-- `Files.createTempFile(dir, prefix, suffix)`: tạo tệp tạm **bên trong thư mục được chỉ định**.
-- `Files.createTempDirectory(prefix)`: tạo **thư mục tạm rỗng** ở thư mục tạm mặc định.
-- `Files.createTempDirectory(dir, prefix)`: tạo thư mục tạm rỗng bên trong `dir`.
-- `Files.delete(path)`: xóa đối tượng được chỉ định; báo lỗi nếu không xóa được.
-- `Files.deleteIfExists(path)`: xóa nếu tồn tại; trả `false` nếu không tồn tại, nhưng **vẫn có thể ném `IOException`** nếu thao tác xóa thất bại.
+- `Files.createTempFile(prefix, suffix)`: creates an **empty file** with a provider-generated name in the default temporary directory.
+- `Files.createTempFile(dir, prefix, suffix)`: creates a temporary file **inside the specified directory**.
+- `Files.createTempDirectory(prefix)`: creates an **empty temporary directory** in the default temporary directory.
+- `Files.createTempDirectory(dir, prefix)`: creates an empty temporary directory inside `dir`.
+- `Files.delete(path)`: deletes the specified entry; throws an error if deletion fails.
+- `Files.deleteIfExists(path)`: deletes if it exists; returns `false` if it does not exist, yet **can still throw `IOException`** if deletion fails.
 
-**Điều quyết định tính đúng:** `createTempFile`/**`createTempDirectory` không tự đăng ký xóa khi hết phương thức hoặc khi JVM dừng**. Mã tạo tệp phải có kế hoạch dọn dẹp **trong cả trường hợp thành công và thất bại**.
+**What determines correctness:** `createTempFile`/`createTempDirectory` **do not automatically schedule deletion when the method returns or when the JVM stops**. Code that creates files must have a cleanup plan **for both success and failure paths**.
 
-Ví dụ tư duy vòng đời:
+Lifecycle mental model example:
 
 ```text
-Tạo tệp/không gian tạm
+Create temporary file/workspace
         ↓
-Ghi / đọc / xử lý dữ liệu
+Write / read / process data
         ↓
-Đóng tất cả stream, channel, reader, writer đang mở
+Close all open streams, channels, readers, writers
         ↓
-Xóa các tệp con và thư mục con (nếu có)
+Delete child files and subdirectories (if any)
         ↓
-Xóa thư mục tạm gốc
+Delete the root temporary directory
         ↓
-Xác nhận đã dọn sạch hoặc báo lỗi dọn dẹp
+Verify clean state or report cleanup error
 ```
 
-Trong bài này, ví dụ chạy bằng **Java 17+**, chỉ dùng JDK chuẩn. Các phương thức `Files.createTempFile`, `createTempDirectory`, `delete`, `walkFileTree` đã có từ Java 7 và vẫn còn được sử dụng trong Java hiện đại; `Files.writeString`/`readString` là tiện ích có từ Java 11.
+In this lesson, examples run on **Java 17+**, using only the standard JDK. `Files.createTempFile`, `createTempDirectory`, `delete`, and `walkFileTree` have existed since Java 7 and are still used in modern Java; `Files.writeString`/`readString` are utilities added in Java 11.
 
-## 2. Tạo một tệp tạm bằng `Files.createTempFile`
+## 2. Creating a Temporary File with `Files.createTempFile`
 
-### 2.1. Tạo trong thư mục tạm mặc định
+### 2.1. Creating in the Default Temporary Directory
 
 ```java
 import java.nio.file.Files;
@@ -44,32 +44,32 @@ import java.nio.file.Path;
 Path temp = Files.createTempFile("report-", ".txt");
 ```
 
-Đoạn này là **mã minh họa bên trong phương thức có xử lý `IOException`**. Nếu thành công, `temp` đại diện một **tệp rỗng đã được tạo thật** với tên có phần bắt đầu là `report-` và kết thúc là `.txt` theo quy tắc provider.
+This is **illustrative code inside a method with `IOException` handling**. If successful, `temp` represents an **actual created empty file** whose name starts with `report-` and ends with `.txt` according to provider rules.
 
-Ví dụ một tên có thể xuất hiện:
+Example of a name that may appear:
 
 ```text
 /tmp/report-482173106824536789.txt
 ```
 
-**Không có tên nào cố định hoặc được bảo đảm giống ví dụ:** phần tên được sinh là chi tiết triển khai, đường dẫn thư mục tạm phụ thuộc hệ điều hành và cấu hình môi trường. Khi viết test, hãy kiểm tra thuộc tính (ví dụ `Files.isRegularFile(temp)`), không hard-code toàn bộ đường dẫn được tạo.
+**No fixed name is guaranteed to match the example:** the generated portion is an implementation detail, and the temporary directory path depends on the operating system and environment configuration. When writing tests, inspect properties (such as `Files.isRegularFile(temp)`), rather than hard-coding the entire generated path.
 
-Thông số:
+Parameters:
 
-| Tham số | Ví dụ | Vai trò |
+| Parameter | Example | Role |
 | --- | --- | --- |
-| `prefix` | `"report-"` | Gợi ý tiền tố tên tệp để nhận biết mục đích |
-| `suffix` | `".txt"` | Gợi ý hậu tố hoặc đuôi tên tệp |
-| `dir` (tùy overload) | `Path` tới thư mục đã tồn tại | Nơi tạo tệp tạm |
-| `attrs` (tùy overload) | `FileAttribute<?>...` | Thuộc tính cần thiết lập khi tạo, nếu provider hỗ trợ |
+| `prefix` | `"report-"` | Filename prefix hint to identify purpose |
+| `suffix` | `".txt"` | Filename suffix or extension hint |
+| `dir` (depending on overload) | `Path` to an existing directory | Where to create the temporary file |
+| `attrs` (depending on overload) | `FileAttribute<?>...` | Attributes to set upon creation, if supported by provider |
 
-Theo API `Files`, `prefix` có thể là `null` và `suffix` có thể là `null` (nếu `suffix` là `null`, giá trị mặc định thường là `.tmp`); các ràng buộc tên cụ thể phụ thuộc file-system provider. Không nhầm với một số yêu cầu cũ của `java.io.File.createTempFile`, trong đó prefix phải dài ít nhất ba ký tự.
+According to the `Files` API, `prefix` can be `null` and `suffix` can be `null` (if `suffix` is `null`, the default is typically `.tmp`); specific naming constraints depend on the file-system provider. Do not confuse this with certain legacy requirements of `java.io.File.createTempFile`, where the prefix had to be at least three characters long.
 
-`Files.createTempFile` tạo tệp mới chưa tồn tại trước lời gọi đó. **Không cần tự tạo tên ngẫu nhiên rồi `Files.exists` trước khi tạo**: cách “check rồi create” không nguyên tử, có thể có cạnh tranh giữa tiến trình và rủi ro tên bị chiếm.
+`Files.createTempFile` creates a new file that did not exist prior to that call. **There is no need to generate a random name yourself and call `Files.exists` before creating**: the "check-then-create" approach is not atomic, introduces race conditions between processes, and risks name collisions.
 
-### 2.2. Tạo trong thư mục ứng dụng kiểm soát
+### 2.2. Creating in an Application-Controlled Directory
 
-Khi cần tệp tạm cùng vùng làm việc hoặc cùng filesystem với dữ liệu đích:
+When you need a temporary file in the same working area or on the same filesystem as the target data:
 
 ```java
 Path workDir = Path.of("work-area");
@@ -79,28 +79,28 @@ Path temp = Files.createTempFile(
         workDir, "render-", ".partial");
 ```
 
-Đây là **đoạn minh họa** có import `java.nio.file.Files` và `Path`, không phải chương trình chạy độc lập.
+This is an **illustrative snippet** with imports for `java.nio.file.Files` and `Path`, not a standalone runnable program.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `Files.createDirectories(workDir)` tạo cây thư mục cha nếu cần, nhưng **không tự khiến workDir trở thành tạm** và không tự dọn thư mục.
-- `Files.createTempFile(workDir, ...)` **tạo ngay** một tệp mới trong `workDir`. Không thêm `.resolve("render.tmp")` rồi tự ghi đè tên chung.
-- Tạo tệp trung gian cùng filesystem với tệp đích có thể hữu ích cho các quy trình cần chuyển tệp bằng `Files.move`; nhưng **`ATOMIC_MOVE` có được hỗ trợ hay không vẫn phụ thuộc provider/filesystem** và phải xử lý lỗi.
-- Nếu thư mục nằm trong vùng do các thành phần khác dùng, chỉ xóa **đúng path mà bạn sở hữu**, không xóa bừa toàn bộ `workDir`.
+- `Files.createDirectories(workDir)` creates the parent directory tree if needed, but **does not turn `workDir` itself into a temporary resource** and does not auto-clean the directory.
+- `Files.createTempFile(workDir, ...)` **immediately creates** a new file inside `workDir`. Do not append `.resolve("render.tmp")` and overwrite a shared fixed name.
+- Creating an intermediate file on the same filesystem as the target file can be useful for workflows moving files via `Files.move`; however, **whether `ATOMIC_MOVE` is supported still depends on the provider/filesystem**, and errors must be handled.
+- If the directory resides in an area used by other components, delete **only the exact path you own**—do not recklessly delete the entire `workDir`.
 
-### 2.3. Prefix/suffix không phải chính sách bảo mật
+### 2.3. Prefix/Suffix Are Not a Security Policy
 
-Chọn prefix gợi nghĩa như `"upload-"` hoặc `"invoice-"` giúp log dễ đọc, nhưng không nên nhét **mật khẩu, mã khách hàng, token, email hoặc thông tin nhạy cảm** vào tên tệp. Tên và đường dẫn có thể xuất hiện trong log, danh sách thư mục, thông tin lỗi hoặc công cụ giám sát.
+Choosing descriptive prefixes like `"upload-"` or `"invoice-"` makes logs easier to read, but you should not embed **passwords, customer IDs, tokens, emails, or sensitive information** into filenames. Names and paths may appear in logs, directory listings, error messages, or monitoring tools.
 
-Tệp mới không nhất thiết có quyền truy cập giống mọi hệ điều hành; `Files.createTempFile` theo API có thể áp quyền mặc định chặt hơn một số cách tạo tệp cũ. Tuy nhiên, **không coi điều đó là lời hứa tuyệt đối rằng mọi tệp tạm mặc định chỉ mình ứng dụng đọc được**. Khi xử lý dữ liệu nhạy cảm, phải kiểm tra quyền truy cập thực tế và cấu hình vùng tạm theo hệ điều hành/provider.
+New files do not necessarily have identical access permissions across all operating systems; per the API, `Files.createTempFile` may apply stricter default permissions than some older file-creation approaches. However, **do not treat that as an absolute promise that every temporary file is readable only by the application by default**. When handling sensitive data, inspect actual permissions and configure the temporary location per the OS/provider.
 
-## 3. Tạo một thư mục tạm riêng cho cả tác vụ
+## 3. Creating a Dedicated Temporary Directory for an Entire Task
 
-### 3.1. Vì sao không chỉ tạo từng tệp ở thư mục tạm toàn cục?
+### 3.1. Why Not Just Create Individual Files in the Global Temp Directory?
 
-Một tác vụ có thể sinh nhiều tệp đầu ra, bản ghi phụ, thư mục con, ảnh hoặc kết quả giải nén. Nếu mọi file nằm chung trong thư mục tạm của OS, việc xác định **file nào thuộc về tác vụ nào** dễ sai.
+A task may produce multiple output files, auxiliary records, subdirectories, images, or extracted contents. If every file sits together in the OS temp directory, determining **which file belongs to which task** easily goes wrong.
 
-Giải pháp thường rõ ràng hơn:
+A clearer solution is usually:
 
 ```java
 Path workspace = Files.createTempDirectory("job-");
@@ -115,34 +115,34 @@ Path second = Files.createTempFile(
         nested, "preview-", ".png");
 ```
 
-Đây là **đoạn minh họa**, cần bao quanh bằng cơ chế cleanup sẽ trình bày sau.
+This is an **illustrative snippet**, which should be wrapped in a cleanup mechanism presented below.
 
-Lợi ích:
+Benefits:
 
-- Mỗi tác vụ có một **root riêng** (tên do `Files` tạo).
-- Tất cả tệp con nằm trong root do tác vụ sở hữu, dễ xác định phạm vi xóa.
-- Không cần tìm và xóa theo wildcard trong thư mục tạm chung của hệ điều hành.
-- Các tác vụ đồng thời ít có nguy cơ đụng tên file.
-- Có thể tổ chức dữ liệu theo cây con, miễn có chiến lược dọn dẹp **đệ quy**.
+- Each task gets its own **dedicated root** (named by `Files`).
+- All child files reside under the task-owned root, making deletion scope easy to determine.
+- No need to search and delete using wildcards in the shared OS temporary directory.
+- Concurrent tasks have much lower risk of filename collisions.
+- Data can be organized into a subtree, provided there is a **recursive** cleanup strategy.
 
-**Đừng nhầm `Files.createTempDirectory(...)` với “tạo thư mục sẽ tự biến mất khi task xong”.** Nó tạo **đúng một thư mục mới**, không quản lý vòng đời về sau.
+**Do not confuse `Files.createTempDirectory(...)` with "creating a directory that vanishes automatically when the task finishes".** It creates **exactly one new directory** and does not manage its subsequent lifecycle.
 
-### 3.2. Thư mục tạm phải tồn tại nếu dùng overload nhận `dir`
+### 3.2. The Parent Temp Directory Must Exist When Using `dir` Overloads
 
-`Files.createTempFile(dir, prefix, suffix)` và `Files.createTempDirectory(dir, prefix)` yêu cầu `dir` là một thư mục có thể dùng được theo filesystem provider. Chúng không thay thế `Files.createDirectories(dir)` để tự dựng mọi thư mục cha.
+`Files.createTempFile(dir, prefix, suffix)` and `Files.createTempDirectory(dir, prefix)` require `dir` to be an existing usable directory according to the filesystem provider. They do not replace `Files.createDirectories(dir)` to automatically build missing parent directories.
 
-Nếu truyền một `dir` không tồn tại, không có quyền hoặc bị thay đổi đồng thời, có thể nhận `IOException`. Không dùng tên path cố định trong một thư mục chia sẻ rồi mặc định tác vụ luôn được tạo thành công.
+Passing a non-existent `dir`, lacking permissions, or encountering concurrent modification can throw `IOException`. Do not use fixed path names in a shared directory and assume the task directory creation will always succeed.
 
-## 4. Mẫu tối thiểu đúng: `try`/`finally` và `deleteIfExists`
+## 4. Minimal Correct Pattern: `try`/`finally` and `deleteIfExists`
 
-Nếu chỉ có **một tệp tạm** và công việc đơn giản, mẫu dễ đọc là:
+If there is only **a single temporary file** and simple work, a readable pattern is:
 
 ```java
 Path temp = Files.createTempFile("notes-", ".txt");
 
 try {
     Files.writeString(
-            temp, "Nội dung tạm", StandardCharsets.UTF_8);
+            temp, "Temporary content", StandardCharsets.UTF_8);
 
     String text = Files.readString(
             temp, StandardCharsets.UTF_8);
@@ -153,34 +153,34 @@ try {
 }
 ```
 
-Đây là **mã minh họa trong một phương thức** có `throws IOException` hoặc xử lý lỗi phù hợp; cần import `Files`, `Path` và `StandardCharsets`.
+This is **illustrative code inside a method** with `throws IOException` or appropriate error handling; it requires imports for `Files`, `Path`, and `StandardCharsets`.
 
-- Nếu tạo tệp **thất bại**, chương trình chưa có path mới thành công để xóa. Nếu tạo thành công thì biến `temp` đã giữ đúng path của tệp mới.
-- Mọi câu lệnh **bên trong `try`** có thể hoàn tất hoặc ném exception; `finally` vẫn được chạy theo ngữ nghĩa Java khi luồng điều khiển rời khối bình thường.
-- `deleteIfExists` làm mã cleanup dễ chịu hơn nếu file đã bị xóa trước đó, nhưng **không biến lỗi quyền, file đang bị khóa hay I/O thành thành công giả**. Nếu xóa thất bại, nó có thể ném `IOException`.
-- Không “dọn dẹp” bằng cách đoán lại tên file tạm. Chỉ xóa **đúng `Path` mà API tạo trả về**.
+- If file creation **fails**, the program does not yet have a successfully created path to delete. If creation succeeds, `temp` already holds the exact path of the new file.
+- Statements **inside `try`** can complete normally or throw an exception; `finally` still executes per Java semantics when control leaves the block normally.
+- `deleteIfExists` makes cleanup code more tolerant if the file was already removed beforehand, but **does not turn permission errors, locked files, or I/O failures into false successes**. If deletion fails, it can throw `IOException`.
+- Do not "clean up" by guessing the temporary filename again. Delete **only the exact `Path` returned by the creation API**.
 
-**Giới hạn:** nếu công việc trong `try` ném lỗi A và `Files.deleteIfExists` trong `finally` ném lỗi B, B có thể **che mất exception A**. Với ứng dụng cần giữ đủ lỗi để chẩn đoán, dùng một lớp tài nguyên do mình sở hữu đóng theo `AutoCloseable` hoặc xử lý suppressed exception có chủ đích (mục 7).
+**Limitation:** If work inside `try` throws error A and `Files.deleteIfExists` inside `finally` throws error B, B can **mask exception A**. For applications that need to preserve all errors for diagnostics, use an owned resource class closed via `AutoCloseable` or handle suppressed exceptions intentionally (Section 7).
 
-### 4.1. `delete` hay `deleteIfExists`?
+### 4.1. `delete` or `deleteIfExists`?
 
-| API | Nếu path không tồn tại | Nếu xóa thành công | Nếu không xóa được do I/O/quyền |
+| API | If path does not exist | If deletion succeeds | If deletion fails due to I/O/permissions |
 | --- | --- | --- | --- |
-| `Files.delete(path)` | Ném `NoSuchFileException` hoặc lỗi tương ứng | Trả về bình thường | Ném `IOException` |
-| `Files.deleteIfExists(path)` | Trả `false` | Trả `true` | **Vẫn có thể ném `IOException`** |
+| `Files.delete(path)` | Throws `NoSuchFileException` or equivalent error | Returns normally | Throws `IOException` |
+| `Files.deleteIfExists(path)` | Returns `false` | Returns `true` | **Can still throw `IOException`** |
 
-Dùng `delete` khi **thiếu tệp** là một vi phạm invariant cần phát hiện; dùng `deleteIfExists` khi việc tệp đã biến mất là trường hợp có thể chấp nhận. **Không bỏ qua kết quả/lỗi xóa** nếu việc dọn sạch là yêu cầu quan trọng của ứng dụng.
+Use `delete` when **a missing file** is an invariant violation that must be detected; use `deleteIfExists` when the file already having disappeared is an acceptable case. **Do not ignore deletion results/errors** if clean removal is an important application requirement.
 
-### 4.2. Không nhầm xóa path với đóng stream
+### 4.2. Do Not Confuse Deleting a Path with Closing a Stream
 
-`Path` chỉ đại diện **tên đường dẫn**, **không triển khai `AutoCloseable`**. Vì vậy:
+`Path` only represents a **path name** and **does not implement `AutoCloseable`**. Therefore:
 
 ```java
-// Không hợp lệ: Path không phải AutoCloseable
+// Invalid: Path is not AutoCloseable
 // try (Path temp = Files.createTempFile("a-", ".tmp")) { ... }
 ```
 
-Nếu bạn mở `InputStream`, `OutputStream` hoặc `BufferedReader` từ tệp, `try-with-resources` sẽ **đóng stream** khi kết thúc, nhưng **không tự xóa tệp**:
+If you open an `InputStream`, `OutputStream`, or `BufferedReader` on the file, `try-with-resources` will **close the stream** on exit, but **does not automatically delete the file**:
 
 ```java
 Path temp = Files.createTempFile("data-", ".txt");
@@ -190,34 +190,34 @@ try {
             temp, StandardCharsets.UTF_8)) {
         writer.write("hello");
     }
-    // writer đã đóng, nhưng tệp temp vẫn tồn tại.
+    // writer is closed, but the temp file still exists.
 } finally {
     Files.deleteIfExists(temp);
 }
 ```
 
-Đây là đoạn minh họa Java 17+ với `var` và các import phù hợp. Dù `close()` của stream có thể ném lỗi, `finally` vẫn **cố xóa** tệp. Nếu cả đóng stream và xóa tệp đều lỗi, cần quản lý exception như mục 7 để giữ nguyên nguyên nhân chính.
+This is a Java 17+ illustrative snippet with `var` and appropriate imports. Even if the stream's `close()` throws an error, `finally` still **attempts to delete** the file. If both closing the stream and deleting the file fail, manage exceptions as described in Section 7 to preserve the primary cause.
 
-## 5. Thư mục tạm có nội dung: xóa từ tệp con tới thư mục cha
+## 5. Temporary Directories with Content: Delete from Child Files to Parent Directories
 
-### 5.1. Vì sao `Files.deleteIfExists(workspace)` thường chưa đủ?
+### 5.1. Why `Files.deleteIfExists(workspace)` Is Usually Not Enough
 
-`Files.delete` và `deleteIfExists` **không xóa đệ quy một thư mục có nội dung**. Khi `workspace` còn tệp hoặc thư mục con, có thể nhận `DirectoryNotEmptyException` hoặc `IOException` tương ứng.
+`Files.delete` and `deleteIfExists` **do not recursively delete a directory that has contents**. When `workspace` still contains files or subdirectories, you may receive `DirectoryNotEmptyException` or an equivalent `IOException`.
 
-Sai về ý định:
+Wrong in intent:
 
 ```java
 Path workspace = Files.createTempDirectory("job-");
 Files.writeString(workspace.resolve("result.txt"), "done");
 
-// Files.deleteIfExists(workspace); // thường lỗi: directory not empty
+// Files.deleteIfExists(workspace); // usually fails: directory not empty
 ```
 
-Đây là đoạn minh họa. Ngay cả khi có `Files.deleteIfExists(workspace)` trong `finally`, **chỉ gọi một lần ở root không tự xóa hết cây thư mục**.
+This is an illustrative snippet. Even with `Files.deleteIfExists(workspace)` in `finally`, **calling it once on the root does not automatically delete the entire directory tree**.
 
-Muốn xóa an toàn theo quan hệ cha/con, cần xóa **các tệp trước**, rồi mới xóa **thư mục chứa chúng**. Java có `Files.walkFileTree` cho mục đích này.
+To delete safely following parent/child relationships, you must delete **the files first**, then **their containing directories**. Java provides `Files.walkFileTree` for this purpose.
 
-### 5.2. Dùng `Files.walkFileTree` cùng `SimpleFileVisitor`
+### 5.2. Using `Files.walkFileTree` with `SimpleFileVisitor`
 
 ```java
 static void deleteTree(Path root) throws IOException {
@@ -245,55 +245,55 @@ static void deleteTree(Path root) throws IOException {
 }
 ```
 
-Đây là **phương thức minh họa bên trong một lớp**, cần import `java.nio.file.Files`, `Path`, `SimpleFileVisitor`, `FileVisitResult`, `java.nio.file.attribute.BasicFileAttributes` và `java.io.IOException`. Chương trình chạy độc lập ở mục 10 dùng cùng logic này.
+This is an **illustrative method inside a class**, requiring imports for `java.nio.file.Files`, `Path`, `SimpleFileVisitor`, `FileVisitResult`, `java.nio.file.attribute.BasicFileAttributes`, and `java.io.IOException`. The standalone program in Section 10 uses this same logic.
 
-Cơ chế:
+Mechanism:
 
-1. `walkFileTree` đi vào cây thư mục theo cách traversal được API quy định.
-2. `visitFile` được gọi khi gặp file; callback xóa file rồi trả `CONTINUE`.
-3. `postVisitDirectory` chạy sau khi xử lý các mục con; callback xóa thư mục **khi đã rỗng**.
-4. Nếu việc duyệt thư mục có lỗi, tham số `error` có thể khác `null`; phải xử lý hoặc ném lại, **không coi kết quả thành công khi chưa chắc đã duyệt hết**.
-5. Nếu không xóa được một mục, `Files.delete` ném `IOException`; việc cleanup có thể dừng và **còn sót một phần cây**.
+1. `walkFileTree` traverses the directory tree according to the API-defined traversal order.
+2. `visitFile` is called when encountering a file; the callback deletes the file and returns `CONTINUE`.
+3. `postVisitDirectory` runs after processing child entries; the callback deletes the directory **once it is empty**.
+4. If an error occurs while traversing the directory, the `error` parameter can be non-`null`; it must be handled or rethrown—**do not treat the result as successful when full traversal is uncertain**.
+5. If deleting an entry fails, `Files.delete` throws `IOException`; cleanup may stop and **leave a partial tree behind**.
 
-**Không nên tự viết `Files.list(root)` rồi xóa root trước**, hoặc chỉ sắp xếp chuỗi đường dẫn theo độ dài để giả định luôn đúng; cấu trúc cây và lỗi duyệt cần được xử lý đúng.
+**Do not manually write `Files.list(root)` and delete root first**, or just sort path strings by length assuming it is always right; tree structure and traversal errors must be handled properly.
 
-### 5.3. Kiểm soát phạm vi xóa: chỉ xóa workspace của mình
+### 5.3. Controlling Deletion Scope: Delete Only Your Own Workspace
 
-`deleteTree(root)` là một phép toán **phá hủy dữ liệu**. Đừng gọi nó trên:
+`deleteTree(root)` is a **data-destructive** operation. Do not call it on:
 
-- Thư mục tạm chung của hệ điều hành (ví dụ toàn bộ thư mục tạm mặc định).
-- `Path.of(".")` hay thư mục hiện hành.
-- Một path tự ráp từ dữ liệu người dùng chưa được xác minh.
-- Thư mục dự án chứa nội dung không do tác vụ tạo.
-- Một thư mục có thể đang được tiến trình khác sở hữu.
+- The OS shared temporary directory (for example, the entire default temp directory).
+- `Path.of(".")` or the current working directory.
+- A path assembled from unverified user data.
+- A project directory containing content not created by the task.
+- A directory that may be owned by another process.
 
-**Mô hình an toàn:** `Files.createTempDirectory("job-")` tạo một root riêng; truyền **chính Path trả về** cho đối tượng quản lý vòng đời; chỉ xóa root đó khi đối tượng kết thúc. Với các tác vụ đồng thời, mỗi tác vụ có root riêng.
+**Safe model:** `Files.createTempDirectory("job-")` creates an isolated root; pass **that exact returned `Path`** to the lifecycle manager; delete only that root when the task ends. For concurrent tasks, each task gets its own root.
 
-### 5.4. Symbolic link và file ngoài root
+### 5.4. Symbolic Links and Files Outside the Root
 
-`Files.walkFileTree(root, visitor)` với overload thông thường **không bật `FOLLOW_LINKS`**, nên nó không tự đi theo các symbolic link trỏ sang thư mục ngoài như một subtree cần duyệt. Khi gặp symbolic link trong cây, visitor xử lý **link như một file entry** và lời gọi `Files.delete(link)` xóa bản thân link, không xóa đối tượng đích.
+The standard overload `Files.walkFileTree(root, visitor)` **does not enable `FOLLOW_LINKS`**, so it does not automatically follow symbolic links pointing to external directories as subtrees to traverse. When encountering a symbolic link in the tree, the visitor treats **the link as a file entry**, and calling `Files.delete(link)` deletes the link itself, not the target object.
 
-Đây là hành vi có ích cho cleanup workspace, nhưng **không biến thao tác thành sandbox chống mọi tấn công**: file hoặc symlink có thể bị tiến trình khác thay đổi trong lúc duyệt; quyền hoặc provider cũng có thể ảnh hưởng hành vi. Với workspace chứa dữ liệu không tin cậy hoặc có sự thay đổi đồng thời, cần có chính sách bảo mật và cơ chế quyền/OS phù hợp. **Không dùng `FOLLOW_LINKS` tùy tiện khi xóa đệ quy**.
+This behavior is helpful for workspace cleanup, but **does not turn the operation into a sandbox impervious to all attacks**: files or symlinks can be modified by another process during traversal; permissions or providers can also affect behavior. For workspaces holding untrusted data or undergoing concurrent changes, appropriate security policies and OS/permission mechanisms are required. **Do not enable `FOLLOW_LINKS` indiscriminately during recursive deletion.**
 
-## 6. Kết hợp với `try-with-resources` để đóng tài nguyên và dọn tệp
+## 6. Combining with `try-with-resources` to Close Resources and Clean Up Files
 
-### 6.1. `try-with-resources` quản lý `AutoCloseable`, không quản lý `Path`
+### 6.1. `try-with-resources` Manages `AutoCloseable`, Not `Path`
 
-Trong Java:
+In Java:
 
 ```java
 try (InputStream in = Files.newInputStream(path)) {
-    // Đọc bytes...
+    // Read bytes...
 }
 ```
 
-Cấu trúc này **đóng `in`**, còn **path vẫn đại diện tệp trên hệ thống tệp**. Nếu tệp là tạm và phương thức có quyền sở hữu, phải **xóa riêng** sau khi stream đã đóng.
+This construct **closes `in`**, while **`path` still represents the file on the file system**. If the file is temporary and the method owns it, it must be **deleted separately** after the stream is closed.
 
-Đóng handle trước rồi xóa là chiến lược portable hơn; trên một số hệ điều hành, file đang mở có thể không xóa được, hoặc cách xóa file đang mở phụ thuộc implementation.
+Closing handles first and then deleting is the more portable strategy; on some operating systems, an open file cannot be deleted, or deleting an open file behaves in an implementation-dependent way.
 
-### 6.2. Tạo một tài nguyên sở hữu thư mục tạm
+### 6.2. Creating a Resource That Owns the Temporary Directory
 
-Để tránh quên cleanup khi có exception hoặc `return`, có thể gói thư mục tạm vào một đối tượng `AutoCloseable`:
+To avoid forgetting cleanup on an exception or `return`, you can wrap the temporary directory in an `AutoCloseable` object:
 
 ```java
 static final class TempWorkspace implements AutoCloseable {
@@ -310,7 +310,7 @@ static final class TempWorkspace implements AutoCloseable {
 }
 ```
 
-Đây là **thành phần minh họa**, không phải chương trình độc lập. Nó chỉ chứa **root mà constructor đã tạo**. Khi đưa đối tượng này vào `try-with-resources`:
+This is an **illustrative component**, not a standalone program. It holds only **the root created by its constructor**. When placed in `try-with-resources`:
 
 ```java
 try (TempWorkspace workspace = new TempWorkspace()) {
@@ -320,39 +320,39 @@ try (TempWorkspace workspace = new TempWorkspace()) {
     Files.writeString(
             file, "intermediate", StandardCharsets.UTF_8);
 
-    // Xử lý dữ liệu...
+    // Process data...
 }
 ```
 
-Java gọi `workspace.close()` lúc rời khối, nên cleanup được **thử thực hiện trên cả đường thành công, exception và return**. Các đoạn code ở trên cần đặt trong lớp có `deleteTree(...)` và import tương ứng; mục 10 là chương trình đầy đủ.
+Java invokes `workspace.close()` upon exiting the block, so cleanup is **attempted across success, exception, and return paths**. The snippets above must reside in a class containing `deleteTree(...)` and the corresponding imports; Section 10 provides a complete program.
 
-**Đây không phải phép màu:** Nếu `close()` thất bại vì file đang bị dùng/không có quyền, chương trình vẫn phải xử lý exception và có thể còn dữ liệu trên ổ. Trách nhiệm của lớp là **thực thi cleanup và báo lỗi**, không phải cam kết rằng không thể xảy ra sự cố I/O.
+**This is no magic bullet:** If `close()` fails because a file is in use or permissions are missing, the program must still handle the exception and data may remain on disk. The class's responsibility is to **execute cleanup and report errors**, not to promise that I/O failures can never happen.
 
-### 6.3. Vì sao dùng custom `AutoCloseable` giúp bảo toàn exception?
+### 6.3. Why Does a Custom `AutoCloseable` Help Preserve Exceptions?
 
-Giả sử công việc ném `IOException("operation-failed")`, rồi cleanup trong `close()` cũng ném `IOException("cleanup-failed")`. Theo `try-with-resources`:
+Suppose the work throws `IOException("operation-failed")`, and then cleanup inside `close()` also throws `IOException("cleanup-failed")`. Under `try-with-resources`:
 
-- Lỗi của phần thân `try` là exception **chính**.
-- Lỗi `close()` được thêm vào `getSuppressed()` của exception chính.
-- Người gọi có thể kiểm tra **cả hai** để chẩn đoán.
+- The error from the `try` body is the **primary** exception.
+- The `close()` error is added to `getSuppressed()` on the primary exception.
+- The caller can inspect **both** for diagnostics.
 
-Ngược lại, nếu chỉ đặt `Files.delete(...)` trong `finally` mà không xử lý thêm, lỗi xóa có thể làm exception ban đầu bị che. Vì vậy **đóng tài nguyên bằng `try-with-resources` là lựa chọn hợp lý khi muốn sử dụng cơ chế suppressed exceptions của Java**.
+Conversely, simply putting `Files.delete(...)` in `finally` without extra handling can let the deletion error mask the original exception. Therefore, **closing resources with `try-with-resources` is a sound choice when you want to leverage Java's suppressed-exception mechanism**.
 
-### 6.4. Nếu không muốn tạo custom wrapper thì sao?
+### 6.4. What If You Don't Want to Create a Custom Wrapper?
 
-Với một tệp rất đơn giản, `try/finally` vẫn là giải pháp tốt. Không bắt buộc phải tạo hẳn một lớp cho mỗi tệp.
+For a very simple single file, `try/finally` remains a good solution. You are not required to create an entire class for every file.
 
-Hãy chọn theo yêu cầu:
+Choose according to requirements:
 
-- **Một tệp và thao tác ngắn:** `try/finally` với `Files.deleteIfExists`.
-- **Nhiều file và thư mục con:** một workspace tạm được sở hữu rõ, kèm một cleanup đệ quy.
-- **Luồng stream:** `try-with-resources` cho stream; cleanup file sau khi stream đóng.
-- **Cần bảo vệ exception chính:** custom `AutoCloseable` cho cleanup hoặc xử lý suppressed exception cẩn thận.
-- **File còn phải dùng sau khi method trả về:** không xóa ở cuối method; chuyển ownership và thời điểm cleanup rõ cho caller.
+- **One file and short operation:** `try/finally` with `Files.deleteIfExists`.
+- **Multiple files and subdirectories:** an explicitly owned temporary workspace paired with recursive cleanup.
+- **Streams:** `try-with-resources` for the stream; clean up the file after the stream closes.
+- **Need to protect the primary exception:** a custom `AutoCloseable` for cleanup or careful suppressed-exception handling.
+- **File still needed after the method returns:** do not delete at the end of the method; transfer ownership and cleanup timing explicitly to the caller.
 
-## 7. Lỗi khi dọn dẹp: không nuốt, không vô tình che lỗi nghiệp vụ
+## 7. Cleanup Errors: Do Not Swallow Them, Do Not Accidentally Mask Business Errors
 
-### 7.1. Khi `finally` cũng có lỗi
+### 7.1. When `finally` Also Fails
 
 ```java
 try {
@@ -362,36 +362,36 @@ try {
 }
 ```
 
-Đây là đoạn **minh họa**, với `doWork()` và `temp` đã được khai báo. Nếu `doWork()` ném lỗi A nhưng xóa `temp` ném lỗi B, Java có thể truyền B ra ngoài và caller không còn nhận A trực tiếp như mong muốn.
+This is an **illustrative snippet**, with `doWork()` and `temp` already declared. If `doWork()` throws error A but deleting `temp` throws error B, Java may propagate B outward and the caller no longer receives A directly as desired.
 
-Một hướng nâng cấp là đặt thao tác dọn trong `AutoCloseable` và dùng `try-with-resources` để Java tự quản lý **primary/suppressed**. Với code không thể dùng cách đó, cần xử lý lỗi xóa và gắn nó vào exception chính một cách tường minh nếu hệ thống yêu cầu. Không bắt exception rồi bỏ qua hoàn toàn vì “đó chỉ là file tạm”: rò rỉ tệp có thể tiêu thụ dung lượng hoặc giữ dữ liệu nhạy cảm.
+An improvement is placing the cleanup operation in `AutoCloseable` and using `try-with-resources` so Java manages **primary/suppressed** automatically. For code that cannot use that approach, handle the deletion error and attach it explicitly to the primary exception if required by the system. Never catch and completely ignore the exception just because "it's only a temp file": leaked files can exhaust disk space or leave sensitive data behind.
 
-### 7.2. Không phải cứ xóa lỗi là phải bỏ mất kết quả chính
+### 7.2. A Cleanup Error Does Not Always Mean Discarding the Primary Result
 
-Tùy nghiệp vụ, lỗi cleanup có thể được:
+Depending on business requirements, a cleanup error can be:
 
-- **Truyền ra** cho caller khi việc dọn sạch là yêu cầu bắt buộc.
-- **Gắn suppressed** vào exception chính nếu công việc cũng lỗi.
-- **Ghi log và lập lịch retry theo chính sách vận hành**, khi hệ thống quyết định lỗi cleanup không được làm thất bại kết quả công việc.
+- **Propagated** to the caller when clean removal is mandatory.
+- **Attached as suppressed** to the primary exception if the work itself also failed.
+- **Logged and scheduled for retry per operational policy**, when the system decides cleanup failure must not fail the primary job result.
 
-Chính sách phải được quy định rõ: một công việc xuất báo cáo thành công nhưng không xóa tệp trung gian nhạy cảm có thể là **lỗi nghiêm trọng**, không nên luôn chỉ ghi debug log.
+The policy must be explicitly defined: a report-export job that succeeds yet fails to delete a sensitive intermediate file can be a **critical error**, and should not routinely be logged only at debug level.
 
-### 7.3. Test failure path, không chỉ success path
+### 7.3. Test the Failure Path, Not Only the Success Path
 
-Tối thiểu cần một phép thử:
+At minimum, include a test that:
 
-1. Tạo tệp tạm thành công.
-2. Ghi nội dung trung gian.
-3. Ném `IOException` giả lập từ thân công việc.
-4. Xác nhận root do tác vụ sở hữu đã được dọn sau khi exception đi ra.
-5. Xác nhận exception gốc vẫn giữ nguyên.
-6. Nếu `close()`/cleanup cũng lỗi, kiểm tra `getSuppressed()`.
+1. Creates the temporary file successfully.
+2. Writes intermediate content.
+3. Throws a simulated `IOException` from the task body.
+4. Verifies the task-owned root has been cleaned up after the exception propagates.
+5. Verifies the original exception is preserved intact.
+6. If `close()`/cleanup also fails, checks `getSuppressed()`.
 
-Không nên test bằng cách để tệp tạm **thật** bị khóa lâu hoặc phá quyền truy cập của thư mục người dùng. Đối với logic exception, một `AutoCloseable` giả có `close()` ném lỗi giúp kiểm chứng sạch và an toàn.
+Do not test by leaving a **real** temp file locked long-term or breaking permissions on user directories. For exception logic, a fake `AutoCloseable` whose `close()` throws an error verifies behavior cleanly and safely.
 
-## 8. `DELETE_ON_CLOSE`: tiện nhưng không phải bảo đảm tuyệt đối
+## 8. `DELETE_ON_CLOSE`: Convenient, Not an Absolute Guarantee
 
-`StandardOpenOption.DELETE_ON_CLOSE` (Java 7+) yêu cầu provider **cố gắng xóa** file khi handle mở với option đó được đóng. Ví dụ:
+`StandardOpenOption.DELETE_ON_CLOSE` (Java 7+) asks the provider to **attempt to delete** the file when the handle opened with that option is closed. Example:
 
 ```java
 Path temp = Files.createTempFile("stream-", ".bin");
@@ -404,53 +404,53 @@ try (OutputStream out = Files.newOutputStream(
 }
 ```
 
-Đây là **đoạn minh họa** có import `java.nio.file.Files`, `Path`, `StandardOpenOption` và `java.io.OutputStream`. Tệp đã được tạo trước, nên không dùng `CREATE_NEW` cho lần mở ghi này; nếu cần ghi đè toàn bộ dữ liệu hãy chọn `TRUNCATE_EXISTING` rõ ràng.
+This is an **illustrative snippet** with imports for `java.nio.file.Files`, `Path`, `StandardOpenOption`, and `java.io.OutputStream`. The file was already created beforehand, so `CREATE_NEW` is not used for this write open; if you need to overwrite all data, choose `TRUNCATE_EXISTING` explicitly.
 
-Tài liệu Java API nêu rõ:
+Java API documentation explicitly notes:
 
-- Đây là **best effort**, có nhiều chi tiết triển khai phụ thuộc provider.
-- Mục đích chính là file làm việc của **một JVM**; không nên dùng khi file được nhiều thực thể mở đồng thời.
-- Nếu `close()` không được gọi, provider có thể cố xóa khi JVM kết thúc, **không bảo đảm** thành công.
-- Việc file được thay thế đồng thời, symlink hoặc các điều kiện bảo mật có thể tạo rủi ro; không dùng như cơ chế bảo vệ dữ liệu tuyệt đối.
-- Option có thể không được hỗ trợ trong một số file system/provider. Xem tài liệu và xử lý `IOException`/`UnsupportedOperationException` thích hợp.
+- This is **best effort**, with many implementation details depending on the provider.
+- Its primary intent is work files for **a single JVM**; it should not be used when the file is opened concurrently by multiple entities.
+- If `close()` is not called, the provider may attempt deletion upon JVM termination, **with no guarantee** of success.
+- Concurrent file replacement, symlinks, or security conditions can introduce risks; do not rely on it as an absolute data-protection mechanism.
+- The option may not be supported by some file systems/providers. Consult the docs and handle `IOException`/`UnsupportedOperationException` appropriately.
 
-**Khi nào hợp lý?** Một file rất ngắn hạn, chỉ sử dụng thông qua **handle được giữ riêng**, không cần mở lại theo path sau khi handle đóng và provider hỗ trợ.
+**When is it reasonable?** A very short-lived file, accessed solely through the **exclusively held handle**, with no need to reopen by path after the handle closes, on a supporting provider.
 
-**Khi nào nên tránh?** Một pipeline phải đóng stream xong **rồi mở lại file ở bước sau**, hoặc file cần được chuyển cho thư viện khác. Trong trường hợp đó, xóa tường minh sau khi mọi consumer kết thúc thường dễ kiểm soát hơn.
+**When should it be avoided?** A pipeline that must close the stream and **then reopen the file in a later step**, or when the file must be passed to another library. In those cases, explicit deletion after all consumers finish is easier to control.
 
-## 9. `File.deleteOnExit()` không phải chính sách cleanup chính
+## 9. `File.deleteOnExit()` Is Not a Primary Cleanup Policy
 
-Java vẫn hỗ trợ:
+Java still supports:
 
 ```java
 Path temp = Files.createTempFile("process-", ".txt");
 temp.toFile().deleteOnExit();
 ```
 
-Tuy nhiên, đây **không phải lựa chọn nên dùng mặc định trong ứng dụng dài hạn**:
+However, this is **not the right default choice in long-running applications**:
 
-- `deleteOnExit()` yêu cầu JVM cố xóa file **khi JVM kết thúc bình thường**, không xóa khi method/task hoàn tất.
-- Nếu tiến trình bị kill, máy mất điện hoặc runtime dừng bất thường, không nên dựa vào việc cleanup sẽ diễn ra.
-- Lệnh đăng ký không có cơ chế **hủy đăng ký** trong API đó. Với một process tạo rất nhiều tệp tạm, danh sách các đường dẫn đã đăng ký có thể làm tăng bộ nhớ trong vòng đời JVM.
-- Nếu là thư mục chứa nội dung, lệnh này không tự xóa đệ quy như `walkFileTree`. Việc đăng ký file con và thư mục cha phải xét đúng thứ tự, nhưng vẫn có giới hạn nêu trên.
-- Cách đăng ký không tự giải quyết file đang mở, quyền truy cập hoặc lỗi I/O.
+- `deleteOnExit()` requests the JVM to attempt file deletion **when the JVM terminates normally**, not when the method/task finishes.
+- If the process is killed, power fails, or the runtime terminates abnormally, you cannot rely on cleanup occurring.
+- Registration has no **unregister** mechanism in that API. In a process creating many temp files, the list of registered paths can grow memory usage over the JVM's lifetime.
+- For directories containing content, this call does not recursively delete like `walkFileTree`. Registering child files and parent directories must consider proper ordering, while still retaining the limitations above.
+- Registration does not resolve open files, access permissions, or I/O errors.
 
-**Lựa chọn ưu tiên:** dọn trong `finally` hoặc `close()` khi **tác vụ kết thúc**. Chỉ cân nhắc `deleteOnExit()` như cơ chế bổ sung trong tình huống đã hiểu rõ giới hạn, không phải giải pháp thay thế cleanup theo scope.
+**Preferred option:** clean up in `finally` or `close()` when **the task finishes**. Consider `deleteOnExit()` only as a supplemental mechanism when its limitations are well understood, never as a replacement for scoped cleanup.
 
-Tương tự, JVM shutdown hook chỉ chạy trong những điều kiện cụ thể, không phải bảo đảm xóa trên mọi kiểu crash hoặc khi host container bị dừng cưỡng bức. Một hệ thống cần dọn dẹp có độ tin cậy cao có thể cần **cơ chế vận hành riêng** để rà soát và xóa file tạm đã quá hạn trong một thư mục do ứng dụng quản lý.
+Similarly, JVM shutdown hooks only run under specific conditions, and do not guarantee deletion on every crash or when a host container is forcefully stopped. A system requiring high-reliability cleanup may need a **dedicated operational mechanism** to scan and remove expired temp files in an application-managed directory.
 
-## 10. Chương trình Java 17+ đầy đủ: thành công, lỗi và dọn đệ quy
+## 10. Complete Java 17+ Program: Success, Failure, and Recursive Cleanup
 
-Chương trình sau chỉ thao tác trong các **tệp/thư mục tạm mới được chính nó tạo**, không đụng vào thư mục dự án hoặc tệp của người dùng. Mọi path ngẫu nhiên chỉ dùng nội bộ, nên stdout **không phụ thuộc tên file do OS tạo**.
+The following program operates strictly within **temporary files/directories freshly created by itself**, without touching project directories or user files. All random paths are used internally only, so stdout **does not depend on OS-generated filenames**.
 
-Bốn bài thử:
+Four test cases:
 
-1. Một file tạm: ghi/đọc nội dung UTF-8 rồi xóa trong `finally`.
-2. Một thư mục tạm có file và thư mục con: xóa **từ con lên cha** bằng `walkFileTree`.
-3. Thân công việc ném `IOException`: `AutoCloseable` vẫn dọn root; exception chính giữ đúng object.
-4. Một tài nguyên giả có `close()` cũng lỗi: chứng minh `getSuppressed()` giữ lỗi cleanup và exception của thân vẫn là primary.
+1. A single temp file: write/read UTF-8 content, then delete in `finally`.
+2. A temp directory with files and subdirectories: delete **bottom-up from children to parent** using `walkFileTree`.
+3. Task body throws `IOException`: `AutoCloseable` still cleans up the root; the primary exception retains the exact object.
+4. A fake resource whose `close()` also fails: demonstrates `getSuppressed()` retains the cleanup error while the body's exception remains primary.
 
-Tạo tệp **`TempCleanupDemo.java`**:
+Create file **`TempCleanupDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -613,14 +613,14 @@ public final class TempCleanupDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 TempCleanupDemo.java
 java TempCleanupDemo
 ```
 
-**Stdout chính xác trong điều kiện file system cho phép tạo/xóa file tạm:**
+**Exact stdout when the file system permits creating/deleting temp files:**
 
 ```text
 single.content=true
@@ -635,47 +635,47 @@ suppressed.cleanup=cleanup-failed
 checks=PASS
 ```
 
-### 10.1. Cách đọc kết quả
+### 10.1. How to Read the Results
 
-- `single.content=true`: file vừa tạo có thể ghi/đọc như một file bình thường.
-- `single.cleaned=true`: sau `finally`, path tạo ra không còn tồn tại.
-- `nested.files=true`: file nằm ở cả root và một thư mục con được tạo thành công.
-- `nested.cleaned=true`: `walkFileTree` xóa file trước rồi xóa thư mục con và root.
-- `failure.primary=job-failed`: lỗi công việc giả lập vẫn là exception chính.
-- `failure.suppressed=0`: trong lần chạy này việc dọn workspace thành công, nên không có lỗi phụ.
-- `failure.cleaned=true`: việc thất bại trong thân tác vụ không làm bỏ qua cleanup.
-- `suppressed.primary=operation-failed` và `suppressed.cleanup=cleanup-failed`: test với `AutoCloseable` giả xác nhận lỗi cleanup **được giữ lại** chứ không thay lỗi chính.
-- `checks=PASS`: các phép kiểm tra quan trọng đã chạy; nếu một phép kiểm tra sai sẽ ném `AssertionError`.
+- `single.content=true`: the newly created file can be written/read like a normal file.
+- `single.cleaned=true`: after `finally`, the created path no longer exists.
+- `nested.files=true`: files located at both root and a subdirectory were created successfully.
+- `nested.cleaned=true`: `walkFileTree` deletes files first, then subdirectories and root.
+- `failure.primary=job-failed`: the simulated work error remains the primary exception.
+- `failure.suppressed=0`: in this run workspace cleanup succeeded, so there is no suppressed error.
+- `failure.cleaned=true`: failing in the task body does not skip cleanup.
+- `suppressed.primary=operation-failed` and `suppressed.cleanup=cleanup-failed`: the test with a fake `AutoCloseable` confirms the cleanup error **is retained** rather than replacing the primary error.
+- `checks=PASS`: key assertions ran; if any assertion failed it would throw `AssertionError`.
 
-**Lưu ý thiết kế:** `TempWorkspace.close()` dùng `walkFileTree` để xóa **mọi nội dung** trong root nó sở hữu. Đừng tái sử dụng lớp này với root do người dùng/tiến trình khác cung cấp mà không thiết kế lại chính sách an toàn. Lớp chỉ sinh root mới trong constructor.
+**Design note:** `TempWorkspace.close()` uses `walkFileTree` to delete **all contents** inside the root it owns. Do not reuse this class with a root supplied by a user or another process without redesigning the safety policy. The class only generates a new root inside its constructor.
 
-### 10.2. Phạm vi của ví dụ
+### 10.2. Scope of the Example
 
-Ví dụ được thiết kế để **không in path ngẫu nhiên** và không cần framework test ngoài JDK. Nó không thể chứng minh rằng file system bất kỳ luôn cho xóa file, không thể mô phỏng mọi lỗi quyền/file lock, và không tự giải quyết việc JVM bị kill giữa chừng. Những điều này cần integration test và chính sách vận hành phù hợp.
+The example is designed **not to print random paths** and needs no test framework outside the JDK. It cannot prove that any arbitrary file system will always allow file deletion, cannot simulate every permission/file-lock error, and does not solve the JVM being killed mid-execution. Those require integration tests and appropriate operational policies.
 
-Khi thay đoạn xóa bằng triển khai có thể ném lỗi thực, hãy luôn kiểm tra exception từ `close()` và `getSuppressed()` khi cần chẩn đoán. Không dùng sự thành công trên một máy làm bằng chứng cho mọi provider.
+When replacing the deletion logic with an implementation that can throw real errors, always inspect exceptions from `close()` and `getSuppressed()` when diagnosing issues. Do not treat success on one machine as proof for every provider.
 
-## 11. Bảo mật, dữ liệu nhạy cảm và tính di động
+## 11. Security, Sensitive Data, and Portability
 
-### 11.1. Tên file được tạo tự động không phải mật khẩu
+### 11.1. Auto-Generated Filenames Are Not Passwords
 
-`Files.createTempFile` giúp tránh đụng tên và tạo mới đúng API, nhưng **tên ngẫu nhiên không thay thế phân quyền và bảo vệ dữ liệu**. Tránh đặt nội dung nhạy cảm vào prefix, suffix, đường dẫn hiển thị hoặc message log.
+`Files.createTempFile` avoids name collisions and creates new files properly via the API, but **a random name does not replace permissions and data protection**. Avoid placing sensitive content in prefixes, suffixes, displayed paths, or log messages.
 
-Nếu chứa token, thông tin cá nhân, khóa hoặc bản sao dữ liệu nội bộ, hãy:
+If holding tokens, personal information, keys, or copies of internal data:
 
-- Chọn thư mục tạm thuộc vùng do ứng dụng quản lý, có chính sách quyền truy cập phù hợp.
-- Không ghi dữ liệu đó ra log hoặc exception message không cần thiết.
-- Chỉ giữ file trong thời gian thực sự cần thiết.
-- Dọn file cả khi tác vụ hoàn tất bất thường.
-- Cân nhắc mã hóa/lưu trữ theo yêu cầu bảo mật và bảo vệ khóa riêng nếu định dạng đòi hỏi.
-- Không dựa vào việc xóa bình thường như cam kết xóa vật lý không thể phục hồi trên mọi loại ổ đĩa/SSD/snapshot.
+- Choose a temporary directory within an application-managed area with an appropriate access-control policy.
+- Do not write that data to logs or exception messages unnecessarily.
+- Keep the file only for as long as truly needed.
+- Clean up the file even when the task terminates abnormally.
+- Consider encryption/storage per security requirements and protect keys separately if the format demands it.
+- Do not rely on normal deletion as a guarantee of unrecoverable physical erasure across all disk types/SSDs/snapshots.
 
-### 11.2. Thuộc tính file: sử dụng khi provider hỗ trợ
+### 11.2. File Attributes: Use When Supported by the Provider
 
-Một số hệ thống Unix/POSIX cho phép đặt quyền ngay lúc tạo:
+Some Unix/POSIX systems allow setting permissions at creation time:
 
 ```java
-// Minh họa chỉ áp dụng với file-system hỗ trợ POSIX attributes.
+// Illustrative only; applies to file systems supporting POSIX attributes.
 var attrs = PosixFilePermissions.asFileAttribute(
         Set.of(PosixFilePermission.OWNER_READ,
                PosixFilePermission.OWNER_WRITE));
@@ -684,33 +684,33 @@ Path temp = Files.createTempFile(
         "private-", ".dat", attrs);
 ```
 
-Đây là **đoạn minh họa không độc lập**, cần import `java.nio.file.attribute.PosixFilePermissions`, `PosixFilePermission`, `java.util.Set`, `Files` và `Path`. Trên Windows/provider không hỗ trợ POSIX, có thể gặp `UnsupportedOperationException`. Không mặc định POSIX permissions có ý nghĩa phổ quát cho mọi OS.
+This is a **non-standalone illustrative snippet**, requiring imports for `java.nio.file.attribute.PosixFilePermissions`, `PosixFilePermission`, `java.util.Set`, `Files`, and `Path`. On Windows or providers that do not support POSIX, `UnsupportedOperationException` may occur. Do not assume POSIX permissions carry universal meaning across all OSes.
 
-Hãy quy định quyền mong muốn và kiểm thử triển khai trên các môi trường mà sản phẩm hỗ trợ; không tạo file trước rồi thay quyền ở bước sau nếu yêu cầu bảo mật đòi hỏi thiết lập thuộc tính **ngay lúc tạo**.
+Specify desired permissions and test your implementation on the environments the product supports; do not create the file first and change permissions in a later step if security requirements demand setting attributes **at creation time**.
 
-### 11.3. Xóa an toàn và symbolic link
+### 11.3. Safe Deletion and Symbolic Links
 
-`walkFileTree` mặc định không theo symbolic link, nhưng môi trường có nhiều tiến trình cùng ghi vẫn có rủi ro **race condition**: một file có thể bị thay đổi hoặc đổi tên giữa lúc duyệt và xóa.
+`walkFileTree` does not follow symbolic links by default, yet environments where multiple processes write concurrently still carry a **race condition** risk: a file can be modified or renamed between traversal and deletion.
 
-Với workload không tin cậy, đừng dùng một thao tác `Path.normalize()` hoặc `startsWith(root)` làm bảo đảm đầy đủ trước symlink và thay đổi đồng thời. Cân nhắc filesystem permissions, thư mục riêng không chia sẻ, quyền tối thiểu, các API hạn chế race như `SecureDirectoryStream` nếu provider hỗ trợ, hoặc tách tác vụ vào một sandbox đủ mạnh.
+For untrusted workloads, do not use a `Path.normalize()` or `startsWith(root)` call as a complete guarantee against symlinks and concurrent modification. Consider filesystem permissions, dedicated unshared directories, least privilege, race-mitigating APIs such as `SecureDirectoryStream` when supported by the provider, or isolating the task inside a sufficiently strong sandbox.
 
-Không tự xóa bằng shell command với string từ user input như một cách “đơn giản hơn”: dấu cách, metacharacter, đường dẫn sai và quyền shell có thể biến một thao tác cleanup thành thao tác nguy hiểm.
+Never delete via shell commands constructed from user-input strings as a "simpler" workaround: spaces, metacharacters, wrong paths, and shell permissions can turn a cleanup operation into a dangerous exploit.
 
-### 11.4. Dung lượng, quota và tiến trình chết
+### 11.4. Disk Space, Quotas, and Dead Processes
 
-File tạm có thể lấp đầy disk hoặc phân vùng temp; tạo quá nhiều thư mục nhỏ cũng tăng chi phí I/O. Với dịch vụ dài hạn:
+Temporary files can fill up a disk or temp partition; creating too many small directories also increases I/O overhead. For long-running services:
 
-- Giới hạn số lượng, kích thước và tuổi file tạm theo nghiệp vụ.
-- Đóng handle kịp thời; không giữ file mở ngoài scope cần thiết.
-- Nếu ứng dụng có thể crash, cân nhắc một **job cleanup vận hành** cho root do ứng dụng quản lý, có xác minh tuổi/ownership và không xóa dữ liệu của job đang chạy.
-- Có metric/alert khi việc xóa thất bại hoặc dung lượng temp tăng bất thường.
-- Tránh mặc định temp storage sẽ được OS dọn “ngay sau vài phút”; mỗi môi trường có chính sách khác nhau.
+- Bound the count, size, and age of temporary files according to business limits.
+- Close handles promptly; do not keep files open beyond the needed scope.
+- If the application may crash, consider an **operational cleanup job** for application-managed roots that verifies age/ownership and does not delete data of still-running jobs.
+- Add metrics/alerts when deletions fail or temp storage grows abnormally.
+- Avoid assuming the OS will clean temp storage "within a few minutes"; each environment has different policies.
 
-## 12. Kiểm thử tệp tạm: tránh đường dẫn cố định và test bị nhiễm bẩn
+## 12. Testing Temporary Files: Avoiding Fixed Paths and Polluted Tests
 
-### 12.1. Unit test không nên để file rác
+### 12.1. Unit Tests Should Not Leave Junk Files Behind
 
-Trong một test kiểm tra code ghi file:
+In a test verifying file-writing code:
 
 ```java
 Path temp = Files.createTempFile("test-", ".txt");
@@ -728,11 +728,11 @@ try {
 }
 ```
 
-Đây là một đoạn **minh họa trong method test**. Chỉ dùng tên cố định như `"test-output.txt"` trong working directory khi thực sự có yêu cầu và đã bảo đảm cô lập; nếu không, hai lần test song song có thể đè lên nhau.
+This is an **illustrative snippet inside a test method**. Only use fixed names like `"test-output.txt"` in the working directory when strictly required and isolation is guaranteed; otherwise, two parallel test runs can overwrite each other.
 
-### 12.2. Trong JUnit Jupiter, `@TempDir` giảm boilerplate
+### 12.2. In JUnit Jupiter, `@TempDir` Reduces Boilerplate
 
-Nếu dự án dùng **JUnit Jupiter** và đã có dependency/test engine tương ứng, `@TempDir` cung cấp một thư mục tạm do framework quản lý:
+If the project uses **JUnit Jupiter** and already has the corresponding test dependencies/engine, `@TempDir` provides a framework-managed temporary directory:
 
 ```java
 import java.nio.file.Files;
@@ -761,115 +761,115 @@ class ExportTest {
 }
 ```
 
-Đây là **ví dụ JUnit Jupiter**, không thể chạy chỉ bằng `javac` không có JUnit. Việc dọn dẹp do extension của framework thực hiện theo chính sách của `@TempDir`, không phải do Java SE tự áp dụng cho mọi `Path`.
+This is a **JUnit Jupiter example** and cannot be run with plain `javac` without JUnit. Cleanup is performed by the framework's extension according to `@TempDir`'s policy, not automatically applied by Java SE to every `Path`.
 
-Có thể cần cấu hình cleanup mode của JUnit khi muốn giữ file phục vụ debug lúc test thất bại. Đừng trộn trách nhiệm framework với tự xóa cùng thư mục của nó theo cách gây race. Khi cần kiểm tra logic cleanup của **ứng dụng**, hãy test riêng đối tượng sở hữu resource chứ không chỉ dựa vào việc framework xóa thư mục cuối test.
+You may need to configure JUnit's cleanup mode if you want to retain files for debugging when a test fails. Do not mix the framework's responsibility with manually deleting its directory in a way that causes races. When you need to test the **application's** cleanup logic, test the resource-owning object directly rather than relying solely on the framework deleting the directory at the end of the test.
 
-### 12.3. Những nhánh nên kiểm tra
+### 12.3. Branches That Should Be Tested
 
-| Tình huống | Mong đợi |
+| Scenario | Expectation |
 | --- | --- |
-| Tạo file thành công | Path mới, là file thật, nội dung rỗng ban đầu |
-| Ghi và đọc file | Dữ liệu khớp, stream được đóng |
-| Tác vụ ném exception | Cleanup vẫn được thử; exception chính không mất |
-| Cleanup ném exception | Lỗi được truyền/ghi nhận theo policy, suppressed nếu thích hợp |
-| Workspace có thư mục con | Xóa file trước, thư mục sau |
-| File bị xóa từ nơi khác trước cleanup | `deleteIfExists` có thể trả `false` |
-| File bị khóa/quyền không đủ | Có `IOException`, không tuyên bố cleanup thành công |
-| Nhiều tác vụ đồng thời | Tên/root tạm khác nhau, không xóa nhầm |
-| Symlink trong workspace | Không tự đi theo ra ngoài theo mặc định; kiểm tra bảo mật bổ sung |
-| Crash hoặc kill JVM | Không coi `finally`/`deleteOnExit()` là bảo đảm chạy |
-| Tệp nhạy cảm | Quyền và vòng đời được thực thi đúng hợp đồng |
+| File created successfully | New path, regular file, initially empty content |
+| Write and read file | Data matches, streams closed |
+| Task throws exception | Cleanup is still attempted; primary exception is not lost |
+| Cleanup throws exception | Error is propagated/logged per policy, suppressed if appropriate |
+| Workspace has subdirectories | Files deleted first, directories afterward |
+| File deleted elsewhere before cleanup | `deleteIfExists` can return `false` |
+| File locked/insufficient permissions | `IOException` occurs, cleanup is not claimed successful |
+| Multiple concurrent tasks | Distinct temp names/roots, no accidental cross-deletion |
+| Symlink inside workspace | Not followed outside by default; extra security checks applied |
+| JVM crash or kill | Do not treat `finally`/`deleteOnExit()` as guaranteed to run |
+| Sensitive files | Permissions and lifecycle enforced per contract |
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| Tự tạo path `/tmp/data.tmp` rồi ghi trực tiếp | Có thể đụng tên, ghi đè, không portable | `Files.createTempFile` |
-| Dùng `Files.exists` rồi tạo tệp với tên mình đoán | Cửa sổ race giữa check và create | API tạo tệp mới nguyên tử |
-| Tưởng `createTempFile` tự xóa khi method kết thúc | Nó chỉ tạo tệp, không quản lý lifecycle | `finally`, custom `AutoCloseable` hoặc policy rõ |
-| Nghĩ `try (InputStream in = ...)` xóa tệp | Nó chỉ đóng stream | Xóa `Path` sau khi đóng handle |
-| Đưa `Path` trực tiếp vào `try-with-resources` | `Path` không phải `AutoCloseable` | Quản lý stream hoặc wrapper sở hữu path |
-| Chỉ gọi `deleteIfExists(root)` cho thư mục có file | Thư mục có nội dung không bị xóa đệ quy | `Files.walkFileTree` xóa con trước cha |
-| Bỏ qua mọi `IOException` khi xóa | File rác tiếp tục chiếm dung lượng hoặc chứa dữ liệu nhạy cảm | Giữ/ghi lỗi theo policy |
-| Dọn file bằng `finally` nhưng không xét lỗi thứ hai | Có thể che lỗi nghiệp vụ ban đầu | Dùng `try-with-resources`/suppressed |
-| Dùng `deleteOnExit` để dọn sau mỗi request | Chỉ chạy khi JVM kết thúc bình thường | Cleanup theo scope của request/job |
-| Quên đóng stream trước khi xóa | Provider/OS có thể không cho xóa file đang mở | Đóng handles bằng `try-with-resources` |
-| Xóa nguyên thư mục temp của OS | Có thể xóa dữ liệu các tiến trình khác | Chỉ xóa root mới do job sở hữu |
-| Bật `FOLLOW_LINKS` khi xóa cây mà không hiểu | Có nguy cơ duyệt tới vị trí ngoài root | Không follow link mặc định, đánh giá security |
-| Dùng tên tệp ngẫu nhiên như biện pháp bảo mật duy nhất | Không thay thế permissions và chính sách dữ liệu | Đặt quyền, giới hạn truy cập và tuổi file |
-| Cho rằng `DELETE_ON_CLOSE` luôn xóa chắc chắn | API chỉ hứa best effort | Đánh giá provider/OS và xử lý lỗi |
-| Không test đường thất bại | Có thể rò rỉ khi exception xảy ra | Test failure/cleanup/suppressed paths |
+| Manually constructing `/tmp/data.tmp` and writing directly | Collisions, overwrites, not portable | `Files.createTempFile` |
+| Using `Files.exists` then creating a file with a guessed name | Race window between check and create | Atomic file-creation APIs |
+| Assuming `createTempFile` deletes itself when the method ends | It only creates the file, does not manage lifecycle | `finally`, custom `AutoCloseable`, or clear policy |
+| Thinking `try (InputStream in = ...)` deletes the file | It only closes the stream | Delete `Path` after closing handles |
+| Putting `Path` directly into `try-with-resources` | `Path` is not `AutoCloseable` | Manage the stream or a path-owning wrapper |
+| Calling `deleteIfExists(root)` once on a directory with files | Non-empty directories are not deleted recursively | `Files.walkFileTree` deleting children before parents |
+| Ignoring all `IOException` on delete | Junk files keep consuming space or hold sensitive data | Preserve/log errors per policy |
+| Cleaning up via `finally` without considering a second error | Can mask the original business error | Use `try-with-resources`/suppressed |
+| Using `deleteOnExit` to clean up after every HTTP request | Only runs on normal JVM exit | Scope cleanup to the request/job |
+| Forgetting to close streams before deleting | Provider/OS may refuse deleting an open file | Close handles via `try-with-resources` |
+| Deleting the entire OS temp directory | Can delete data belonging to other processes | Delete only the new root owned by the job |
+| Enabling `FOLLOW_LINKS` during tree deletion without understanding it | Risk of traversing outside the root | Do not follow links by default; assess security |
+| Relying on random filenames as the sole security measure | Does not replace permissions and data policies | Set permissions, restrict access, limit file lifetime |
+| Assuming `DELETE_ON_CLOSE` always deletes reliably | API promises best effort only | Evaluate provider/OS and handle errors |
+| Not testing the failure path | Leaks may happen when exceptions occur | Test failure/cleanup/suppressed paths |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `Files.createTempFile("job-", ".txt")` có tạo file thật ngay không?  
-**Đáp án:** Có. Nếu lời gọi trả về thành công, một file mới đã được tạo trên filesystem và trả về một `Path` tương ứng.
+**Question 1.** Does `Files.createTempFile("job-", ".txt")` create a real file immediately?  
+**Answer:** Yes. If the call returns normally, a new file has been created on the filesystem and a corresponding `Path` is returned.
 
-**Câu 2.** Khi phương thức kết thúc, tệp mới có tự bị xóa không?  
-**Đáp án:** Không. `createTempFile` không tự đặt lịch xóa; phải thiết kế cleanup theo ownership.
+**Question 2.** When the method finishes, is the new file automatically deleted?  
+**Answer:** No. `createTempFile` does not schedule deletion automatically; cleanup must be designed according to ownership.
 
-**Câu 3.** Dùng `try (OutputStream out = Files.newOutputStream(temp))` đã đủ để xóa temp chưa?  
-**Đáp án:** Chưa. Cấu trúc này đóng `out`, không tự xóa file được tham chiếu bởi `temp`.
+**Question 3.** Is `try (OutputStream out = Files.newOutputStream(temp))` enough to delete the temp file?  
+**Answer:** No. That construct closes `out`, and does not delete the file referenced by `temp`.
 
-**Câu 4.** `Files.deleteIfExists(path)` có bảo đảm “không bao giờ ném lỗi” vì tên là “IfExists”?  
-**Đáp án:** Không. Nó trả `false` nếu path không tồn tại, nhưng lỗi quyền, khóa hoặc I/O vẫn có thể gây `IOException`.
+**Question 4.** Does `Files.deleteIfExists(path)` guarantee "never throwing an error" because of "IfExists" in its name?  
+**Answer:** No. It returns `false` if the path does not exist, but permission, lock, or I/O errors can still cause `IOException`.
 
-**Câu 5.** Vì sao phải xóa file con trước khi xóa thư mục temp?  
-**Đáp án:** Vì `Files.delete(dir)` không xóa đệ quy thư mục có nội dung; thường cần xóa hết nội dung trước rồi xóa root.
+**Question 5.** Why must child files be deleted before deleting the temp directory?  
+**Answer:** Because `Files.delete(dir)` does not recursively delete a directory with contents; all contents typically must be deleted before the root.
 
-**Câu 6.** Tại sao không xóa toàn bộ thư mục tạm của OS?  
-**Đáp án:** Nó thường được nhiều chương trình dùng chung. Chỉ xóa những file/root do chính job tạo và sở hữu.
+**Question 6.** Why should you not delete the entire OS temporary directory?  
+**Answer:** It is commonly shared by many programs. Delete only the files/root created and owned by the job itself.
 
-**Câu 7.** Nếu thân `try` và `close()` cùng ném exception, làm sao giữ cả hai?  
-**Đáp án:** `try-with-resources` giữ exception của thân là primary và thêm lỗi `close()` qua `getSuppressed()`.
+**Question 7.** If both the `try` body and `close()` throw exceptions, how are both preserved?  
+**Answer:** `try-with-resources` keeps the body's exception as primary and attaches the `close()` error via `getSuppressed()`.
 
-**Câu 8.** `File.deleteOnExit()` có phù hợp làm cleanup chính của một HTTP request trong server chạy nhiều ngày không?  
-**Đáp án:** Không. Nó chỉ dọn khi JVM kết thúc theo điều kiện hỗ trợ, không dọn ngay cuối request; còn có giới hạn khi đăng ký rất nhiều path.
+**Question 8.** Is `File.deleteOnExit()` suitable as the main cleanup mechanism for an HTTP request in a server running for days?  
+**Answer:** No. It only cleans up upon JVM termination under supported conditions, not immediately at the end of a request; it also has memory growth limits when registering very many paths.
 
-**Câu 9.** `DELETE_ON_CLOSE` có đảm bảo xóa được trong mọi provider không?  
-**Đáp án:** Không. Tài liệu gọi đây là best effort với nhiều chi tiết phụ thuộc implementation.
+**Question 9.** Does `DELETE_ON_CLOSE` guarantee deletion on every provider?  
+**Answer:** No. The documentation describes it as best effort with many implementation-dependent details.
 
-**Câu 10.** Tệp có nội dung nhạy cảm có an toàn chỉ vì tên có chuỗi ngẫu nhiên không?  
-**Đáp án:** Không. Cần permissions, thời gian lưu, vị trí thư mục, quản lý handle và xử lý lỗi cleanup phù hợp.
+**Question 10.** Is a file with sensitive content safe simply because its name has a random string?  
+**Answer:** No. Proper permissions, retention time, directory location, handle management, and cleanup error handling are needed.
 
-**Câu 11.** `Files.createTempDirectory` có tự thu thập file con được tạo bên trong để dọn không?  
-**Đáp án:** Không. Cần một vòng đời workspace có ownership rõ, ví dụ `AutoCloseable` gọi `walkFileTree`.
+**Question 11.** Does `Files.createTempDirectory` automatically track child files created inside it for cleanup?  
+**Answer:** No. You need a workspace lifecycle with clear ownership, such as an `AutoCloseable` calling `walkFileTree`.
 
-**Câu 12.** Tại sao bài thử với exception giả hữu ích?  
-**Đáp án:** Nó buộc code chạy nhánh thất bại để phát hiện tệp còn sót và xác nhận exception chính/suppressed, thay vì chỉ test trường hợp thành công.
+**Question 12.** Why is a test with a fake exception useful?  
+**Answer:** It forces the code through the failure branch to catch leftover files and verify primary/suppressed exceptions, instead of testing only the happy path.
 
-## 15. Checklist triển khai trong ứng dụng
+## 15. Application Implementation Checklist
 
-- [ ] Tệp tạm được tạo bằng `Files.createTempFile` hoặc thư mục tạm bằng `Files.createTempDirectory`.
-- [ ] Không hard-code một tên có thể đụng giữa các job.
-- [ ] Có một **owner** xác định chịu trách nhiệm dọn file/root.
-- [ ] Thư mục tạm do job tự tạo, không phải thư mục chia sẻ cần giữ dữ liệu.
-- [ ] Đã dùng `try-with-resources` để đóng stream/channel/reader/writer đúng lúc.
-- [ ] Đã xử lý `finally` hoặc `AutoCloseable.close()` để xóa file tạm.
-- [ ] Với cây thư mục, đã xóa từ tệp con đến thư mục cha.
-- [ ] Không đi theo symbolic link tùy tiện khi cleanup.
-- [ ] Xóa thất bại được báo/ghi nhận; không âm thầm bỏ qua.
-- [ ] Nếu công việc và cleanup cùng lỗi, exception chính vẫn được giữ.
-- [ ] Không dựa vào `deleteOnExit()` như cleanup chính.
-- [ ] Nếu dùng `DELETE_ON_CLOSE`, đã kiểm tra giới hạn provider và việc file có cần dùng sau khi đóng không.
-- [ ] Đã xét permissions, thông tin nhạy cảm, quota và dữ liệu còn lại khi JVM crash.
-- [ ] Đã test đường thành công, lỗi nghiệp vụ, lỗi cleanup và cây nested.
-- [ ] Nếu dùng JUnit Jupiter, đã phân biệt `@TempDir` của framework với cleanup ứng dụng.
-- [ ] Không xóa nhầm tệp và thư mục ngoài phạm vi mà ứng dụng sở hữu.
+- [ ] Temporary files are created with `Files.createTempFile` or temporary directories with `Files.createTempDirectory`.
+- [ ] No hardcoded names that could collide across jobs.
+- [ ] A defined **owner** is responsible for cleaning up the file/root.
+- [ ] The temp directory is created by the job itself, not a shared directory that must retain data.
+- [ ] Used `try-with-resources` to close streams/channels/readers/writers promptly.
+- [ ] Handled `finally` or `AutoCloseable.close()` to delete temporary files.
+- [ ] For directory trees, deleted from child files up to parent directories.
+- [ ] Do not follow symbolic links arbitrarily during cleanup.
+- [ ] Deletion failures are reported/logged; never silently ignored.
+- [ ] If both work and cleanup fail, the primary exception is preserved.
+- [ ] Do not rely on `deleteOnExit()` as the primary cleanup mechanism.
+- [ ] If using `DELETE_ON_CLOSE`, checked provider limits and whether the file is needed after closing.
+- [ ] Considered permissions, sensitive data, quotas, and leftover data on JVM crash.
+- [ ] Tested success path, business failure, cleanup failure, and nested trees.
+- [ ] If using JUnit Jupiter, distinguished the framework's `@TempDir` from application cleanup.
+- [ ] Never delete files or directories outside the scope owned by the application.
 
-## 16. Kết luận và tài liệu chính thức còn hiệu lực
+## 16. Conclusion and Authoritative Official Documentation
 
-**Tạo tệp tạm bằng `Files` chỉ giải quyết bài toán tạo tên và file mới an toàn hơn cách tự đoán tên. Quản lý dọn dẹp là một trách nhiệm riêng phải được thiết kế chủ động.**
+**Creating temporary files with `Files` only solves generating names and new files more safely than guessing names manually. Managing cleanup is a separate responsibility that must be designed proactively.**
 
-Với **một file**, `try/finally` cộng `Files.deleteIfExists` thường đủ rõ. Với **một workspace gồm nhiều file/thư mục**, dùng root riêng và `Files.walkFileTree` xóa từ con lên cha. Để giữ exception chính nếu cleanup cũng thất bại, có thể gói workspace thành `AutoCloseable` và dùng `try-with-resources`. Không nhầm **đóng stream** với **xóa file**, không xóa thư mục chia sẻ, và không dựa vào `deleteOnExit` hay `DELETE_ON_CLOSE` như một bảo đảm tuyệt đối.
+For **a single file**, `try/finally` plus `Files.deleteIfExists` is usually clear enough. For **a workspace containing multiple files/directories**, use a dedicated root and `Files.walkFileTree` deleting bottom-up from children to parents. To preserve the primary exception if cleanup also fails, wrap the workspace as an `AutoCloseable` and use `try-with-resources`. Do not confuse **closing a stream** with **deleting a file**, never delete shared directories, and do not rely on `deleteOnExit` or `DELETE_ON_CLOSE` as absolute guarantees.
 
-Tài liệu chuẩn:
+Standard documentation:
 
 - [Java SE 17 API — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `createTempFile`, `createTempDirectory`, `delete`, `deleteIfExists`, `walkFileTree`.
-- [Java SE 17 API — `SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): `visitFile`, `postVisitDirectory`, xử lý lỗi traversal.
-- [Java SE 17 API — `StandardOpenOption.DELETE_ON_CLOSE`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): cơ chế best-effort và giới hạn áp dụng.
-- [Java SE 17 API — `java.io.File.deleteOnExit`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/File.html#deleteOnExit()): yêu cầu xóa khi JVM kết thúc và các giới hạn.
-- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()`, xử lý ngoại lệ trong `try-with-resources`.
-- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): hướng dẫn visitor để xử lý tệp con và thư mục cha.
-- [JUnit Jupiter User Guide — `@TempDir`](https://docs.junit.org/current/user-guide/#writing-tests-built-in-extensions-TempDirectory): cơ chế thư mục tạm trong test khi dự án có JUnit Jupiter.
+- [Java SE 17 API — `SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): `visitFile`, `postVisitDirectory`, handling traversal errors.
+- [Java SE 17 API — `StandardOpenOption.DELETE_ON_CLOSE`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): best-effort mechanism and usage limits.
+- [Java SE 17 API — `java.io.File.deleteOnExit`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/File.html#deleteOnExit()): deletion request upon JVM exit and its limitations.
+- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract, exception handling in `try-with-resources`.
+- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): visitor guide for processing child files and parent directories.
+- [JUnit Jupiter User Guide — `@TempDir`](https://docs.junit.org/current/user-guide/#writing-tests-built-in-extensions-TempDirectory): temporary directory mechanism in tests when the project uses JUnit Jupiter.

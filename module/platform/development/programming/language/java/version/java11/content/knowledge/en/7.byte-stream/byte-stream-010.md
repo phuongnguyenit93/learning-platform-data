@@ -1,111 +1,111 @@
-# Giới hạn bộ nhớ khi đầu vào không đáng tin — Byte stream trong Java 11+
+# Limiting Memory When Input Is Untrusted — Byte Streams in Java 11+
 
-> **Bối cảnh:** Dữ liệu đọc từ mạng, upload, tệp do người dùng cung cấp, luồng giải nén hoặc nguồn của hệ thống ngoài có thể lớn hơn dự kiến, không có kích thước biết trước, hoặc kéo dài rất lâu. Với `InputStream`, nguyên tắc an toàn là **chọn ngưỡng tin cậy trước**, **đếm số byte thực sự đọc**, và **dừng khi vượt ngưỡng**. Các API Java 11 trong bài này vẫn được hỗ trợ trên JDK hiện đại.
+> **Context:** Data read from networks, uploads, user-supplied files, decompression streams, or external systems can be larger than expected, lack a known size beforehand, or stream for a very long time. With `InputStream`, the safe principle is to **choose a trusted threshold first**, **count the bytes actually read**, and **stop once the threshold is exceeded**. The Java 11 APIs in this lesson remain supported on modern JDKs.
 
-## 1. Học xong bài này bạn làm được gì?
+## 1. What Will You Be Able to Do After This Lesson?
 
-1. Hiểu vì sao `InputStream.readAllBytes()`, `Files.readAllBytes()`, `ByteArrayOutputStream` và `String` có thể làm tăng bộ nhớ khi dữ liệu chưa được giới hạn.
-2. Phân biệt **kích thước công bố** của dữ liệu với **số byte thực sự đọc**; biết vì sao `InputStream.available()` không dùng để đo kích thước toàn bộ đầu vào.
-3. Viết helper đọc dữ liệu có giới hạn và trả `byte[]`, phát hiện chính xác trường hợp đầu vào dài **hơn ngưỡng đúng một byte**.
-4. Sao chép từ `InputStream` sang `OutputStream` với buffer cố định, đếm `long` và tránh giữ toàn bộ nội dung trong heap.
-5. Áp dụng giới hạn ở **đúng tầng xử lý**, nhất là khi giải nén hoặc parse dữ liệu có thể tạo thêm nhiều object.
-6. Kiểm thử ngưỡng 0, đúng giới hạn, vượt giới hạn, input rỗng, nguồn trả về từng phần và cleanup sau lỗi.
+1. Understand why `InputStream.readAllBytes()`, `Files.readAllBytes()`, `ByteArrayOutputStream`, and `String` can spike memory usage when data is unbounded.
+2. Distinguish **declared size** of data from **actual bytes read**; know why `InputStream.available()` cannot measure total input size.
+3. Write a bounded read helper returning `byte[]`, accurately detecting inputs longer **than the threshold by even one byte**.
+4. Copy from `InputStream` to `OutputStream` using a fixed buffer and `long` counter, avoiding holding the entire content on the heap.
+5. Enforce limits at the **right processing layer**, especially when decompressing or parsing data that can fan out into many objects.
+6. Test threshold 0, exact limit, over-limit, empty input, partial-returning sources, and cleanup after failure.
 
-## 2. Mô hình nguy cơ: đầu vào “không đáng tin” nghĩa là gì?
+## 2. Threat Model: What Does "Untrusted Input" Mean?
 
-Đầu vào không đáng tin không nhất thiết do người tấn công chủ ý tạo ra. Nó có thể là một client upload nhầm tệp quá lớn, dịch vụ từ xa trả về dữ liệu không như cam kết, tệp bị hỏng hoặc dữ liệu nén nhỏ nhưng phình to khi giải nén.
+Untrusted input does not necessarily come from a deliberate attacker. It can be a client accidentally uploading an oversized file, a remote service returning more data than promised, a corrupt file, or small compressed data that expands dramatically upon decompression.
 
-Ví dụ chương trình muốn nhận tối đa **1 MiB** nội dung một request, nhưng người dùng gửi luồng có **200 MiB**. Nếu ứng dụng gọi:
+For example, the program wants to accept at most **1 MiB** for a request body, yet the user sends a **200 MiB** stream. If the application calls:
 
 ~~~java
 byte[] body = input.readAllBytes();
 ~~~
 
-thì API sẽ cố đọc hết phần còn lại của `input` và giữ nội dung trong một mảng. Khi luồng quá lớn, ứng dụng có thể dùng nhiều heap, tăng thời gian GC hoặc gặp `OutOfMemoryError`. `readAllBytes()` phù hợp với trường hợp nhỏ **đã biết là an toàn**, chứ không tự đặt giới hạn bảo vệ ứng dụng.
+the API will attempt to read all remaining bytes of `input` and hold the contents in a single array. When the stream is huge, the application can consume heavy heap, suffer long GC pauses, or throw `OutOfMemoryError`. `readAllBytes()` suits small cases **known to be safe**, rather than enforcing protective bounds for the application.
 
-Một luồng có thể chứa **nhiều byte hơn kích thước của bộ nhớ còn trống**, hoặc không bao giờ kết thúc nếu đầu bên kia vẫn gửi dữ liệu. Đọc luồng mà không có giới hạn là để cho nguồn ngoài quyết định bao nhiêu tài nguyên chương trình tiêu thụ.
+A stream can contain **more bytes than available free memory**, or never terminate if the remote side keeps sending data. Reading a stream unbounded lets the external source dictate how many resources your program consumes.
 
-**Hạn mức cần được xác định bởi ứng dụng**, theo chức năng và ngân sách tài nguyên; không lấy nguyên giá trị mà client khai báo làm hạn mức bảo mật.
+**Limits must be set by the application** according to functionality and resource budgets; never adopt a client-declared value directly as a security limit.
 
-### Các loại giới hạn khác nhau
+### Different Kinds of Limits
 
-| Giới hạn | Đo cái gì? | Phải đặt ở đâu? |
+| Limit | What does it measure? | Where must it be placed? |
 | --- | --- | --- |
-| **Raw-body limit** | Số byte thực nhận từ nguồn, ví dụ HTTP request body | Khi đọc luồng mạng/nguồn thô |
-| **Expanded-data limit** | Byte đã giải nén (`GZIPInputStream`, ZIP entry...) | **Sau** bước giải nén |
-| **In-memory payload limit** | Số byte tối đa được giữ làm `byte[]`, cộng thêm chi phí bản sao | Trước khi tích lũy nội dung trong RAM |
-| **Output-size limit** | Byte tối đa cho phép ghi vào tệp hoặc hệ thống đích | Trong vòng lặp sao chép |
-| **Time limit** | Thời gian chờ dữ liệu, thời gian đọc hoặc thời hạn request | Ở tầng mạng/ứng dụng, độc lập với byte limit |
-| **Concurrency limit** | Số request/tác vụ lớn đang chạy cùng lúc | Ở bộ điều phối, server hoặc hàng đợi |
+| **Raw-body limit** | Actual bytes received from source, e.g., HTTP request body | While reading the network/raw stream |
+| **Expanded-data limit** | Decompressed bytes (`GZIPInputStream`, ZIP entries, etc.) | **After** the decompression step |
+| **In-memory payload limit** | Maximum bytes kept as `byte[]`, plus copy overhead | Before accumulating content in RAM |
+| **Output-size limit** | Maximum bytes allowed to be written to a file or target system | Inside the copy loop |
+| **Time limit** | Data wait time, read duration, or request deadline | At network/application layer, independent of byte limits |
+| **Concurrency limit** | Number of large requests/tasks running simultaneously | In coordinator, server, or queue |
 
-**1 MiB = 1.048.576 byte.** Trong một chương trình thực tế, giá trị hạn mức cần đến từ cấu hình **đáng tin cậy** và phù hợp tài nguyên. Không dùng số MiB minh họa trong bài làm ngưỡng mặc định cho mọi loại dữ liệu.
+**1 MiB = 1,048,576 bytes.** In a real program, cap values must come from **trusted configuration** suited to available resources. Do not treat the illustrative MiB figures in this lesson as universal defaults for all data types.
 
-## 3. Hiểu đúng hợp đồng các API InputStream
+## 3. Understanding `InputStream` API Contracts Properly
 
-`InputStream` là luồng **byte**; một lời gọi `read(byte[])` có thể trả **ít byte hơn** kích thước buffer, kể cả khi luồng còn dữ liệu. Chỉ giá trị **`-1`** mới biểu thị đã tới cuối luồng. Đừng suy ra kết thúc chỉ vì `read` trả ít hơn `buffer.length`.
+`InputStream` is a **byte** stream; a `read(byte[])` call can return **fewer bytes** than the buffer size even when data remains. Only **`-1`** indicates end of stream. Do not infer termination simply because `read` returned less than `buffer.length`.
 
-| API | Hợp đồng Java 11 liên quan | Rủi ro khi nguồn không đáng tin |
+| API | Relevant Java 11 contract | Risk with untrusted sources |
 | --- | --- | --- |
-| `InputStream.readAllBytes()` | Đọc toàn bộ byte còn lại tới EOF vào một `byte[]` | Không có giới hạn do ứng dụng truyền; có thể tốn rất nhiều RAM |
-| `Files.readAllBytes(path)` | Đọc toàn bộ tệp vào một mảng | Tệp lớn làm mảng lớn; kiểm tra kích thước bên ngoài không thay thế kiểm tra khi đọc |
-| `InputStream.readNBytes(int len)` | Đọc tối đa `len` byte, dừng khi đủ hoặc EOF | Có **giới hạn dữ liệu trả về**, nhưng vẫn cấp phát bộ nhớ tỉ lệ với `len`; tự nó không từ chối phần dư |
-| `InputStream.readNBytes(byte[], off, len)` | Đọc vào buffer do bạn cấp, tối đa `len` byte | Cần vòng lặp/logic bổ sung để xử lý toàn bộ request và phát hiện vượt ngưỡng |
-| `InputStream.transferTo(out)` | Chuyển **toàn bộ** byte còn lại tới EOF sang `out` | Không có tham số cap; với `ByteArrayOutputStream` vẫn có thể dồn dữ liệu vào RAM; với file có thể dùng nhiều đĩa |
-| `InputStream.available()` | **Ước tính** byte có thể đọc mà không chặn, không phải tổng kích thước | Không dùng để quyết định kích thước mảng hay kiểm soát input |
-| `ByteArrayOutputStream` | Tích lũy byte trong vùng nhớ có thể phát triển; `toByteArray()` tạo bản sao | Có thể dùng hơn một lần kích thước payload ở thời điểm sao chép |
-| `InputStream.read(buf,off,len)` | Đọc tối đa `len` byte mỗi lần; `-1` là EOF | Phù hợp để xây dựng vòng lặp có cap và bộ đệm cố định |
+| `InputStream.readAllBytes()` | Reads all remaining bytes until EOF into one `byte[]` | No application-supplied cap; can consume massive RAM |
+| `Files.readAllBytes(path)` | Reads an entire file into one array | Large files make huge arrays; external size check does not replace checking while reading |
+| `InputStream.readNBytes(int len)` | Reads up to `len` bytes, stopping when fulfilled or at EOF | **Caps returned data**, yet allocates memory proportional to `len`; does not itself reject excess data |
+| `InputStream.readNBytes(byte[], off, len)` | Reads into caller-supplied buffer, up to `len` bytes | Needs extra loop/logic to handle full requests and detect limit excess |
+| `InputStream.transferTo(out)` | Transfers **all** remaining bytes until EOF to `out` | No cap parameter; with `ByteArrayOutputStream` still piles data into RAM; with files can fill disk |
+| `InputStream.available()` | **Estimate** of bytes readable without blocking, not total size | Never use to size arrays or police input |
+| `ByteArrayOutputStream` | Accumulates bytes in a growable memory buffer; `toByteArray()` makes a copy | Can use more than 1× payload size at copy time |
+| `InputStream.read(buf,off,len)` | Reads up to `len` bytes per call; `-1` is EOF | Suitable for building bounded loops with fixed buffers |
 
-Javadoc Java 11 đã nói `readAllBytes()` không dành cho luồng dữ liệu lớn. `readNBytes(int)` cũng không biến một `len` cực lớn thành mức sử dụng RAM thấp; nó chỉ giới hạn **byte trả về** theo tham số truyền vào.
+Java 11 Javadoc explicitly states `readAllBytes()` is not intended for large data streams. Nor does `readNBytes(int)` turn an enormous `len` into low RAM usage; it only bounds **returned bytes** to the passed parameter.
 
-### Vì sao available() không phải giới hạn đáng tin?
+### Why Is `available()` Not a Reliable Limit?
 
 ~~~java
 int guessedSize = input.available();
 byte[] data = new byte[guessedSize];
 ~~~
 
-Đây là mẫu **không đúng** để đọc hết luồng. `available()` có thể trả 0 ngay cả khi dữ liệu sẽ đến sau đó, vì nó nói về lượng dữ liệu có thể đọc mà không chặn. Một số loại stream có thể trả giá trị gần dung lượng còn lại; nhiều loại khác không làm vậy. Không dựa trên `available()` để quyết định buffer chứa toàn bộ input hoặc chứng minh input nhỏ.
+This is an **incorrect pattern** for reading an entire stream. `available()` can return 0 even when more data will arrive later, because it describes bytes readable without blocking. Some stream types may return something close to remaining size; many others do not. Never rely on `available()` to size a buffer for the whole input or prove an input is small.
 
-Tương tự, `Content-Length` do HTTP client gửi hoặc `Files.size(path)` chỉ là **thông tin để kiểm tra sớm**. Có thể từ chối ngay nếu kích thước công bố vượt giới hạn, nhưng vẫn phải **đếm byte thật trong lúc đọc** để xử lý nguồn không khai báo chiều dài, thông tin lỗi, dữ liệu thay đổi giữa lúc kiểm tra và lúc đọc, hoặc luồng không tương ứng với thông tin bên ngoài.
+Similarly, an HTTP client's `Content-Length` or `Files.size(path)` is only **information for an early check**. You can reject immediately if the declared size exceeds the limit, yet you must still **count real bytes while reading** to handle streams without declared lengths, faulty metadata, files modified between check and read, or streams mismatching external metadata.
 
-## 4. Mẫu thiết kế: đếm byte, chỉ đọc đến giới hạn rồi thử thêm 1 byte
+## 4. Design Pattern: Count Bytes, Read Up to the Limit, Then Probe One More Byte
 
-Giả sử `maxBytes = 5`, đầu vào có độ dài:
+Suppose `maxBytes = 5` and inputs have lengths:
 
-- 0 byte: hợp lệ.
-- 1–4 byte: hợp lệ.
-- **Đúng 5 byte:** hợp lệ; cần chứng minh đã tới **EOF**, không phải chỉ vừa đầy buffer.
-- **6 byte:** từ chối; chỉ cần phát hiện **byte thứ sáu** để biết đã quá ngưỡng.
+- 0 bytes: valid.
+- 1–4 bytes: valid.
+- **Exactly 5 bytes:** valid; must prove **EOF** was reached, not just that the buffer filled up.
+- **6 bytes:** reject; detecting only the **sixth byte** suffices to know the limit was exceeded.
 
-Thiết kế đáng tin có ba phần:
+A reliable design has three parts:
 
-1. Có hạn mức `maxBytes` do ứng dụng chọn và bộ đệm cố định (ví dụ 8 KiB).
-2. Sau mỗi `read`, tăng biến `total` theo **số byte thực nhận**; bảo đảm `total` không vượt `maxBytes` trước khi chấp nhận/ghi byte.
-3. Khi đạt đúng giới hạn, **đọc thử 1 byte** để phân biệt “đúng giới hạn và EOF” với “còn dữ liệu”. Nếu thử đọc trả `-1` thì chấp nhận; nếu trả byte thì báo vượt giới hạn.
+1. An application-chosen `maxBytes` cap and a fixed buffer (e.g., 8 KiB).
+2. After each `read`, increment `total` by **actual bytes received**; ensure `total` does not exceed `maxBytes` before accepting/writing bytes.
+3. Upon hitting the exact limit, **probe-read 1 byte** to distinguish "at exact limit and EOF" from "more data remains". If the probe returns `-1`, accept; if it returns a byte, report limit exceeded.
 
-Cách này tránh lỗi rất phổ biến:
+This avoids a very common bug:
 
 ~~~java
-// SAI: vừa đạt cap chưa chứng minh phần còn lại của stream đã hết.
+// WRONG: reaching the cap does not prove the rest of the stream has ended.
 if (total == maxBytes) {
     return result;
 }
 ~~~
 
-Không cần tải toàn bộ phần dư để từ chối: chỉ một byte vượt ngưỡng đã đủ. Việc thử đọc byte cuối **có thể phải chờ** một luồng mạng chưa đóng; vì vậy hệ thống còn cần timeout/deadline độc lập.
+There is no need to download the entire remainder to reject: a single byte past the threshold suffices. Probing that final byte **may wait** on an unclosed network stream; therefore, the system also needs independent timeouts/deadlines.
 
-### Đếm kiểu long để tránh tràn số
+### Counting with `long` to Avoid Integer Overflow
 
-Dùng `long` cho tổng byte đi qua luồng, nhất là khi truyền ra tệp. Đừng viết:
+Use `long` for total bytes passing through a stream, especially when writing to files. Never write:
 
 ~~~java
-// Có thể tràn số nếu total lớn:
+// Can overflow if total is large:
 if (total + count > maxBytes) {
     throw new IOException("too large");
 }
 ~~~
 
-Thay vào đó, khi đã giữ bất biến `0 <= total <= maxBytes`:
+Instead, while maintaining the invariant `0 <= total <= maxBytes`:
 
 ~~~java
 long remaining = maxBytes - total;
@@ -114,13 +114,13 @@ if (count > remaining) {
 }
 ~~~
 
-So sánh với **phần còn lại** không cần phép cộng có thể tràn, đồng thời có thể kiểm tra trước khi gửi byte sang đích.
+Comparing against **remaining allowance** avoids overflowing addition and checks before sending bytes to the destination.
 
-## 5. Chương trình Java 11+ hoàn chỉnh: cap cho byte[] và copy giới hạn
+## 5. Complete Java 11+ Program: Capped `byte[]` and Bounded Copy
 
-Tệp **`LimitByteStreamsDemo.java`** sau có một helper cốt lõi là `copyAtMost`. Helper này chỉ tạo buffer **8.192 byte** và đếm số byte đã chuyển. Một helper khác là `readAtMost` tái sử dụng cùng giới hạn nhưng tích lũy kết quả vào `byte[]` khi payload đủ nhỏ.
+The file **`LimitByteStreamsDemo.java`** below contains a core helper `copyAtMost`. This helper allocates only an **8,192-byte** buffer and counts transferred bytes. Another helper `readAtMost` reuses the same cap while accumulating the result into `byte[]` when payloads are small enough.
 
-Ví dụ dùng dữ liệu tự tạo trong bộ nhớ và một tệp tạm do `Files.createTempFile` tạo, nên không cần mạng hoặc dịch vụ bên ngoài.
+The example uses in-memory test data and a temporary file created via `Files.createTempFile`, requiring no network or external service.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -140,8 +140,8 @@ public class LimitByteStreamsDemo {
         }
     }
 
-    // Copy tối đa maxBytes; byte kế tiếp (nếu có) gây lỗi.
-    // Không đóng in/out: người gọi sở hữu tài nguyên.
+    // Copy at most maxBytes; the next byte (if present) triggers an error.
+    // Does not close in/out: caller owns the resources.
     static long copyAtMost(InputStream in, OutputStream out, long maxBytes)
             throws IOException {
         if (maxBytes < 0) {
@@ -154,20 +154,20 @@ public class LimitByteStreamsDemo {
         while (true) {
             long remaining = maxBytes - copied;
 
-            // Nếu đã đạt cap, chỉ thử đọc 1 byte để kiểm tra EOF.
+            // Once at the cap, probe-read only 1 byte to check for EOF.
             int request = (int) Math.min((long) buffer.length,
                     remaining > 0 ? remaining : 1L);
             int n = in.read(buffer, 0, request);
 
             if (n == -1) {
-                return copied; // Tới EOF mà chưa vượt cap.
+                return copied; // Reached EOF without exceeding cap.
             }
             if (n == 0) {
-                // Một InputStream chuẩn phải tiến triển khi request > 0.
+                // A compliant InputStream must make progress when request > 0.
                 throw new IOException("InputStream made no progress");
             }
             if (n > remaining) {
-                // Không ghi byte vượt giới hạn xuống đích.
+                // Do not write bytes exceeding the limit to destination.
                 throw new LimitExceededException(maxBytes);
             }
 
@@ -176,7 +176,7 @@ public class LimitByteStreamsDemo {
         }
     }
 
-    // Chỉ dùng khi cap nhỏ, do ứng dụng tin cậy lựa chọn.
+    // Use only when cap is small, chosen by trusted application config.
     static byte[] readAtMost(InputStream in, int cap) throws IOException {
         if (cap < 0) {
             throw new IllegalArgumentException("cap must be >= 0");
@@ -202,9 +202,9 @@ public class LimitByteStreamsDemo {
     public static void main(String[] args) throws IOException {
         byte[] six = "ABCDEF".getBytes(StandardCharsets.UTF_8);
 
-        check(six, 6);         // Đúng bằng cap.
-        check(six, 5);         // Dài hơn cap đúng 1 byte.
-        check(new byte[0], 0); // Rỗng, cap bằng 0.
+        check(six, 6);         // Equal to cap.
+        check(six, 5);         // Exceeds cap by exactly 1 byte.
+        check(new byte[0], 0); // Empty, cap is 0.
 
         Path temp = Files.createTempFile("bounded-input-", ".bin");
         try {
@@ -224,14 +224,14 @@ public class LimitByteStreamsDemo {
 }
 ~~~
 
-Chạy bằng JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ~~~bash
 javac LimitByteStreamsDemo.java
 java LimitByteStreamsDemo
 ~~~
 
-**Stdout chính xác của dữ liệu thử:**
+**Exact stdout for the test data:**
 
 ~~~text
 cap=6: OK (6 bytes)
@@ -241,42 +241,42 @@ copied=6
 onDisk=6
 ~~~
 
-### Vì sao ví dụ này đúng?
+### Why Is This Example Correct?
 
-1. `readAtMost` trả `byte[]` chỉ sau khi `copyAtMost` đọc tới EOF mà không phát hiện byte vượt giới hạn.
-2. Khi payload dài **6 byte** và cap = **5**, helper chấp nhận tối đa 5 byte vào `ByteArrayOutputStream`, sau đó thử đọc thêm 1 byte. Vì còn byte thứ sáu, nó ném `LimitExceededException`; chương trình in `REJECTED`.
-3. Nếu payload dài **đúng 6 byte**, sau 6 byte đã copy, lần đọc kiểm tra EOF trả `-1`. Helper chấp nhận đầy đủ 6 byte.
-4. Cap = 0 với stream rỗng vẫn hợp lệ vì lần đọc thử 1 byte nhận `-1`. Cap = 0 với stream không rỗng sẽ bị từ chối.
-5. `copyAtMost` dùng mảng buffer cố định, nên riêng **buffer đọc** không tăng theo kích thước input. Khi `out` là tệp, byte được ghi dần ra tệp. Khi `out` là `ByteArrayOutputStream`, byte vẫn được tích lũy trong heap — đây là quyết định có chủ đích của `readAtMost`.
-6. `in.read(...)` có thể trả ít hơn số byte yêu cầu; code luôn dùng đúng `n`, không tự cho rằng một lần đọc là đủ.
-7. Các stream được đóng bằng `try-with-resources`. Tệp tạm được xóa trong `finally`; nếu việc xóa gặp lỗi filesystem, `deleteIfExists` có thể ném `IOException`.
+1. `readAtMost` returns `byte[]` only after `copyAtMost` reaches EOF without encountering any byte over the limit.
+2. When the payload is **6 bytes** and cap = **5**, the helper accepts up to 5 bytes into `ByteArrayOutputStream`, then tries reading 1 more byte. Since a sixth byte exists, it throws `LimitExceededException`; the program prints `REJECTED`.
+3. When the payload is **exactly 6 bytes**, after 6 bytes are copied, the EOF probe read returns `-1`. The helper accepts all 6 bytes.
+4. Cap = 0 with an empty stream succeeds because the 1-byte probe receives `-1`. Cap = 0 with a non-empty stream is rejected.
+5. `copyAtMost` uses a fixed buffer array, so the **read buffer** alone never grows with input size. When `out` is a file, bytes stream incrementally to disk. When `out` is `ByteArrayOutputStream`, bytes accumulate on the heap — an intentional trade-off of `readAtMost`.
+6. `in.read(...)` can return fewer bytes than requested; the code always uses the exact `n`, never assuming one read suffices.
+7. Streams are closed via `try-with-resources`. The temp file is deleted in `finally`; if deletion encounters a filesystem error, `deleteIfExists` can throw `IOException`.
 
-**Lưu ý về bộ nhớ:** `readAtMost` vẫn phải cấp phát đủ RAM cho dữ liệu hợp lệ. `ByteArrayOutputStream` có vùng nhớ tích lũy và `toByteArray()` tạo **một mảng sao chép mới**; do đó **đỉnh sử dụng heap có thể lớn hơn cap**. Chỉ dùng biến thể `byte[]` với ngưỡng **nhỏ và được duyệt theo ngân sách memory thực tế**. Việc giới hạn input giúp ngăn tăng vô hạn, nhưng không làm dữ liệu lớn trở nên miễn phí.
+**Memory note:** `readAtMost` still allocates enough RAM for valid data. `ByteArrayOutputStream` holds an accumulating buffer and `toByteArray()` allocates **a new copy array**; thus **peak heap usage can exceed the cap**. Use the `byte[]` variant only with **small caps approved against your real memory budget**. Bounding input prevents unbounded growth, but does not make large data free.
 
-## 6. Giữ bộ nhớ thấp khi đầu vào lớn: stream sang tệp, không dồn vào RAM
+## 6. Keeping Memory Low for Large Inputs: Stream to File, Do Not Pile Into RAM
 
-Nếu nghiệp vụ cần xử lý hoặc lưu nội dung kích thước lớn hơn mức hợp lý để chứa trong heap, dùng `InputStream` và `OutputStream` với một **buffer cố định**:
+If business logic needs to process or store content larger than is reasonable to keep on the heap, use `InputStream` and `OutputStream` with a **fixed buffer**:
 
 ~~~text
-Nguồn không đáng tin --> InputStream --(8 KiB/lần)--> bộ đếm byte
-                                                    |
-                                           vượt giới hạn?
-                                           /           \
-                                         có            không
-                                         |               |
-                                     từ chối       OutputStream
-                                                  (tệp/tầng xử lý)
+Untrusted source --> InputStream --(8 KiB/chunk)--> byte counter
+                                                        |
+                                                 exceeds limit?
+                                                 /            \
+                                               yes             no
+                                               |                |
+                                             reject       OutputStream
+                                                     (file/processing layer)
 ~~~
 
-Trong chương trình ở mục 5, `copyAtMost` đã có dạng này. Khi `out` là `Files.newOutputStream(temp)`, ứng dụng không giữ toàn bộ payload trong `byte[]`. Đổi sang tệp **không** có nghĩa là bỏ giới hạn: kẻ gửi có thể làm đầy đĩa nếu chỉ dùng `InputStream.transferTo(fileOut)` mà không kiểm số byte.
+In section 5's program, `copyAtMost` already follows this shape. When `out` is `Files.newOutputStream(temp)`, the application never holds the entire payload in a `byte[]`. Switching to a file does **not** mean dropping limits: a sender could fill the disk if you used `InputStream.transferTo(fileOut)` without checking byte counts.
 
-### Tệp tạm và tính toàn vẹn đầu ra
+### Temporary Files and Output Integrity
 
-Với một upload thực tế, nên ghi vào **tệp tạm có giới hạn**, chỉ đưa ra tên tệp cuối cùng **sau khi nhận đủ dữ liệu và xác thực thành công**:
+For a real upload, write to a **bounded temporary file**, promoting it to the final filename only **after all data is received and validated**:
 
 ~~~java
-// Ví dụ minh họa trong method có throws IOException.
-// input, targetDir và targetName đã được xác thực ở tầng gọi.
+// Illustrative example in a method with throws IOException.
+// input, targetDir, and targetName have been validated in the calling layer.
 Path temporary = Files.createTempFile(targetDir, "upload-", ".part");
 boolean completed = false;
 try {
@@ -286,7 +286,7 @@ try {
         copyAtMost(input, out, MAX_UPLOAD_BYTES);
     }
 
-    // Chỉ đặt completed=true khi các kiểm tra nội dung đều thành công.
+    // Set completed=true only when all content checks succeed.
     validateUploadedFile(temporary);
     completed = true;
 } finally {
@@ -295,28 +295,28 @@ try {
     }
 }
 
-// Tiếp tục xử lý/di chuyển temporary tới vị trí cuối theo chính sách ứng dụng.
+// Continue processing/moving temporary to final location per application policy.
 ~~~
 
-Đây là **đoạn thiết kế minh họa**, không phải chương trình độc lập: cần định nghĩa `input`, `targetDir`, `MAX_UPLOAD_BYTES`, `validateUploadedFile` và thao tác publish tệp. Nó nhấn mạnh: nếu dữ liệu bị từ chối, tệp tạm chứa phần đã ghi **phải bị xóa**; một exception không tự động hoàn tác những byte đã ghi ra đĩa. Trong code thực tế cần quản lý chính sách tên đích, quyền ghi, cleanup và thao tác move theo yêu cầu nhất quán dữ liệu.
+This is an **illustrative design snippet**, not a standalone program: you must define `input`, `targetDir`, `MAX_UPLOAD_BYTES`, `validateUploadedFile`, and the file-publishing step. It emphasizes that if data is rejected, the temp file containing partial writes **must be deleted**; an exception does not automatically roll back bytes already written to disk. Production code must manage target naming policy, write permissions, cleanup, and move operations per data-consistency requirements.
 
-### Buffer cố định là một phần, không phải mọi phần của bộ nhớ
+### A Fixed Buffer Is One Piece, Not All of Memory
 
-Một vòng lặp có buffer 8 KiB có chi phí RAM thấp cho việc **chuyển byte**, nhưng:
+A loop with an 8 KiB buffer has low RAM cost for **moving bytes**, yet:
 
-- Nếu output là `ByteArrayOutputStream`, dữ liệu vẫn tích lũy; buffer đọc cố định không đủ để giới hạn heap.
-- Nếu sau đó gọi `Files.readAllBytes(temp)`, ứng dụng lại phải nạp cả file vào RAM.
-- Nếu parser tạo một danh sách object lớn từ input, bộ nhớ parser có thể tăng mạnh dù input đọc theo chunk.
-- Nếu 100 request cùng lúc mỗi request giữ 1 MiB, tổng các payload đã khoảng 100 MiB, chưa kể array-copy, thread stacks và các object khác. Hạn chế **concurrency** song song với cap từng request.
+- If output is `ByteArrayOutputStream`, data still accumulates; a fixed read buffer does not cap the heap.
+- If you subsequently call `Files.readAllBytes(temp)`, the application loads the whole file into RAM anyway.
+- If a parser builds a large object list from the input, parser memory can spike even though input was read in chunks.
+- If 100 concurrent requests each hold 1 MiB, payloads alone already take ~100 MiB, excluding array copies, thread stacks, and other objects. Limit **concurrency** alongside per-request caps.
 
-## 7. Dùng readNBytes(int) an toàn cho đầu vào nhỏ
+## 7. Using `readNBytes(int)` Safely for Small Inputs
 
-`InputStream.readNBytes(int len)` (có từ Java 11) là cách gọn khi ứng dụng **cho phép tích lũy byte trong bộ nhớ** và đã chọn cap nhỏ.
+`InputStream.readNBytes(int len)` (since Java 11) is concise when the application **permits accumulating bytes in memory** and has chosen a small cap.
 
-Nếu muốn từ chối dữ liệu vượt `limit`, có thể đọc **`limit + 1`** byte để tạo dấu hiệu vượt giới hạn:
+To reject data exceeding `limit`, you can read **`limit + 1`** bytes to create an over-limit signal:
 
 ~~~java
-int limit = 1 * 1024 * 1024;  // Ví dụ 1 MiB do ứng dụng đặt.
+int limit = 1 * 1024 * 1024;  // Example 1 MiB set by application.
 byte[] payload;
 
 try (InputStream in = openUntrustedStream()) {
@@ -328,37 +328,37 @@ try (InputStream in = openUntrustedStream()) {
 }
 ~~~
 
-**Đây là đoạn minh họa**, cần triển khai `openUntrustedStream()` và quyết định chính sách lỗi cụ thể.
+**This is an illustrative snippet**, requiring an implementation of `openUntrustedStream()` and a specific error policy.
 
-Điểm cần đọc kỹ:
+Points to read carefully:
 
-- `readNBytes(limit)` chỉ bảo đảm trả **không quá limit byte**; nếu đọc được đúng limit byte, chưa chắc input đã kết thúc. Bởi vậy chỉ `readNBytes(limit)` rồi coi như “đã đọc hết dữ liệu hợp lệ” có thể **lặng lẽ cắt phần dư**.
-- Đọc `limit + 1` giúp phân biệt trường hợp vượt giới hạn mà không cần đọc toàn bộ phần còn lại. Chọn `limit` đủ nhỏ để phần cấp phát cần thiết vẫn nằm trong ngân sách heap.
-- `limit` phải không âm và **nhỏ hơn `Integer.MAX_VALUE`** trước khi cộng 1; nếu giới hạn là số không đáng tin hoặc quá lớn có thể gây tràn số/OutOfMemoryError.
-- `readNBytes(int)` có thể sử dụng **bộ nhớ tạm** tỉ lệ với lượng byte được đọc, không hứa chỉ cấp phát một mảng đúng bằng số byte trả về.
-- `readNBytes(int)` không tự đóng stream; `try-with-resources` ở caller chịu trách nhiệm đóng.
-- Nếu payload có thể lớn hoặc số lượng request đồng thời cao, dùng `copyAtMost` với output ra file/processor thay vì cấp phát `byte[]`.
+- `readNBytes(limit)` only guarantees returning **no more than `limit` bytes**; reading `limit` bytes does not mean the input ended. Thus calling only `readNBytes(limit)` and assuming "all valid data was read" can **silently truncate excess bytes**.
+- Reading `limit + 1` distinguishes over-limit cases without reading the entire remainder. Pick `limit` small enough that the needed allocation fits within your heap budget.
+- `limit` must be non-negative and **strictly less than `Integer.MAX_VALUE`** before adding 1; an untrusted or huge limit can cause integer overflow / `OutOfMemoryError`.
+- `readNBytes(int)` may use **temporary memory** proportional to bytes read; it does not promise allocating only a single array matching the returned length.
+- `readNBytes(int)` does not close the stream; caller's `try-with-resources` handles closing.
+- If payloads can be large or concurrency high, use `copyAtMost` writing to a file/processor instead of allocating `byte[]`.
 
-Đừng viết `readNBytes(Integer.MAX_VALUE)` để “an toàn vì đã truyền limit”: đó vẫn là yêu cầu cho phép dữ liệu khổng lồ chiếm heap.
+Never write `readNBytes(Integer.MAX_VALUE)` thinking "it's safe because a limit was passed": that still permits gigabytes of data onto the heap.
 
-## 8. HTTP, Content-Length, upload và input chậm
+## 8. HTTP, Content-Length, Uploads, and Slow Inputs
 
-Một web request có thể đến dưới dạng **chunked transfer** hoặc không có độ dài đáng tin cậy. Ngay cả khi có header độ dài:
+A web request can arrive via **chunked transfer** or lack a reliable length. Even when a length header is present:
 
-1. **Kiểm tra sớm:** nếu `Content-Length` hợp lệ và lớn hơn cap, từ chối trước khi đọc body.
-2. **Giới hạn thực tế:** khi đọc từng chunk, đếm byte và dừng ngay khi quá cap, bất kể header nói gì.
-3. **Không tin phần header để cấp phát mảng**: tránh `new byte[(int) contentLength]` khi giá trị chưa được kiểm tra và ép kiểu có thể tràn hoặc client công bố kích thước sai.
-4. **Thiết lập timeout/deadline:** byte cap không ngăn client gửi 1 byte mỗi vài giây mãi mãi. Thời gian đọc, tốc độ tối thiểu hoặc deadline cần được xử lý ở tầng server/mạng.
-5. **Giới hạn số kết nối/tác vụ:** cap cho từng request là chưa đủ khi rất nhiều request cùng tiêu thụ RAM/CPU/đĩa.
-6. **Sử dụng giới hạn sẵn có của framework/server** cho kích thước request, multipart, số file, số phần và các lớp parser; rồi duy trì giới hạn ở tầng ứng dụng nếu cần. Bởi vì một số framework có thể buffer trước khi code ứng dụng nhìn thấy `InputStream`, giới hạn chỉ đặt sau bước buffer sẽ quá muộn.
+1. **Early check:** if `Content-Length` is valid and exceeds the cap, reject before reading the body.
+2. **Actual enforcement:** while reading chunks, count bytes and stop immediately upon exceeding the cap, regardless of what headers claim.
+3. **Do not trust headers for array allocation:** avoid `new byte[(int) contentLength]` when the value is unvalidated, as casting can overflow or the client may declare a false size.
+4. **Configure timeouts/deadlines:** a byte cap does not stop a client sending 1 byte every few seconds forever. Read duration, minimum throughput, or deadlines must be handled at the server/network layer.
+5. **Limit concurrent connections/tasks:** per-request caps are not enough when many simultaneous requests consume RAM/CPU/disk together.
+6. **Use built-in framework/server limits** for request size, multipart, file count, part count, and parser layers; enforce application-layer limits as well when needed. Because some frameworks buffer before application code ever sees `InputStream`, limits placed only after buffering arrive too late.
 
-Nếu client gửi dữ liệu vượt cap, hành vi đóng luồng/kết nối, trả lỗi và dọn tệp tạm phụ thuộc giao thức/framework. `copyAtMost` chỉ phát hiện ngưỡng, không tự quyết định mã HTTP hay quản lý socket.
+If a client exceeds the cap, stream/connection closing, error responses, and temp-file cleanup depend on the protocol/framework. `copyAtMost` only detects the threshold; it neither chooses HTTP status codes nor manages sockets.
 
-## 9. Dữ liệu nén: giới hạn byte đã giải nén
+## 9. Compressed Data: Bounding Decompressed Bytes
 
-Tệp gzip/zip có thể **nhỏ ở dạng nén nhưng rất lớn sau giải nén**. Chỉ giới hạn kích thước upload thô vẫn chưa đủ bảo vệ heap, đĩa và CPU khi giải nén.
+A gzip/zip file can be **small compressed yet huge once decompressed**. Limiting raw upload size alone is not enough to protect heap, disk, and CPU during decompression.
 
-Ví dụ minh họa cách đặt cap ở **sau** bước giải nén (giả sử `raw` là stream của tệp gzip và `output` là output được quản lý):
+Illustrative example showing a cap placed **after** decompression (assuming `raw` is the gzip file stream and `output` is a managed output):
 
 ~~~java
 try (GZIPInputStream expanded = new GZIPInputStream(raw)) {
@@ -366,141 +366,141 @@ try (GZIPInputStream expanded = new GZIPInputStream(raw)) {
 }
 ~~~
 
-Cần import `java.util.zip.GZIPInputStream` và có `MAX_EXPANDED_BYTES`, `raw`, `output` trong scope. Trong trường hợp thực tế, **nguồn thô cũng cần giới hạn riêng** trước/trong bước giải nén; một request không đáng tin không được phép gửi dữ liệu nén vô hạn.
+Requires `import java.util.zip.GZIPInputStream` and `MAX_EXPANDED_BYTES`, `raw`, `output` in scope. In real cases, the **raw source also needs its own limit** before/during decompression; an untrusted request must not be allowed to stream infinite compressed data.
 
-Tại sao vị trí cap quan trọng? `GZIPInputStream.read(...)` trả **byte đã giải nén**. Đếm `expanded` sau bộ giải nén mới đo được kích thước mà consumer thực sự phải xử lý. Với ZIP, cần tính kích thước **từng entry và tổng các entry**, số entry, độ sâu đường dẫn, giới hạn CPU/thời gian và đích giải nén. Không tin hoàn toàn vào metadata kích thước khai báo trong tệp nén.
+Why does cap placement matter? `GZIPInputStream.read(...)` returns **decompressed bytes**. Counting `expanded` after the decompressor measures the size the consumer actually has to process. For ZIP archives, track **per-entry and total entry sizes**, entry counts, path depth, CPU/time limits, and extraction targets. Never blindly trust uncompressed-size metadata recorded inside archives.
 
-**Giới hạn byte không giải quyết mọi rủi ro của parser.** Ví dụ một JSON chỉ vài MiB vẫn có thể làm parser sinh rất nhiều object hoặc cấu trúc lồng sâu. Nếu dùng định dạng phức tạp, đặt thêm giới hạn độ sâu, số lượng phần tử, kích thước chuỗi và chi phí xử lý ở parser phù hợp.
+**Byte limits do not solve every parser risk.** For instance, a few MiB of JSON can still make a parser allocate huge numbers of objects or deeply nested structures. For complex formats, add depth, element count, string length, and processing-cost limits in the appropriate parser.
 
-## 10. Tính toán ngân sách heap khi có nhiều request
+## 10. Calculating Heap Budgets Under Concurrent Requests
 
-Một cap `C` byte cho mỗi request **không đồng nghĩa** peak heap chỉ bằng `C`:
+A cap of `C` bytes per request **does not mean** peak heap is only `C`:
 
-- `ByteArrayOutputStream` có thể giữ buffer nội bộ dung lượng lớn hơn dữ liệu đang sử dụng; `toByteArray()` cấp phát một mảng mới và sao chép dữ liệu.
-- Sau khi chuyển sang `String` hoặc parse JSON, một biểu diễn object khác có thể tồn tại đồng thời với `byte[]`.
-- Decoder, thư viện, collection, cache và các request khác cùng chiếm bộ nhớ.
-- Garbage collector có thể chưa thu hồi ngay các buffer không còn tham chiếu.
+- `ByteArrayOutputStream` may retain an internal buffer larger than active bytes; `toByteArray()` allocates a new array and copies data.
+- After converting to `String` or parsing JSON, a second object representation may coexist with `byte[]`.
+- Decoders, libraries, collections, caches, and other requests share memory simultaneously.
+- The garbage collector may not immediately reclaim unreferenced buffers.
 
-Hình dung một phép tính quy hoạch:
+Visualize a capacity-planning calculation:
 
 ~~~text
-Peak memory ≈ số request đang xử lý
-              × (payload tối đa + bản sao/decoder/parser/buffer)
-              + bộ nhớ nền của ứng dụng
+Peak memory ≈ concurrent requests
+              × (max payload + copy/decoder/parser/buffers)
+              + application baseline memory
 ~~~
 
-Đây là **mô hình ngân sách** để dự trù, không phải công thức bảo đảm bộ nhớ chính xác cho mọi JVM.
+This is a **budgeting model** for planning, not an exact memory guarantee for every JVM.
 
-Ví dụ có **50 request đồng thời**, mỗi request cho giữ tối đa **2 MiB** payload: chỉ mảng payload đã có thể chiếm **100 MiB**; nếu còn buffer nội bộ và bản sao của mỗi request thì sử dụng có thể cao hơn đáng kể. Vì vậy một service thường cần đồng thời:
+For example, with **50 concurrent requests**, each allowed up to **2 MiB** payload: payload arrays alone can occupy **100 MiB**; factoring in internal buffers and copies per request, usage can be substantially higher. Therefore a service typically needs all of:
 
-- Cap byte/request;
-- Cap số request đang xử lý;
-- Phân luồng các tác vụ lớn;
-- Cap dữ liệu sau parse/giải nén;
-- Metrics về kích thước thực, tỷ lệ từ chối, heap và GC;
-- Deadline/read timeout và cơ chế hủy công việc.
+- Per-request byte cap;
+- Concurrent in-flight request cap;
+- Throttling/queuing for large tasks;
+- Post-parse / post-decompression data caps;
+- Metrics on actual sizes, rejection rates, heap, and GC;
+- Deadlines/read timeouts and cancellation mechanisms.
 
-Nếu không có ngân sách cụ thể, ưu tiên stream sang đĩa hoặc xử lý theo chunk, tránh giữ toàn bộ dữ liệu không đáng tin trong heap.
+Without a clear memory budget, prefer streaming to disk or chunked processing, avoiding holding untrusted data entirely on the heap.
 
-## 11. Khi nào ném lỗi, khi nào trả kết quả?
+## 11. When to Throw Errors vs. Return Results?
 
-**Dữ liệu dài đúng `maxBytes` là hợp lệ** nếu quy tắc cho phép “không quá N byte”; dữ liệu `maxBytes + 1` bị từ chối. Helper nên làm rõ hợp đồng này ngay trong tên, JavaDoc và test.
+**Data of exact length `maxBytes` is valid** when the rule allows "at most N bytes"; `maxBytes + 1` is rejected. Helpers should make this contract explicit in names, Javadoc, and tests.
 
-Chữ ký gợi ý:
+Suggested signature:
 
 ~~~java
 static long copyAtMost(InputStream in, OutputStream out, long maxBytes)
         throws IOException
 ~~~
 
-Nó trả số byte chấp nhận/ghi khi tới EOF trong giới hạn. Khi vượt ngưỡng, ném một ngoại lệ nhận diện được, ví dụ `LimitExceededException extends IOException`. Nhờ đó caller phân biệt lỗi “quá lớn” (có thể trả HTTP 413 ở tầng web) với lỗi đĩa/mạng thực tế. Mã HTTP là quyết định **của framework/tầng ứng dụng**, không thuộc hợp đồng `InputStream`.
+It returns bytes accepted/written upon reaching EOF within the limit. When exceeded, throw a recognizable exception such as `LimitExceededException extends IOException`. That lets callers distinguish "too large" (which can map to HTTP 413 at the web layer) from genuine disk/network failures. HTTP status codes are an **application/framework decision**, outside `InputStream`'s contract.
 
-**Không nên trả về byte đầu tiên rồi coi input đã hoàn thành** khi vẫn còn dư dữ liệu. Nếu chức năng chỉ cần xử lý *prefix* (ví dụ sniff magic bytes), thiết kế API riêng là “readPrefix” và ghi rõ rằng phần còn lại **chưa được xử lý**, đồng thời giới hạn các bước đọc tiếp theo. Đọc prefix và xác thực toàn bộ payload là hai bài toán khác nhau.
+**Do not return the initial bytes and treat the input as complete** when excess data remains. If a feature only needs a *prefix* (e.g., sniffing magic bytes), design a separate `readPrefix` API, document clearly that the remainder **has not been processed**, and bound subsequent reads. Reading a prefix and validating a full payload are two distinct problems.
 
-Cũng đừng bắt `OutOfMemoryError` như một cơ chế kiểm soát kích thước. Phòng ngừa bằng cap, streaming, resource budgets và kiểm soát concurrency hiệu quả và đáng tin cậy hơn.
+Also never catch `OutOfMemoryError` as a size-control mechanism. Prevention through caps, streaming, resource budgets, and concurrency limits is far more effective and reliable.
 
-## 12. Tình huống lỗi dễ bỏ sót
+## 12. Easy-to-Miss Failure Modes
 
-| Cách làm | Vì sao sai hoặc thiếu? | Hướng xử lý |
+| Practice | Why is it wrong or incomplete? | Remedy |
 | --- | --- | --- |
-| `input.readAllBytes()` trên upload chưa giới hạn | Chấp nhận dữ liệu không giới hạn trong heap | Dùng vòng lặp đếm byte có cap; hoặc preconfigured server limit |
-| `Files.readAllBytes(path)` trên tệp do user tạo | File có thể lớn hoặc bị thay đổi giữa kiểm tra và đọc | Đọc qua `Files.newInputStream` và đếm byte thật |
-| `input.available()` để tính tổng kích thước | Đó là ước tính dữ liệu không chặn | Đừng dùng làm total length hay giới hạn |
-| Tin tuyệt đối vào HTTP `Content-Length` | Header có thể thiếu, sai hoặc không phù hợp nội dung thực nhận | Check sớm và kiểm tra lại khi stream |
-| `readNBytes(cap)` rồi giả định EOF | Đọc đúng cap không nói phần sau đã hết | Đọc tối đa cap + 1 hoặc thử 1 byte sau cap |
-| `transferTo(new ByteArrayOutputStream())` | Có thể tích lũy toàn bộ input trong heap | Dùng helper có cap và output phù hợp |
-| Dùng buffer 8 KiB nhưng output là `ByteArrayOutputStream` không cap | Buffer đọc nhỏ, buffer đích vẫn tăng | Đếm và từ chối trước khi vượt |
-| Kiểm `total + count > cap` với số lớn | Tổng có thể tràn | So sánh `count > cap - total` |
-| Chỉ giới hạn byte nén | Dữ liệu sau giải nén vẫn có thể quá lớn | Đặt cap sau bộ giải nén và cap thô riêng |
-| Chỉ kiểm file/stream trước khi parse | Parser có thể tạo rất nhiều object | Giới hạn thêm cấu trúc/độ sâu/số phần tử |
-| Vượt cap thì ném exception nhưng giữ file tạm | Để lại dữ liệu dở, chiếm đĩa | Cleanup file tạm bằng `finally` |
-| Không đóng stream khi lỗi | Rò rỉ file descriptor/socket | `try-with-resources` theo sở hữu tài nguyên |
-| Có byte cap nhưng không timeout | Nguồn chậm có thể giữ request vô hạn | Timeout/deadline và hủy tác vụ |
-| Đặt cap theo giá trị client tự gửi | Client có thể chọn cap tùy ý | Chỉ lấy cap từ cấu hình/chính sách tin cậy |
+| `input.readAllBytes()` on unbounded uploads | Accepts unlimited data onto the heap | Use a capped byte-counting loop or preconfigured server limit |
+| `Files.readAllBytes(path)` on user-created files | File may be huge or change between check and read | Read via `Files.newInputStream` and count actual bytes |
+| `input.available()` to compute total size | It estimates non-blocking readable data only | Never use as total length or limit |
+| Blindly trusting HTTP `Content-Length` | Header may be absent, wrong, or mismatch actual bytes | Check early and re-verify while streaming |
+| `readNBytes(cap)` then assuming EOF | Reading `cap` bytes does not say stream ended | Read up to `cap + 1` or probe 1 byte after `cap` |
+| `transferTo(new ByteArrayOutputStream())` | Can pile the whole input onto the heap | Use a bounded helper and suitable output |
+| 8 KiB read buffer yet unbounded `ByteArrayOutputStream` output | Read buffer stays small while target buffer grows | Count and reject before exceeding |
+| Checking `total + count > cap` on large values | Sum can overflow | Compare `count > cap - total` |
+| Limiting only compressed bytes | Decompressed data can still explode | Cap after decompressor plus separate raw cap |
+| Checking file/stream only before parsing | Parser can allocate huge numbers of objects | Also limit structure/depth/element counts |
+| Throwing on cap excess while keeping temp file | Leaves partial garbage filling disk | Clean up temp file in `finally` |
+| Not closing streams on error | Leaks file descriptors/sockets | `try-with-resources` according to resource ownership |
+| Having byte caps without timeouts | Slow sources can tie up requests indefinitely | Timeouts/deadlines and task cancellation |
+| Setting cap from client-supplied values | Client can pick any cap it wants | Take caps only from trusted config/policy |
 
-## 13. Bộ kiểm thử tối thiểu đáng làm
+## 13. Minimum Recommended Test Suite
 
-Với `copyAtMost` hoặc `readAtMost`, nên kiểm tra những trường hợp sau:
+For `copyAtMost` or `readAtMost`, test these scenarios:
 
-1. **Input rỗng, cap = 0:** trả rỗng / đếm 0, không lỗi.
-2. **Input 1 byte, cap = 0:** ném ngoại lệ vượt giới hạn.
-3. **Input ngắn hơn cap:** nhận đầy đủ rồi EOF.
-4. **Input đúng cap:** nhận đầy đủ, đọc thử byte tiếp theo phải cho EOF.
-5. **Input vượt cap đúng 1 byte:** từ chối.
-6. **Input vượt cap nhiều byte:** từ chối mà không cần đọc hết phần dư.
-7. **Input dài hơn buffer 8 KiB:** đếm đúng qua nhiều lần `read`.
-8. **InputStream trả dữ liệu từng chunk nhỏ:** vẫn xử lý đến EOF; không coi lần đọc thiếu là kết thúc.
-9. **Đích ghi tệp:** file bị giới hạn tối đa số byte đã chấp nhận; file tạm bị dọn khi thất bại.
-10. **Input nén:** cap được áp dụng trên byte sau giải nén, không chỉ trên kích thước nguồn thô.
-11. **Giới hạn cực lớn/âm:** bị từ chối theo chính sách trước khi cấp phát mảng hoặc gây tràn phép tính.
-12. **Luồng bị lỗi I/O giữa chừng:** caller nhận lỗi và dọn tài nguyên; không công bố payload chưa hoàn chỉnh là thành công.
+1. **Empty input, cap = 0:** returns empty / count 0, no error.
+2. **1-byte input, cap = 0:** throws limit-exceeded exception.
+3. **Input shorter than cap:** receives all bytes then EOF.
+4. **Input equal to cap:** receives all bytes, probing next byte yields EOF.
+5. **Input exceeding cap by 1 byte:** rejected.
+6. **Input exceeding cap by many bytes:** rejected without reading the entire remainder.
+7. **Input larger than 8 KiB buffer:** counts accurately across multiple `read` calls.
+8. **`InputStream` returning small chunks:** processes to EOF; does not treat short reads as termination.
+9. **File destination:** output file capped at accepted bytes; temp file deleted on failure.
+10. **Compressed input:** cap enforced on decompressed bytes, not just raw compressed size.
+11. **Huge/negative limits:** rejected by policy before allocating arrays or causing arithmetic overflow.
+12. **Mid-stream I/O failure:** caller receives error and cleans up resources; incomplete payload is never published as success.
 
-Có thể xây một stream thử không cho biết kích thước hoặc chỉ trả tối đa 2–3 byte/lần để kiểm tra độ bền của vòng lặp. Cũng nên có test với luồng có thể chặn để xác thực **deadline**, nhưng tránh những bài test phụ thuộc timing thiếu ổn định.
+You can build a test stream that omits total size or returns at most 2–3 bytes per call to verify loop resilience. Also test blocking streams to validate **deadlines**, while avoiding flaky timing-dependent tests.
 
-Để kiểm tra định lượng, dùng giá trị cap đo bằng **byte**; chuỗi có dấu tiếng Việt hoặc emoji có số byte UTF-8 khác số đơn vị UTF-16. Nếu giới hạn là số byte, không dùng `String.length()` làm số đo.
+For quantitative tests, specify caps in **bytes**; strings with Vietnamese diacritics or emojis have UTF-8 byte counts different from UTF-16 code unit counts. When the limit is in bytes, never measure with `String.length()`.
 
-## 14. Checklist áp dụng trong code review
+## 14. Code Review Checklist
 
-- [ ] Cap cho từng loại đầu vào được chọn bởi ứng dụng, có đơn vị **byte** rõ ràng và phù hợp ngân sách.
-- [ ] Input không đáng tin được **đếm byte thật khi đọc**, không chỉ tin header hoặc `available()`.
-- [ ] Trường hợp **đúng cap** được chấp nhận; byte thứ **cap + 1** bị từ chối.
-- [ ] Phép tính counter không có nguy cơ tràn số; buffer đọc có kích thước cố định.
-- [ ] Không giữ toàn bộ payload trong `ByteArrayOutputStream` hoặc `byte[]` nếu payload không đủ nhỏ.
-- [ ] Dữ liệu giải nén và parser có giới hạn riêng khi cần.
-- [ ] `InputStream`, `OutputStream` và file tạm được quản lý đúng vòng đời; không công bố file dở.
-- [ ] Có giới hạn đồng thời và thời gian ở tầng kết nối/ứng dụng; không nhầm byte cap với timeout.
-- [ ] Test bao gồm input rỗng, exact limit, limit + 1, các lần đọc ngắn, EOF, lỗi I/O và cleanup.
-- [ ] Mã tương thích phiên bản Java mục tiêu; không cần API thử nghiệm hoặc cơ chế Java đã lỗi thời.
+- [ ] Caps for each input type are chosen by the application, clearly in **bytes**, and fit memory budgets.
+- [ ] Untrusted inputs **count actual bytes while reading**, rather than trusting headers or `available()`.
+- [ ] **Exact-cap** inputs are accepted; byte **cap + 1** is rejected.
+- [ ] Counter arithmetic cannot overflow; read buffer has fixed size.
+- [ ] Payloads are not held entirely in `ByteArrayOutputStream` or `byte[]` unless small enough.
+- [ ] Decompressed data and parsers have separate limits where needed.
+- [ ] `InputStream`, `OutputStream`, and temporary files are lifecycle-managed; partial files are never published.
+- [ ] Concurrency and time limits exist at connection/application layers; byte caps are not confused with timeouts.
+- [ ] Tests cover empty input, exact limit, limit + 1, short reads, EOF, I/O errors, and cleanup.
+- [ ] Code targets the intended Java version cleanly without experimental APIs or obsolete Java mechanisms.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** `readNBytes(1024)` trả về mảng 1024 byte. Đầu vào có chắc chắn chỉ dài 1024 byte không?
+**Question 1.** `readNBytes(1024)` returns a 1024-byte array. Is the input guaranteed to be only 1024 bytes long?
 
-**Không.** Phương thức chỉ bảo đảm đọc tối đa 1024 byte. Luồng có thể còn byte thứ 1025. Để từ chối payload dài hơn 1024, đọc thử thêm một byte hoặc dùng `readNBytes(1025)` với cap đủ nhỏ.
+**No.** The method only guarantees reading at most 1024 bytes. Byte 1025 may still remain. To reject payloads longer than 1024, probe one extra byte or use `readNBytes(1025)` with a small enough cap.
 
-**Câu 2.** Đã dùng buffer 8 KiB, vậy việc `transferTo` sang `ByteArrayOutputStream` có giới hạn RAM không?
+**Question 2.** If an 8 KiB buffer is used, does `transferTo` into `ByteArrayOutputStream` bound RAM?
 
-**Không.** Vùng đích `ByteArrayOutputStream` vẫn tích lũy byte. Buffer đọc nhỏ không ngăn tổng buffer đích tăng theo kích thước input.
+**No.** The `ByteArrayOutputStream` destination still accumulates bytes. A small read buffer does not stop the target buffer from growing with input size.
 
-**Câu 3.** Upload gzip nặng 200 KiB, cap raw-body 1 MiB. Có thể giải nén thẳng vào `ByteArrayOutputStream` mà không giới hạn nữa không?
+**Question 3.** A gzip upload is 200 KiB and the raw-body cap is 1 MiB. Can it be decompressed straight into `ByteArrayOutputStream` without another cap?
 
-**Không.** Nội dung mở rộng có thể lớn hơn rất nhiều; đặt cap **sau** `GZIPInputStream`, và cân nhắc xử lý theo chunk ra tệp/processor.
+**No.** Expanded contents can be vastly larger; place a cap **after** `GZIPInputStream`, and consider chunked streaming to a file or processor.
 
-**Câu 4.** Nếu client không gửi EOF sau khi đã gửi đúng cap, logic thử byte thứ cap + 1 có thể chờ không?
+**Question 4.** If a client stops sending EOF right after sending the exact cap, can the `cap + 1` byte probe block?
 
-**Có.** Giới hạn byte không thay thế timeout hoặc deadline của kết nối. Ứng dụng cần cấu hình cả hai.
+**Yes.** Byte caps do not replace connection timeouts or deadlines. The application needs both.
 
-**Câu 5.** Khi từ chối input quá lớn sau khi ghi một phần ra tệp, làm gì?
+**Question 5.** When rejecting an oversized input after partially writing to a file, what should you do?
 
-**Đóng stream và dọn tệp tạm**, không dùng dữ liệu một phần như file thành công. Chỉ publish file sau kiểm tra toàn bộ nội dung trong giới hạn.
+**Close the stream and delete the temporary file**, never treating partial data as a valid file. Publish a file only after full content verification within limits.
 
-## Tài liệu API chính thức
+## Official API Documentation
 
-- [`InputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): `read`, `readAllBytes`, `readNBytes`, `available`, `transferTo` và giới hạn theo hợp đồng.
-- [`InputStream` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html): đối chiếu API và nguyên tắc này trên JDK hiện đại.
-- [`ByteArrayOutputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayOutputStream.html): buffer có thể tăng; `toByteArray` tạo mảng mới.
-- [`Files` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): mở luồng tệp, kích thước tệp, tệp tạm và `readAllBytes`.
-- [`GZIPInputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): `read` trả byte **đã giải nén**.
-- [`ZipInputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/ZipInputStream.html): xử lý từng entry ZIP và byte giải nén.
+- [`InputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): `read`, `readAllBytes`, `readNBytes`, `available`, `transferTo`, and contract bounds.
+- [`InputStream` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html): verify these APIs and principles on modern JDKs.
+- [`ByteArrayOutputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayOutputStream.html): growable buffer; `toByteArray` allocates a new array.
+- [`Files` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): opening file streams, file size, temp files, and `readAllBytes`.
+- [`GZIPInputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): `read` returns **decompressed** bytes.
+- [`ZipInputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/ZipInputStream.html): handling individual ZIP entries and decompressed bytes.
 
-**Ghi nhớ:** Hạn mức bảo vệ ứng dụng phải được **thực thi trong vòng lặp đọc**, bằng **số byte thực nhận**. Dùng byte đệm cố định, từ chối khi có byte vượt cap, xử lý EOF và đóng tài nguyên. Khi dữ liệu lớn, stream sang đích có giới hạn; khi dữ liệu nén hoặc có cấu trúc, giới hạn thêm chi phí sau giải nén/parse. Các nguyên tắc này đúng với Java 11 và JDK hiện đại.
+**Takeaway:** Application-protective limits must be **enforced inside the read loop**, using **actual bytes received**. Use a fixed byte buffer, reject upon seeing an excess byte, handle EOF, and close resources. When data is large, stream to a bounded sink; when data is compressed or structured, additionally cap post-decompression/post-parse costs. These principles apply to Java 11 and modern JDKs.

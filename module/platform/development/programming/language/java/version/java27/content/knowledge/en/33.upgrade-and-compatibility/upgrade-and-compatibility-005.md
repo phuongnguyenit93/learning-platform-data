@@ -1,98 +1,98 @@
-# Thay API lỗi thời hoặc được đánh dấu loại bỏ bằng API còn được hỗ trợ
+# Replacing Deprecated or For-Removal APIs with Supported Alternatives
 
-Khi nâng cấp một ứng dụng lên **Java 27**, việc biên dịch thành công không đồng nghĩa mọi API mà chương trình sử dụng đều phù hợp để tiếp tục duy trì. Một API có thể còn tồn tại nhưng đã được đánh dấu `@Deprecated`; một API khác đã được đánh dấu **forRemoval**; còn API đã bị xóa sẽ không thể được tham chiếu bằng mã nguồn Java 27 như trước.
+When upgrading an application to **Java 27**, a successful compilation does not mean every API the program uses is suitable for continued maintenance. One API may still exist while marked `@Deprecated`; another may be marked **forRemoval**; and a removed API cannot be referenced in Java 27 source code at all.
 
-Bài thuộc chương **Nâng cấp và tương thích Java 27**, trong module **Java 27 và các kiến thức liên quan**. Mục tiêu là xây dựng quy trình **nhận diện → phân loại → thay thế → kiểm chứng** những API cần di chuyển, với lựa chọn **đang được Java SE 27 hỗ trợ**. Những đoạn mã cũ chỉ xuất hiện ở chỗ minh họa **điều cần bỏ**, không phải khuyến nghị sử dụng mới. Không giả định một API bị loại bỏ luôn có bản thay thế tương đương một-một.
+This lesson belongs to the **Java 27 Upgrade and Compatibility** chapter, in the **Java 27 and Related Knowledge** module. The goal is to establish an **identify → classify → replace → verify** workflow for APIs needing migration, choosing options **currently supported by Java SE 27**. Legacy snippets appear only to illustrate **what must be eliminated**, not as recommendations for new usage. Never assume a removed API always has a one-to-one equivalent replacement.
 
-Đặc biệt cần chú ý các mốc thực tế:
+Pay particular attention to actual milestones:
 
-- **JDK 24:** Security Manager bị vô hiệu hóa vĩnh viễn theo JEP 486. Nó vẫn xuất hiện dưới dạng API bị đánh dấu loại bỏ ở Java 27, nhưng không còn đóng vai trò sandbox Java trong tiến trình.
-- **JDK 26:** `Thread.stop()` và API Applet đã bị **loại bỏ**, không phải chỉ còn cảnh báo deprecated. Java 27 không thể dùng các API này như trước.
-- **JDK 27:** một số API trong `java.lang.reflect.Modifier` và `com.sun.source.util.SourcePositions`/`DocSourcePositions` mới được đánh dấu deprecated; hướng di chuyển chính thức là `AccessFlag` và các overload mới không cần `CompilationUnitTree`.
-- Những API như `Class.newInstance()`, constructor `URL`, constructor `Locale` và `Object.finalize()` vẫn cần được đánh giá theo tình trạng cụ thể của từng API.
+- **JDK 24:** Security Manager was permanently disabled under JEP 486. It still appears as an API marked for removal in Java 27, but it no longer acts as an in-process Java sandbox.
+- **JDK 26:** `Thread.stop()` and the Applet API were **removed**, not merely left as deprecation warnings. Java 27 cannot use these APIs as before.
+- **JDK 27:** certain APIs in `java.lang.reflect.Modifier` and `com.sun.source.util.SourcePositions`/`DocSourcePositions` are newly deprecated; official migration targets are `AccessFlag` and the new overloads that do not require `CompilationUnitTree`.
+- APIs such as `Class.newInstance()`, `URL` constructors, `Locale` constructors, and `Object.finalize()` must each be evaluated according to their individual status.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `@Deprecated`, `@Deprecated(forRemoval = true)` và API đã bị xóa.
-2. Dùng tài liệu **Deprecated API** và **Removed APIs** của chính Java SE 27 để xác minh trạng thái thay vì dựa trên danh sách lỗi thời.
-3. Phát hiện việc sử dụng API deprecated bằng `javac -Xlint`, `jdeprscan` và dependency nội bộ bằng `jdeps`.
-4. Chọn đúng thời điểm thay API: ưu tiên lỗi compile/runtime, API bị đánh dấu loại bỏ, sau đó API deprecated thông thường có rủi ro.
-5. Thay `Class.newInstance()` bằng phản chiếu qua `Constructor.newInstance()` với xử lý ngoại lệ phù hợp.
-6. Thay lối dừng thread cưỡng bức đã bị xóa bằng **cooperative cancellation** và quản lý vòng đời tác vụ.
-7. Thay cơ chế `finalize()` bằng ownership rõ ràng, `AutoCloseable` và `try`-with-resources.
-8. Không tìm “sandbox SecurityManager mới” trong Java; thay bằng biện pháp kiểm soát ở kiến trúc và hệ điều hành.
-9. Dùng `VarHandle` hoặc FFM khi di chuyển những thao tác phù hợp từ `sun.misc.Unsafe`, không giả định tương đương tuyệt đối.
-10. Thay constructor `URL` bằng `URI` và `toURL()` khi thật sự cần `URL`.
-11. Thay cách mã hóa form và tạo `Locale`/ngày giờ bằng API rõ charset/locale/time zone.
-12. Dùng `ProcessBuilder` với từng phần tử tham số thay cho `Runtime.exec(String)`.
-13. Nắm những thay đổi cụ thể của JDK 27 ở `Modifier`/`AccessFlag` và compiler-tree APIs.
-14. Đánh giá tính tương thích nguồn, bytecode, hành vi, serialization, thư viện bên thứ ba và deployment.
-15. Lập kế hoạch migration có test, quan sát runtime, rollback và không che cảnh báo vô hạn.
+1. Distinguish `@Deprecated`, `@Deprecated(forRemoval = true)`, and removed APIs.
+2. Consult Java SE 27's official **Deprecated API** and **Removed APIs** documentation to verify status rather than relying on outdated lists.
+3. Detect deprecated API usage with `javac -Xlint`, `jdeprscan`, and internal dependencies with `jdeps`.
+4. Choose the right remediation timing: prioritize compile/runtime blockers, APIs marked for removal, then standard deprecated APIs carrying risk.
+5. Replace `Class.newInstance()` with reflective instantiation via `Constructor.newInstance()` and proper exception handling.
+6. Replace the removed forced thread-stopping pattern with **cooperative cancellation** and task lifecycle management.
+7. Replace `finalize()` with explicit ownership, `AutoCloseable`, and `try`-with-resources.
+8. Stop looking for a "new SecurityManager sandbox" in Java; replace it with architectural and OS-level controls.
+9. Use `VarHandle` or FFM when migrating eligible operations off `sun.misc.Unsafe`, without assuming strict one-to-one equivalence.
+10. Replace `URL` constructors with `URI` and `toURL()` only when `URL` is strictly required.
+11. Replace form encoding and `Locale`/date-time construction with APIs specifying explicit charset/locale/time zone.
+12. Use `ProcessBuilder` with separate argument elements instead of `Runtime.exec(String)`.
+13. Understand specific JDK 27 changes in `Modifier`/`AccessFlag` and compiler-tree APIs.
+14. Evaluate source, bytecode, behavioral, serialization, third-party library, and deployment compatibility.
+15. Plan a migration backed by tests, runtime observation, rollback, and without indefinite warning suppression.
 
-## 2. Ba trạng thái API bắt buộc phân biệt
+## 2. Three API States You Must Distinguish
 
-### 2.1. Deprecated nhưng vẫn có thể sử dụng
+### 2.1. Deprecated, Yet Still Usable
 
-Một thành viên được gắn `@Deprecated` thường vẫn có trong API và có thể biên dịch, nhưng tác giả API khuyến nghị ngừng sử dụng. Lý do có thể là thiết kế gây hiểu nhầm, API mới an toàn hơn hoặc hành vi không còn phù hợp.
+A member annotated `@Deprecated` typically remains in the API and compiles, but the API authors advise against continued use. Reasons include misleading design, safer alternatives, or behavior that is no longer appropriate.
 
 ~~~java
 @Deprecated(since = "27")
 public void oldOperation() {
-    // Chỉ minh họa cách một thư viện đánh dấu deprecation.
+    // Only illustrates how a library marks deprecation.
 }
 ~~~
 
-Annotation này tự nó **không xóa phương thức**, và không bảo đảm phương thức sẽ biến mất ở phiên bản tiếp theo. `since` là thời điểm bắt đầu đánh dấu, không phải ngày dự kiến xóa.
+This annotation by itself **does not delete the method**, nor does it guarantee removal in the next release. `since` records when deprecation began, not a scheduled deletion date.
 
-### 2.2. Deprecated for removal
+### 2.2. Deprecated for Removal
 
 ~~~java
 @Deprecated(since = "27", forRemoval = true)
 public void obsoleteOperation() {
-    // Ví dụ annotation, không phải API JDK cụ thể.
+    // Annotation example, not a specific JDK API.
 }
 ~~~
 
-`forRemoval = true` thể hiện ý định loại bỏ trong tương lai, cần ưu tiên thay thế. Nhưng nó **không phải lịch xóa chắc chắn trong một release cụ thể**. Kiểm tra release notes/JEP/Deprecated List để biết trạng thái thực tại Java 27.
+`forRemoval = true` signals intent for future removal and warrants higher migration priority. However, it is **not a guaranteed removal schedule for a specific release**. Check release notes, JEPs, and the Deprecated List for actual Java 27 status.
 
-### 2.3. API đã bị loại bỏ
+### 2.3. Removed APIs
 
-Nếu type hoặc method thực sự bị xóa, code tham chiếu trực tiếp không còn compile dưới Java 27. Binary cũ có thể xuất hiện các lỗi liên kết như `NoSuchMethodError` hoặc `NoClassDefFoundError` khi runtime đi tới đoạn code liên quan.
+If a type or method is actually deleted, source referencing it directly no longer compiles under Java 27. Precompiled binaries may throw linkage errors such as `NoSuchMethodError` or `NoClassDefFoundError` when execution reaches that code.
 
-Ví dụ, `Thread.stop()` đã bị loại bỏ trong JDK 26; không viết mã Java 27 mới gọi nó rồi mong nhận một warning bình thường. Với Applet (`java.applet`, `javax.swing.JApplet`), không có thay thế tương đương một-một trong Java SE 27.
+For instance, `Thread.stop()` was removed in JDK 26; do not write new Java 27 code calling it expecting a normal warning. For Applets (`java.applet`, `javax.swing.JApplet`), no one-to-one drop-in replacement exists in Java SE 27.
 
-### 2.4. Bảng quyết định
+### 2.4. Decision Table
 
-| Trạng thái | Điều có thể xảy ra ở Java 27 | Hành động nên làm |
+| Status | What Happens in Java 27 | Recommended Action |
 |---|---|---|
-| Deprecated thông thường | Vẫn compile, có cảnh báo ở nơi dùng | Đánh giá lý do deprecated, lựa chọn thay thế và semantic differences |
-| Deprecated for removal | Vẫn có thể compile nhưng cảnh báo nghiêm trọng hơn | Ưu tiên trong backlog, đánh giá dependency/transitive impact |
-| Đã bị xóa | Source không compile; binary có thể lỗi liên kết khi chạy | Bắt buộc thiết kế đường thay hoặc loại bỏ feature |
-| API nội bộ `sun.*` / `jdk.internal.*` | Không có hợp đồng public; có thể gặp module encapsulation hoặc cảnh báo | Dùng Java SE/JDK API xuất công khai, đánh giá migration |
-| API cũ nhưng **không deprecated** | Vẫn được hỗ trợ | Không thay chỉ vì tên cũ; quyết định dựa vào yêu cầu thực |
-| API deprecated **không có direct replacement** | Không thể đổi bằng find-and-replace | Cần thay đổi thiết kế/hợp đồng/hạ tầng |
+| Standard deprecated | Still compiles, emits warning at call sites | Evaluate deprecation rationale, replacement options, and semantic differences |
+| Deprecated for removal | May still compile, emits stronger removal warning | Prioritize in backlog; assess dependency/transitive impact |
+| Removed | Source fails to compile; binary may fail linkage at runtime | Mandatory redesign, replacement path, or feature removal |
+| Internal API `sun.*` / `jdk.internal.*` | No public contract; may hit module encapsulation or warnings | Use publicly exported Java SE/JDK APIs; plan migration |
+| Old API, **not deprecated** | Still supported | Do not replace solely because of age; decide based on real needs |
+| Deprecated API **with no direct replacement** | Cannot swap via find-and-replace | Requires design, contract, or infrastructure changes |
 
-**Không xem “deprecated” đồng nghĩa “đã bị loại bỏ”.** Cũng không xem một API **không deprecated** như `java.io.File`, `synchronized` hay `java.util.Date` (một số constructor/method mới là deprecated) là “không còn được hỗ trợ”.
+**Do not treat "deprecated" as "removed."** Likewise, do not treat **non-deprecated** APIs such as `java.io.File`, `synchronized`, or `java.util.Date` (only specific constructors/methods are deprecated) as "unsupported."
 
-## 3. Nguồn thông tin đáng tin cho từng API
+## 3. Reliable Sources of Truth for Each API
 
-Thứ tự xác minh nên là:
+Verification order should be:
 
-1. **Java SE 27 Deprecated API List:** danh sách đang deprecated, bao gồm nhóm terminally deprecated.
-2. **Oracle JDK 27 Migration Guide — Removed APIs:** type/method bị xóa ở các bản trước và những deprecation đáng lưu ý của 27.
-3. **Javadoc chính xác của class/method:** mô tả vì sao deprecated và API được đề xuất thay.
-4. **JDK 27 Release Notes và JEP liên quan:** nếu thay đổi có ảnh hưởng tương thích runtime/deployment.
-5. **Tài liệu driver/framework/vendor:** khi deprecated thuộc thư viện bên thứ ba, không phải Java SE.
+1. **Java SE 27 Deprecated API List:** all currently deprecated APIs, including terminally deprecated ones.
+2. **Oracle JDK 27 Migration Guide — Removed APIs:** types/methods removed in earlier releases and notable deprecations in 27.
+3. **Exact Javadoc of the class/method:** explains why it was deprecated and what replacement is recommended.
+4. **JDK 27 Release Notes and related JEPs:** when changes affect runtime or deployment compatibility.
+5. **Driver/framework/vendor documentation:** when the deprecation belongs to a third-party library rather than Java SE.
 
-Ví dụ, `Thread.getId()` deprecated nhưng `Thread.threadId()` được khuyến nghị. Trong khi `SecurityManager` có ghi rõ **không có replacement**. Nếu cố tìm một method mới có tên tương tự cho Security Manager, rất dễ đưa ra hướng dẫn sai.
+For example, `Thread.getId()` is deprecated and `Thread.threadId()` is recommended. Meanwhile, `SecurityManager` explicitly documents **there is no replacement**. Trying to hunt for a similarly named replacement for Security Manager easily leads to incorrect guidance.
 
-## 4. Phát hiện API deprecated trong source và bytecode
+## 4. Detecting Deprecated APIs in Source and Bytecode
 
-### 4.1. Cảnh báo từ javac
+### 4.1. Warnings from `javac`
 
-Khi biên dịch bằng **JDK 27**, có thể bật cảnh báo:
+When compiling with **JDK 27**, enable warnings:
 
 ~~~bash
 javac --release 27 \
@@ -101,9 +101,9 @@ javac --release 27 \
       src/com/example/App.java
 ~~~
 
-Giả định source path hợp lệ, và có classpath/module path nếu code có dependencies. `deprecation` nêu các API deprecated, còn `removal` tập trung cảnh báo ở API bị đánh dấu loại bỏ.
+Assuming a valid source path, plus classpath/module path if dependencies exist. `deprecation` reports deprecated APIs, while `removal` focuses warnings on APIs marked for removal.
 
-Có thể dùng `-Werror` khi một tập module đã sạch warning:
+Use `-Werror` once a module set is warning-clean:
 
 ~~~bash
 javac --release 27 \
@@ -113,107 +113,107 @@ javac --release 27 \
       src/com/example/App.java
 ~~~
 
-`-Werror` làm lỗi **khi có warning** nói chung, không chỉ một loại warning đã chọn; áp dụng có lộ trình, tránh khóa toàn bộ codebase khi còn warnings không liên quan.
+`-Werror` fails compilation **on warnings in general**, not only one chosen category; adopt it incrementally rather than locking down an entire codebase with unrelated pre-existing warnings.
 
-### 4.2. Dùng jdeprscan cho JAR/class files đã compile
+### 4.2. Using `jdeprscan` on Compiled JAR/Class Files
 
 ~~~bash
-# Quét deprecated APIs trong một artifact.
+# Scan deprecated APIs inside an artifact.
 jdeprscan --release 27 \
            --class-path "lib/*" \
            app.jar
 
-# Chỉ các API marked for removal.
+# Only APIs marked for removal.
 jdeprscan --release 27 \
            --for-removal \
            --class-path "lib/*" \
            app.jar
 
-# Liệt kê API hiện marked for removal ở Java 27.
+# List APIs currently marked for removal in Java 27.
 jdeprscan --release 27 --list --for-removal
 ~~~
 
-Đây là **lệnh mẫu**, cần có JDK 27 thật và các JAR tương ứng. Trên Windows, classpath phân cách bằng dấu `;` thay vì `:` nếu chỉ định nhiều path.
+These are **sample commands** requiring a real JDK 27 and corresponding JARs. On Windows, separate multiple classpath entries with `;` instead of `:`.
 
-`jdeprscan` chủ yếu phân tích **tham chiếu tĩnh** tới API deprecated thuộc Java SE được chứa trong bytecode. Nó không tự phát hiện mọi lời gọi thông qua reflection, mã sinh runtime, JNI/native hoặc các deprecation của thư viện bên ngoài Java SE.
+`jdeprscan` primarily analyzes **static bytecode references** to deprecated Java SE APIs. It does not automatically catch reflective invocations, runtime-generated bytecode, JNI/native calls, or deprecations in non-Java-SE libraries.
 
-Nếu thiếu dependency, phải bổ sung classpath thay vì xem kết quả quét chưa hoàn chỉnh là “không có API deprecated”.
+If dependencies are missing, add them to the classpath rather than treating an incomplete scan as "zero deprecated APIs."
 
-### 4.3. Dùng jdeps để tìm phụ thuộc vào JDK internals
+### 4.3. Using `jdeps` to Find JDK Internal Dependencies
 
 ~~~bash
 jdeps --jdk-internals --multi-release 27 app.jar
 ~~~
 
-`jdeps` là công cụ **phân tích dependencies**, không phải bản sao của `jdeprscan`. `--jdk-internals` giúp phát hiện phụ thuộc class-level vào APIs nội bộ mà JDK không cam kết tương thích.
+`jdeps` is a **dependency analysis tool**, not a duplicate of `jdeprscan`. `--jdk-internals` detects class-level dependencies on internal JDK APIs without compatibility guarantees.
 
-Ví dụ một dependency sử dụng `sun.misc.Unsafe` cần được xem xét riêng, kể cả khi cách sử dụng không xuất hiện dưới dạng deprecation warning ở toàn bộ source của bạn.
+For example, a dependency using `sun.misc.Unsafe` requires separate review even if its usage never surfaces as a deprecation warning in your own source code.
 
-### 4.4. Công cụ không thay được kiểm thử runtime
+### 4.4. Tools Cannot Replace Runtime Testing
 
-Những đường code sau có thể vượt qua static scanning:
+These code paths can evade static scanning:
 
-- `Class.forName(nameFromConfig)` và reflective invocation.
-- Framework sinh proxy/bytecode.
-- Method handles tạo động.
-- JNI, FFM và native libraries.
-- Serialized data cũ có chứa tên class đã biến mất.
-- Driver/framework sử dụng API deprecated trong nhánh hiếm khi chạy.
+- `Class.forName(nameFromConfig)` and reflective invocations.
+- Proxy/bytecode-generating frameworks.
+- Dynamically constructed method handles.
+- JNI, FFM, and native libraries.
+- Legacy serialized data referencing vanished class names.
+- Drivers/frameworks invoking deprecated APIs only on rare branches.
 
-Vì vậy, nguồn tin cậy cuối cùng là kết hợp **source inspection, binary scanning, integration tests trên Java 27 và quan sát runtime**.
+Thus, reliable assurance combines **source inspection, binary scanning, integration tests on Java 27, and runtime observation**.
 
-## 5. Lập danh sách migration theo rủi ro thay vì thay hàng loạt
+## 5. Building a Risk-Based Migration Backlog Instead of Mass Edits
 
-Một bảng theo dõi migration nên có ít nhất:
+A migration tracking table should contain at least:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| API đang dùng | Tên đầy đủ và chữ ký method/type |
-| Trạng thái trên JDK 27 | Deprecated / forRemoval / removed / internal |
-| Nơi sử dụng | Module, JAR, source path hoặc dependency |
-| Thay thế đề xuất | API còn hỗ trợ hoặc thay đổi kiến trúc |
-| Semantic risk | Khác về exception, timezone, encoding, identity, lifetime... |
-| Test bảo vệ | Unit, integration, binary compatibility, load test |
-| Owner | Nhóm sở hữu code/dependency |
-| Rollback | Cách quay về release ổn định nếu thay đổi gây lỗi |
+| API in use | Fully qualified name and method/type signature |
+| Status in JDK 27 | Deprecated / forRemoval / removed / internal |
+| Usage location | Module, JAR, source path, or dependency |
+| Recommended replacement | Supported API or architectural change |
+| Semantic risk | Differences in exceptions, timezone, encoding, identity, lifetime, etc. |
+| Guarding tests | Unit, integration, binary compatibility, load tests |
+| Owner | Team owning the code/dependency |
+| Rollback | How to revert to a stable release if changes fail |
 
-Thứ tự ưu tiên:
+Priority order:
 
-1. **Đã bị xóa** gây lỗi compile/runtime.
-2. **For removal**, đặc biệt tác động bảo mật/tính đúng đắn.
-3. API deprecated dẫn tới lỗi logic, bảo mật hoặc compatibility.
-4. API deprecated ít rủi ro và có replacement đơn giản.
-5. API vẫn hỗ trợ: không tự động thay nếu không có lý do.
+1. **Removed APIs** causing compile/runtime failures.
+2. **For-removal APIs**, especially impacting security or correctness.
+3. Deprecated APIs causing logic, security, or compatibility bugs.
+4. Low-risk deprecated APIs with straightforward replacements.
+5. Still-supported APIs: do not replace blindly without justification.
 
-Không áp dụng một đợt “replace toàn bộ tên class” khi ý nghĩa nghiệp vụ chưa được xác định. Những thay đổi ngày giờ, charset, I/O và exception thường cần test ranh giới nhiều hơn một phép thay text.
+Do not perform a sweeping "rename every class across the repo" when business semantics are unverified. Changes around dates/times, charsets, I/O, and exceptions typically need stricter boundary testing than a plain text replacement.
 
-## 6. API mới bị deprecated ở JDK 27: Modifier và AccessFlag
+## 6. Newly Deprecated APIs in JDK 27: `Modifier` and `AccessFlag`
 
-### 6.1. Vì sao các API Modifier bị deprecated?
+### 6.1. Why Were `Modifier` APIs Deprecated?
 
-Java 27 đánh dấu deprecated các method như:
+Java 27 deprecates methods such as:
 
 - `Modifier.toString(int)`.
 - `Modifier.classModifiers()`, `interfaceModifiers()`, `constructorModifiers()`.
 - `Modifier.fieldModifiers()`, `methodModifiers()`, `parameterModifiers()`.
 
-Chúng gắn với mô hình các bit modifier cũ; nhưng **JVM class-file access flags** và **modifiers ở ngôn ngữ Java** không tương đương một-một. Ví dụ `sealed` là language-level modifier không được biểu diễn như một JVM access flag trực tiếp, còn `synthetic` là access flag không tương ứng một modifier Java thông thường.
+They are tied to the legacy modifier bitmask model; however, **JVM class-file access flags** and **Java language modifiers** do not map one-to-one. For instance, `sealed` is a language-level modifier with no direct JVM access flag bit, whereas `synthetic` is an access flag without a normal Java language modifier.
 
-### 6.2. Thay cách biểu diễn modifier bằng mục tiêu sử dụng
+### 6.2. Choosing Replacement APIs by Actual Goal
 
-| Bạn thực sự cần | API hiện hành |
+| What You Actually Need | Current API |
 |---|---|
-| Danh sách JVM access flags của class | `Class.accessFlags()`, kết quả `Set<AccessFlag>` |
-| Danh sách access flags của method | `Executable.accessFlags()` |
-| Danh sách access flags của field | `Field.accessFlags()` |
-| Xem flags hợp lệ tại từng vị trí class-file | `AccessFlag.Location.CLASS/METHOD/FIELD.flags()` |
-| Chuỗi mô tả Java-language modifiers của class | `Class.toGenericString()` |
-| Chuỗi mô tả khai báo method | `Method.toGenericString()` |
-| Kiểm tra đơn giản bit public/private | `Modifier.isPublic(...)` và các method vẫn được hỗ trợ, nếu phù hợp |
+| List of JVM access flags of a class | `Class.accessFlags()`, returning `Set<AccessFlag>` |
+| List of access flags of a method | `Executable.accessFlags()` |
+| List of access flags of a field | `Field.accessFlags()` |
+| Valid flags at each class-file location | `AccessFlag.Location.CLASS/METHOD/FIELD.flags()` |
+| String describing Java-language modifiers of a class | `Class.toGenericString()` |
+| String describing a method declaration | `Method.toGenericString()` |
+| Simple check for `public`/`private` bit | `Modifier.isPublic(...)` and other still-supported methods, if appropriate |
 
-**Không** thay mọi lời gọi `Modifier.isPublic(...)` vì chỉ `Modifier.toString(int)` và một số mask helper mới deprecated trong Java 27; kiểm tra trạng thái từng method.
+**Do not** replace every `Modifier.isPublic(...)` call blindly, since only `Modifier.toString(int)` and certain mask helpers were newly deprecated in Java 27; check each method's status individually.
 
-### 6.3. Ví dụ Java 27
+### 6.3. Java 27 Example
 
 ~~~java
 import java.lang.reflect.AccessFlag;
@@ -223,7 +223,7 @@ import java.util.Set;
 public final class ReflectionFlagsDemo {
 
     public String greet(String name) {
-        return "Xin chào " + name;
+        return "Hello " + name;
     }
 
     public static void main(String[] args)
@@ -248,17 +248,17 @@ public final class ReflectionFlagsDemo {
 }
 ~~~
 
-Lưu là `ReflectionFlagsDemo.java` khi muốn thử về sau. Đây là ví dụ **JDK 27 API thông thường**, không dùng API preview hoặc phụ thuộc vào class-file internal.
+Save as `ReflectionFlagsDemo.java` to run later. This is a **standard JDK 27 API** example with no preview APIs or internal class-file dependencies.
 
-### 6.4. Phân biệt semantics khi migration
+### 6.4. Distinguishing Semantics During Migration
 
-`Class.accessFlags()` trả **JVM flags**; `toGenericString()` diễn giải khai báo ở mức ngôn ngữ. Nếu code cũ dùng `Modifier.toString(int)` để tạo một giao diện người dùng hiển thị Java source modifiers, đổi sang in `Set<AccessFlag>` có thể **thay đổi hợp đồng đầu ra**. Chọn API theo yêu cầu thực thay vì thay một-cách-mù-quáng.
+`Class.accessFlags()` returns **JVM flags**; `toGenericString()` formats a language-level declaration string. If legacy code used `Modifier.toString(int)` to drive a UI displaying Java source modifiers, printing `Set<AccessFlag>` directly may **alter the output contract**. Pick the API matching real requirements rather than replacing mechanically.
 
-## 7. Thay API compiler-tree bị deprecated ở JDK 27
+## 7. Replacing Compiler-Tree APIs Deprecated in JDK 27
 
-Một số công cụ static analysis, annotation processor hoặc IDE plugin sử dụng `com.sun.source.util.SourcePositions` / `DocSourcePositions`.
+Some static analysis tools, annotation processors, or IDE plugins use `com.sun.source.util.SourcePositions` / `DocSourcePositions`.
 
-Ở JDK 27, những overload:
+In JDK 27, these overloads:
 
 ~~~text
 SourcePositions.getStartPosition(CompilationUnitTree, Tree)
@@ -270,7 +270,7 @@ DocSourcePositions.getEndPosition(CompilationUnitTree,
                                   DocCommentTree, DocTree)
 ~~~
 
-được đánh dấu deprecated. Hướng thay là:
+are marked deprecated. The replacements are:
 
 ~~~text
 SourcePositions.getStartPosition(Tree)
@@ -280,7 +280,7 @@ DocSourcePositions.getStartPosition(DocCommentTree, DocTree)
 DocSourcePositions.getEndPosition(DocCommentTree, DocTree)
 ~~~
 
-### 7.1. Ví dụ cách gọi mới
+### 7.1. New Call Pattern Example
 
 ~~~java
 import com.sun.source.tree.Tree;
@@ -291,29 +291,29 @@ static long startOffset(SourcePositions positions, Tree tree) {
 }
 ~~~
 
-Ở đây `positions` đến từ công cụ compiler-tree đang phân tích compilation unit. Với doc-comment AST, dùng `DocSourcePositions` và hai đối số `DocCommentTree` / `DocTree` tương ứng.
+Here `positions` comes from the compiler-tree tool analyzing the compilation unit. For doc-comment ASTs, use `DocSourcePositions` with the two arguments `DocCommentTree` / `DocTree` respectively.
 
-### 7.2. Đây là migration đặc thù toolchain
+### 7.2. This Is a Toolchain-Specific Migration
 
-Không cần đưa `SourcePositions` vào một ứng dụng backend bình thường chỉ vì đây là API “mới nhất”. Các thay đổi này quan trọng với tool writers như linter, code analyzer, documentation tool hoặc compiler plugin.
+Do not introduce `SourcePositions` into an ordinary backend service simply because it is a "new" API. These changes matter to tool authors building linters, code analyzers, documentation generators, or compiler plugins.
 
-Những công cụ phải hỗ trợ **nhiều phiên bản JDK** cần cân nhắc compile target, runtime version và cách cung cấp adapter tương thích. API mới của Java 27 không tự xuất hiện ở Java 21; code dùng overload mới không chạy nguyên xi trên JDK cũ hơn.
+Tools supporting **multiple JDK versions** must consider compile targets, runtime versions, and compatibility adapters. New Java 27 APIs do not magically appear on Java 21; code calling the new overloads will not run verbatim on older JDKs.
 
-## 8. Reflection: từ Class.newInstance sang Constructor.newInstance
+## 8. Reflection: From `Class.newInstance` to `Constructor.newInstance`
 
-### 8.1. Vì sao Class.newInstance deprecated?
+### 8.1. Why Was `Class.newInstance` Deprecated?
 
-`Class.newInstance()` được đánh dấu deprecated từ JDK 9 vì có thể để checked exception do constructor ném ra **thoát trực tiếp**, làm suy yếu kiểm tra ngoại lệ tại compile time.
+`Class.newInstance()` has been deprecated since JDK 9 because it allowed checked exceptions thrown by the constructor to **escape directly**, bypassing compile-time exception checking.
 
-Thay bằng:
+Replace with:
 
 ~~~java
 type.getDeclaredConstructor().newInstance();
 ~~~
 
-API mới mô hình hóa việc khởi tạo qua constructor rõ ràng, bọc lỗi do constructor ném trong `InvocationTargetException`.
+The replacement models instantiation explicitly through a constructor and wraps constructor-thrown exceptions in `InvocationTargetException`.
 
-### 8.2. Ví dụ độc lập
+### 8.2. Standalone Example
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -338,7 +338,7 @@ public final class ConstructorMigrationDemo {
             System.out.println(service.label());
 
         } catch (InvocationTargetException error) {
-            // Lỗi do constructor thực sự ném.
+            // Actual failure thrown by the constructor.
             Throwable constructorFailure = error.getCause();
             throw new IllegalStateException(
                     "Constructor failed", constructorFailure);
@@ -347,28 +347,28 @@ public final class ConstructorMigrationDemo {
 }
 ~~~
 
-`getDeclaredConstructor()` tìm constructor không tham số; nếu không có, ném `NoSuchMethodException`. Nếu constructor hoặc class không thể truy cập từ caller, có thể ném `IllegalAccessException` hoặc bị ràng buộc JPMS. Không dùng `setAccessible(true)` bừa bãi để bỏ qua encapsulation của module.
+`getDeclaredConstructor()` looks up a zero-argument constructor, throwing `NoSuchMethodException` if absent. If the constructor or class is inaccessible to the caller, it can throw `IllegalAccessException` or hit JPMS restrictions. Do not scatter `setAccessible(true)` indiscriminately to bypass module encapsulation.
 
-### 8.3. Không “gọi được reflection” bằng mọi giá
+### 8.3. Do Not Force Reflection at All Costs
 
-Nếu code cũ giả định `Class.newInstance()` được phép khởi tạo bất kỳ class nào, migration có thể bộc lộ thiết kế encapsulation sai. Ưu tiên factory method hoặc dependency injection khi có thể.
+If legacy code relied on `Class.newInstance()` instantiating arbitrary classes, migration may expose flawed encapsulation. Prefer factory methods or dependency injection whenever possible.
 
-Thay đổi này còn ảnh hưởng exception contract: test phải kiểm tra `InvocationTargetException.getCause()` thay vì chỉ chờ trực tiếp exception từ constructor như trước.
+This change also alters exception contracts: tests must unwrap `InvocationTargetException.getCause()` rather than expecting constructor exceptions to surface directly as before.
 
-## 9. Thread.stop đã bị xóa: chuyển sang cooperative cancellation
+## 9. `Thread.stop` Is Removed: Move to Cooperative Cancellation
 
-### 9.1. Vì sao dừng thread cưỡng bức không an toàn?
+### 9.1. Why Is Forced Thread Termination Unsafe?
 
-`Thread.stop()` có thể chấm dứt một thread ở thời điểm nó đang sửa state chia sẻ, để lại invariant không nhất quán. Phương thức này đã bị **loại bỏ trong JDK 26**.
+`Thread.stop()` could terminate a thread mid-modification of shared state, leaving invariants corrupted. This method was **removed in JDK 26**.
 
-Không có method mới “kill bất kỳ thread Java nào ngay lập tức mà vẫn an toàn”. Mô hình phù hợp là **hủy hợp tác**:
+There is no new method to "safely kill any Java thread immediately." The proper model is **cooperative cancellation**:
 
-- Caller gửi yêu cầu dừng.
-- Worker kiểm tra trạng thái/tín hiệu interrupt ở những điểm phù hợp.
-- Worker giải phóng resource và hoàn tất.
-- Caller chờ kết thúc với deadline hợp lý.
+- The caller issues a stop request.
+- The worker checks status or interruption signals at appropriate points.
+- The worker releases resources and exits cleanly.
+- The caller waits for completion with a reasonable deadline.
 
-### 9.2. Thread.interrupt và vòng lặp hợp tác
+### 9.2. `Thread.interrupt` and a Cooperative Loop
 
 ~~~java
 public final class CooperativeWorkerDemo {
@@ -380,10 +380,10 @@ public final class CooperativeWorkerDemo {
             try {
                 while (!Thread.currentThread().isInterrupted()) {
                     Thread.sleep(100);
-                    // Xử lý một phần công việc ngắn ở đây.
+                    // Perform a short unit of work here.
                 }
             } catch (InterruptedException interrupted) {
-                // Thread.sleep thường xóa interrupt status khi ném.
+                // Thread.sleep clears the interrupt status upon throwing.
                 Thread.currentThread().interrupt();
             } finally {
                 System.out.println("Worker cleanup");
@@ -396,11 +396,11 @@ public final class CooperativeWorkerDemo {
 }
 ~~~
 
-Thời điểm worker nhận interrupt có thể trước hoặc trong lúc `sleep`; code vẫn có đường kết thúc và cleanup. Ví dụ dùng virtual thread hiện hành, nhưng quy tắc interrupt/cancellation cũng áp dụng với platform thread.
+Whether the worker receives the interrupt before or during `sleep`, the code still reaches termination and cleanup. The example uses current virtual threads, though interruption/cancellation rules apply equally to platform threads.
 
-**Không** khẳng định `interrupt()` sẽ cưỡng bức dừng mọi socket/native I/O hay bất kỳ vòng lặp CPU nào. Nếu worker không kiểm tra interrupt và không dùng blocking operations hỗ trợ interruption, nó có thể tiếp tục chạy.
+**Never** claim `interrupt()` forcibly halts all socket/native I/O or arbitrary CPU loops. If a worker neither checks interruption nor uses interruptible blocking operations, it can keep running.
 
-### 9.3. Quản lý theo tác vụ với Future
+### 9.3. Task-Based Management with `Future`
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -411,36 +411,36 @@ try (ExecutorService executor =
              Executors.newVirtualThreadPerTaskExecutor()) {
 
     Future<?> task = executor.submit(() -> {
-        // Công việc thật cần có contract hủy hợp tác.
+        // Real work requires a cooperative cancellation contract.
     });
 
     task.cancel(true);
 }
 ~~~
 
-`Future.cancel(true)` biểu thị ý định hủy và có thể yêu cầu interruption tùy implementation/task. `ExecutorService.close()` chờ task kết thúc theo hợp đồng; tránh chỉ dựa vào `try`-with-resources nếu một task có thể block vô hạn và không hợp tác cancellation.
+`Future.cancel(true)` signals cancellation intent and may request interruption depending on the implementation and task. `ExecutorService.close()` waits for task termination per contract; do not rely solely on `try`-with-resources if a task can block indefinitely without cooperating on cancellation.
 
-`CompletableFuture.cancel(true)` có semantics khác: tham số `mayInterruptIfRunning` không điều khiển việc interrupt computation bên dưới theo hợp đồng `CompletableFuture`. Không xem mọi loại `Future` giống nhau.
+`CompletableFuture.cancel(true)` has different semantics: its `mayInterruptIfRunning` argument does not interrupt the underlying computation per `CompletableFuture`'s contract. Never treat all `Future` types as identical.
 
-### 9.4. Thread.getId sang threadId
+### 9.4. `Thread.getId` to `threadId`
 
-`Thread.getId()` vẫn tồn tại ở Java 27 nhưng deprecated do có thể bị subclass override và trả giá trị không phải thread ID thực.
+`Thread.getId()` still exists in Java 27 but is deprecated because subclasses could override it and return something other than the actual thread ID.
 
 ~~~java
 long id = Thread.currentThread().threadId();
 ~~~
 
-API `threadId()` là lựa chọn hiện hành. Không dùng ID để kiểm tra quyền truy cập hoặc làm định danh toàn cục lâu dài; ID chỉ mang ý nghĩa trong hệ JVM và vòng đời thread theo hợp đồng.
+`threadId()` is the current supported API. Do not use the ID for access checks or as a long-lived global identifier; its meaning is scoped to the JVM and thread lifecycle per contract.
 
-## 10. Object.finalize và quản lý tài nguyên tường minh
+## 10. `Object.finalize` and Explicit Resource Management
 
-### 10.1. Finalization bị đánh dấu loại bỏ
+### 10.1. Finalization Is Marked for Removal
 
-`Object.finalize()` là cơ chế cleanup do GC kích hoạt khi object không còn reachable. Nó **không có deadline bảo đảm**, có thể không chạy trước khi tiến trình kết thúc, có vấn đề security/performance/reliability và đã bị deprecated for removal.
+`Object.finalize()` is a GC-triggered cleanup mechanism invoked when an object becomes unreachable. It has **no guaranteed deadline**, may never run before process exit, introduces security/performance/reliability issues, and is deprecated for removal.
 
-Không dùng finalizer làm đường giải phóng tài nguyên bắt buộc cho file descriptor, socket, native memory hoặc connection database.
+Never rely on finalizers as the primary cleanup path for file descriptors, sockets, native memory, or database connections.
 
-### 10.2. Thay bằng AutoCloseable
+### 10.2. Replace with `AutoCloseable`
 
 ~~~java
 import java.io.IOException;
@@ -451,7 +451,7 @@ import java.util.List;
 public final class ResourceOwnershipDemo {
 
     static List<String> readLines(Path file) throws IOException {
-        // Files.readAllLines tự đóng stream.
+        // Files.readAllLines closes its underlying stream automatically.
         return Files.readAllLines(file);
     }
 
@@ -463,7 +463,7 @@ public final class ResourceOwnershipDemo {
 
     public static void main(String[] args) throws IOException {
         Path file = Path.of("input.txt");
-        // Gọi khi file thực sự có trong môi trường triển khai.
+        // Call only when the file actually exists in the deployment environment.
         if (Files.exists(file)) {
             System.out.println(countLines(file));
         }
@@ -471,54 +471,54 @@ public final class ResourceOwnershipDemo {
 }
 ~~~
 
-`Files.lines` trả stream có resource bên dưới; `try`-with-resources đảm bảo đóng khi ra scope, kể cả lúc có exception. Đây là mẫu **quản lý lifetime rõ ràng** thay cho trông chờ GC.
+`Files.lines` returns a stream backed by an open resource; `try`-with-resources guarantees closure on scope exit, even on exceptions. This exemplifies **explicit lifetime management** instead of waiting on GC.
 
-Một lớp tự quản lý resource có thể triển khai `AutoCloseable` / `Closeable` và mô tả ownership cho caller.
+Classes managing their own resources should implement `AutoCloseable` / `Closeable` and document ownership for callers.
 
-### 10.3. Cleaner không phải finalizer mới tương đương một-một
+### 10.3. `Cleaner` Is Not a Direct One-to-One Replacement for Finalizers
 
-`java.lang.ref.Cleaner` có thể là cơ chế **cleanup dự phòng** cho tài nguyên đặc biệt khi object không còn reachable. Nhưng Cleaner cũng dựa vào reachability/GC, không có deadline, và action cleanup không nên giữ tham chiếu mạnh tới object cần được dọn.
+`java.lang.ref.Cleaner` can serve as a **safety-net cleanup mechanism** for special resources once an object becomes unreachable. However, `Cleaner` still depends on reachability/GC, has no timing guarantees, and cleanup actions must never hold a strong reference to the object being cleaned.
 
-Đường cleanup chính nên là `close()` được gọi có chủ đích. Không thay `finalize()` bằng `Cleaner` rồi tiếp tục giữ thói quen quên đóng tài nguyên.
+The primary cleanup path should be an explicit `close()` call. Never swap `finalize()` for `Cleaner` and keep forgetting to close resources.
 
-## 11. SecurityManager: không có drop-in replacement
+## 11. `SecurityManager`: No Drop-In Replacement
 
-### 11.1. Trạng thái ở Java 27
+### 11.1. Status in Java 27
 
-Từ JDK 24, Security Manager bị vô hiệu hóa vĩnh viễn. Những API như `System.setSecurityManager(...)` không còn cho phép bật sandbox trong JVM; lời gọi có thể ném `UnsupportedOperationException`. `System.getSecurityManager()` không cung cấp một Security Manager đang hoạt động.
+Since JDK 24, the Security Manager has been permanently disabled. APIs such as `System.setSecurityManager(...)` no longer permit enabling an in-JVM sandbox and may throw `UnsupportedOperationException`. `System.getSecurityManager()` no longer provides an active Security Manager.
 
-Các type/khái niệm như `SecurityManager`, `AccessController`, `AccessControlContext`, permission policy vốn phục vụ sandbox Java cũ là **deprecated for removal** hoặc không còn semantics ban đầu. Tài liệu chính thức nói **không có replacement trực tiếp** cho Security Manager.
+Types and concepts like `SecurityManager`, `AccessController`, `AccessControlContext`, and permission policies serving the legacy Java sandbox are **deprecated for removal** or no longer retain their original semantics. Official documentation states **there is no direct replacement** for the Security Manager.
 
-### 11.2. Chọn giải pháp theo mục tiêu bảo mật thật
+### 11.2. Choose Solutions Matching Real Security Goals
 
-| Mong muốn ban đầu | Hướng thiết kế hiện hành |
+| Original Goal | Current Design Approach |
 |---|---|
-| Hạn chế code không tin cậy đọc file | Chạy trong process/container riêng với OS filesystem permissions |
-| Giới hạn network egress | Network policy/firewall/proxy ở hệ điều hành hoặc hạ tầng |
-| Phân quyền người dùng nghiệp vụ | Authentication/authorization do ứng dụng/server thực thi |
-| Chạy plugin của bên thứ ba | Boundary process, IPC/RPC, API hợp đồng tối thiểu |
-| Giữ bí mật production | Secret manager, quyền process tối thiểu, không truyền secrets cho plugin |
-| Quan sát hành vi bất thường | Audit/telemetry, sandbox ở mức OS, defense in depth |
+| Restrict untrusted code from reading files | Run in a separate process/container with OS filesystem permissions |
+| Restrict network egress | OS or infrastructure network policies/firewalls/proxies |
+| Enforce business user authorization | Application/server authentication and authorization |
+| Run third-party plugins | Process boundaries, IPC/RPC, minimal contract APIs |
+| Protect production secrets | Secret managers, least-privilege processes, never pass secrets to plugins |
+| Observe anomalous behavior | Auditing/telemetry, OS-level sandboxing, defense in depth |
 
-`JPMS exports/opens`, `ClassLoader` hoặc `AccessController.doPrivileged` **không** biến thành security sandbox thay thế. Module encapsulation hữu ích cho kiến trúc nhưng không đủ để cô lập mã native/không tin cậy trong cùng tiến trình.
+`JPMS exports/opens`, `ClassLoader`, or `AccessController.doPrivileged` **do not** constitute a replacement security sandbox. Module encapsulation aids architecture, not isolating untrusted or native code within the same process.
 
-### 11.3. Điều chỉnh logic xác thực khác với bật sandbox
+### 11.3. Updating Authentication Propagation vs. Enabling a Sandbox
 
-Nếu một thư viện dùng `Subject.getSubject(AccessControlContext)` / `Subject.doAs` cho JAAS trong ngữ cảnh security-manager cũ, cần xem các API hiện hành `Subject.current()` và `Subject.callAs(...)` theo hợp đồng và phạm vi context cụ thể.
+If a library used `Subject.getSubject(AccessControlContext)` / `Subject.doAs` for JAAS in legacy Security-Manager contexts, migrate to current APIs `Subject.current()` and `Subject.callAs(...)` according to their specific contract and scope.
 
-Đây là migration riêng của **identity propagation**, không phải cách bật lại Security Manager hoặc thay thế tất cả kiểm soát permission đã mất.
+This is specifically an **identity propagation** migration, not a way to re-enable the Security Manager or replace lost permission checks.
 
-## 12. sun.misc.Unsafe: chọn VarHandle hoặc FFM theo loại thao tác
+## 12. `sun.misc.Unsafe`: Choose `VarHandle` or FFM by Operation Type
 
-### 12.1. Không dùng JDK internal API làm nền cho code mới
+### 12.1. Do Not Build New Code on JDK Internal APIs
 
-Các memory-access methods thuộc `sun.misc.Unsafe` không phải Java SE API được hỗ trợ lâu dài. Những method bị đánh dấu deprecated for removal từ JDK 23 có thể phát cảnh báo runtime từ JDK 24 trở đi.
+Memory-access methods in `sun.misc.Unsafe` are not long-term supported Java SE APIs. Methods deprecated for removal in JDK 23 can emit runtime warnings starting in JDK 24.
 
-Không nên trấn an rằng “JDK 27 chắc chắn còn Unsafe nên cứ dùng” hoặc yêu cầu người dùng tắt warning vô hạn. Đọc exact deprecation status của method và chủ động lên kế hoạch thay.
+Do not reassure teams that "JDK 27 still has Unsafe so keep using it" or tell users to silence warnings forever. Check each method's exact deprecation status and proactively plan replacements.
 
-### 12.2. Trường hợp trên heap: Atomic/VarHandle
+### 12.2. On-Heap Cases: `Atomic` / `VarHandle`
 
-Nếu mục tiêu chỉ là atomic counter:
+When the goal is simply an atomic counter:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -536,7 +536,7 @@ final class Counter {
 }
 ~~~
 
-Nếu cần atomic field access/điều khiển memory ordering rõ hơn, dùng `VarHandle`:
+When explicit atomic field access or finer memory-ordering control is needed, use `VarHandle`:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -573,11 +573,11 @@ public final class VarHandleCounterDemo {
 }
 ~~~
 
-`VarHandle` cung cấp nhiều access modes với memory-ordering khác nhau. `getAndAdd` ở ví dụ là thao tác atomic; **không** thay bằng “đọc thường rồi ghi thường” nếu invariant cần tính nguyên tử.
+`VarHandle` exposes multiple access modes with distinct memory-ordering guarantees. `getAndAdd` in the example is atomic; **never** replace it with a "plain read followed by plain write" when invariants require atomicity.
 
-### 12.3. Trường hợp off-heap: FFM
+### 12.3. Off-Heap Cases: FFM
 
-Với native memory, dùng `Arena`, `MemorySegment` và `ValueLayout` của Foreign Function and Memory API:
+For native memory, use `Arena`, `MemorySegment`, and `ValueLayout` from the Foreign Function and Memory API:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -597,19 +597,19 @@ public class ForeignMemoryMigrationDemo {
 }
 ~~~
 
-Phép cấp phát/truy cập qua segment quản lý scope trên là API chính thức hiện hành. Những restricted operations FFM, như liên kết hàm native bằng `Linker.downcallHandle(...)` hoặc diễn giải lại địa chỉ không kiểm chứng, có chính sách **native access** riêng; không tự coi tất cả FFM calls đều cần `--enable-native-access`.
+Scoped segment allocation and access above are current official APIs. Restricted FFM operations, such as linking native functions via `Linker.downcallHandle(...)` or reinterpreting unchecked addresses, carry separate **native access** rules; do not assume every FFM call requires `--enable-native-access`.
 
-**Không có phép thay một-một** cho mọi thao tác raw memory của Unsafe: cần thiết kế lại bounds, alignment, ownership, thread safety và lỗi lifetime.
+**There is no one-to-one mapping** for every raw memory operation in `Unsafe`: redesign bounds, alignment, ownership, thread safety, and lifetime error handling.
 
-## 13. URL constructors deprecated: dùng URI đúng cách
+## 13. Deprecated `URL` Constructors: Use `URI` Properly
 
-### 13.1. Trạng thái
+### 13.1. Status
 
-Các constructor `java.net.URL` đã deprecated từ JDK 20. API khuyến nghị dùng `URI` để parse/khởi tạo, rồi gọi `URI.toURL()` **chỉ khi một API thật sự yêu cầu URL**.
+`java.net.URL` constructors have been deprecated since JDK 20. The recommended pattern is parsing/constructing with `URI`, then calling `URI.toURL()` **only when an API explicitly requires `URL`**.
 
-Lý do quan trọng: việc tạo `URL` kiểu cũ có các semantics parse/validation khác nhau giữa protocol handlers. `URI` có cách biểu diễn, escaping và kiểm tra syntax rõ hơn.
+Key reason: legacy `URL` construction had inconsistent parsing/validation semantics across protocol handlers. `URI` provides cleaner representation, escaping, and syntax validation.
 
-### 13.2. Ví dụ Java 27
+### 13.2. Java 27 Example
 
 ~~~java
 import java.net.URI;
@@ -621,14 +621,14 @@ public final class UriMigrationDemo {
         URI endpoint =
                 URI.create("https://example.org/api?q=Java%2027");
 
-        // Đa số logic ứng dụng nên tiếp tục dùng URI.
+        // Most application logic should stay on URI.
         System.out.println("Host: " + endpoint.getHost());
 
-        // Chỉ đổi khi API cũ bắt buộc nhận URL.
+        // Convert only at boundaries requiring URL.
         URL legacyBoundary = endpoint.toURL();
         System.out.println(legacyBoundary);
 
-        // File path chứa dấu cách được chuyển qua URI an toàn.
+        // File paths with spaces convert safely through URI.
         URL local = Path.of("report 2027.txt")
                 .toAbsolutePath()
                 .toUri()
@@ -639,25 +639,25 @@ public final class UriMigrationDemo {
 }
 ~~~
 
-Ví dụ **không mở kết nối mạng**. Việc tạo một `URI` hoặc `URL` không chứng minh server tồn tại, TLS an toàn, hoặc địa chỉ được phép truy cập; nếu URL đến từ người dùng, phải kiểm soát SSRF, scheme, host, redirects và DNS re-resolution ở boundary network.
+This example **opens no network connections**. Creating a `URI` or `URL` does not prove a server exists, TLS is secure, or the address is safe to reach; for user-supplied URLs, enforce SSRF, scheme, host, redirect, and DNS re-resolution controls at the network boundary.
 
-### 13.3. Khác biệt cần test
+### 13.3. Differences to Test
 
-- `URI.create` có thể ném `IllegalArgumentException` nếu chuỗi URI sai cú pháp.
-- `URI.toURL()` có thể ném `MalformedURLException` cho scheme không được hỗ trợ.
-- Relative references nên giải bằng `base.resolve(relative)` của `URI` thay vì kỳ vọng constructor `URL(context, spec)`.
-- File path phải qua `Path.toUri()`, không nối đường dẫn OS trực tiếp vào chuỗi `file://`.
-- URL encoding của các **thành phần** không giống form encoding của toàn bộ URL.
+- `URI.create` throws `IllegalArgumentException` on syntactically invalid URI strings.
+- `URI.toURL()` can throw `MalformedURLException` for unsupported schemes.
+- Resolve relative references using `URI`'s `base.resolve(relative)` instead of relying on `URL(context, spec)`.
+- Convert file paths via `Path.toUri()`, never by concatenating OS paths directly onto `"file://"`.
+- Component-level URL encoding differs from form encoding an entire URL.
 
-Trong giao thức bên ngoài ứng dụng, cần regression tests cho path có dấu cách, ký tự Unicode, query/fragment, IPv6, authority và các host bị chặn.
+For external integrations, write regression tests for paths containing spaces, Unicode characters, queries/fragments, IPv6, authorities, and blocked hosts.
 
-## 14. URLEncoder/URLDecoder: chỉ rõ charset và đúng phạm vi
+## 14. `URLEncoder`/`URLDecoder`: Specify Explicit Charsets and Scope
 
-### 14.1. Những overload không có charset đã deprecated
+### 14.1. Overloads Without Charset Are Deprecated
 
-`URLEncoder.encode(String)` và `URLDecoder.decode(String)` sử dụng default charset theo hợp đồng cũ, dẫn đến kết quả có thể khác môi trường.
+`URLEncoder.encode(String)` and `URLDecoder.decode(String)` used the platform default charset under legacy contracts, causing environment-dependent results.
 
-Dùng overload nhận `Charset`:
+Use the overloads accepting `Charset`:
 
 ~~~java
 import java.net.URLEncoder;
@@ -679,36 +679,36 @@ public final class FormEncodingDemo {
 }
 ~~~
 
-### 14.2. Đây là application/x-www-form-urlencoded
+### 14.2. This Is `application/x-www-form-urlencoded`
 
-`URLEncoder` không phải bộ mã hóa mọi URL component. Nó biến dấu cách thành `+` theo quy tắc HTML form encoding; sử dụng kết quả để thay toàn bộ URI, path hoặc authority có thể sai.
+`URLEncoder` does not encode arbitrary URL components. It turns spaces into `+` per HTML form encoding rules; feeding its output directly as a full URI, path segment, or authority can break semantics.
 
-Khi xây dựng URI phức tạp, cần API tạo URI theo thành phần và phân biệt path segment, query parameter và raw encoding. Khi thay overload cũ, viết test xác nhận byte encoding UTF-8 và round-trip cho dữ liệu Unicode.
+When building complex URIs, use component-aware URI builders distinguishing path segments, query parameters, and raw encoding. When replacing old overloads, add tests verifying UTF-8 byte encoding and Unicode round-trips.
 
-### 14.3. Tính tương thích dữ liệu lưu trữ
+### 14.3. Compatibility with Stored Data
 
-Nếu hệ thống trước đây đã lưu dữ liệu bằng một charset khác UTF-8, việc đổi sang UTF-8 cho **dữ liệu mới** không tự sửa được lịch sử. Cần kế hoạch migration dữ liệu, xác định charset nguồn và tránh decode/encode chồng hai lần.
+If a system previously persisted data encoded with a charset other than UTF-8, switching **new data** to UTF-8 will not repair historical records automatically. Plan data migration, identify source charsets, and avoid double-encoding or double-decoding.
 
-## 15. Date/Calendar kiểu cũ và java.time
+## 15. Legacy `Date`/`Calendar` vs. `java.time`
 
-### 15.1. Đừng nói cả Date đều bị loại bỏ
+### 15.1. Do Not Claim All of `Date` Was Removed
 
-`java.util.Date` vẫn là type được hỗ trợ, có `Date.from(Instant)` và `toInstant()` để tích hợp API cũ. Tuy nhiên, nhiều constructor và method như `Date.getYear()`, `Date.getMonth()`, `Date.parse(String)` đã deprecated từ lâu.
+`java.util.Date` remains a supported type, offering `Date.from(Instant)` and `toInstant()` for legacy interop. However, many constructors and methods such as `Date.getYear()`, `Date.getMonth()`, and `Date.parse(String)` have long been deprecated.
 
-Với logic nghiệp vụ mới, ưu tiên API `java.time` với kiểu diễn đạt mục đích rõ:
+For new business logic, prefer `java.time` types expressing explicit intent:
 
-| Nhu cầu | Type thích hợp |
+| Need | Appropriate Type |
 |---|---|
-| Một thời điểm trên timeline | `Instant` |
-| Chỉ ngày theo lịch | `LocalDate` |
-| Thời gian địa phương không gắn zone | `LocalDateTime` |
-| Thời điểm gắn zone, có DST rules | `ZonedDateTime` |
-| Độ dài thời gian đo theo timeline | `Duration` |
-| Khoảng lịch như tháng/năm | `Period` |
-| Format/parse có pattern | `DateTimeFormatter` |
-| Chuyển tiếp với API nhận `Date` | `Date.from(instant)`, `date.toInstant()` |
+| A point on the timeline | `Instant` |
+| Calendar date only | `LocalDate` |
+| Local date/time without a zone | `LocalDateTime` |
+| Zoned instant with DST rules | `ZonedDateTime` |
+| Timeline-based duration | `Duration` |
+| Calendar span such as months/years | `Period` |
+| Patterned formatting/parsing | `DateTimeFormatter` |
+| Interop with APIs accepting `Date` | `Date.from(instant)`, `date.toInstant()` |
 
-### 15.2. Ví dụ ngày giờ có zone tường minh
+### 15.2. Example of Date/Time with Explicit Zone
 
 ~~~java
 import java.time.Instant;
@@ -728,7 +728,7 @@ public final class TimeMigrationDemo {
 
         Instant instant = start.toInstant();
 
-        // Chỉ chuyển khi tích hợp signature cũ nhận Date.
+        // Convert only when integrating with legacy signatures expecting Date.
         Date dateForInterop = Date.from(instant);
 
         System.out.println(dateForInterop.toInstant());
@@ -736,9 +736,9 @@ public final class TimeMigrationDemo {
 }
 ~~~
 
-Đừng mặc định `LocalDateTime` có thể chuyển thành `Instant` mà không xác định timezone/offset. Với nghiệp vụ toàn cầu, chuyển đổi có thể làm thay đổi kết quả ở khoảng giao DST; phải test theo zone mục tiêu.
+Never assume `LocalDateTime` converts to `Instant` without specifying a timezone or offset. In global applications, conversions across DST transitions can shift outcomes; always test with target zones.
 
-### 15.3. DateTimeFormatter thay parsing mơ hồ
+### 15.3. `DateTimeFormatter` Instead of Ambiguous Parsing
 
 ~~~java
 import java.time.LocalDate;
@@ -750,13 +750,13 @@ DateTimeFormatter formatter =
 LocalDate date = LocalDate.parse("2027-06-15", formatter);
 ~~~
 
-Không dùng `Date.parse(String)` cho input không rõ format. Nếu input có nhiều chuẩn, định nghĩa danh sách format hợp lệ, thứ tự thử và xử lý lỗi; không suy đoán ngày/tháng theo locale mặc định.
+Never use `Date.parse(String)` for arbitrary inputs. If multiple formats are valid, define an explicit list of allowed formats, trial order, and error handling; never guess day/month order from default locales.
 
-## 16. Locale constructors deprecated: chọn factory phù hợp
+## 16. Deprecated `Locale` Constructors: Choose the Right Factory
 
-### 16.1. Các lựa chọn Java 27
+### 16.1. Java 27 Options
 
-Các constructor `new Locale("vi", "VN")` đã deprecated, còn:
+Constructors like `new Locale("vi", "VN")` are deprecated; alternatives include:
 
 ~~~java
 import java.util.Locale;
@@ -769,27 +769,27 @@ Locale built = new Locale.Builder()
         .build();
 ~~~
 
-- `Locale.of(...)` hữu ích khi các thành phần ngôn ngữ/khu vực đã được cung cấp riêng.
-- `Locale.forLanguageTag(...)` nhận BCP 47 language tag.
-- `Locale.Builder` có validation cú pháp khi thiết lập thành phần, phù hợp khi cần phát hiện input không hợp lệ sớm.
+- `Locale.of(...)` is convenient when language/region components are already supplied separately.
+- `Locale.forLanguageTag(...)` parses a BCP 47 language tag.
+- `Locale.Builder` validates syntax when setting components, ideal when invalid inputs must be caught early.
 
-`Locale.of(...)` không xác thực nghiêm ngặt tính well-formed của mọi input theo cách `Builder` làm. Không xem chỉ việc thay constructor bằng `of` là đã giải quyết yêu cầu kiểm tra user input.
+`Locale.of(...)` does not strictly validate well-formedness for every input the way `Builder` does. Do not treat swapping the constructor for `of` as solving user-input validation.
 
-### 16.2. Locale không phải time zone
+### 16.2. `Locale` Is Not a Time Zone
 
-`Locale.of("vi", "VN")` chủ yếu mô tả quy ước ngôn ngữ/vùng để format; `ZoneId.of("Asia/Ho_Chi_Minh")` chọn time zone. Không dùng Locale để thay ZoneId trong logic deadline.
+`Locale.of("vi", "VN")` describes language/regional formatting conventions; `ZoneId.of("Asia/Ho_Chi_Minh")` selects a time zone. Never use `Locale` in place of `ZoneId` in deadline logic.
 
-Đối với formatter/number currency, luôn thử nghiệm quy tắc hiển thị trên JDK runtime thực vì locale data có thể cập nhật giữa các release.
+For formatters and currency/number output, always verify display rules on the actual target JDK runtime because locale data updates between releases.
 
-## 17. Runtime.exec(String): dùng ProcessBuilder
+## 17. `Runtime.exec(String)`: Use `ProcessBuilder`
 
-### 17.1. Vấn đề của command string
+### 17.1. Problems with a Single Command String
 
-`Runtime.exec(String)` bị deprecated từ JDK 18 vì tách command thành tokens theo whitespace, dễ sai khi tên file hoặc argument chứa dấu cách. Đừng xem nó là một shell parser đáng tin.
+`Runtime.exec(String)` has been deprecated since JDK 18 because it splits commands by whitespace, breaking when filenames or arguments contain spaces. Never treat it as a reliable shell parser.
 
-Hướng phù hợp là `ProcessBuilder` hoặc overload `Runtime.exec(String[])`; `ProcessBuilder` thường thuận tiện hơn khi cần thư mục làm việc, environment và redirection.
+Prefer `ProcessBuilder` or the `Runtime.exec(String[])` overload; `ProcessBuilder` is typically cleaner when configuring working directories, environment variables, and I/O redirection.
 
-### 17.2. Đưa từng đối số thành phần tử riêng
+### 17.2. Pass Each Argument as a Separate Element
 
 ~~~java
 import java.io.IOException;
@@ -817,27 +817,27 @@ public final class ProcessBuilderMigrationDemo {
 }
 ~~~
 
-`ProcessBuilder` **không tự chạy qua shell** theo nghĩa ghép lệnh shell với pipes/expansion; nếu cần shell pipeline, đó là một lựa chọn riêng, có nguy cơ command injection nếu tạo chuỗi từ input không tin cậy.
+`ProcessBuilder` **does not invoke a shell automatically** for pipes or shell expansions; if a shell pipeline is explicitly required, that is a separate choice carrying command-injection risk if built from untrusted input.
 
-Không nối nguyên tham số người dùng vào một chuỗi lệnh rồi truyền cho shell. Truyền từng argument, giới hạn executable được phép, kiểm tra working directory và truyền environment rõ ràng.
+Never concatenate raw user parameters into a command string passed to a shell. Pass discrete arguments, restrict allowed executables, validate working directories, and configure environments explicitly.
 
-### 17.3. Cần quản lý lifecycle và output
+### 17.3. Manage Process Lifecycle and Output
 
-Một process có thể:
+An external process may:
 
-- Không tồn tại trong `PATH`.
-- Trả mã lỗi khác 0.
-- Ghi dữ liệu rất lớn ra stdout/stderr.
-- Bị treo hoặc không kết thúc.
-- Có thứ tự output khác giữa OS.
+- Not exist on `PATH`.
+- Return a non-zero exit code.
+- Write massive amounts of data to stdout/stderr.
+- Hang or fail to exit.
+- Produce different output ordering across OSes.
 
-Ứng dụng cần deadline, xử lý stdout/stderr và dọn process khi hủy. Một ví dụ dùng `waitFor()` không timeout **chỉ thích hợp cho tác vụ đã biết chắc sẽ nhanh và kết thúc**; với process không tin cậy cần `waitFor(timeout, unit)` và chính sách `destroy`/`destroyForcibly` theo contract.
+Applications need deadlines, stdout/stderr consumption, and cleanup on cancellation. Calling `waitFor()` without a timeout **is safe only for tasks known to finish quickly**; for untrusted processes, use `waitFor(timeout, unit)` and a `destroy`/`destroyForcibly` policy per contract.
 
-## 18. Wrapper constructors deprecated: factory và parsing
+## 18. Deprecated Wrapper Constructors: Factories and Parsing
 
-### 18.1. Integer, Long, Double và các wrapper
+### 18.1. `Integer`, `Long`, `Double`, and Other Wrappers
 
-Một số constructors như `new Integer(42)` hay `new Long("42")` đã deprecated. Thay bằng:
+Constructors such as `new Integer(42)` and `new Long("42")` are deprecated. Replace with:
 
 ~~~java
 int primitive = Integer.parseInt("42");
@@ -850,11 +850,11 @@ double ratio = Double.parseDouble("0.25");
 Double boxedDouble = Double.valueOf(ratio);
 ~~~
 
-Chọn `parseXxx` khi cần primitive, `valueOf` khi cần wrapper. Autoboxing có thể phù hợp, nhưng cần chú ý `null` và việc tự động unbox có thể ném `NullPointerException`.
+Choose `parseXxx` when you want a primitive, and `valueOf` when you want a wrapper. Autoboxing may be convenient, but watch out for `null` and automatic unboxing throwing `NullPointerException`.
 
-### 18.2. Khác biệt object identity
+### 18.2. Object Identity Differences
 
-Constructor wrapper có thể tạo object mới, trong khi `valueOf` có thể trả object được cache. Không được dùng `==` trên wrapper để diễn tả so sánh giá trị:
+Wrapper constructors allocate fresh objects, whereas `valueOf` may return cached instances. Never use `==` on wrappers to compare values:
 
 ~~~java
 Integer left = Integer.valueOf(1_000);
@@ -863,13 +863,13 @@ Integer right = Integer.valueOf(1_000);
 boolean sameValue = left.equals(right);
 ~~~
 
-Không sửa code để phụ thuộc vào identity của wrapper; đó không phải hợp đồng giá trị mà Java khuyến nghị.
+Do not rely on wrapper object identity; that is not a value-comparison contract Java recommends.
 
-## 19. Runtime.Version và LogRecord: chuyển sang API kiểu rõ hơn
+## 19. `Runtime.Version` and `LogRecord`: Clearer Type APIs
 
-### 19.1. Runtime.Version
+### 19.1. `Runtime.Version`
 
-Những accessor cũ `Runtime.Version.major()`, `minor()`, `security()` đã deprecated. Version scheme hiện hành có các thành phần:
+Old accessors `Runtime.Version.major()`, `minor()`, and `security()` are deprecated. Current version components are:
 
 ~~~java
 Runtime.Version version = Runtime.version();
@@ -880,11 +880,11 @@ int update = version.update();
 int patch = version.patch();
 ~~~
 
-Không đoán “major 27” và “minor 0” theo các quy tắc versioning từ thời trước JDK 9. Khi cần feature gating, kiểm tra `version.feature()` với phạm vi version thật mà ứng dụng hỗ trợ.
+Do not assume "major 27" and "minor 0" under pre-JDK-9 versioning conventions. For feature gating, inspect `version.feature()` against the exact version range your application supports.
 
-### 19.2. java.util.logging.LogRecord
+### 19.2. `java.util.logging.LogRecord`
 
-`LogRecord.getThreadID()` và `setThreadID(int)` deprecated, trong khi thread ID hiện hành phù hợp `long`:
+`LogRecord.getThreadID()` and `setThreadID(int)` are deprecated because modern thread IDs are `long`:
 
 ~~~java
 import java.util.logging.Level;
@@ -896,81 +896,81 @@ record.setLongThreadID(Thread.currentThread().threadId());
 long id = record.getLongThreadID();
 ~~~
 
-Tương tự, `LogRecord.setMillis(long)` có hướng thay `setInstant(Instant)` khi yêu cầu độ chính xác cao.
+Similarly, `LogRecord.setMillis(long)` is superseded by `setInstant(Instant)` when higher precision is desired.
 
-Không coi Java thread ID là distributed trace ID hoặc security principal. Nếu cần tương quan request xuyên dịch vụ, hãy dùng trace context riêng.
+Do not treat Java thread IDs as distributed trace IDs or security principals. For cross-service request correlation, use dedicated trace context propagation.
 
-## 20. Những API không có thay thế trực tiếp
+## 20. APIs Without Direct Replacements
 
-### 20.1. Applet đã bị loại bỏ
+### 20.1. Applet Has Been Removed
 
-`java.applet` và `javax.swing.JApplet` đã bị xóa trong JDK 26. Không có một class Java SE 27 thay tên là có thể chạy ứng dụng Applet tương đương trong browser.
+`java.applet` and `javax.swing.JApplet` were removed in JDK 26. No single Java SE 27 rename runs equivalent Applet code inside a browser.
 
-Hướng xử lý có thể là:
+Possible paths forward:
 
-- Tách business logic khỏi lớp Applet/GUI.
-- Thiết kế ứng dụng web với backend Java hoặc desktop app tùy mục tiêu.
-- Đánh giá UI, security model, I/O và deployment lại từ đầu.
-- Không giữ binary/library cũ rồi hy vọng add module flag để hồi sinh API đã bị xóa.
+- Decouple business logic from Applet/GUI classes.
+- Redesign as a web application with a Java backend or a desktop app as appropriate.
+- Re-evaluate UI, security model, I/O, and deployment from scratch.
+- Do not retain old binaries/libraries hoping a module flag will resurrect removed APIs.
 
-### 20.2. SecurityManager và app sandbox
+### 20.2. `SecurityManager` and In-App Sandboxes
 
-Không có direct replacement in-process. Thay đổi kiến trúc và OS isolation là bắt buộc nếu sản phẩm dựa vào khả năng chặn operation của code không tin cậy.
+There is no direct in-process replacement. Architectural changes and OS-level isolation are required if the product previously relied on blocking untrusted code operations inside the JVM.
 
-### 20.3. Thread.stop và cưỡng bức kết thúc
+### 20.3. `Thread.stop` and Forced Termination
 
-Không có “stop an toàn tức thì” trong Java. Có thể cần thiết kế task cancellation, giới hạn I/O và chia process cho công việc không hợp tác.
+There is no "instant safe stop" in Java. Design cooperative task cancellation, I/O timeouts, or process isolation for non-cooperative workloads.
 
-### 20.4. Unsafe memory internals
+### 20.4. `Unsafe` Memory Internals
 
-Không có mapping đồng nhất cho mọi raw pointer operation. Chọn `VarHandle`/atomics, `MemorySegment`/FFM hoặc library JNI hiện hành theo khả năng và tính đúng đắn.
+There is no uniform mapping for every raw pointer operation. Choose `VarHandle`/atomics, `MemorySegment`/FFM, or modern JNI libraries based on capabilities and safety.
 
-**Bài học:** “API được hỗ trợ” có thể là một cách thiết kế mới, không chỉ tên phương thức mới.
+**Lesson:** A "supported API" can mean a new architectural design, not just a renamed method.
 
-## 21. Những loại tương thích phải kiểm tra sau migration
+## 21. Compatibility Types to Verify Post-Migration
 
-### 21.1. Source compatibility
+### 21.1. Source Compatibility
 
-Mã dùng API mới có thể compile trên Java 27 nhưng không compile ở Java 21. Nếu thư viện vẫn cam kết Java 21+, không nên gọi API Java 27 trong source chung mà không có chiến lược multi-release JAR, reflection guard hoặc build tách target.
+Code using newer APIs may compile on Java 27 yet fail on Java 21. If a library still commits to Java 21+, do not call Java 27 APIs in shared source without a multi-release JAR strategy, guarded loading, or target-split builds.
 
-`--release 21` kiểm tra API Java 21 mà mã có thể dùng. `--release 27` là mục tiêu Java 27; **không** tự bảo đảm chạy trên JVM cũ hơn.
+`--release 21` checks Java 21 APIs usable by source. `--release 27` targets Java 27 and **does not** guarantee execution on older JVMs.
 
-### 21.2. Binary compatibility
+### 21.2. Binary Compatibility
 
-Thay signature của public method có thể làm binary clients cũ gặp `NoSuchMethodError`, dù code đã được nâng cấp logic nội bộ thành công. Với library API public, cân nhắc adapter method không deprecated ở caller hoặc bản release major có migration guide.
+Changing a public method signature can trigger `NoSuchMethodError` in precompiled clients, even when internal logic upgraded cleanly. For public library APIs, consider non-deprecated adapter methods for callers or a major release accompanied by a migration guide.
 
-Ngược lại, giữ phương thức deprecated đang được công bố trong library của mình để tương thích trong một giai đoạn có thể là chiến lược hợp lý, miễn có kế hoạch loại bỏ, documentation và thử nghiệm.
+Conversely, keeping a deprecated method in your own library temporarily for compatibility can be reasonable if backed by a removal plan, documentation, and tests.
 
-### 21.3. Behavioral compatibility
+### 21.3. Behavioral Compatibility
 
-Một thay đổi nhỏ có thể làm khác:
+Small changes can alter:
 
-- Cách parse URL và báo lỗi.
-- Múi giờ/format ngày tháng.
-- Charset/escaping trong form data.
+- URL parsing and validation errors.
+- Timezone/date formatting.
+- Charset/escaping in form data.
 - Object identity/caching.
-- Exception wrapping của reflection.
-- Cancellation và việc task thật sự dừng.
+- Reflective exception wrapping.
+- Task cancellation and actual stopping behavior.
 - Concurrency/volatile/atomic ordering.
-- Security boundary sau khi bỏ SecurityManager.
+- Security boundaries after SecurityManager removal.
 
-Test **hành vi** theo hợp đồng, không chỉ test compilation.
+Test **contractual behavior**, not just compilation.
 
-### 21.4. Deployment compatibility
+### 21.4. Deployment Compatibility
 
-Kiểm tra JDK vendor/runtime build, module path, Java agents, FFM/JNI, OS/CPU, container image, TLS, driver versions và flags. Những config như `--add-opens` có thể tạm phục vụ migration reflection nhưng không phải giải pháp lâu dài cho thiết kế encapsulation bị phá.
+Verify JDK vendor/runtime build, module path, Java agents, FFM/JNI, OS/CPU, container images, TLS, driver versions, and flags. Settings like `--add-opens` can temporarily bridge reflective migration, but are not long-term fixes for broken encapsulation.
 
-Không tự bổ sung toàn bộ `--add-opens=...` để che lỗi mà chưa biết component nào đòi deep reflection và vì sao.
+Never pile on blanket `--add-opens=...` flags to hide errors without knowing which component needs deep reflection and why.
 
-### 21.5. Serializations/data contracts
+### 21.5. Serialization and Data Contracts
 
-Nếu đổi class/type trong object serialization, định dạng JSON/XML hoặc database mapping, cần xác minh compatibility với dữ liệu cũ.
+If you change classes/types used in object serialization, JSON/XML formats, or database mappings, verify compatibility with historical data.
 
-Ví dụ đổi từ `Date` sang `Instant` trong DTO có thể thay format JSON, timezone representation hoặc schema; adapter ở boundary có thể cần duy trì định dạng cũ cho client trong một giai đoạn.
+For example, switching a DTO field from `Date` to `Instant` can alter JSON format, timezone representation, or schema; boundary adapters may need to preserve legacy formatting for clients during transition.
 
-## 22. Ví dụ tổng hợp: code Java 27 chỉ dùng API còn hỗ trợ
+## 22. Consolidated Example: Java 27 Code Using Only Supported APIs
 
-Ví dụ sau tập hợp một số thay đổi dễ áp dụng trong chương trình nhỏ. Lưu thành `ModernApiMigrationDemo.java`. Nó **không cần thư viện ngoài**, không mở kết nối mạng và không dùng Preview.
+The following example combines several straightforward improvements into a small standalone program. Save it as `ModernApiMigrationDemo.java`. It **requires no external libraries**, opens no network connections, and uses no Preview features.
 
 ~~~java
 import java.lang.reflect.AccessFlag;
@@ -997,40 +997,40 @@ public final class ModernApiMigrationDemo {
 
     public static void main(String[] args) throws Exception {
 
-        // Wrapper: primitive parsing thay constructor deprecated.
+        // Wrapper: primitive parsing instead of deprecated constructor.
         int count = Integer.parseInt("27");
 
-        // Reflection: constructor rõ ràng.
+        // Reflection: explicit constructor lookup.
         Handler handler =
                 Handler.class.getDeclaredConstructor().newInstance();
 
-        // URL: URI tạo cú pháp, chỉ chuyển sang URL ở boundary.
+        // URL: construct via URI, convert to URL only at boundary.
         URI endpoint =
                 URI.create("https://example.org/items?q=Java%2027");
         URL urlForLegacyApi = endpoint.toURL();
 
-        // Form encoding: chỉ rõ charset.
+        // Form encoding: explicit charset.
         String form = URLEncoder.encode(
                 "Java 27 & Việt Nam", StandardCharsets.UTF_8);
 
-        // Locale và java.time.
+        // Locale and java.time.
         Locale locale = Locale.of("vi", "VN");
         LocalDate date = LocalDate.of(2027, 1, 15);
         Instant startOfDay = date
                 .atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh"))
                 .toInstant();
 
-        // Date vẫn được hỗ trợ cho interop.
+        // Date remains supported for interop.
         Date oldLibraryBoundary = Date.from(startOfDay);
 
-        // Thread ID mới, đồng bộ completion bằng join.
+        // Modern thread ID, synchronizing completion with join.
         Thread worker = Thread.ofVirtual().start(
                 () -> System.out.println("Worker running"));
         worker.join();
 
         long threadId = worker.threadId();
 
-        // Classfile flags và mô tả nguồn.
+        // Classfile flags and source declaration string.
         Set<AccessFlag> flags = Handler.class.accessFlags();
         String declaration = Handler.class.toGenericString();
 
@@ -1049,7 +1049,7 @@ public final class ModernApiMigrationDemo {
 }
 ~~~
 
-Lệnh tham khảo để biên dịch/chạy với JDK 27:
+Reference commands to compile and run with JDK 27:
 
 ~~~bash
 javac --release 27 \
@@ -1059,63 +1059,63 @@ javac --release 27 \
 java ModernApiMigrationDemo
 ~~~
 
-Thứ tự log có thể khác đôi chút nếu worker chưa hoàn tất trước một số thao tác khác, nhưng `worker.join()` bảo đảm worker đã kết thúc trước khi chương trình in các thông tin tiếp theo. Không dùng thứ tự scheduler là assertion bắt buộc trong test.
+Log order may vary slightly if the worker finishes before other statements, though `worker.join()` guarantees the worker finishes before subsequent prints run. Never assert scheduler ordering in tests.
 
-**Điểm chú ý:** biến `oldLibraryBoundary` là một `Date` còn được hỗ trợ, được tạo bằng factory `Date.from`. Đặt tên để thể hiện tích hợp thư viện có contract Date, **không** hàm ý mọi thứ trong `java.util.Date` đã bị xóa.
+**Note:** `oldLibraryBoundary` is a supported `Date` created via `Date.from`. Its name illustrates integration with a library expecting a `Date` contract, **not** an implication that everything in `java.util.Date` was removed.
 
-## 23. Kế hoạch migration một ứng dụng Java thực tế
+## 23. Migration Plan for a Real Java Application
 
-### 23.1. Kiểm kê và thiết lập baseline
+### 23.1. Inventory and Establish the Baseline
 
-Trước khi sửa:
+Before editing:
 
 ~~~text
-JDK runtime hiện tại:
-JDK 27 target/vendor/build:
-Ứng dụng và dependencies:
-API deprecated-for-removal:
-API removed:
+Current JDK runtime:
+Target JDK 27 vendor/build:
+Application and dependencies:
+Deprecated-for-removal APIs:
+Removed APIs:
 JDK internals:
-Các tính năng liên quan bảo mật / native:
-Danh sách integration tests và benchmark:
+Security / native-related features:
+Integration test and benchmark inventory:
 Rollback artifact:
 ~~~
 
-Ghi lại version JAR, cách chạy (`-cp`, `--module-path`), startup flags và môi trường deployment.
+Record JAR versions, launch modes (`-cp`, `--module-path`), startup flags, and deployment environments.
 
-### 23.2. Chia migration thành từng lô nhỏ
+### 23.2. Split Migration into Small Batches
 
-Một cách phân nhóm:
+One effective grouping:
 
-1. **Compile blockers:** Applet/Thread.stop hoặc type/method đã bị xóa.
-2. **Security/resource correctness:** SecurityManager, finalize, Unsafe, mã native.
-3. **API signatures/exception behavior:** reflection, ProcessBuilder, HTTP/URI.
+1. **Compile blockers:** Applet/`Thread.stop` or removed types/methods.
+2. **Security/resource correctness:** SecurityManager, `finalize`, `Unsafe`, native code.
+3. **API signatures/exception behavior:** reflection, `ProcessBuilder`, HTTP/URI.
 4. **Data semantics:** locale, date/time, charset, serialization.
-5. **API hygiene:** wrapper constructors, `Runtime.Version`, logging, JDK27 reflection flags.
+5. **API hygiene:** wrapper constructors, `Runtime.Version`, logging, JDK 27 reflection flags.
 
-Không gom các loại thay đổi này thành một commit khổng lồ nếu hệ thống cần rollback dễ.
+Avoid bundling all these change categories into one massive commit if easy rollback is required.
 
-### 23.3. Tầng kiểm thử
+### 23.3. Testing Tiers
 
-| Tầng | Ví dụ cần kiểm tra |
+| Tier | Examples to Verify |
 |---|---|
-| Unit | Parse URI/date, encoding, boundary ở timezone, reflection exceptions |
-| Integration | Class loading, module encapsulation, external process, DB/HTTP, native libs |
-| Behavioral regression | Thứ tự lỗi, kết quả API và dữ liệu trả cho client |
-| Binary compatibility | Library public API không làm downstream clients lỗi linkage |
+| Unit | URI/date parsing, encoding, timezone boundaries, reflection exceptions |
+| Integration | Class loading, module encapsulation, external processes, DB/HTTP, native libs |
+| Behavioral regression | Error ordering, API outputs, and client-facing data |
+| Binary compatibility | Public library API does not break downstream client linkage |
 | Security | Input validation, process isolation, no invalid trust assumptions |
-| Performance | Không làm throughput/memory/latency suy giảm đáng kể |
-| Deployment smoke | Cùng Java 27 vendor/build và startup flags như production |
+| Performance | No significant degradation in throughput, memory, or latency |
+| Deployment smoke | Identical Java 27 vendor/build and startup flags as production |
 
-Một số migration chỉ có thể kiểm tra đầy đủ trên target OS/architecture tương ứng, nhất là khi có JNI/FFM hoặc external tools.
+Some migrations can be fully verified only on the target OS/architecture, especially when JNI/FFM or external tools are involved.
 
-### 23.4. Không che warning bằng SuppressWarnings vô hạn
+### 23.4. Do Not Silence Warnings with `@SuppressWarnings` Indefinitely
 
-`@SuppressWarnings("deprecation")` hoặc `@SuppressWarnings("removal")` có thể hữu ích **tạm thời** tại boundary tương thích mà đội dự án sở hữu và có ticket loại bỏ. Nhưng nếu áp dụng diện rộng để giữ build xanh, hệ thống mất tín hiệu rủi ro.
+`@SuppressWarnings("deprecation")` or `@SuppressWarnings("removal")` can be useful **temporarily** at an owned compatibility boundary paired with a removal ticket. Applied broadly merely to keep builds green, however, it destroys visibility into risk.
 
-Hãy ghi rõ lý do, phạm vi, kế hoạch migration và ngày đánh giá lại thay vì dùng suppression như tiêu chuẩn code mới.
+Document the rationale, scope, migration plan, and review date instead of treating suppression as a coding standard.
 
-### 23.5. Kiểm tra và rollout
+### 23.5. Verification and Rollout
 
 ~~~mermaid
 flowchart TD
@@ -1132,108 +1132,108 @@ flowchart TD
     J --> K[Rollout / retain rollback artifact]
 ~~~
 
-Nếu một API không có replacement, đó là **thay đổi phạm vi thiết kế**, cần đưa vào kế hoạch sản phẩm thay vì cho rằng compiler flag sẽ giải quyết.
+If an API has no replacement, that is a **design-scope change** to schedule on the product roadmap rather than expecting a compiler flag to solve it.
 
-## 24. Checklist trước khi kết luận đã thay xong API
+## 24. Checklist Before Concluding API Replacement Is Complete
 
-- [ ] Đã ghi lại **tên API và trạng thái chính xác trên JDK 27** (không đoán từ JDK cũ)?
-- [ ] Đã phân loại deprecated, forRemoval, removed và internal?
-- [ ] Đã ưu tiên các compile/runtime blockers trước?
-- [ ] `javac -Xlint:deprecation,removal` không còn cảnh báo ngoài phạm vi chấp nhận?
-- [ ] `jdeprscan` đã quét artifact với dependencies phù hợp?
-- [ ] `jdeps --jdk-internals` đã phát hiện và phân tích JDK internals?
-- [ ] Những lời gọi dynamic/reflection/JNI đã được kiểm thử runtime?
-- [ ] Code xử lý thread đã chuyển từ cưỡng bức sang cooperative cancellation nếu cần?
-- [ ] Resource cleanup sử dụng ownership/`AutoCloseable`, không dựa vào finalizer?
-- [ ] Security controls đã được thiết kế lại nếu trước đây dựa vào SecurityManager?
-- [ ] Native memory/concurrency code có kiểm chứng ordering, bounds, lifecycle?
-- [ ] URI/URL, form encoding và charset có regression tests?
-- [ ] Ngày giờ đã xác định timezone/format rõ ràng?
-- [ ] Reflection đã có exception handling phù hợp và không phá JPMS?
-- [ ] Public API/library binary compatibility đã được kiểm tra?
-- [ ] Không lạm dụng `--add-opens` hoặc `@SuppressWarnings` để che lỗi?
-- [ ] Dependencies có phiên bản hỗ trợ JDK 27?
-- [ ] CI và production dùng Java runtime đã được xác định vendor/build?
-- [ ] Release có quan sát lỗi startup/linkage, rollback và regression tests?
-- [ ] Không hứa hỗ trợ Java 21 trong khi code dùng method chỉ có từ Java 27?
+- [ ] Recorded **exact API names and statuses in JDK 27** (not guessed from older JDKs)?
+- [ ] Classified deprecated, forRemoval, removed, and internal APIs?
+- [ ] Prioritized compile/runtime blockers first?
+- [ ] `javac -Xlint:deprecation,removal` emits no warnings outside accepted scope?
+- [ ] `jdeprscan` scanned artifacts with appropriate dependencies?
+- [ ] `jdeps --jdk-internals` identified and analyzed JDK internals?
+- [ ] Dynamic/reflection/JNI calls tested at runtime?
+- [ ] Thread management shifted from forced termination to cooperative cancellation where needed?
+- [ ] Resource cleanup uses ownership/`AutoCloseable`, not finalizers?
+- [ ] Security controls redesigned if previously relying on `SecurityManager`?
+- [ ] Native memory/concurrency code verified for ordering, bounds, and lifecycle?
+- [ ] URI/URL, form encoding, and charsets have regression tests?
+- [ ] Dates/times specify explicit timezones and formats?
+- [ ] Reflection handles exceptions properly and respects JPMS?
+- [ ] Public API/library binary compatibility verified?
+- [ ] Avoided abusing `--add-opens` or `@SuppressWarnings` to mask errors?
+- [ ] Dependencies are on versions supporting JDK 27?
+- [ ] CI and production use a verified Java runtime vendor and build?
+- [ ] Release includes startup/linkage monitoring, rollback, and regression tests?
+- [ ] Not promising Java 21 support while calling methods added only in Java 27?
 
-## 25. Những lỗi hiểu nhầm thường gặp
+## 25. Common Misconceptions
 
-| Khẳng định sai | Sửa lại |
+| Wrong Claim | Correction |
 |---|---|
-| “Deprecated chắc chắn bị xóa ở JDK tiếp theo” | Không có lịch bảo đảm, phải xem forRemoval/JEP/release notes |
-| “Đã bị xóa thì chỉ cần tắt warning là chạy” | Compile/linkage không thể hồi sinh API bằng cách tắt warning |
-| “Cứ thay toàn bộ deprecated bằng API có tên gần giống” | Phải so sánh semantics, exception, threading, encoding |
-| “Toàn bộ `Date` hoặc `File` đều deprecated” | Chỉ những thành viên cụ thể; các type còn được hỗ trợ |
-| “`Thread.stop` còn trong Java 27” | Đã bị xóa từ JDK 26 |
-| “Có thể bật lại SecurityManager bằng VM flag” | Bị vô hiệu hóa từ JDK 24; không có direct replacement |
-| “`Class.newInstance` và `Constructor.newInstance` ném giống nhau” | Constructor exception được bọc vào `InvocationTargetException` |
-| “`URL` constructor vẫn là lựa chọn mặc định” | Constructors deprecated; ưu tiên `URI` rồi `toURL` |
-| “`URLEncoder` mã hóa mọi URL” | Chỉ HTML form encoding |
-| “`Locale.of` tự validate nghiêm ngặt mọi input” | Khi cần validation cú pháp, dùng `Locale.Builder` |
-| “`VarHandle` và `Unsafe` hoàn toàn tương đương” | Khác contract và safety; cần thiết kế lại |
-| “`ProcessBuilder` tự giải quyết mọi command injection” | Vẫn phải kiểm soát executable/args/env và không ghép shell từ input |
-| “`jdeprscan` phát hiện mọi API deprecated” | Nó tập trung Java SE bytecode references; không bao phủ third-party/dynamic |
-| “`--release 27` nghĩa là chạy được trên Java 21” | Không; target là Java 27 |
-| “Deprecated warning nên bị suppress trên toàn repo” | Mất tín hiệu nâng cấp; chỉ tạm thời ở boundary có kế hoạch |
+| "Deprecated means definitely removed in the next JDK" | No guaranteed schedule; check `forRemoval`, JEPs, and release notes |
+| "If it is removed, just disable warnings to run" | Compilation/linkage cannot resurrect deleted APIs by silencing warnings |
+| "Just swap any deprecated API for a similarly named one" | Compare semantics, exceptions, threading, and encoding |
+| "All of `Date` or `File` is deprecated" | Only specific members; the core types remain supported |
+| "`Thread.stop` still exists in Java 27" | Removed in JDK 26 |
+| "You can re-enable `SecurityManager` via a VM flag" | Permanently disabled since JDK 24; no direct replacement |
+| "`Class.newInstance` and `Constructor.newInstance` throw the same exceptions" | Constructor exceptions are wrapped in `InvocationTargetException` |
+| "`URL` constructors remain the default choice" | Constructors are deprecated; prefer `URI` then `toURL` |
+| "`URLEncoder` encodes full URLs" | Only HTML form encoding |
+| "`Locale.of` strictly validates all inputs" | For strict syntax validation, use `Locale.Builder` |
+| "`VarHandle` and `Unsafe` are completely equivalent" | Different contracts and safety guarantees; redesign required |
+| "`ProcessBuilder` automatically prevents all command injection" | Must still validate executables/args/env and avoid shell string concatenation |
+| "`jdeprscan` detects all deprecated APIs" | Focuses on Java SE bytecode references; misses third-party/dynamic calls |
+| "`--release 27` means runnable on Java 21" | No; target is Java 27 |
+| "Deprecated warnings should be suppressed repo-wide" | Eliminates upgrade visibility; limit temporarily to planned boundaries |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. `@Deprecated(forRemoval = true)` khác deprecation thông thường như thế nào?
-2. Trong Java 27, `Thread.stop()` là deprecated hay đã bị xóa?
-3. Vì sao `java.applet` không có replacement Java SE 27 một-một?
-4. `jdeprscan` có thể phát hiện deprecation của thư viện thứ ba không?
-5. `jdeps --jdk-internals` khác `jdeprscan` như thế nào?
-6. Khi dùng `-Werror`, vì sao không nên bật trên toàn monorepo ngay lập tức?
-7. Vì sao `Modifier.toString(int)` deprecated ở JDK 27?
-8. Khi nào cần `AccessFlag`, khi nào cần `toGenericString()`?
-9. Những overload nào của `SourcePositions` bị deprecated ở Java 27?
-10. Vì sao `Class.newInstance()` có vấn đề về checked exceptions?
-11. Điều gì thay đổi ở cách xử lý exception khi dùng `getDeclaredConstructor().newInstance()`?
-12. `Thread.interrupt()` có phải lệnh kill thread an toàn tuyệt đối không?
-13. Vì sao `CompletableFuture.cancel(true)` không tương đương `Future.cancel(true)` cho mọi implementation?
-14. `Object.finalize()` có bảo đảm dọn tài nguyên trước khi JVM shutdown không?
-15. `Cleaner` có thay được `AutoCloseable` cho resource cần đóng chính xác không?
-16. Vì sao JPMS không phải security sandbox thay SecurityManager?
-17. Khi nào chọn `AtomicInteger`, `VarHandle` và `MemorySegment`?
-18. Vì sao `URI.toURL()` phù hợp hơn constructor `URL` khi tích hợp API cần URL?
-19. `URLEncoder.encode(text, UTF_8)` có phù hợp để mã hóa toàn bộ URL không?
-20. Vì sao một thay đổi từ `Date` sang `Instant` có thể làm thay đổi JSON wire format?
-21. `Locale.of` và `Locale.Builder` khác nhau như thế nào về validation?
-22. Vì sao `Runtime.exec(String)` gây lỗi với argument chứa dấu cách?
-23. Những trường hợp nào làm `Integer.valueOf` khác `new Integer` về object identity?
-24. `Runtime.version().feature()` dùng để làm gì khi triển khai nhiều JDK?
-25. Vì sao một library compile Java 27 có thể không chạy trên Java 21?
-26. Có bao nhiêu tầng tương thích cần test trước khi rollout migration?
-27. Nếu replacement không có, cách tiếp cận đúng về sản phẩm và kiến trúc là gì?
+1. How does `@Deprecated(forRemoval = true)` differ from ordinary deprecation?
+2. In Java 27, is `Thread.stop()` deprecated or removed?
+3. Why does `java.applet` have no one-to-one Java SE 27 replacement?
+4. Can `jdeprscan` detect deprecations in third-party libraries?
+5. How does `jdeps --jdk-internals` differ from `jdeprscan`?
+6. When using `-Werror`, why should you avoid enabling it repo-wide across a monorepo immediately?
+7. Why was `Modifier.toString(int)` deprecated in JDK 27?
+8. When should you use `AccessFlag`, and when should you use `toGenericString()`?
+9. Which `SourcePositions` overloads were deprecated in Java 27?
+10. Why was `Class.newInstance()` problematic regarding checked exceptions?
+11. What changes in exception handling when using `getDeclaredConstructor().newInstance()`?
+12. Is `Thread.interrupt()` an unconditional, guaranteed thread-kill command?
+13. Why is `CompletableFuture.cancel(true)` not equivalent to `Future.cancel(true)` for all implementations?
+14. Does `Object.finalize()` guarantee resource cleanup before JVM shutdown?
+15. Can `Cleaner` replace `AutoCloseable` for resources that require prompt closure?
+16. Why is JPMS not a security sandbox replacement for `SecurityManager`?
+17. When should you choose `AtomicInteger`, `VarHandle`, and `MemorySegment`?
+18. Why is `URI.toURL()` preferable to `URL` constructors when integrating with APIs requiring `URL`?
+19. Is `URLEncoder.encode(text, UTF_8)` appropriate for encoding an entire URL?
+20. Why can changing from `Date` to `Instant` alter JSON wire formats?
+21. How do `Locale.of` and `Locale.Builder` differ regarding validation?
+22. Why does `Runtime.exec(String)` fail with arguments containing spaces?
+23. In what cases does `Integer.valueOf` differ from `new Integer` in object identity?
+24. What is `Runtime.version().feature()` used for when deploying across multiple JDKs?
+25. Why might a library compiled for Java 27 fail to run on Java 21?
+26. How many compatibility layers should be tested before rolling out a migration?
+27. If no replacement exists, what is the right product and architectural approach?
 
-## 27. Tài liệu tham khảo chính thức cho Java SE 27
+## 27. Official References for Java SE 27
 
-- [Java SE 27 — Deprecated API List](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html): tình trạng deprecated/forRemoval và gợi ý thay thế theo API.
-- [JDK 27 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/27/migrate/removed-apis.html): các API đã bị xóa, bao gồm `Thread.stop` và Applet ở JDK 26, cùng deprecations mới trong JDK 27.
-- [Java SE 27 — jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): quét deprecated API references trên bytecode.
-- [Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phát hiện dependencies và JDK internal APIs.
-- [Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `-Xlint` và cảnh báo compilation.
-- [Java SE 27 API — Modifier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Modifier.html): deprecation từ Java 27 và migration guidance.
-- [Java SE 27 API — AccessFlag](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessFlag.html): JVM access flags và `Location`.
-- [Java SE 27 API — Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html): `getDeclaredConstructor`, `newInstance` và `accessFlags`.
-- [Java SE 27 API — SourcePositions](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): overload mới không cần `CompilationUnitTree`.
-- [Java SE 27 API — DocSourcePositions](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.compiler/com/sun/source/util/DocSourcePositions.html): overload mới cho doc-comment tree.
-- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): `threadId`, interruption và virtual threads.
+- [Java SE 27 — Deprecated API List](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html): deprecated/forRemoval status and per-API replacement guidance.
+- [JDK 27 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/27/migrate/removed-apis.html): removed APIs including `Thread.stop` and Applet in JDK 26, plus new deprecations in JDK 27.
+- [Java SE 27 — jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): scanning bytecode for deprecated API references.
+- [Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): detecting dependencies and JDK internal APIs.
+- [Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `-Xlint`, and compilation warnings.
+- [Java SE 27 API — Modifier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Modifier.html): Java 27 deprecations and migration guidance.
+- [Java SE 27 API — AccessFlag](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessFlag.html): JVM access flags and `Location`.
+- [Java SE 27 API — Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html): `getDeclaredConstructor`, `newInstance`, and `accessFlags`.
+- [Java SE 27 API — SourcePositions](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): new overloads without `CompilationUnitTree`.
+- [Java SE 27 API — DocSourcePositions](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.compiler/com/sun/source/util/DocSourcePositions.html): new overloads for doc-comment trees.
+- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): `threadId`, interruption, and virtual threads.
 - [Java SE 27 API — Object](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): `finalize` deprecated for removal.
-- [Java SE 27 API — Cleaner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ref/Cleaner.html): cleanup dự phòng, không thay ownership tường minh.
-- [JEP 421 — Deprecate Finalization for Removal](https://openjdk.org/jeps/421): lý do và các hướng chuyển đổi finalizer.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): trạng thái SecurityManager từ JDK 24.
-- [Oracle Java SE 27 — Migrating from JDK 8](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): migration native, security manager, Unsafe và finalization.
-- [Java SE 27 API — VarHandle](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): access modes và memory-ordering.
-- [Java SE 27 API — MemorySegment](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): off-heap memory qua FFM.
-- [Java SE 27 API — URI](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URI.html): parse/resolve và `toURL`.
-- [Java SE 27 API — URL](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URL.html): constructor deprecated, chuyển qua URI.
-- [Java SE 27 API — URLEncoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URLEncoder.html): HTML form encoding với Charset.
+- [Java SE 27 API — Cleaner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ref/Cleaner.html): fallback cleanup, not replacing explicit ownership.
+- [JEP 421 — Deprecate Finalization for Removal](https://openjdk.org/jeps/421): rationale and migration paths away from finalizers.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): `SecurityManager` status since JDK 24.
+- [Oracle Java SE 27 — Migrating from JDK 8](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): migrating native code, Security Manager, `Unsafe`, and finalization.
+- [Java SE 27 API — VarHandle](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): access modes and memory ordering.
+- [Java SE 27 API — MemorySegment](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): off-heap memory via FFM.
+- [Java SE 27 API — URI](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URI.html): parse/resolve and `toURL`.
+- [Java SE 27 API — URL](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URL.html): deprecated constructors, migrating through `URI`.
+- [Java SE 27 API — URLEncoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/URLEncoder.html): HTML form encoding with `Charset`.
 - [Java SE 27 API — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): `of`, `forLanguageTag`, `Builder`.
-- [Java SE 27 API — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): thời điểm, zone-safe conversions.
-- [Java SE 27 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ProcessBuilder.html): khởi động process có argument boundaries rõ ràng.
+- [Java SE 27 API — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): timeline points, zone-safe conversions.
+- [Java SE 27 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ProcessBuilder.html): starting processes with explicit argument boundaries.
 - [Java SE 27 API — Runtime.Version](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html): `feature`, `interim`, `update`, `patch`.
-- [Java SE 27 API — LogRecord](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/LogRecord.html): `getLongThreadID`, `setLongThreadID` và timestamps.
+- [Java SE 27 API — LogRecord](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/LogRecord.html): `getLongThreadID`, `setLongThreadID`, and timestamps.
 
-**Giới hạn của bước viết bài:** Đây là tài liệu Knowledge tập trung vào các API hiện hành của Java SE 27 và ví dụ minh họa, chưa phải kết quả chạy build/CI thực tế hoặc vòng kiểm thử học thuật chuyên sâu. Việc compile, chạy test và so sánh tương thích thư viện được thực hiện ở những bước xác minh tiếp theo của quy trình dự án.
+**Authoring scope limitation:** This Knowledge document focuses on current Java SE 27 APIs and illustrative examples, not actual build/CI execution results or deep academic verification passes. Compilation, test execution, and library compatibility comparisons are performed in subsequent verification steps of the project workflow.

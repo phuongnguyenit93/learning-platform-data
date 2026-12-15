@@ -1,43 +1,43 @@
-# Chọn cấu trúc Collection có thể sửa khi cần cập nhật dữ liệu
+# Choosing a Mutable Collection Structure When Data Updates Are Needed
 
-Java 9 bổ sung các phương thức factory như `List.of()`, `Set.of()` và `Map.of()` để tạo collection gọn, dễ đọc. Các collection này không cho phép thay đổi cấu trúc sau khi tạo. Khi chương trình cần thêm, xóa hoặc thay thế phần tử trong quá trình chạy, hãy chọn một collection có thể sửa, chẳng hạn `ArrayList`, `HashSet` hoặc `HashMap`.
+Java 9 added factory methods such as `List.of()`, `Set.of()`, and `Map.of()` to create concise, readable collections. These collections do not allow structural changes after creation. When a program needs to add, remove, or replace elements at runtime, choose a mutable collection, such as `ArrayList`, `HashSet`, or `HashMap`.
 
-Việc chọn đúng cấu trúc phụ thuộc vào cách dữ liệu được sử dụng: cần giữ thứ tự và cho phép phần tử trùng lặp thì dùng `List`; cần các phần tử duy nhất thì dùng `Set`; cần tra cứu giá trị theo khóa thì dùng `Map`. Sau đó chọn implementation có khả năng cập nhật phù hợp.
+Choosing the right structure depends on how the data is used: use `List` when ordering is needed and duplicates are allowed; use `Set` when unique elements are required; use `Map` when looking up values by key. Then choose an implementation with the appropriate update capabilities.
 
-## 1. Phân biệt collection không sửa được và collection có thể sửa
+## 1. Distinguishing Unmodifiable Collections and Mutable Collections
 
-Một collection *unmodifiable* không cho phép thay đổi cấu trúc thông qua các thao tác như `add`, `remove`, `clear` hoặc `put`. Gọi thao tác thay đổi không được hỗ trợ thường dẫn đến `UnsupportedOperationException`.
+An *unmodifiable* collection does not allow structural changes through operations such as `add`, `remove`, `clear`, or `put`. Calling an unsupported mutating operation typically results in `UnsupportedOperationException`.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> languages = List.of("Java", "Kotlin");
 languages.add("Scala");
 ```
 
-Đoạn mã biên dịch được nhưng khi chạy, `add()` ném `UnsupportedOperationException`. `List.of()` tạo một list không sửa được; việc khai báo biến bằng `List<String>` không làm collection trở thành mutable.
+The code compiles, but at runtime `add()` throws `UnsupportedOperationException`. `List.of()` creates an unmodifiable list; declaring the variable as `List<String>` does not make the collection mutable.
 
-Cũng cần phân biệt *unmodifiable* với bất biến sâu (deep immutability). Collection không cho phép thay đổi cấu trúc, nhưng nếu phần tử bên trong là đối tượng mutable thì trạng thái của các đối tượng đó vẫn có thể thay đổi thông qua tham chiếu khác. Tính không sửa được của collection không tự động làm mọi phần tử trở thành immutable.
+You should also distinguish *unmodifiable* from deep immutability. The collection prevents structural changes, but if the elements inside are mutable objects, the state of those objects can still change through other references. Collection unmodifiability does not automatically make all elements immutable.
 
-## 2. Các factory method của Java 9
+## 2. Java 9 Factory Methods
 
-Java 9 cung cấp các phương thức factory tĩnh để tạo collection không sửa được:
+Java 9 provides static factory methods to create unmodifiable collections:
 
-| Factory method | Kiểu trả về | Đặc điểm chính |
+| Factory method | Return type | Key characteristics |
 | --- | --- | --- |
-| `List.of(e1, e2, ...)` | `List<E>` | Giữ thứ tự, cho phép phần tử trùng lặp |
-| `Set.of(e1, e2, ...)` | `Set<E>` | Không có phần tử trùng lặp |
-| `Map.of(k1, v1, ...)` | `Map<K,V>` | Lưu cặp khóa và giá trị; khóa không được trùng |
+| `List.of(e1, e2, ...)` | `List<E>` | Preserves order, allows duplicate elements |
+| `Set.of(e1, e2, ...)` | `Set<E>` | No duplicate elements |
+| `Map.of(k1, v1, ...)` | `Map<K,V>` | Stores key-value pairs; keys cannot duplicate |
 
-Các factory này không chấp nhận `null`. `Set.of()` ném `IllegalArgumentException` nếu có phần tử trùng nhau; `Map.of()` ném `IllegalArgumentException` nếu có khóa trùng nhau. Các lỗi này xảy ra ngay khi tạo collection, giúp dữ liệu đầu vào không hợp lệ được phát hiện sớm.
+These factories do not accept `null`. `Set.of()` throws `IllegalArgumentException` if there are duplicate elements; `Map.of()` throws `IllegalArgumentException` if there are duplicate keys. These errors occur immediately when creating the collection, helping invalid input data get caught early.
 
-`List.of()` vẫn cho phép phần tử trùng lặp, vì `List` biểu diễn một dãy có thứ tự. `Set.of()` yêu cầu mỗi phần tử duy nhất. `Map.of()` yêu cầu mỗi khóa duy nhất; giá trị có thể trùng nhau.
+`List.of()` still allows duplicate elements because `List` represents an ordered sequence. `Set.of()` requires each element to be unique. `Map.of()` requires each key to be unique; values may duplicate.
 
-Với map có nhiều cặp khóa-giá trị, có thể dùng `Map.ofEntries(Map.entry(...), ...)`. Những phương thức factory này phù hợp với dữ liệu cố định, cấu hình nhỏ hoặc giá trị khởi tạo mà chương trình không cần sửa collection sau đó.
+For maps with many key-value pairs, `Map.ofEntries(Map.entry(...), ...)` can be used. These factory methods are suited for fixed data, small configurations, or initial values that the program does not need to modify later.
 
-## 3. Tạo bản mutable từ collection factory
+## 3. Creating a Mutable Copy from a Factory Collection
 
-Nếu đã có dữ liệu ban đầu từ `List.of()`, `Set.of()` hoặc `Map.of()` nhưng cần cập nhật về sau, hãy tạo một collection mutable mới bằng constructor của implementation phù hợp:
+If you already have initial data from `List.of()`, `Set.of()`, or `Map.of()` but need to update it later, create a new mutable collection using the constructor of an appropriate implementation:
 
 ```java
 List<String> editableList = new ArrayList<>(List.of("Java", "Kotlin"));
@@ -45,7 +45,7 @@ Set<String> editableSet = new HashSet<>(Set.of("red", "blue"));
 Map<String, Integer> editableMap = new HashMap<>(Map.of("A", 1, "B", 2));
 ```
 
-Ba biến mới có thể được cập nhật:
+The three new variables can be updated:
 
 ```java
 editableList.add("Scala");
@@ -58,43 +58,43 @@ editableMap.put("C", 3);
 editableMap.remove("A");
 ```
 
-Constructor nhận collection nguồn và sao chép các phần tử hoặc cặp ánh xạ vào collection mới. Việc thay đổi cấu trúc của collection mới không làm thay đổi cấu trúc collection nguồn. Đây là bản sao nông (shallow copy): nếu các phần tử là object mutable, collection mới và collection nguồn vẫn giữ tham chiếu đến cùng object đó.
+The constructor receives the source collection and copies the elements or mapping pairs into the new collection. Changing the structure of the new collection does not modify the source collection's structure. This is a shallow copy: if the elements are mutable objects, the new collection and source collection still hold references to the same objects.
 
-Không cần tạo bản sao nếu dữ liệu thực sự chỉ đọc trong suốt vòng đời sử dụng. Giữ collection không sửa được giúp thể hiện rõ ý định và ngăn code khác vô tình thay đổi cấu trúc.
+There is no need to create a copy if the data is truly read-only throughout its usage lifecycle. Keeping the collection unmodifiable clearly expresses intent and prevents other code from accidentally altering its structure.
 
-## 4. Chọn implementation theo cách cập nhật dữ liệu
+## 4. Choosing an Implementation by How Data Is Updated
 
-**Khi cần một List có thể sửa:** `ArrayList` là lựa chọn mặc định phù hợp cho phần lớn trường hợp cần một dãy có thứ tự, cho phép phần tử trùng lặp, truy cập theo chỉ số và thêm phần tử ở cuối. Các thao tác thêm/xóa ở giữa có thể làm dịch chuyển nhiều phần tử.
+**When a mutable List is needed:** `ArrayList` is the suitable default choice for most cases requiring an ordered sequence, allowing duplicates, indexed access, and appending elements at the end. Insertions/removals in the middle may shift many elements.
 
-**Khi cần một Set có thể sửa:**
+**When a mutable Set is needed:**
 
-- `HashSet` phù hợp khi chỉ cần bảo đảm phần tử duy nhất và tra cứu/thêm/xóa theo hash; không dựa vào thứ tự duyệt.
-- `LinkedHashSet` giữ thứ tự chèn khi duyệt, hữu ích khi cần loại trùng nhưng vẫn giữ thứ tự dữ liệu đầu vào.
-- `TreeSet` duy trì thứ tự sắp xếp theo thứ tự tự nhiên hoặc `Comparator`; việc duy trì thứ tự có chi phí so sánh.
+- `HashSet` is suitable when only uniqueness and hash-based lookup/insertion/removal are needed; do not rely on iteration order.
+- `LinkedHashSet` preserves insertion order during traversal, useful when deduplicating while retaining input order.
+- `TreeSet` maintains sorted order by natural ordering or a `Comparator`; maintaining order incurs comparison cost.
 
-**Khi cần một Map có thể sửa:**
+**When a mutable Map is needed:**
 
-- `HashMap` phù hợp cho tra cứu, thêm và xóa theo khóa; không cam kết thứ tự duyệt.
-- `LinkedHashMap` giữ thứ tự chèn; cấu hình access-order còn hỗ trợ các trường hợp cần thứ tự truy cập.
-- `TreeMap` duy trì thứ tự khóa theo thứ tự tự nhiên hoặc `Comparator`.
+- `HashMap` is suitable for key-based lookup, insertion, and removal; iteration order is not guaranteed.
+- `LinkedHashMap` preserves insertion order; access-order configuration also supports cases needing access ordering.
+- `TreeMap` maintains key order by natural ordering or a `Comparator`.
 
-Chọn cấu trúc theo yêu cầu thật sự của dữ liệu. Không chọn `TreeSet` hoặc `TreeMap` chỉ vì muốn collection mutable; `HashSet` hoặc `HashMap` thường đơn giản hơn khi không cần sắp xếp. Tương tự, không dùng `List` nếu yêu cầu cốt lõi là duy nhất theo khóa.
+Choose the structure based on actual data requirements. Do not pick `TreeSet` or `TreeMap` merely because you want a mutable collection; `HashSet` or `HashMap` is usually simpler when sorting is not needed. Similarly, do not use `List` if the core requirement is uniqueness by key.
 
-## 5. Những API dễ nhầm về khả năng cập nhật
+## 5. APIs Often Confused Regarding Mutability
 
-**`Arrays.asList()` tạo list có kích thước cố định.** Có thể dùng `set()` để thay thế phần tử, nhưng `add()` và `remove()` không được hỗ trợ. Vì vậy nó không phải lựa chọn cho một list cần tăng hoặc giảm số phần tử:
+**`Arrays.asList()` creates a fixed-size list.** You can use `set()` to replace elements, but `add()` and `remove()` are not supported. Therefore, it is not the choice for a list that needs to grow or shrink in size:
 
 ```java
 List<String> values = java.util.Arrays.asList("A", "B");
-values.set(0, "X"); // được hỗ trợ
+values.set(0, "X"); // supported
 // values.add("C"); // UnsupportedOperationException
 ```
 
-Nếu cần list có thể thay đổi kích thước, có thể tạo `new ArrayList<>(Arrays.asList(...))` hoặc dùng `new ArrayList<>(List.of(...))`.
+If a resizable list is needed, you can create `new ArrayList<>(Arrays.asList(...))` or use `new ArrayList<>(List.of(...))`.
 
-**`List.copyOf()` tạo list không sửa được.** API này có từ Java 10. Nó tạo một bản sao không sửa được của collection đầu vào; các thay đổi cấu trúc về sau ở collection nguồn không được phản ánh vào bản sao. Đây vẫn là bản sao nông đối với object phần tử.
+**`List.copyOf()` creates an unmodifiable list.** This API has been available since Java 10. It creates an unmodifiable copy of the input collection; later structural changes to the source collection are not reflected in the copy. This is still a shallow copy with respect to element objects.
 
-**`Stream.toList()` trả về list không sửa được.** API này có từ Java 16. Nếu kết quả stream cần được cập nhật, hãy tạo collection mutable một cách tường minh:
+**`Stream.toList()` returns an unmodifiable list.** This API has been available since Java 16. If stream results need to be updated, explicitly create a mutable collection:
 
 ```java
 List<String> editable = names.stream()
@@ -102,11 +102,11 @@ List<String> editable = names.stream()
         .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
 ```
 
-`Collectors.toList()` không cam kết implementation, khả năng sửa, khả năng tuần tự hóa hoặc tính thread-safe của list trả về. Khi khả năng cập nhật là yêu cầu của chương trình, `Collectors.toCollection(ArrayList::new)` thể hiện ý định rõ ràng hơn.
+`Collectors.toList()` makes no guarantees on the implementation, mutability, serializability, or thread-safety of the returned list. When updatability is a program requirement, `Collectors.toCollection(ArrayList::new)` expresses intent more clearly.
 
-## 6. Ví dụ hoàn chỉnh
+## 6. Complete Example
 
-Chương trình sau minh họa một collection factory không sửa được và các bản sao mutable tương ứng. Tạo tệp `MutableCollections.java`:
+The following program demonstrates an unmodifiable factory collection and its corresponding mutable copies. Create the file `MutableCollections.java`:
 
 ```java
 import java.util.ArrayList;
@@ -145,14 +145,14 @@ public class MutableCollections {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 MutableCollections.java
 java MutableCollections
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 List.of: unmodifiable
@@ -163,15 +163,15 @@ Map contains C: true
 Map size: 2
 ```
 
-Ví dụ cho thấy `List.of()` không cho phép thêm phần tử, trong khi `ArrayList` được tạo từ list đó có thể thay thế và thêm phần tử. `HashSet` và `HashMap` cũng có thể nhận dữ liệu ban đầu từ factory method rồi tiếp tục thêm hoặc xóa dữ liệu.
+The example shows that `List.of()` does not allow adding elements, whereas an `ArrayList` created from that list can replace and add elements. `HashSet` and `HashMap` can likewise receive initial data from factory methods and then continue adding or removing data.
 
-## 7. Quy trình chọn collection khi thiết kế
+## 7. Collection Selection Workflow During Design
 
-1. Xác định dữ liệu có cần thay đổi cấu trúc sau khi khởi tạo hay chỉ đọc.
-2. Nếu chỉ đọc, cân nhắc `List.of()`, `Set.of()`, `Map.of()` hoặc API tạo collection không sửa được phù hợp.
-3. Nếu cần cập nhật, chọn đúng abstraction: `List`, `Set` hoặc `Map`.
-4. Chọn implementation theo yêu cầu về thứ tự, duy nhất, sắp xếp và kiểu truy cập.
-5. Nếu bắt đầu từ một collection không sửa được, tạo bản mutable bằng constructor tương ứng.
-6. Kiểm tra các API trung gian như `Arrays.asList()`, `List.copyOf()` và `Stream.toList()` để không nhầm list có thể đọc với list có thể thay đổi.
+1. Determine whether the data needs structural changes after initialization or is read-only.
+2. If read-only, consider `List.of()`, `Set.of()`, `Map.of()`, or an appropriate unmodifiable collection-creation API.
+3. If updates are needed, choose the right abstraction: `List`, `Set`, or `Map`.
+4. Choose the implementation based on ordering, uniqueness, sorting, and access-pattern requirements.
+5. If starting from an unmodifiable collection, create a mutable copy using the corresponding constructor.
+6. Check intermediate APIs such as `Arrays.asList()`, `List.copyOf()`, and `Stream.toList()` so you do not confuse a readable list with a modifiable list.
 
-Chọn collection mutable khi nghiệp vụ cần thêm, xóa hoặc thay thế dữ liệu. Chọn collection không sửa được khi dữ liệu cần giữ ổn định sau khởi tạo. Việc thể hiện đúng ý định ngay tại nơi tạo collection giúp tránh `UnsupportedOperationException` và làm cho trách nhiệm cập nhật dữ liệu rõ ràng hơn.
+Choose a mutable collection when business logic requires adding, removing, or replacing data. Choose an unmodifiable collection when data needs to remain stable after initialization. Expressing intent accurately right at collection creation prevents `UnsupportedOperationException` and clarifies responsibility for data updates.

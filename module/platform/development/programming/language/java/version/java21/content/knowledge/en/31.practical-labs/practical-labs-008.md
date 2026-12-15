@@ -1,40 +1,40 @@
-# Thực hành KEM với provider và cặp khóa được hỗ trợ trên Java 21
+# Practicing KEM with Supported Providers and Key Pairs on Java 21
 
-Trong bài thực hành này, bạn sẽ dùng API `javax.crypto.KEM` của Java 21 để thiết lập một shared secret giữa hai phía. Bài lab khám phá security provider đang cung cấp thuật toán KEM, tạo cặp khóa X25519 bằng `KeyPairGenerator`, thực hiện encapsulation ở phía gửi và decapsulation ở phía nhận, sau đó xác minh hai phía thu được cùng secret.
+In this lab, you use Java 21's `javax.crypto.KEM` API to establish a shared secret between two parties. The lab discovers which security provider supplies the KEM algorithm, generates an X25519 key pair using `KeyPairGenerator`, performs encapsulation on the sender side and decapsulation on the receiver side, and verifies that both parties derive the same secret.
 
-Phạm vi module là `JAVA_VERSION_JAVA21` (Java 21), thuộc nội dung thực hành tổng hợp. Bài lab dùng thuật toán `DHKEM` với khóa X25519, một tổ hợp được hỗ trợ bởi provider chuẩn trong các bản OpenJDK/Oracle JDK 21 thông dụng. Provider KEM và provider tạo key pair có thể khác nhau; chương trình sẽ khám phá provider có service cần thiết thay vì giả định tất cả dịch vụ mật mã nằm trong cùng một provider. Nội dung chỉ sử dụng API ổn định của Java 21, không cần preview.
+The module scope is `JAVA_VERSION_JAVA21` (Java 21), under integrated practical exercises. The lab uses the `DHKEM` algorithm with X25519 keys, a combination supported by standard providers in common OpenJDK/Oracle JDK 21 builds. The KEM provider and the key-pair generator provider may differ; the program discovers providers with the required services rather than assuming all cryptographic services come from a single provider. Only finalized Java 21 APIs are used, with no preview features required.
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Liệt kê security provider và tìm provider đăng ký service `KEM` với thuật toán `DHKEM`.
-- Lấy một `KEM` instance từ provider cụ thể.
-- Tạo cặp khóa X25519 bằng `KeyPairGenerator` và nhận biết provider tạo khóa.
-- Dùng public key để encapsulate và nhận shared secret cùng encapsulation bytes.
-- Dùng private key tương ứng để decapsulate và khôi phục shared secret.
-- Kiểm tra hai secret giống nhau mà không ghi nội dung khóa ra log.
-- Thử dùng private key không tương ứng để quan sát kết quả khác biệt.
-- Nhận biết giới hạn của KEM: thiết lập secret không đồng nghĩa xác thực danh tính hoặc mã hóa payload.
+- Enumerate security providers and locate a provider registering a `KEM` service for the `DHKEM` algorithm.
+- Obtain a `KEM` instance from a specific provider.
+- Generate an X25519 key pair with `KeyPairGenerator` and identify the key-generation provider.
+- Use a public key to encapsulate and obtain a shared secret along with encapsulation bytes.
+- Use the corresponding private key to decapsulate and recover the shared secret.
+- Verify two secrets are identical without logging key contents.
+- Test with an unrelated private key to observe a different outcome.
+- Recognize KEM's scope boundaries: establishing a secret does not imply peer identity authentication or payload encryption.
 
-## Điều kiện và cấu trúc bài lab
+## Prerequisites and Lab Setup
 
-Bạn cần JDK 21 để biên dịch và chạy ví dụ. `javax.crypto.KEM` được cung cấp trong module `java.base`, vì vậy bài lab không cần thêm module hoặc thư viện bên ngoài.
+You need JDK 21 to compile and run the example. `javax.crypto.KEM` is provided in the `java.base` module, so the lab requires no extra modules or external libraries.
 
-Tạo file `KemProviderLab.java` với nội dung ở phần tiếp theo. Biên dịch bằng `javac --release 21` để xác nhận mã sử dụng API thuộc Java 21:
+Create `KemProviderLab.java` using the code in the next section. Compile with `javac --release 21` to confirm the code uses Java 21 APIs:
 
 ```bash
 javac --release 21 KemProviderLab.java
 java KemProviderLab
 ```
 
-Không cần thêm `--enable-preview`. Nếu lệnh `javac` hoặc `java` đang trỏ tới JDK khác, kiểm tra `java -version` và `javac -version` trước khi chạy.
+Do not pass `--enable-preview`. If `javac` or `java` points to a different JDK, verify `java -version` and `javac -version` before running.
 
-## Bước 1: Khám phá provider có hỗ trợ DHKEM
+## Step 1: Discover Providers Supporting DHKEM
 
-Java Security sử dụng provider để cung cấp implementation cho các API mật mã. `KEM.getInstance("DHKEM")` tìm implementation đã đăng ký; overload nhận `Provider` cho phép chọn rõ provider sau khi đã kiểm tra service.
+Java Security uses providers to supply implementations for cryptographic APIs. `KEM.getInstance("DHKEM")` locates a registered implementation; the overload accepting a `Provider` lets you explicitly pick a provider after inspecting its services.
 
-Đoạn mã sau liệt kê provider có service KEM tên `DHKEM`:
+The following snippet lists providers offering a KEM service named `DHKEM`:
 
 ```java
 import java.security.Provider;
@@ -49,13 +49,13 @@ for (Provider provider : Security.getProviders()) {
 }
 ```
 
-Trên các bản OpenJDK/Oracle JDK 21 thông dụng, `SunJCE` cung cấp service `DHKEM`. Kết quả thực tế phụ thuộc JDK build và provider đã cài đặt. Nếu không có provider nào xuất hiện, không được giả định thuật toán tự động có sẵn; cần kiểm tra runtime hoặc cài provider đã được tổ chức phê duyệt.
+On common OpenJDK/Oracle JDK 21 builds, `SunJCE` provides the `DHKEM` service. Actual output depends on the JDK build and installed providers. If no provider appears, do not assume the algorithm is automatically available; inspect the runtime or install an organization-approved provider.
 
-Provider cung cấp KEM không nhất thiết là provider tạo cặp khóa. Ví dụ, `DHKEM` có thể đến từ `SunJCE`, trong khi `KeyPairGenerator` cho `X25519` thường đến từ `SunEC`. Chương trình phải ghi nhận riêng hai provider.
+The provider supplying KEM does not have to be the same provider that generates key pairs. For instance, `DHKEM` may come from `SunJCE`, whereas `KeyPairGenerator` for `X25519` typically comes from `SunEC`. Your program should inspect and record both providers separately.
 
-## Bước 2: Chạy chương trình encapsulate/decapsulate hoàn chỉnh
+## Step 2: Run the Complete Encapsulation/Decapsulation Program
 
-Tạo file `KemProviderLab.java`:
+Create `KemProviderLab.java`:
 
 ```java
 import java.security.KeyPair;
@@ -77,7 +77,7 @@ public class KemProviderLab {
                 KeyPairGenerator.getInstance("X25519");
         KeyPair recipientKeyPair = keyPairGenerator.generateKeyPair();
 
-        // Phía gửi: dùng public key của người nhận để encapsulate.
+        // Sender side: use recipient's public key to encapsulate.
         KEM.Encapsulated encapsulated = kem
                 .newEncapsulator(recipientKeyPair.getPublic())
                 .encapsulate();
@@ -85,18 +85,18 @@ public class KemProviderLab {
         SecretKey senderSecret = encapsulated.key();
         byte[] encapsulation = encapsulated.encapsulation();
 
-        // Phía nhận: dùng private key tương ứng để decapsulate.
+        // Receiver side: use corresponding private key to decapsulate.
         SecretKey recipientSecret = kem
                 .newDecapsulator(recipientKeyPair.getPrivate())
                 .decapsulate(encapsulation);
 
-        // Chỉ export trong bài lab để kiểm tra hai phía có cùng secret.
+        // Export only in this lab to verify both sides derived the same secret.
         byte[] senderBytes = exportForLab(senderSecret);
         byte[] recipientBytes = exportForLab(recipientSecret);
         boolean sameSecret = MessageDigest.isEqual(senderBytes, recipientBytes);
 
         if (!sameSecret) {
-            throw new IllegalStateException("Hai phía không tạo cùng shared secret");
+            throw new IllegalStateException("Both sides did not derive the same shared secret");
         }
 
         System.out.println("KEM algorithm: " + kem.getAlgorithm());
@@ -108,7 +108,7 @@ public class KemProviderLab {
         System.out.println("Encapsulation length: " + encapsulation.length);
         System.out.println("Shared secrets match: " + sameSecret);
 
-        // Thử decapsulate bằng một private key X25519 khác.
+        // Try decapsulating with a different X25519 private key.
         KeyPair unrelatedKeyPair = keyPairGenerator.generateKeyPair();
         SecretKey unrelatedSecret = kem
                 .newDecapsulator(unrelatedKeyPair.getPrivate())
@@ -119,10 +119,10 @@ public class KemProviderLab {
         System.out.println("Unrelated private key matches: " + unrelatedSecretMatches);
 
         if (unrelatedSecretMatches) {
-            throw new IllegalStateException("Kết quả thử nghiệm không như mong đợi");
+            throw new IllegalStateException("Unexpected test result");
         }
 
-        // Không in senderBytes, recipientBytes hoặc nội dung SecretKey.
+        // Never print senderBytes, recipientBytes, or SecretKey contents.
         Arrays.fill(senderBytes, (byte) 0);
         Arrays.fill(recipientBytes, (byte) 0);
     }
@@ -133,34 +133,34 @@ public class KemProviderLab {
                 .filter(provider -> provider.getService(type, algorithm) != null)
                 .findFirst()
                 .orElseThrow(() -> new NoSuchAlgorithmException(
-                        "Không có provider hỗ trợ " + type + "/" + algorithm));
+                        "No provider supports " + type + "/" + algorithm));
     }
 
     private static byte[] exportForLab(SecretKey key) {
         byte[] encoded = key.getEncoded();
         if (encoded == null) {
             throw new IllegalStateException(
-                    "Provider không cho export secret; dùng cách kiểm tra phù hợp provider");
+                    "Provider does not allow exporting secret; use a provider-appropriate verification");
         }
         return encoded;
     }
 }
 ```
 
-Chương trình thực hiện các thao tác sau:
+The program performs the following steps:
 
-1. Tìm provider có service `KEM/DHKEM` và tạo KEM instance từ provider đó.
-2. Tạo cặp khóa X25519 của người nhận.
-3. Người gửi gọi `newEncapsulator(publicKey).encapsulate()` để nhận `SecretKey` và encapsulation bytes.
-4. Người nhận gọi `newDecapsulator(privateKey).decapsulate(encapsulation)` để khôi phục secret.
-5. So sánh hai bản mã hóa của secret bằng `MessageDigest.isEqual()`.
-6. Thử dùng một private key X25519 khác; secret thu được phải khác secret ban đầu.
+1. Finds a provider with the `KEM/DHKEM` service and creates a `KEM` instance from it.
+2. Generates the recipient's X25519 key pair.
+3. The sender calls `newEncapsulator(publicKey).encapsulate()` to obtain a `SecretKey` and encapsulation bytes.
+4. The recipient calls `newDecapsulator(privateKey).decapsulate(encapsulation)` to recover the secret.
+5. Compares both encoded secrets using `MessageDigest.isEqual()`.
+6. Tests a different X25519 private key; the resulting secret must not match the original secret.
 
-`getEncoded()` chỉ được dùng trong bài lab để xác minh hai phía. Trong production, hạn chế export shared secret; dùng `SecretKey` trực tiếp làm đầu vào cho bước dẫn xuất khóa hoặc API mật mã phù hợp. Không ghi secret, private key hoặc byte array của khóa ra console, log hay telemetry.
+`getEncoded()` is used only in this lab to verify both sides. In production, avoid exporting the shared secret; pass `SecretKey` directly into a key-derivation step or an appropriate cryptographic API. Never print secrets, private keys, or key byte arrays to consoles, logs, or telemetry.
 
-## Bước 3: Đọc kết quả chạy
+## Step 3: Interpreting the Output
 
-Kết quả điển hình trên một bản JDK 21 có provider chuẩn hỗ trợ DHKEM có dạng:
+Typical output on a JDK 21 build with standard DHKEM providers looks like:
 
 ```text
 KEM algorithm: DHKEM
@@ -168,104 +168,104 @@ KEM provider: SunJCE
 KeyPairGenerator: X25519
 KeyPair provider: SunEC
 Recipient public key algorithm: XDH
-Encapsulation length: <độ dài do provider trả về>
+Encapsulation length: <length returned by provider>
 Shared secrets match: true
 Unrelated private key matches: false
 ```
 
-Tên provider và tên thuật toán của public key cần được đọc từ runtime thực tế. `XDH` là tên thuật toán khóa có thể được trả về bởi implementation dù generator được yêu cầu bằng tên `X25519`. Độ dài encapsulation không nên hard-code vào test tổng quát; nó phụ thuộc thuật toán và định dạng được provider hỗ trợ.
+Provider names and public key algorithm names should be read from the actual runtime. `XDH` is the key algorithm name that an implementation may return even when the generator was requested by the name `X25519`. Encapsulation length should not be hardcoded in generic tests; it depends on the algorithm and encoding supported by the provider.
 
-Nếu chương trình báo không tìm thấy provider, kiểm tra danh sách `Security.getProviders()` và service `KEM/DHKEM`. Nếu provider tìm thấy nhưng `newEncapsulator()` báo khóa không hợp lệ, kiểm tra loại public key và tổ hợp thuật toán mà provider hỗ trợ. Không thay khóa bằng một loại khác một cách ngẫu nhiên; phải chọn cặp khóa nằm trong tập được provider hỗ trợ.
+If the program reports no provider found, inspect `Security.getProviders()` and the `KEM/DHKEM` service. If a provider is found but `newEncapsulator()` reports an invalid key, check the public key type and algorithm combinations supported by that provider. Do not randomly substitute a different key type; choose a key pair within the set supported by the provider.
 
-## Bước 4: Hiểu vai trò của public key và private key
+## Step 4: Understanding the Roles of Public and Private Keys
 
-Trong KEM:
+In KEM:
 
-- Người nhận tạo cặp khóa và giữ private key bí mật.
-- Người nhận phân phối public key qua một kênh có xác thực.
-- Người gửi dùng public key để encapsulate, tạo shared secret và encapsulation bytes.
-- Người gửi chuyển encapsulation bytes cho người nhận.
-- Người nhận dùng private key tương ứng để decapsulate và thu được shared secret.
+- The recipient generates a key pair and keeps the private key secret.
+- The recipient distributes the public key over an authenticated channel.
+- The sender uses the public key to encapsulate, producing a shared secret and encapsulation bytes.
+- The sender transmits the encapsulation bytes to the recipient.
+- The recipient uses the corresponding private key to decapsulate and obtain the shared secret.
 
-Encapsulation bytes không phải private key và không cần giữ bí mật, nhưng cần được chuyển nguyên vẹn theo định dạng giao thức. Private key phải được bảo vệ theo chính sách quản lý khóa của ứng dụng.
+Encapsulation bytes are not a private key and do not require secrecy, though they must be transmitted intact per the protocol format. The private key must be protected according to the application's key-management policy.
 
-Thí nghiệm với private key không tương ứng cho thấy KEM không tự xác thực danh tính người nhận. Một decapsulation bằng khóa khác có thể vẫn trả về một secret khác thay vì báo lỗi xác thực. Vì vậy, ứng dụng phải xác thực public key trước khi encapsulate; không được coi việc decapsulation không ném exception là bằng chứng peer đúng danh tính.
+The experiment with an unrelated private key demonstrates that KEM does not itself authenticate the recipient's identity. Decapsulating with a different key can still produce a different secret instead of throwing an authentication error. Therefore, applications must authenticate the public key before encapsulating; never treat decapsulation succeeding without an exception as proof of peer identity.
 
-## Bước 5: Kiểm tra lỗi provider và khóa không tương thích
+## Step 5: Testing Provider Errors and Incompatible Keys
 
-Thực hiện lần lượt các thay đổi sau và ghi lại loại lỗi thực tế:
+Apply the following changes one by one and record the actual exception types observed:
 
-| Thử nghiệm | Cách thực hiện | Điều cần quan sát |
-| --- | --- | --- |
-| Thuật toán KEM không có provider | Thử `KEM.getInstance()` với tên service không được đăng ký | `NoSuchAlgorithmException` |
-| Không có generator X25519 | Thử `KeyPairGenerator.getInstance("X25519")` trên runtime không hỗ trợ | `NoSuchAlgorithmException` |
-| Khóa không thuộc thuật toán được KEM hỗ trợ | Truyền một public key không tương thích vào `newEncapsulator()` | Lỗi khóa không hợp lệ theo provider/API |
-| Private key khác cặp | Decapsulate encapsulation bằng private key X25519 độc lập | Có thể nhận secret khác; không xem đây là xác thực thất bại |
-| Encapsulation sai định dạng | Thay đổi hoặc cắt ngắn byte array trước decapsulation | Provider từ chối dữ liệu không hợp lệ bằng lỗi decapsulation tương ứng |
+| Experiment | How to Execute | What to Observe |
+|---|---|---|
+| KEM algorithm without a provider | Call `KEM.getInstance()` with an unregistered service name | `NoSuchAlgorithmException` |
+| Missing X25519 generator | Call `KeyPairGenerator.getInstance("X25519")` on an unsupported runtime | `NoSuchAlgorithmException` |
+| Key of an algorithm unsupported by KEM | Pass an incompatible public key into `newEncapsulator()` | Invalid-key error per provider/API |
+| Different private key | Decapsulate encapsulation using an independent X25519 private key | May yield a different secret; do not treat this as an authentication failure signal |
+| Malformed encapsulation | Modify or truncate the byte array before decapsulation | Provider rejects invalid input with the corresponding decapsulation error |
 
-Không phụ thuộc vào exception message vì nội dung có thể thay đổi theo JDK hoặc provider. Test nên kiểm tra loại exception/cause theo hợp đồng API và không khẳng định một provider phải xử lý mọi dữ liệu hỏng giống hệt provider khác.
+Do not assert on exception message text, as wording varies across JDKs and providers. Tests should assert exception/cause types per the API contract and should not assume every provider handles corrupted input identically.
 
-## Bước 6: Thực hành chọn provider tường minh
+## Step 6: Practicing Explicit Provider Selection
 
-Trong chương trình chính, `findProvider()` tìm provider đầu tiên có service `KEM/DHKEM`. Khi triển khai, có thể chọn provider theo tên đã được tổ chức phê duyệt:
+In the main program, `findProvider()` picks the first provider with the `KEM/DHKEM` service. In deployment, you can select a provider by an organization-approved name:
 
 ```java
 Provider approvedProvider = Security.getProvider("SunJCE");
 if (approvedProvider == null
         || approvedProvider.getService("KEM", "DHKEM") == null) {
-    throw new NoSuchAlgorithmException("Provider không cung cấp DHKEM");
+    throw new NoSuchAlgorithmException("Provider does not provide DHKEM");
 }
 
 KEM kem = KEM.getInstance("DHKEM", approvedProvider);
 ```
 
-Đoạn mã này minh họa việc chọn provider theo chính sách. Nếu ứng dụng chạy trên JDK hoặc môi trường có provider khác, hãy thay tên bằng provider đã kiểm tra và phê duyệt. Không tự động thêm provider lạ vào production chỉ để làm cho ví dụ chạy được.
+This snippet illustrates policy-based provider selection. If your application runs on a JDK or environment with a different provider, replace the name with your vetted and approved provider. Never dynamically install unfamiliar providers in production just to make an example run.
 
-Provider dùng để tạo khóa có thể được chọn độc lập:
+The key-generation provider can be chosen independently:
 
 ```java
 KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("X25519");
 System.out.println(keyPairGenerator.getProvider().getName());
 ```
 
-Điều quan trọng là public/private key phải tương thích với KEM implementation; không bắt buộc KEM provider và KeyPairGenerator provider phải cùng tên.
+What matters is that the public/private key pair is compatible with the KEM implementation; the KEM provider and KeyPairGenerator provider do not need to share the same name.
 
-## Bước 7: Bài tập mở rộng
+## Step 7: Extension Exercises
 
-1. **Liệt kê provider:** in tất cả provider có service `KEM/DHKEM`, ghi lại tên và class implementation.
-2. **Chọn provider cụ thể:** sửa chương trình để nhận tên provider qua tham số dòng lệnh và báo lỗi rõ khi provider không tồn tại hoặc không hỗ trợ DHKEM.
-3. **Tách hai phía:** viết hai phương thức `encapsulate(PublicKey)` và `decapsulate(PrivateKey, byte[])`; chỉ chuyển encapsulation bytes giữa hai phương thức.
-4. **Kiểm tra key mismatch:** tạo thêm một cặp X25519 độc lập và xác nhận secret decapsulate không bằng secret của người gửi.
-5. **Kiểm tra dữ liệu encapsulation lỗi:** thay đổi một byte hoặc cắt ngắn dữ liệu; ghi nhận lỗi do provider trả về, không phụ thuộc message.
-6. **Kiểm tra hỗ trợ khóa:** nếu provider tài liệu hóa thêm loại khóa DHKEM khác, tạo test riêng cho từng loại và chỉ ghi nhận những tổ hợp đã chạy thành công.
-7. **Viết test JUnit:** kiểm tra hai secret trùng nhau, key mismatch tạo secret khác, provider không tồn tại và encapsulation malformed bị từ chối.
+1. **List providers:** print all providers offering the `KEM/DHKEM` service, recording their names and implementation classes.
+2. **Select a specific provider:** modify the program to accept a provider name as a command-line argument and report a clear error if the provider does not exist or does not support DHKEM.
+3. **Separate the two sides:** write two methods `encapsulate(PublicKey)` and `decapsulate(PrivateKey, byte[])`; pass only the encapsulation bytes between them.
+4. **Verify key mismatch:** generate another independent X25519 key pair and verify the decapsulated secret does not equal the sender's secret.
+5. **Verify malformed encapsulation data:** flip one byte or truncate the data; record the error returned by the provider without relying on message strings.
+6. **Test supported key types:** if your provider documents additional DHKEM key types, write separate tests for each type and record only combinations that run successfully.
+7. **Write JUnit tests:** verify matching secrets, key mismatch producing a different secret, nonexistent providers, and malformed encapsulations being rejected.
 
-## Ranh giới bảo mật cần giữ
+## Security Boundaries to Maintain
 
-Ví dụ dùng DHKEM với X25519 để minh họa API KEM và việc provider hỗ trợ một cặp khóa cụ thể. X25519 là cơ chế Diffie–Hellman cổ điển, không phải KEM hậu lượng tử. Việc Java 21 có `KEM` API không làm cho mọi thuật toán KEM trở thành post-quantum; nếu yêu cầu ML-KEM, phải xác minh provider cài đặt thực sự cung cấp thuật toán và bộ tham số tương ứng trên runtime triển khai.
+This example uses DHKEM with X25519 to illustrate the KEM API and provider support for a specific key pair. X25519 is classical Diffie–Hellman, not a post-quantum KEM. Having the `KEM` API in Java 21 does not make every KEM algorithm post-quantum; if ML-KEM is required, you must verify that the installed provider actually supplies that algorithm and parameter set on your deployment runtime.
 
-KEM cũng không phải thuật toán mã hóa payload và không xác thực public key. Trong ứng dụng thực tế, quy trình bảo mật cần có:
+KEM is also not a payload encryption algorithm and does not authenticate public keys. In real applications, a security workflow requires:
 
-- Cơ chế xác thực public key/peer, chẳng hạn chứng thư hoặc giao thức handshake đã được chuẩn hóa.
-- KDF để dẫn xuất khóa từ shared secret theo context của phiên.
-- AEAD như AES-GCM hoặc ChaCha20-Poly1305 để bảo vệ dữ liệu ứng dụng.
-- Quản lý nonce, rotation, private key, lỗi decapsulation và downgrade theo giao thức.
+- A public-key/peer authentication mechanism, such as certificates or a standardized handshake protocol.
+- A KDF to derive keys from the shared secret bound to session context.
+- An AEAD cipher such as AES-GCM or ChaCha20-Poly1305 to protect application data.
+- Protocol-level handling of nonces, key rotation, private key protection, decapsulation errors, and downgrade prevention.
 
-Không tự thiết kế giao thức mật mã bằng cách gửi shared secret hoặc nối byte tùy ý vào khóa mã hóa. Ưu tiên giao thức chuẩn hóa và provider đã được đánh giá.
+Do not invent custom cryptographic protocols by transmitting shared secrets or concatenating arbitrary bytes into encryption keys. Prefer standardized protocols and vetted providers.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Chương trình chạy bằng JDK 21 mà không bật preview.
-- [ ] Tìm và in được provider hỗ trợ `KEM/DHKEM`.
-- [ ] Tạo được cặp khóa X25519 từ `KeyPairGenerator` được runtime hỗ trợ.
-- [ ] Encapsulate bằng public key và nhận được encapsulation bytes cùng `SecretKey`.
-- [ ] Decapsulate bằng private key tương ứng.
-- [ ] Xác minh hai phía có cùng shared secret mà không in nội dung secret.
-- [ ] Thử private key khác và quan sát secret không khớp.
-- [ ] Giải thích được provider KEM và provider tạo key pair có thể khác nhau.
-- [ ] Giải thích được DHKEM/X25519 là cổ điển và KEM không tự xác thực peer hoặc mã hóa payload.
+- [ ] Program runs on JDK 21 without enabling preview features.
+- [ ] Discovers and prints a provider supporting `KEM/DHKEM`.
+- [ ] Generates an X25519 key pair using a runtime-supported `KeyPairGenerator`.
+- [ ] Encapsulates with the public key and obtains encapsulation bytes and `SecretKey`.
+- [ ] Decapsulates with the corresponding private key.
+- [ ] Verifies both sides share the same secret without printing secret contents.
+- [ ] Tests a different private key and observes the secret does not match.
+- [ ] Can explain why the KEM provider and key-pair generator provider may differ.
+- [ ] Can explain that DHKEM/X25519 is classical and that KEM does not authenticate peers or encrypt payloads.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java 21 API: KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Oracle Java 21 API: KEM.Encapsulated](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulated.html)

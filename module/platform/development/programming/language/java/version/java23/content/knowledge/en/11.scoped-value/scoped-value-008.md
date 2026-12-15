@@ -1,46 +1,46 @@
-# Ràng buộc không đổi khác với đối tượng bất biến sâu
+# Immutable Bindings vs. Deeply Immutable Objects
 
-`ScopedValue` cung cấp một cách truyền dữ liệu theo chiều gọi hàm trong một phạm vi thực thi có giới hạn. Khi một phương thức mở binding, các phương thức được gọi trực tiếp hoặc gián tiếp trong phạm vi đó có thể đọc cùng giá trị qua key `ScopedValue`. Binding không có thao tác `set` hoặc `remove` để thay đổi tại chỗ; muốn dùng giá trị khác phải mở một dynamic scope lồng nhau, và binding trước đó được khôi phục khi scope mới kết thúc.
+`ScopedValue` provides a way to propagate data down the call chain within a bounded execution scope. When a method opens a binding, methods invoked directly or indirectly within that scope can read the same value via the `ScopedValue` key. Bindings have no `set` or `remove` operation for in-place mutation; to use a different value, you must open a nested dynamic scope, and the previous binding is restored when the new scope ends.
 
-**Điều cần phân biệt là binding có phạm vi không đồng nghĩa với object được bind là bất biến.** `ScopedValue` không đóng băng object, không tạo bản sao và không biến một record có field `final` thành immutable sâu. Nếu object được chia sẻ giữa nhiều thread, Java API yêu cầu object đó phải bất biến hoặc mọi truy cập phải được đồng bộ đúng cách. Vì vậy, thiết kế an toàn thường bind một immutable snapshot có toàn bộ object graph bất biến.
+**What must be distinguished is that a scoped binding does not mean the bound object itself is immutable.** `ScopedValue` does not freeze objects, make copies, or turn a record with `final` fields into a deeply immutable structure. If an object is shared across multiple threads, the Java API requires that object to be immutable or all accesses to it to be properly synchronized. Therefore, safe designs typically bind an immutable snapshot whose entire object graph is immutable.
 
-`ScopedValue` là API ổn định từ Java 25 qua JEP 506 và tiếp tục có trong JDK 27. Các ví dụ trong bài dùng API ổn định hiện hành, không cần `--enable-preview`.
+`ScopedValue` has been a stable API since Java 25 via JEP 506 and remains in JDK 27. The examples in this article use the current stable API and do not require `--enable-preview`.
 
-## 1. Binding của ScopedValue là gì?
+## 1. What is a ScopedValue binding?
 
-Một `ScopedValue<T>` là key để truy cập một giá trị kiểu `T` trong dynamic scope của thread hiện tại. Nó thường được khai báo là `private static final` trong class sở hữu context:
+A `ScopedValue<T>` is a key to access a value of type `T` within the dynamic scope of the current thread. It is normally declared as `private static final` in the class that owns the context:
 
 ```java
 private static final ScopedValue<RequestContext> CURRENT_REQUEST =
         ScopedValue.newInstance();
 ```
 
-Binding được mở bằng `ScopedValue.where(key, value)` và thực thi qua `run` hoặc `call`:
+A binding is opened with `ScopedValue.where(key, value)` and executed via `run` or `call`:
 
 ```java
 ScopedValue.where(CURRENT_REQUEST, context).run(() -> processRequest());
 ```
 
-Trong `processRequest()` và các phương thức được gọi tiếp theo, code có quyền truy cập key có thể lấy context bằng:
+Inside `processRequest()` and subsequently called methods, code with access to the key can retrieve the context using:
 
 ```java
 RequestContext context = CURRENT_REQUEST.get();
 ```
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Binding có hiệu lực trên thread đang thực thi `run` hoặc `call`.
-- Binding tồn tại trong thời gian callback và các lời gọi lồng nhau hoàn tất.
-- Khi callback kết thúc bình thường hoặc ném exception, binding tự động trở về trạng thái trước đó.
-- Không có `set` hoặc `remove` trên `ScopedValue`; một giá trị mới được bind bằng `where` trong một scope khác.
-- Có thể dùng `where(key1, value1).where(key2, value2)` để mở nhiều binding cùng lúc. `Carrier` tạo ra là immutable và thread-safe; gọi `where` trên carrier trả về một carrier mới.
-- `where(key, null)` được API cho phép. Khi cần phân biệt key chưa bind với key đang bind giá trị `null`, dùng `isBound()`; `get()` ném `NoSuchElementException` nếu chưa bind.
+- The binding is active on the thread executing `run` or `call`.
+- The binding persists while the callback and nested calls complete.
+- When the callback completes normally or throws an exception, the binding automatically reverts to its prior state.
+- There is no `set` or `remove` on `ScopedValue`; a new value is bound with `where` in another scope.
+- You can chain `where(key1, value1).where(key2, value2)` to open multiple bindings together. The resulting `Carrier` is immutable and thread-safe; calling `where` on a carrier returns a new carrier.
+- `where(key, null)` is allowed by the API. When distinguishing an unbound key from a key bound to `null`, use `isBound()`; `get()` throws `NoSuchElementException` if unbound.
 
-`ScopedValue` truyền context theo chiều từ caller xuống callee. Nó không phải vùng lưu trữ để một callee tùy ý thay đổi giá trị mà caller đã bind.
+`ScopedValue` passes context downward from caller to callee. It is not a storage slot for a callee to arbitrarily modify the value bound by the caller.
 
-## 2. Binding không làm object trở nên bất biến
+## 2. A binding does not make an object immutable
 
-Giả sử một chương trình bind một record chứa danh sách:
+Suppose a program binds a record containing a list:
 
 ```java
 import java.lang.ScopedValue;
@@ -66,9 +66,9 @@ final class ShallowRecordExample {
 }
 ```
 
-Kết quả là `[reader, admin]`. Binding của `CURRENT` vẫn giữ nguyên cùng một reference `UserContext`, nhưng danh sách bên trong object đã bị thay đổi thông qua một reference khác. `record` tạo các component field `final`, nghĩa là reference `roles` không thể bị gán lại sau khi record được tạo; điều đó không làm cho object `ArrayList` mà reference trỏ tới trở nên bất biến.
+The output is `[reader, admin]`. The `CURRENT` binding still holds the exact same `UserContext` reference, yet the list inside the object was mutated through another reference. A `record` generates `final` component fields, meaning the `roles` reference cannot be reassigned after the record is created; that does not make the `ArrayList` object pointed to by that reference immutable.
 
-Tương tự, `final` trên một field chỉ ngăn gán lại reference. Nó không ngăn gọi phương thức làm thay đổi object được tham chiếu:
+Similarly, `final` on a field only prevents reassigning the reference. It does not prevent calling methods that mutate the referenced object:
 
 ```java
 final class RequestContext {
@@ -84,32 +84,32 @@ final class RequestContext {
 }
 ```
 
-Trong ví dụ này, `roles` không thể trỏ sang list khác sau constructor, nhưng caller vẫn có thể thêm hoặc xóa phần tử nếu giữ reference tới list, và người nhận từ `roles()` cũng có thể sửa list.
+In this example, `roles` cannot point to a different list after construction, yet the caller can still add or remove elements if it retains a reference to the list, and callers of `roles()` can also mutate the list.
 
-Đây là khác biệt giữa **binding bất biến** và **object bất biến**:
+Here is the difference between an **immutable binding** and an **immutable object**:
 
-| Khái niệm | Điều được bảo đảm | Điều không được bảo đảm |
+| Concept | What is guaranteed | What is not guaranteed |
 |---|---|---|
-| Binding `ScopedValue` | Key được bind trong dynamic scope; binding tự kết thúc khi scope đóng | Object được bind không bị sửa |
-| Field `final` | Reference hoặc giá trị primitive của field không được gán lại sau khi khởi tạo | Object mà reference trỏ tới bất biến |
-| Record | Các component field được tạo là `final`; cú pháp dữ liệu gọn và rõ | Object graph của component bất biến sâu |
-| Unmodifiable collection | Không thể sửa cấu trúc collection qua reference đó | Các phần tử bên trong collection bất biến |
-| Deeply immutable object | Trạng thái quan sát được của toàn bộ object graph không thể bị thay đổi sau khi tạo | Không tự động được bảo đảm chỉ nhờ `final`, record hoặc `List.copyOf` |
+| `ScopedValue` binding | The key is bound in dynamic scope; the binding ends automatically when the scope closes | That the bound object cannot be mutated |
+| `final` field | The field's reference or primitive value cannot be reassigned after initialization | That the object referenced is immutable |
+| Record | Component fields are generated as `final`; concise and clear data syntax | Deep immutability of the component object graph |
+| Unmodifiable collection | The collection structure cannot be modified through that reference | Immutability of elements inside the collection |
+| Deeply immutable object | The observable state of the entire object graph cannot change after creation | Not automatically guaranteed by `final`, records, or `List.copyOf` alone |
 
-## 3. Bất biến nông và bất biến sâu
+## 3. Shallow immutability vs. deep immutability
 
-Một object bất biến nông (shallowly immutable) ngăn thay đổi trực tiếp ở lớp ngoài cùng, nhưng vẫn có thể chứa object con mutable. Một object bất biến sâu (deeply immutable) không để lộ đường dẫn có thể sửa đổi bất kỳ phần trạng thái nào trong object graph sau khi tạo.
+A shallowly immutable object prevents direct modification at the outermost layer, yet may still contain mutable child objects. A deeply immutable object exposes no path to mutate any part of its object graph after creation.
 
-Ví dụ, record sau chỉ bất biến nông:
+For example, the following record is only shallowly immutable:
 
 ```java
 record RequestContext(String traceId, List<String> roles) {
 }
 ```
 
-`traceId` là `String` bất biến, nhưng `roles` có thể là `ArrayList` mutable. Component field của record là final; danh sách vẫn có thể thay đổi.
+`traceId` is an immutable `String`, but `roles` can be a mutable `ArrayList`. The record's component field is final; the list can still change.
 
-Có thể tạo snapshot không sửa được của list trong compact constructor:
+You can create an unmodifiable snapshot of the list in a compact constructor:
 
 ```java
 import java.util.List;
@@ -123,9 +123,9 @@ record RequestContext(String traceId, List<String> roles) {
 }
 ```
 
-Trong ví dụ này, `List.copyOf` tạo một list không sửa được từ các phần tử đầu vào. Vì `String` là immutable, cả cấu trúc list lẫn các phần tử đều không thể bị thay đổi qua object context. Đối với đúng kiểu dữ liệu này, record đã có object graph bất biến sâu.
+In this example, `List.copyOf` creates an unmodifiable list from the input elements. Because `String` is immutable, neither the list structure nor its elements can be changed through the context object. For this exact data type, the record now has a deeply immutable object graph.
 
-Tuy nhiên, `List.copyOf` chỉ sao chép cấu trúc collection, không sao chép sâu từng phần tử. Nếu phần tử là object mutable, trạng thái của phần tử vẫn có thể thay đổi:
+However, `List.copyOf` only copies the collection structure; it does not deep-copy individual elements. If elements are mutable objects, their state can still be modified:
 
 ```java
 final class MutableRole {
@@ -146,24 +146,24 @@ final class MutableRole {
 
 record RoleContext(List<MutableRole> roles) {
     RoleContext {
-        roles = List.copyOf(roles); // Chỉ bảo vệ cấu trúc list
+        roles = List.copyOf(roles); // Protects only the list structure
     }
 }
 ```
 
-Người giữ reference tới một `MutableRole` vẫn có thể gọi `rename`, kể cả khi list trong `RoleContext` không sửa được. Để đạt bất biến sâu, cần chuyển từng phần tử thành immutable value, tạo bản sao bất biến của phần tử, hoặc thiết kế sao cho không có reference mutable nào thoát ra ngoài.
+Anyone holding a reference to a `MutableRole` can still call `rename`, even though the list inside `RoleContext` is unmodifiable. To achieve deep immutability, convert each element into an immutable value, make immutable copies of elements, or design so no mutable reference ever escapes.
 
-Một số điểm cần nhớ:
+Points to keep in mind:
 
-- `Collections.unmodifiableList(list)` tạo view không sửa được; nếu code khác còn giữ `list` gốc thì thay đổi trên list gốc vẫn xuất hiện trong view.
-- `List.copyOf(list)` tạo snapshot không sửa được về cấu trúc, nhưng là phép sao chép nông.
-- `Map.copyOf(map)` cũng bảo vệ cấu trúc map, không làm các key/value mutable trở thành immutable.
-- Record chỉ làm component field `final`; cần kiểm tra tính bất biến của từng component và toàn bộ object mà chúng tham chiếu.
-- Một class có getter chỉ trả bản sao hoặc immutable value dễ kiểm soát hơn class để lộ trực tiếp collection mutable.
+- `Collections.unmodifiableList(list)` creates an unmodifiable view; if other code still holds the original `list`, mutations to the original list remain visible in the view.
+- `List.copyOf(list)` creates a structurally unmodifiable snapshot, yet it is a shallow copy.
+- `Map.copyOf(map)` likewise protects map structure, without making mutable keys or values immutable.
+- A record only makes component fields `final`; verify the immutability of every component and every object they reference.
+- A class whose getters return only copies or immutable values is easier to control than one exposing mutable collections directly.
 
-## 4. Tạo context bất biến sâu để bind
+## 4. Building a deeply immutable context to bind
 
-Một cách triển khai phù hợp là thiết kế context như một snapshot chỉ chứa value bất biến. Ví dụ:
+A sound implementation pattern is to design the context as a snapshot containing only immutable values. Example:
 
 ```java
 import java.lang.ScopedValue;
@@ -203,17 +203,17 @@ public class ScopedValueContextExample {
 }
 ```
 
-Context này có object graph bất biến sâu vì `String` bất biến, `List.copyOf` bảo vệ cấu trúc list, và các phần tử list cũng là `String`. Caller có thể sửa list nguồn sau khi tạo context mà không làm thay đổi snapshot đã bind. Callee chỉ đọc context; không có phương thức nào để sửa danh sách roles.
+This context has a deeply immutable object graph because `String` is immutable, `List.copyOf` protects the list structure, and the list elements are also `String`. The caller can mutate the source list after constructing the context without altering the bound snapshot. Callees only read the context; there is no method to alter the roles list.
 
-Nếu context chứa nhiều loại dữ liệu, có thể gộp chúng vào một record duy nhất thay vì tạo rất nhiều key `ScopedValue`. Tất cả component cần được đánh giá đệ quy: `final` reference tới một service mutable, một map mutable hoặc một object có setter vẫn không tạo ra context bất biến sâu.
+If the context holds several kinds of data, group them into a single record rather than creating a large number of `ScopedValue` keys. All components must be evaluated recursively: a `final` reference to a mutable service, a mutable map, or an object with setters still does not produce a deeply immutable context.
 
-## 5. Khi nào phải đồng bộ hóa?
+## 5. When is synchronization required?
 
-Tài liệu Java SE quy định rằng khi một scoped value được chia sẻ giữa các thread, giá trị được bind phải là object bất biến hoặc mọi truy cập tới giá trị đó phải được đồng bộ phù hợp. Đây là điều kiện về object `T`, không phải về binding.
+The Java SE specification states that when a scoped value is shared across threads, the bound value must be an immutable object or all accesses to that value must be properly synchronized. This is a requirement on the object `T`, not on the binding itself.
 
-Nếu bắt buộc chia sẻ object mutable, tất cả thread đọc và ghi phải tuân theo cùng một cơ chế đồng bộ và cùng một lock. Chỉ đồng bộ hóa các lần ghi mà để đọc không đồng bộ vẫn có thể tạo data race. Việc dùng `volatile` cho reference cũng không tự làm cho các field mutable bên trong object an toàn khi truy cập đồng thời.
+If sharing a mutable object is unavoidable, all reading and writing threads must follow the same synchronization protocol and use the same lock. Synchronizing only writes while leaving reads unsynchronized can still cause data races. Using `volatile` for the reference also does not automatically make mutable fields inside the object safe under concurrent access.
 
-Ví dụ sau minh họa một object mutable tự bảo vệ trạng thái bằng cùng một monitor:
+The example below illustrates a mutable object protecting its own state with the same monitor:
 
 ```java
 final class SynchronizedCounter {
@@ -229,13 +229,13 @@ final class SynchronizedCounter {
 }
 ```
 
-Nếu bind `SynchronizedCounter` và nhiều thread cùng truy cập, cả phương thức đọc lẫn ghi đều đồng bộ trên cùng instance. Cách này đáp ứng nguyên tắc đồng bộ hóa, nhưng vẫn tạo trạng thái dùng chung mutable, cần kiểm soát contention và vòng đời. Với request context, principal, tenant, trace metadata hoặc cấu hình chỉ đọc, immutable snapshot thường đơn giản và dễ kiểm chứng hơn.
+If `SynchronizedCounter` is bound and accessed concurrently by multiple threads, both read and write methods synchronize on the same instance. This satisfies the synchronization requirement, though it still introduces shared mutable state requiring contention and lifecycle management. For request context, principals, tenants, trace metadata, or read-only configuration, an immutable snapshot is usually simpler and easier to verify.
 
-Không nên hiểu `ConcurrentHashMap` hoặc một collection thread-safe là bảo đảm toàn bộ object graph an toàn. Collection có thể bảo vệ thao tác trên cấu trúc của nó, nhưng object mutable được lưu làm value vẫn cần bất biến hoặc cơ chế đồng bộ riêng.
+Do not assume `ConcurrentHashMap` or a thread-safe collection guarantees the entire object graph is safe. The collection can protect operations on its own structure, yet mutable objects stored as values still need immutability or their own synchronization.
 
-## 6. Nested scope và khôi phục binding
+## 6. Nested scopes and binding restoration
 
-Một scoped value có thể được bind lại trong dynamic scope lồng nhau. Khi scope trong kết thúc, binding bên ngoài được khôi phục:
+A scoped value can be rebound in a nested dynamic scope. When the inner scope ends, the outer binding is restored:
 
 ```java
 import java.lang.ScopedValue;
@@ -257,9 +257,9 @@ final class NestedBindingExample {
 }
 ```
 
-Việc khôi phục xảy ra kể cả khi callback ném exception. Đây là lý do binding phù hợp với context có vòng đời rõ như một request hoặc một thao tác nghiệp vụ. Nested rebinding thay đổi giá trị được nhìn thấy trong scope lồng nhau; nó không sửa object đã bind ở scope ngoài. Nếu hai scope cùng bind một object mutable rồi sửa object đó, thay đổi bên trong object vẫn tồn tại sau khi scope trong kết thúc.
+Restoration occurs even if the callback throws an exception. That is why bindings fit contexts with well-defined lifecycles such as a request or a business operation. Nested rebinding changes the value observed inside the nested scope; it does not mutate the object bound in the outer scope. If two scopes bind the same mutable object and mutate it, changes inside that object still remain after the inner scope ends.
 
-Có thể bind nhiều key bằng một `Carrier`:
+Multiple keys can be bound with a single `Carrier`:
 
 ```java
 ScopedValue.where(USER, user)
@@ -267,69 +267,69 @@ ScopedValue.where(USER, user)
         .run(() -> handleRequest());
 ```
 
-`Carrier` gom các mapping key-value để chạy một thao tác. Nó không biến các object value thành immutable; từng value vẫn phải đáp ứng yêu cầu bất biến hoặc đồng bộ hóa khi chia sẻ qua thread.
+`Carrier` groups key-value mappings to execute an operation. It does not make value objects immutable; each value must still satisfy immutability or synchronization requirements when shared across threads.
 
-## 7. Chia sẻ qua thread và Structured Concurrency
+## 7. Cross-thread sharing and Structured Concurrency
 
-Binding của `ScopedValue` là per-thread. Nó không tự động trở thành biến toàn cục cho mọi thread trong process. API hỗ trợ kế thừa binding trong cấu trúc task có giới hạn: khi dùng `StructuredTaskScope`, các binding hiện hành được chụp tại thời điểm mở scope và được kế thừa bởi các thread chạy subtask qua `fork`.
+`ScopedValue` bindings are per-thread. They do not automatically become global variables for every thread in the process. The API supports binding inheritance in bounded task structures: when using `StructuredTaskScope`, active bindings are captured at the time the scope is opened and inherited by threads executing subtasks via `fork`.
 
-Có hai điều kiện cần phân biệt:
+Two conditions must be distinguished:
 
-1. **Phạm vi kế thừa:** binding được truyền trong mô hình structured task nơi các task con kết thúc trong thời gian scope của task cha còn tồn tại. Không giả định mọi thread tự tạo hoặc mọi tác vụ gửi vào executor đều tự động nhận binding.
-2. **An toàn của value:** object được kế thừa qua thread vẫn phải immutable hoặc mọi truy cập phải đồng bộ. Việc API truyền binding an toàn không làm object mutable trở nên thread-safe.
+1. **Inheritance scope:** bindings are propagated in structured task models where child tasks complete while the parent task's scope remains active. Do not assume manually created threads or tasks submitted to an executor automatically receive bindings.
+2. **Value safety:** an object inherited across threads must still be immutable or have all accesses synchronized. Safe binding propagation by the API does not make a mutable object thread-safe.
 
-Trong JDK 27, `StructuredTaskScope` vẫn là preview API. Có thể dùng `ScopedValue` độc lập với API preview này cho truyền context trong cùng thread. Nếu cần tích hợp với structured concurrency, hãy bật và kiểm soát preview theo đúng JDK mục tiêu; không trình bày `StructuredTaskScope` như API ổn định.
+In JDK 27, `StructuredTaskScope` remains a preview API. You can use `ScopedValue` independently of that preview API for intra-thread context propagation. If integrating with structured concurrency, enable and control preview flags according to the exact target JDK; do not present `StructuredTaskScope` as a stable API.
 
-Với thread hoặc executor không có cơ chế kế thừa scoped binding, hãy truyền context tường minh qua tham số hoặc mở binding mới bên trong tác vụ được gửi đi. Không dùng `InheritableThreadLocal` như một cách thay thế mặc định cho cơ chế kế thừa có cấu trúc.
+For threads or executors lacking a scoped binding inheritance mechanism, pass context explicitly via parameters or open a new binding inside the submitted task. Do not use `InheritableThreadLocal` as a default replacement for structured inheritance.
 
-## 8. ScopedValue so với ThreadLocal
+## 8. ScopedValue compared to ThreadLocal
 
-`ScopedValue` nên được ưu tiên khi mục tiêu là truyền một giá trị theo chiều từ caller xuống callee trong phạm vi có giới hạn. `ThreadLocal` vẫn có trường hợp sử dụng riêng, nhưng hai API không có cùng ngữ nghĩa:
+`ScopedValue` should be preferred when the goal is one-way value propagation from caller to callee within a bounded scope. `ThreadLocal` still has its own use cases, but the two APIs do not share the same semantics:
 
-| Tiêu chí | `ScopedValue` | `ThreadLocal` |
+| Criterion | `ScopedValue` | `ThreadLocal` |
 |---|---|---|
-| Gán giá trị | Bind khi mở scope bằng `where` | Gán/thay đổi bằng `set` |
-| Kết thúc vòng đời | Tự động khi scope kết thúc | Phải quản lý, thường cần `remove` |
-| Cách truyền | Theo dynamic call scope | Theo thread đang truy cập |
-| Thay đổi từ callee | Không sửa binding hiện tại; có thể mở scope lồng nhau | Có thể gọi `set` thay giá trị của thread |
-| Kế thừa task | Có hỗ trợ trong cấu trúc `StructuredTaskScope` | `InheritableThreadLocal` có cơ chế riêng và chi phí kế thừa |
-| Phù hợp | Request context, security principal, tenant, trace metadata chỉ đọc | Trạng thái mutable thực sự gắn với thread và có vòng đời được quản lý rõ |
+| Setting value | Bound when opening scope via `where` | Set/updated via `set` |
+| End of lifecycle | Automatic when scope ends | Must be managed, typically requiring `remove` |
+| Propagation | Follows dynamic call scope | Follows the accessing thread |
+| Mutation from callee | Does not modify current binding; can open a nested scope | Can call `set` to change the thread's value |
+| Task inheritance | Supported within `StructuredTaskScope` structure | `InheritableThreadLocal` has its own mechanism and inheritance cost |
+| Suitable for | Read-only request context, security principal, tenant, trace metadata | Mutable state genuinely tied to a thread with clearly managed lifecycle |
 
-Không nên chuyển mọi `ThreadLocal` sang `ScopedValue` máy móc. Trước khi thay thế, xác định xem dữ liệu có thực sự là context chỉ đọc được truyền xuống trong một thao tác hay là trạng thái mutable gắn với thread. Nếu là trường hợp thứ nhất, `ScopedValue` thường có hợp đồng rõ hơn và tránh quên xóa dữ liệu sau khi xử lý.
+Do not convert every `ThreadLocal` to `ScopedValue` mechanically. Before replacing one, determine whether the data is truly read-only context passed down during an operation or mutable state bound to a thread. In the former case, `ScopedValue` typically offers a clearer contract and avoids forgetting to clear data after processing.
 
-## 9. API ổn định và lịch sử preview
+## 9. Stable API and preview history
 
-Scoped Values được phát triển qua nhiều giai đoạn trước khi ổn định:
+Scoped Values evolved across several stages before stabilizing:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---:|---|
 | Java 20 | [JEP 429](https://openjdk.org/jeps/429) | Incubator |
-| Java 21 | [JEP 446](https://openjdk.org/jeps/446) | Preview lần 1 |
-| Java 22 | [JEP 464](https://openjdk.org/jeps/464) | Preview lần 2 |
-| Java 23 | [JEP 481](https://openjdk.org/jeps/481) | Preview lần 3 |
-| Java 24 | [JEP 487](https://openjdk.org/jeps/487) | Preview lần 4 |
-| Java 25 | [JEP 506](https://openjdk.org/jeps/506) | Hoàn tất, API ổn định |
-| Java 26 và Java 27 | — | Tiếp tục ổn định |
+| Java 21 | [JEP 446](https://openjdk.org/jeps/446) | Preview 1 |
+| Java 22 | [JEP 464](https://openjdk.org/jeps/464) | Preview 2 |
+| Java 23 | [JEP 481](https://openjdk.org/jeps/481) | Preview 3 |
+| Java 24 | [JEP 487](https://openjdk.org/jeps/487) | Preview 4 |
+| Java 25 | [JEP 506](https://openjdk.org/jeps/506) | Finalized, stable API |
+| Java 26 and Java 27 | — | Continues stable |
 
-Trên JDK 25 trở lên, dùng cú pháp hiện hành `ScopedValue.where(key, value).run(...)` hoặc `.call(...)`; không bật `--enable-preview` cho ScopedValue. Một số preview API cũ đã thay đổi qua các vòng phát triển, vì vậy không sao chép ví dụ cũ dùng các helper như `runWhere` hoặc `callWhere` vào mã hiện tại. API cho phép bind giá trị `null`; nếu cần phân biệt trường hợp đó với trạng thái chưa bind, kiểm tra `isBound()` trước khi đọc. `get()` ném `NoSuchElementException` khi chưa bind. Tham số mặc định của `orElse` phải khác null, vì vậy không dùng `orElse(null)`.
+On JDK 25 and later, use the current syntax `ScopedValue.where(key, value).run(...)` or `.call(...)`; do not enable `--enable-preview` for ScopedValue. Some older preview APIs changed during development, so do not copy old examples using helpers like `runWhere` or `callWhere` into current code. The API allows binding `null`; to distinguish that case from being unbound, check `isBound()` before reading. `get()` throws `NoSuchElementException` when unbound. The default parameter to `orElse` must be non-null, so do not use `orElse(null)`.
 
-## 10. Hướng dẫn áp dụng
+## 10. Adoption guidelines
 
-- Dùng `ScopedValue` để truyền context chỉ đọc qua chuỗi lời gọi mà không phải thêm tham số vào mọi phương thức trung gian.
-- Khai báo key `private static final` trong phạm vi class hoặc nest cần quyền truy cập; coi key là capability để đọc dữ liệu.
-- Bind một immutable snapshot thay vì object service, collection hoặc context có setter.
-- Với record, kiểm tra mọi component. `final` component không làm object được tham chiếu bất biến.
-- Sao chép collection đầu vào bằng `List.copyOf` hoặc `Map.copyOf` để bảo vệ cấu trúc, sau đó bảo đảm các phần tử và value cũng bất biến.
-- Nếu cần chia sẻ object mutable qua thread, đồng bộ hóa mọi lần đọc và ghi bằng cùng một cơ chế; cân nhắc chuyển sang immutable snapshot trước.
-- Không giả định thread mới hoặc tác vụ executor tự động nhận binding. Dùng structured task inheritance khi có cấu trúc hỗ trợ, hoặc truyền/bind context tường minh.
-- Dùng `isBound()` hoặc `orElseThrow()` khi binding là bắt buộc; dùng `orElse(nonNullDefault)` khi có giá trị mặc định hợp lệ.
-- Chỉ bind số lượng key vừa phải. Nếu cần truyền nhiều metadata liên quan, gộp vào một record immutable thay vì tạo nhiều scoped values độc lập.
+- Use `ScopedValue` to pass read-only context across a call chain without adding parameters to every intermediate method.
+- Declare keys `private static final` within the class or nest requiring access; treat keys as capabilities for reading data.
+- Bind an immutable snapshot rather than a service object, collection, or context with setters.
+- For records, inspect every component. A `final` component does not make the referenced object immutable.
+- Copy input collections with `List.copyOf` or `Map.copyOf` to protect structure, then ensure elements and values are also immutable.
+- If a mutable object must be shared across threads, synchronize all reads and writes with the same mechanism; consider switching to an immutable snapshot first.
+- Do not assume new threads or executor tasks automatically receive bindings. Use structured task inheritance where supported, or pass/bind context explicitly.
+- Use `isBound()` or `orElseThrow()` when a binding is required; use `orElse(nonNullDefault)` when a valid default value exists.
+- Keep the number of bound keys moderate. If multiple related pieces of metadata must be passed, group them into an immutable record instead of creating many independent scoped values.
 
-## Kết luận
+## Conclusion
 
-`ScopedValue` làm cho **binding** có vòng đời giới hạn và không thể bị thay đổi tại chỗ trong scope hiện tại. Nó không làm cho **object được bind** trở nên bất biến. `final`, record và collection không sửa được chỉ bảo vệ một phần cấu trúc; muốn chia sẻ an toàn giữa các thread, cần một object graph bất biến sâu hoặc đồng bộ hóa mọi truy cập. Với request context và metadata chỉ đọc, hãy tạo immutable snapshot, bind snapshot trong `where(...).run/call`, và để scope tự khôi phục binding khi thao tác kết thúc.
+`ScopedValue` gives a **binding** a bounded lifetime and prevents in-place modification within the current scope. It does not make the **bound object** immutable. `final`, records, and unmodifiable collections only protect parts of the structure; safe sharing across threads requires a deeply immutable object graph or synchronizing all accesses. For request context and read-only metadata, create an immutable snapshot, bind it via `where(...).run/call`, and let the scope automatically restore the binding when the operation finishes.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 506 — Scoped Values](https://openjdk.org/jeps/506)
 - [Java SE 27 API — `ScopedValue<T>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html)

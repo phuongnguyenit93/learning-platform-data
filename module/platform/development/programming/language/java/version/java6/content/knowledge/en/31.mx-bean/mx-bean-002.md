@@ -1,36 +1,36 @@
-# Quy tắc nhận diện interface MXBean trong Java JMX
+# MXBean Interface Recognition Rules in Java JMX
 
-## 1. Vì sao “có đuôi MXBean” chưa phải toàn bộ câu chuyện?
+## 1. Why is “ending with MXBean” not the whole story?
 
-Trong Java Management Extensions (JMX), **MXBean** là kiểu MBean chuyên dùng để xuất dữ liệu quản trị/giám sát theo những loại có thể ánh xạ thành **Open Types**, giúp công cụ JMX không cần phải biết mọi lớp Java riêng của ứng dụng. Lớp API liên quan nằm ở module `java.management`, package `javax.management`; đây là các API **hiện hành trên Java 17+**, dù chủ đề học có tên module Java 6.
+In Java Management Extensions (JMX), an **MXBean** is a type of MBean specialized for exposing management/monitoring data in types that map to **Open Types**, allowing JMX tools to operate without knowing every application-specific Java class. The relevant API classes reside in the `java.management` module, package `javax.management`; these APIs remain **current in Java 17+**, even though the learning topic carries a Java 6 module name.
 
-Muốn xuất một interface quản trị thành MXBean, có ít nhất **ba câu hỏi khác nhau**:
+To expose a management interface as an MXBean, there are at least **three distinct questions**:
 
-1. **Interface nào được nhận diện là MXBean interface?** Quy tắc gồm `public`, hậu tố `MXBean` hoặc annotation `@MXBean` và khả năng opt-out.
-2. **Object khi được đăng ký trong MBeanServer có được chọn làm MXBean không?** Quá trình nhận diện còn xét `DynamicMBean`, Standard MBean naming convention, số lượng các MXBean interfaces và quan hệ kế thừa.
-3. **Interface được chọn có hợp lệ để xuất như MXBean không?** Getters, setters, operations và các kiểu dữ liệu phải phù hợp quy tắc JMX/OpenType mapping.
+1. **Which interfaces are recognized as MXBean interfaces?** Rules cover `public`, the `MXBean` suffix or `@MXBean` annotation, and opt-out capability.
+2. **When an object is registered in `MBeanServer`, is it selected as an MXBean?** Detection also considers `DynamicMBean`, Standard MBean naming conventions, the number of MXBean interfaces, and inheritance relationships.
+3. **Is the selected interface valid for export as an MXBean?** Getters, setters, operations, and data types must conform to JMX/OpenType mapping rules.
 
-Nhầm ba bước này sẽ dẫn tới các hiện tượng rất khó hiểu: `JMX.isMXBeanInterface(MyMXBean.class)` báo `true` nhưng một wrapper `StandardMBean` lại có descriptor `mxbean=false`; hoặc tên đúng hậu tố `MXBean` nhưng MBean đăng ký thất bại vì trả về kiểu không ánh xạ được.
+Confusing these three steps leads to puzzling phenomena: `JMX.isMXBeanInterface(MyMXBean.class)` returns `true`, yet a `StandardMBean` wrapper has descriptor `mxbean=false`; or an interface has the `MXBean` suffix, yet MBean registration fails because it returns an unmappable type.
 
-**Nguyên tắc:** Tên và annotation là **điều kiện nhận diện**, không thay cho đăng ký đúng loại, kiểm tra giao diện quản trị và quy tắc chuyển đổi kiểu dữ liệu.
+**Principle:** Naming and annotations are **recognition conditions**, not substitutes for proper registration, management interface validation, and data type conversion rules.
 
-## 2. Phân biệt MXBean interface, MXBean instance và ObjectName
+## 2. Distinguishing MXBean interface, MXBean instance, and ObjectName
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Java `interface` | Hợp đồng quản trị có methods/attributes | `CacheMXBean` |
-| Java implementation object | Object có trạng thái và logic thực tế | `new Cache()` |
-| `MBeanServer` | Nơi quản lý những MBean đã đăng ký | `MBeanServerFactory.createMBeanServer()` |
-| `ObjectName` | Danh tính của một MBean instance trong server | `demo.mx:type=Cache` |
-| `JMX.isMXBeanInterface(Class<?>)` | API kiểm tra interface có đủ điều kiện **nhận diện MXBean** | `JMX.isMXBeanInterface(CacheMXBean.class)` |
-| `StandardMBean` | Wrapper có thể xuất object thành Standard MBean hoặc MXBean | Constructor `(object, interface, true)` |
-| `JMX.newMXBeanProxy` | Typed proxy dùng MXBean mapping | `JMX.newMXBeanProxy(server, name, CacheMXBean.class)` |
-| `JMX.newMBeanProxy` | Typed proxy cho Standard MBean | `JMX.newMBeanProxy(...)` |
-| `MBeanInfo`/`Descriptor` | Metadata thực tế của MBean đã đăng ký | `getFieldValue(JMX.MXBEAN_FIELD)` |
+| Java `interface` | Management contract with methods/attributes | `CacheMXBean` |
+| Java implementation object | Object holding actual state and logic | `new Cache()` |
+| `MBeanServer` | Registry managing registered MBeans | `MBeanServerFactory.createMBeanServer()` |
+| `ObjectName` | Identity of a registered MBean instance in a server | `demo.mx:type=Cache` |
+| `JMX.isMXBeanInterface(Class<?>)` | API checking whether an interface qualifies for **MXBean recognition** | `JMX.isMXBeanInterface(CacheMXBean.class)` |
+| `StandardMBean` | Wrapper that can export an object as a Standard MBean or MXBean | Constructor `(object, interface, true)` |
+| `JMX.newMXBeanProxy` | Typed proxy using MXBean mapping | `JMX.newMXBeanProxy(server, name, CacheMXBean.class)` |
+| `JMX.newMBeanProxy` | Typed proxy for a Standard MBean | `JMX.newMBeanProxy(...)` |
+| `MBeanInfo`/`Descriptor` | Actual metadata of a registered MBean | `getFieldValue(JMX.MXBEAN_FIELD)` |
 
-Một interface không “tự khởi động” JMX server. Bạn phải có implementation object và đăng ký nó vào `MBeanServer` bằng `registerMBean` hoặc wrapper thích hợp. `ObjectName` là tên của **instance** đã đăng ký, không phải quy tắc tên Java interface. Ví dụ `demo.mx:type=Cache` không cần kết thúc bằng `MXBean`.
+An interface does not “start” a JMX server by itself. You must have an implementation object and register it in `MBeanServer` via `registerMBean` or an appropriate wrapper. `ObjectName` is the name of the registered **instance**, not a Java interface naming rule. For example, `demo.mx:type=Cache` does not need to end with `MXBean`.
 
-### 2.1. Sơ đồ toàn bộ quy trình
+### 2.1. Diagram of the entire process
 
 ~~~text
 Public Java interface?
@@ -64,13 +64,13 @@ Registered MBean + MBeanInfo Descriptor
 JMX proxy / management client
 ~~~
 
-Trong code production, cần kiểm cả classification **và** descriptor sau đăng ký, thay vì chỉ suy luận từ hậu tố tên.
+In production code, verify both classification **and** the descriptor after registration rather than inferring from the name suffix alone.
 
-## 3. Quy tắc #1 — interface phải là public
+## 3. Rule #1 — the interface must be public
 
-Theo Java SE 26 JavaDoc `javax.management.MXBean` và `JMX.isMXBeanInterface`, ứng viên MXBean interface phải là **public**.
+According to the Java SE 26 Javadoc for `javax.management.MXBean` and `JMX.isMXBeanInterface`, an MXBean interface candidate must be **public**.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 public interface CacheMXBean {
@@ -78,7 +78,7 @@ public interface CacheMXBean {
 }
 ~~~
 
-Ví dụ không tự được nhận diện như MXBean interface:
+Example not automatically recognized as an MXBean interface:
 
 ~~~java
 interface HiddenMXBean {
@@ -86,20 +86,20 @@ interface HiddenMXBean {
 }
 ~~~
 
-Đây là **hai snippet minh họa**, không đặt chung trong một source file `public` nếu tên file không tương ứng. Với nested interface, khai báo `public interface` trong một public enclosing class cũng là một cách tạo type public.
+These are **two illustrative snippets**, not placed together in a `public` source file if the filename does not match. For a nested interface, declaring `public interface` inside a public enclosing class is also a way to create a public type.
 
-Điểm thường nhầm:
+Common pitfalls:
 
-- Class implementation có thể `public`, nhưng management interface package-private vẫn không được nhận diện bằng quy tắc này.
-- Chỉ đổi class implementation từ package-private sang public **không sửa** interface chưa public.
-- Annotation `@MXBean` không phải một lệnh cấp quyền/public; interface vẫn cần có visibility đúng.
-- Runtime/module visibility và class-loading cũng ảnh hưởng việc các clients JMX truy cập mô hình quản trị; không nên xuất types private rồi mong công cụ generic tự tái tạo.
+- The implementation class may be `public`, yet a package-private management interface is still not recognized under this rule.
+- Changing only the implementation class from package-private to public **does not fix** a non-public interface.
+- The `@MXBean` annotation is not an access/publicity modifier; the interface still requires proper visibility.
+- Runtime/module visibility and class-loading also affect whether JMX clients can access the management model; do not export private types and expect generic tools to reconstruct them automatically.
 
-Chương trình kiểm thử sẽ đối chiếu `HiddenMXBean` (nested interface không public) và nhận `false`.
+The test program checks `HiddenMXBean` (a non-public nested interface) and receives `false`.
 
-## 4. Quy tắc #2 — hậu tố tên chính xác `MXBean`
+## 4. Rule #2 — exact `MXBean` name suffix
 
-Nếu một **public interface** chưa có `@MXBean` annotation, JMX nhận diện nó theo convention khi tên kết thúc bằng chuỗi **`MXBean`**. Ví dụ:
+If a **public interface** has no `@MXBean` annotation, JMX recognizes it by convention when its name ends with the exact string **`MXBean`**. For example:
 
 ~~~java
 public interface CacheMXBean {
@@ -108,9 +108,9 @@ public interface CacheMXBean {
 }
 ~~~
 
-Tên `CacheMXBean` hợp lệ vì có hậu tố chính xác. Đây là convention của interface, **không yêu cầu implementation class cũng tên `Cache`** trong mọi kiểu đăng ký; điều đó phụ thuộc direct registration hay wrapper.
+`CacheMXBean` is valid because it has the exact suffix. This is an interface convention and **does not require the implementation class to also be named `Cache`** across all registration modes; that depends on direct registration versus using a wrapper.
 
-Những tên **không tự kích hoạt** convention:
+Names that **do not automatically trigger** the convention:
 
 ~~~java
 public interface CacheControl {
@@ -126,19 +126,19 @@ public interface CacheMXBeanView {
 }
 ~~~
 
-Các đoạn trên chỉ là **mẫu declarations**. `CacheMxBean` viết khác chữ hoa/chữ thường; `CacheMXBeanView` có `MXBean` nhưng **không ở cuối tên**. Convention dùng exact suffix, không phải chứa substring hoặc suy đoán về ý định tác giả.
+These snippets are **sample declarations**. `CacheMxBean` uses different casing; `CacheMXBeanView` contains `MXBean` but **not at the end of the name**. The convention checks the exact suffix, not substring containment or guesswork about the author's intent.
 
-Tên interface hoàn toàn bình thường như `CacheControl` vẫn có thể được nhận diện bằng `@MXBean` (quy tắc #3).
+An ordinary interface name like `CacheControl` can still be recognized using `@MXBean` (Rule #3).
 
-### 4.1. Tên không phải tiêu chí duy nhất về độ hợp lệ
+### 4.1. The name is not the sole criterion for compliance
 
-Ngay cả `CacheMXBean` là public và đúng tên, nếu getter nhận hoặc trả kiểu không mappable sang OpenType, việc dựng/đăng ký như một MXBean có thể thất bại. Ví dụ một getter trả kiểu `Object` tùy ý không thể tự được chuyển thành bất kỳ OpenType nào.
+Even when `CacheMXBean` is public and properly named, if a getter accepts or returns a type that is not mappable to an OpenType, constructing or registering it as an MXBean can fail. For example, a getter returning an arbitrary `Object` cannot be converted automatically into any OpenType.
 
-Do đó có thể viết unit test cho **naming/annotation** và integration test khác cho **registration/type mapping**, không đánh đồng.
+Therefore, write unit tests for **naming/annotation** and separate integration tests for **registration/type mapping**, without conflating the two.
 
-## 5. Quy tắc #3 — `@MXBean` và `@MXBean(true)`
+## 5. Rule #3 — `@MXBean` and `@MXBean(true)`
 
-Annotation hiện hành:
+Current annotation usage:
 
 ~~~java
 import javax.management.MXBean;
@@ -149,7 +149,7 @@ public interface ServiceView {
 }
 ~~~
 
-Theo `@MXBean` JavaDoc, annotation không ghi giá trị có mặc định **`value() == true`**. Vì vậy:
+Per the `@MXBean` Javadoc, the annotation without an explicit value defaults to **`value() == true`**. Thus:
 
 ~~~java
 @MXBean(true)
@@ -158,11 +158,11 @@ public interface ServiceView {
 }
 ~~~
 
-Cũng mang ý nghĩa nhận diện là MXBean interface. Trong cùng một source file, chỉ nên dùng **một trong hai declaration**, không khai báo cùng tên hai lần.
+Also means it is recognized as an MXBean interface. Within a single source file, use **only one of the two declarations**—do not declare the same name twice.
 
-Khi annotation là true, interface **không cần** hậu tố `MXBean`. Ví dụ `ServiceView` và `ActiveView` trong chương trình chạy đều được `JMX.isMXBeanInterface(...)` nhận là MXBean candidates dù không có suffix.
+When the annotation is true, the interface **does not need** the `MXBean` suffix. For example, `ServiceView` and `ActiveView` in the runnable program are both recognized by `JMX.isMXBeanInterface(...)` as MXBean candidates despite lacking the suffix.
 
-### 5.1. Annotation trên interface chứ không phải thay thế interface
+### 5.1. Annotation belongs on the interface, not as a replacement for it
 
 ~~~java
 @MXBean
@@ -178,15 +178,15 @@ public final class Service implements ServiceView {
 }
 ~~~
 
-Mô hình đúng là định nghĩa **contract interface**, rồi implementation class implements nó. Dù annotation `@MXBean` có `@Target(TYPE)`, quy tắc nhận diện ở đây xét **Java interface**; gắn annotation vào một concrete class mà không có management interface phù hợp **không biến nó thành MXBean interface**.
+The proper pattern is defining the **contract interface**, then having the implementation class implement it. Although `@MXBean` has `@Target(TYPE)`, the recognition rules here examine **Java interfaces**; placing the annotation on a concrete class without an appropriate management interface **does not turn it into an MXBean interface**.
 
-### 5.2. Annotation là metadata runtime
+### 5.2. The annotation is runtime metadata
 
-`@MXBean` có `RetentionPolicy.RUNTIME`, nên JMX/provider có thể xét annotation bằng reflection. Nó không được hiểu như một Spring annotation tự khởi tạo bean; JMX registration vẫn là công việc riêng.
+`@MXBean` has `RetentionPolicy.RUNTIME`, so JMX/providers can inspect it via reflection. It should not be misunderstood as a Spring-style annotation that automatically instantiates a bean; JMX registration remains a separate step.
 
-## 6. Quy tắc #4 — `@MXBean(false)` có quyền ưu tiên so với tên
+## 6. Rule #4 — `@MXBean(false)` takes precedence over the name
 
-Đây là trường hợp rất hay bị bỏ sót:
+This is a frequently overlooked case:
 
 ~~~java
 @MXBean(false)
@@ -195,36 +195,36 @@ public interface LegacyMXBean {
 }
 ~~~
 
-Dù `LegacyMXBean` là public và **kết thúc bằng `MXBean`**, annotation **`false`** làm nó **không** được tự nhận diện là MXBean interface. JMX không chỉ kiểm suffix rồi trả true.
+Even though `LegacyMXBean` is public and **ends with `MXBean`**, the **`false`** annotation prevents it from being **automatically recognized** as an MXBean interface. JMX does not simply check the suffix and return true.
 
-So sánh:
+Comparison:
 
 | Interface | `JMX.isMXBeanInterface` |
 | --- | --- |
-| `public interface CacheMXBean`, không annotation | `true` |
+| `public interface CacheMXBean`, no annotation | `true` |
 | `@MXBean public interface ServiceView` | `true` |
 | `@MXBean(true) public interface ActiveView` | `true` |
 | `@MXBean(false) public interface LegacyMXBean` | `false` |
-| `public interface OrdinaryView`, không suffix/annotation | `false` |
-| `interface HiddenMXBean`, không public | `false` |
+| `public interface OrdinaryView`, no suffix/annotation | `false` |
+| `interface HiddenMXBean`, non-public | `false` |
 | Concrete class `NotAnInterface` | `false` |
 
-**Khi dùng `@MXBean(false)`**: thường là do bạn đã có một interface vô tình kết thúc bằng `MXBean` nhưng không muốn JMX tự xuất nó như MXBean. Không nên dùng nó để “tắt giám sát an toàn” thay cho access control; nó chỉ ảnh hưởng **tự động nhận diện**, không ngăn một thành phần có quyền tạo wrapper `StandardMBean(...,true)` rõ ràng.
+**When to use `@MXBean(false)`**: typically when you already have an interface whose name happens to end with `MXBean` and you do not want JMX to automatically export it as an MXBean. Do not use it to “safely disable monitoring” instead of access control; it only affects **automatic recognition** and does not stop a privileged caller from explicitly constructing a `StandardMBean(...,true)` wrapper.
 
-### 6.1. Một ngoại lệ quan trọng: explicit wrapper flag
+### 6.1. An important exception: explicit wrapper flag
 
-Hai ý cần tách biệt:
+Two concepts must be kept distinct:
 
-- `JMX.isMXBeanInterface(LegacyMXBean.class) == false` — do annotation false.
-- `new StandardMBean(new Legacy(), LegacyMXBean.class, true)` — người lập trình **chủ động yêu cầu** wrapper dùng MXBean semantics.
+- `JMX.isMXBeanInterface(LegacyMXBean.class) == false` — due to the `false` annotation.
+- `new StandardMBean(new Legacy(), LegacyMXBean.class, true)` — the programmer **explicitly requests** the wrapper to use MXBean semantics.
 
-Constructor explicit `isMXBean=true` không đơn thuần “hỏi interface đó có tên đúng không”; nó chọn cách diễn giải management interface trong wrapper. Test thứ hai chứng minh có thể ép wrapper sử dụng MXBean semantics với interface opt-out **khi các kiểu phương thức vẫn hợp lệ**.
+The explicit `isMXBean=true` constructor does not simply “ask whether the interface name matches”; it selects how the management interface is interpreted inside the wrapper. The second test proves you can force a wrapper to use MXBean semantics on an opted-out interface **provided its method types remain valid**.
 
-**Không nên lạm dụng:** Dùng `@MXBean(false)` cùng với ép `true` làm code khó hiểu; nếu thật sự muốn xuất MXBean, sửa contract/annotation rõ ràng hơn. Điều cần nắm là **annotation naming classification khác explicit wrapper configuration**.
+**Avoid misuse:** Combining `@MXBean(false)` with forcing `true` makes code confusing; if you genuinely want to export an MXBean, make the contract/annotation clear. What matters is understanding that **annotation naming classification differs from explicit wrapper configuration**.
 
-## 7. Quy tắc #5 — annotation không tự truyền sang interface con
+## 7. Rule #5 — the annotation is not inherited by subinterfaces
 
-Java annotation `@MXBean` không mang quy tắc tự động “mọi interface con cũng được đánh dấu”. Ví dụ:
+Java's `@MXBean` annotation does not carry an automatic rule that “every subinterface is also marked”. For example:
 
 ~~~java
 @MXBean
@@ -236,9 +236,9 @@ public interface ChildView extends ServiceView {
 }
 ~~~
 
-`JMX.isMXBeanInterface(ServiceView.class)` là `true`; còn `ChildView` **không có annotation riêng và không có suffix MXBean**, nên `JMX.isMXBeanInterface(ChildView.class)` là `false` trong kiểm thử Java 17/JDK24.
+`JMX.isMXBeanInterface(ServiceView.class)` is `true`; however, `ChildView` **has no annotation of its own and no `MXBean` suffix**, so `JMX.isMXBeanInterface(ChildView.class)` is `false` in Java 17/JDK24 testing.
 
-Nếu muốn interface con **cũng** được tự nhận diện, hãy:
+If you want the subinterface to **also** be automatically recognized, write:
 
 ~~~java
 @MXBean
@@ -247,70 +247,70 @@ public interface ChildView extends ServiceView {
 }
 ~~~
 
-Hoặc đặt tên interface con kết thúc bằng `MXBean` nếu phù hợp naming convention.
+Or name the subinterface ending in `MXBean` if that fits your naming convention.
 
-**Cẩn thận phân biệt với quá trình đăng ký một object thực thi nhiều interfaces:** JMX có quy tắc chọn interface *most specific* nếu một MXBean interface là subinterface của tất cả MXBean candidate interfaces khác. Điều đó **không** làm annotation tự được kế thừa thành `@MXBean` trên mọi interface con.
+**Distinguish carefully from registering an object implementing multiple interfaces:** JMX has a rule that selects the *most specific* interface if one MXBean interface is a subinterface of all other MXBean candidate interfaces. That **does not** cause `@MXBean` to be inherited onto every subinterface.
 
-## 8. API `JMX.isMXBeanInterface(Class<?>)`: kiểm tra đúng thứ cần kiểm
+## 8. `JMX.isMXBeanInterface(Class<?>)` API: checking the right thing
 
-Java SE 26 cung cấp:
+Java SE 26 provides:
 
 ~~~java
 boolean recognized =
         JMX.isMXBeanInterface(CacheMXBean.class);
 ~~~
 
-Đây là API tĩnh hiện hành trong `javax.management.JMX`. Nó hữu ích để test convention và annotation trước khi viết code đăng ký.
+This is the current static API in `javax.management.JMX`. It is useful for testing naming conventions and annotations before writing registration code.
 
-Những lưu ý:
+Notes:
 
-- Đối số là **`Class<?>`**; không phải instance object hay `ObjectName`.
-- Không truyền `null`; JavaDoc chỉ rõ `JMX.isMXBeanInterface(null)` ném `NullPointerException`.
-- Với concrete class, method trả `false` vì class không phải interface.
-- Với package-private interface, trả `false` dù tên có suffix.
-- Với public interface được annotation `@MXBean(false)`, trả `false` dù tên đúng suffix.
-- Với public interface annotation true, không cần suffix.
+- The argument is **`Class<?>`**; not an instance object or `ObjectName`.
+- Do not pass `null`; the Javadoc specifies `JMX.isMXBeanInterface(null)` throws `NullPointerException`.
+- For a concrete class, it returns `false` because a class is not an interface.
+- For a package-private interface, it returns `false` even with the suffix.
+- For a public interface annotated `@MXBean(false)`, it returns `false` even with the suffix.
+- For a public interface annotated true, no suffix is needed.
 
-### 8.1. Nhận diện không phải là “đăng ký đã thành công”
+### 8.1. Recognition does not mean “registration succeeded”
 
-Giả sử code:
+Suppose code writes:
 
 ~~~java
 if (JMX.isMXBeanInterface(CacheMXBean.class)) {
-    // Chỉ xác nhận quy tắc interface, chưa có MXBean nào được đăng ký.
+    // Only confirms interface rules; no MXBean has been registered yet.
 }
 ~~~
 
-Chưa có `MBeanServer.registerMBean`, cũng chưa kiểm getter/operation mapping. Một hệ thống quản trị cần ít nhất:
+Neither `MBeanServer.registerMBean` nor getter/operation mapping has been checked yet. A management system needs at least:
 
-1. Nhận diện interface dự kiến.
-2. Kiểm object implements interface và management methods hợp lệ.
-3. Đăng ký vào MBeanServer theo semantics MXBean.
-4. Kiểm descriptor/result và khả năng đọc/ghi từ MBeanServer hoặc proxy.
-5. Quản lý quyền truy cập, vòng đời, unregister.
+1. Recognition of the intended interface.
+2. Verification that the object implements the interface and its management methods are valid.
+3. Registration in `MBeanServer` with MXBean semantics.
+4. Verification of the descriptor/result and readability/writability from `MBeanServer` or a proxy.
+5. Management of access permissions, lifecycle, and unregistration.
 
-Một số lỗi về OpenType mapping chỉ xuất hiện ở bước tạo wrapper/proxy hoặc đăng ký; method nhận diện không chứng minh toàn bộ hoạt động sẽ thành công.
+Some OpenType mapping errors only surface when creating the wrapper/proxy or registering; the recognition method does not guarantee everything will succeed.
 
-## 9. Quá trình **direct registration** chọn loại MBean như thế nào?
+## 9. How does **direct registration** choose the MBean type?
 
-Khi gọi:
+When calling:
 
 ~~~java
 server.registerMBean(implementation, objectName);
 ~~~
 
-Với `implementation` là object **không được wrap bởi StandardMBean**, JMX theo quy tắc được mô tả trong `@MXBean` JavaDoc:
+Where `implementation` is an object **not wrapped in `StandardMBean`**, JMX follows the rules described in the `@MXBean` Javadoc:
 
-1. Nếu class implements `DynamicMBean`: xử lý theo Dynamic MBean path. `StandardMBean` chính nó implements `DynamicMBean`, nên wrapper đi theo nhánh này.
-2. Nếu class phù hợp **Standard MBean naming convention**: nó được xem là Standard MBean trước.
-3. Nếu chưa khớp hai nhánh trên: xét những interface MXBean candidates mà class implements (kể cả qua kế thừa).
-4. Nếu chỉ có **một** MXBean interface candidate, chọn nó.
-5. Nếu có **nhiều**, vẫn có thể chọn một interface là **subinterface của tất cả** các candidates còn lại.
-6. Nếu không có candidate phù hợp, hoặc không có candidate duy nhất có thể chọn, việc đăng ký bị từ chối (thường `NotCompliantMBeanException`).
+1. If the class implements `DynamicMBean`: handled via the Dynamic MBean path. `StandardMBean` itself implements `DynamicMBean`, so wrappers follow this branch.
+2. If the class matches the **Standard MBean naming convention**: it is treated as a Standard MBean first.
+3. If neither of the above matches: examine the MXBean candidate interfaces that the class implements (including through inheritance).
+4. If there is **exactly one** MXBean interface candidate, select it.
+5. If there are **multiple**, one may still be chosen if it is a **subinterface of all** the other candidates.
+6. If no suitable candidate exists, or no single unique candidate can be selected, registration is rejected (typically `NotCompliantMBeanException`).
 
-**Ưu tiên Standard MBean trước MXBean là chi tiết quan trọng.** Một implementation class tên `Dual` implements `DualMBean` và `DualMXBean` có thể được nhận diện thành **Standard MBean** khi direct register, dù `DualMXBean` bản thân cũng là MXBean interface hợp lệ.
+**Precedence of Standard MBean over MXBean is an important detail.** An implementation class named `Dual` implementing `DualMBean` and `DualMXBean` can be recognized as a **Standard MBean** during direct registration, even though `DualMXBean` itself is a valid MXBean interface.
 
-### 9.1. Sơ đồ ưu tiên
+### 9.1. Precedence diagram
 
 ~~~text
 registerMBean(object, objectName)
@@ -332,9 +332,9 @@ object implements DynamicMBean?
                                  MXBean  MXBean      Reject
 ~~~
 
-Đừng tự viết reflection scanner sử dụng `clazz.getSimpleName().endsWith("MXBean")` để thay thuật toán JMX. MBeanServer có thứ tự ưu tiên và xử lý nhiều interfaces mà shortcut đó bỏ qua.
+Do not write your own reflection scanner checking `clazz.getSimpleName().endsWith("MXBean")` to replace JMX's algorithm. MBeanServer has precedence ordering and multi-interface handling that shortcuts miss.
 
-### 9.2. Trường hợp một interface con được ưu tiên
+### 9.2. Case where a subinterface takes precedence
 
 ~~~java
 public interface BaseMXBean {
@@ -351,9 +351,9 @@ public final class Extended implements ExtendedMXBean {
 }
 ~~~
 
-Khi direct-register `new Extended()`, MXBean candidates bao gồm `BaseMXBean` và `ExtendedMXBean`; interface con `ExtendedMXBean` cụ thể hơn và được chọn. Ví dụ thứ hai xác minh đăng ký thành công, descriptor `mxbean=true` và đọc thuộc tính `Name`.
+When direct-registering `new Extended()`, the MXBean candidates include `BaseMXBean` and `ExtendedMXBean`; the subinterface `ExtendedMXBean` is more specific and is selected. The second example verifies successful registration, descriptor `mxbean=true`, and reading the `Name` attribute.
 
-### 9.3. Trường hợp nhiều MXBean unrelated bị từ chối
+### 9.3. Case where multiple unrelated MXBeans are rejected
 
 ~~~java
 public interface LeftMXBean {
@@ -371,74 +371,74 @@ public final class Ambiguous
 }
 ~~~
 
-Không có interface nào là subinterface của interface còn lại, nên **direct registration không chọn được một management interface duy nhất** và ném `NotCompliantMBeanException`. Có thể tránh mơ hồ bằng cách chọn một interface quản trị thống nhất hoặc explicit wrapper `StandardMBean(impl, chosenInterface, true)` khi phù hợp; đừng tùy tiện export mọi method.
+Neither interface is a subinterface of the other, so **direct registration cannot select a unique management interface** and throws `NotCompliantMBeanException`. Ambiguity can be avoided by choosing a unified management interface or using an explicit wrapper `StandardMBean(impl, chosenInterface, true)` where appropriate; do not arbitrarily export all methods.
 
-## 10. `StandardMBean` wrapper: hai và ba tham số khác nhau
+## 10. `StandardMBean` wrapper: two vs. three arguments differ
 
-Một nhầm lẫn thực tế đã được kiểm thử trên JDK24:
+A practical confusion verified on JDK24:
 
 ~~~java
 StandardMBean standard =
         new StandardMBean(new Cache(), CacheMXBean.class);
 ~~~
 
-Mặc dù interface tên `CacheMXBean` được `JMX.isMXBeanInterface(...)` nhận, constructor **hai tham số** trên tạo **Standard MBean** wrapper theo JavaDoc. Descriptor `mxbean` là false trong kiểm thử.
+Even though `CacheMXBean` is recognized by `JMX.isMXBeanInterface(...)`, the **two-argument** constructor above creates a **Standard MBean** wrapper per the Javadoc. The `mxbean` descriptor is false in testing.
 
-Để explicit tạo **MXBean** wrapper:
+To explicitly create an **MXBean** wrapper:
 
 ~~~java
 StandardMBean mxbean =
         new StandardMBean(new Cache(), CacheMXBean.class, true);
 ~~~
 
-`true` là tham số `isMXBean`. Khi đó JMX làm **MXBean mapping**; chẳng hạn `List<String>` được xuất qua OpenData như `String[]`.
+`true` is the `isMXBean` parameter. JMX then applies **MXBean mapping**; for instance, `List<String>` is exposed via OpenData as `String[]`.
 
-| Cách tạo/đăng ký | Hành vi cần nhớ |
+| Creation/registration style | Behavior to remember |
 | --- | --- |
-| `server.registerMBean(new Cache(), name)` | Direct classification: kiểm Dynamic/Standard naming rồi tìm MXBean candidates |
-| `new StandardMBean(new Cache(), CacheMXBean.class)` | **Standard MBean wrapper** (hai tham số) |
+| `server.registerMBean(new Cache(), name)` | Direct classification: checks Dynamic/Standard naming, then finds MXBean candidates |
+| `new StandardMBean(new Cache(), CacheMXBean.class)` | **Standard MBean wrapper** (two arguments) |
 | `new StandardMBean(new Cache(), CacheMXBean.class, false)` | **Standard MBean wrapper** |
 | `new StandardMBean(new Cache(), CacheMXBean.class, true)` | **MXBean wrapper** |
-| `new StandardMBean(new Legacy(), LegacyMXBean.class)` với `@MXBean(false)` | Standard MBean wrapper phù hợp opt-out |
-| `new StandardMBean(new Legacy(), LegacyMXBean.class, true)` | Ép explicit MXBean semantics nếu contract/type mapping hợp lệ |
+| `new StandardMBean(new Legacy(), LegacyMXBean.class)` with `@MXBean(false)` | Standard MBean wrapper matching opt-out |
+| `new StandardMBean(new Legacy(), LegacyMXBean.class, true)` | Forces explicit MXBean semantics if contract/type mapping is valid |
 
-Các snippets yêu cầu `Cache`/`Legacy` classes và interface tương ứng từ chương trình ở mục 14. Không copy từng dòng vào source chưa có definitions rồi kỳ vọng biên dịch độc lập.
+These snippets require the `Cache`/`Legacy` classes and corresponding interfaces from the program in section 14. Do not copy individual lines into a file without definitions and expect standalone compilation.
 
-### 10.1. Khi nào dùng StandardMBean wrapper?
+### 10.1. When to use the `StandardMBean` wrapper?
 
-- Tên implementation class không theo direct naming convention, nhưng interface quản trị rõ ràng.
-- Muốn chọn đúng **một** interface khi object implements nhiều interfaces.
-- Muốn tường minh Standard vs MXBean semantics bằng `isMXBean`.
-- Muốn custom MBeanInfo/descriptions qua subclass `StandardMBean` theo API phù hợp.
-- Muốn tránh phụ thuộc vào auto-selection khi hệ thống có nhiều hợp đồng quản trị.
+- The implementation class name does not follow the direct naming convention, yet the management interface is clear.
+- You want to select **exactly one** interface when an object implements multiple interfaces.
+- You want explicit Standard vs. MXBean semantics via `isMXBean`.
+- You want custom MBeanInfo/descriptions by subclassing `StandardMBean` using the appropriate API.
+- You want to avoid relying on auto-selection when the system has multiple management contracts.
 
-Tuy wrapper là `DynamicMBean`, `StandardMBean` ở đây **không phải một API cũ bị thay thế**; nó vẫn là công cụ được Java SE 26 hỗ trợ.
+Although the wrapper is a `DynamicMBean`, `StandardMBean` here is **not a deprecated legacy API**; it remains supported in Java SE 26.
 
-### 10.2. Constructor không tự làm điều mà application phải làm
+### 10.2. The constructor does not do what the application must do
 
-Wrapper chỉ quyết định cách export management interface; nó không tạo TCP listener, không bật JMX remote và không tự cấp authentication. Tất cả điều đó là phần riêng của triển khai quản trị/monitoring.
+The wrapper only controls how the management interface is exported; it does not create a TCP listener, enable remote JMX, or provide authentication. All of that is a separate part of management/monitoring deployment.
 
-## 11. MXBean compliance: Java type phải chuyển sang OpenType
+## 11. MXBean compliance: Java types must convert to OpenType
 
-Khác biệt lớn nhất giữa MXBean và Standard MBean là **Open Types**. MXBean được thiết kế để công cụ tổng quát có thể đọc dữ liệu mà không tải classes riêng của ứng dụng. JMX định nghĩa cách ánh xạ types, ví dụ:
+The biggest difference between MXBean and Standard MBean is **Open Types**. MXBean is designed so generic tools can read data without loading application-specific classes. JMX defines type mappings, for example:
 
-| Java type trong interface | OpenData tương ứng | Ghi chú |
+| Java type in interface | Corresponding OpenData | Notes |
 | --- | --- | --- |
-| `int`, `long`, `boolean` | `SimpleType.INTEGER/LONG/BOOLEAN` và boxed Java values | Dữ liệu primitive |
-| `String` | `SimpleType.STRING` | Kiểu trực tiếp |
-| `ObjectName` | `SimpleType.OBJECTNAME` | Tham chiếu MBean |
-| `String[]` | `ArrayType` | Mảng |
-| `List<String>` | `String[]` dưới `ArrayType(SimpleType.STRING)` | Đã kiểm bằng `MBeanServer.getAttribute` |
-| `Set<String>` | Open array representation | Quản lý semantics/reconstruction |
-| `enum` | `String` | Tên enum |
-| `Map<K,V>` có K,V hợp lệ | `TabularData` | Key và value phải mappable |
-| Một Java record/bean đủ điều kiện | `CompositeData` | Phụ thuộc mapping/reconstruction rules |
-| Một MXBean interface reference | `ObjectName` | Subject to MXBean reference rules |
-| `Object` tùy ý | **Không tự có mapping hợp lệ** | Không nên export làm arbitrary Object |
+| `int`, `long`, `boolean` | `SimpleType.INTEGER/LONG/BOOLEAN` and boxed Java values | Primitive data |
+| `String` | `SimpleType.STRING` | Direct type |
+| `ObjectName` | `SimpleType.OBJECTNAME` | MBean reference |
+| `String[]` | `ArrayType` | Array |
+| `List<String>` | `String[]` under `ArrayType(SimpleType.STRING)` | Verified with `MBeanServer.getAttribute` |
+| `Set<String>` | Open array representation | Manage semantics/reconstruction |
+| `enum` | `String` | Enum name |
+| `Map<K,V>` with valid K,V | `TabularData` | Keys and values must be mappable |
+| Eligible Java record/bean | `CompositeData` | Subject to mapping/reconstruction rules |
+| MXBean interface reference | `ObjectName` | Subject to MXBean reference rules |
+| Arbitrary `Object` | **No valid automatic mapping** | Should not be exported as an arbitrary Object |
 
-**Type mapping** cũng xét **reconstructibility**: khi client gửi parameter qua proxy, MXBean phải tái tạo được giá trị Java từ OpenData; phía client proxy cần reconstruction cho return types khi đọc. Không tự suy luận rằng mọi `List<MyCustomType>`/`Map<Object,Object>` đều hoạt động.
+**Type mapping** also evaluates **reconstructibility**: when a client sends a parameter via a proxy, MXBean must be able to reconstruct the Java value from OpenData; client-side proxies need reconstruction for return types when reading. Do not assume every `List<MyCustomType>` or `Map<Object,Object>` will work.
 
-### 11.1. Ví dụ `List<String>`: bằng chứng OpenType
+### 11.1. `List<String>` example: OpenType proof
 
 Interface:
 
@@ -448,14 +448,14 @@ public interface CacheMXBean {
 }
 ~~~
 
-Implementation trả `List.of("alpha", "beta")`. Với **MXBean đã đăng ký**, gọi:
+The implementation returns `List.of("alpha", "beta")`. With a **registered MXBean**, calling:
 
 ~~~java
 Object raw = server.getAttribute(name, "Tags");
 boolean isOpen = raw instanceof String[];
 ~~~
 
-Test nhận `isOpen == true`. Với typed MXBean proxy:
+The test receives `isOpen == true`. With a typed MXBean proxy:
 
 ~~~java
 CacheMXBean proxy =
@@ -464,9 +464,9 @@ CacheMXBean proxy =
 List<String> tags = proxy.getTags();
 ~~~
 
-Proxy ánh xạ dữ liệu từ `String[]` về `List<String>` theo contract. **Standard MBean** wrapper hai tham số không áp MXBean OpenType conversion theo cùng cách; điều này có thể làm các công cụ remote/generic gặp vấn đề với model-specific Java objects.
+The proxy maps the data back from `String[]` to `List<String>` per the contract. A two-argument **Standard MBean** wrapper does not apply MXBean OpenType conversion in the same way; this can cause issues for remote/generic tools encountering model-specific Java objects.
 
-### 11.2. Hậu tố tên đúng nhưng type mapping vẫn sai
+### 11.2. Valid name suffix, yet still invalid type mapping
 
 ~~~java
 public interface InvalidTypeMXBean {
@@ -474,25 +474,25 @@ public interface InvalidTypeMXBean {
 }
 ~~~
 
-Hậu tố và visibility đúng; nhưng một `Object` tùy ý không có MXBean OpenType mapping tổng quát. Khi thử tạo wrapper rõ ràng:
+The suffix and visibility are valid; however, an arbitrary `Object` has no general MXBean OpenType mapping. When attempting to build an explicit wrapper:
 
 ~~~java
 new StandardMBean(
         new InvalidType(), InvalidTypeMXBean.class, true);
 ~~~
 
-JDK24 đã ném `IllegalArgumentException` trong thử nghiệm vì không thể xây interface MXBean compliance hợp lệ. Đây là lý do **viết unit test cho việc đăng ký/construct wrapper**, không chỉ kiểm tên.
+JDK24 threw `IllegalArgumentException` in testing because a compliant MXBean interface could not be constructed. That is why you should **write unit tests for registration/wrapper construction**, not just name checks.
 
 ### 11.3. Getter/setter/operation naming rules
 
-JMX coi interface methods theo các pattern sau:
+JMX interprets interface methods according to these patterns:
 
-- `T getN()`: thuộc tính readable tên `N`.
-- `boolean isN()`: thuộc tính boolean readable tên `N`.
-- `void setN(T value)`: thuộc tính writable tên `N`.
-- Các methods khác: JMX operations, như `void clear()`.
+- `T getN()`: readable attribute named `N`.
+- `boolean isN()`: readable boolean attribute named `N`.
+- `void setN(T value)`: writable attribute named `N`.
+- Other methods: JMX operations, such as `void clear()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface CacheMXBean {
@@ -503,18 +503,18 @@ public interface CacheMXBean {
 }
 ~~~
 
-Như vậy expose attributes `Size` (read-only), `Enabled` (read/write) và operation `clear`.
+This exposes attributes `Size` (read-only), `Enabled` (read/write), and operation `clear`.
 
-Không tạo hai getters có cùng attribute name nhưng return types mâu thuẫn; getter/setter cho cùng attribute cần type tương thích theo JMX rules. Tránh overload methods khiến operation signatures khó quản trị; validate contract khi triển khai.
+Do not define two getters with the same attribute name and conflicting return types; getter/setter for the same attribute must have compatible types per JMX rules. Avoid overloaded methods that complicate operation signatures; validate the contract during implementation.
 
-## 12. Đừng nhầm `JMX.isMXBeanInterface` với descriptor `mxbean`
+## 12. Do not confuse `JMX.isMXBeanInterface` with the `mxbean` descriptor
 
-Hai thứ phục vụ mục đích khác nhau:
+The two serve different purposes:
 
-- `JMX.isMXBeanInterface(Some.class)` hỏi **interface class này có được nhận diện theo quy tắc MXBean không?**
-- `server.getMBeanInfo(name).getDescriptor().getFieldValue(JMX.MXBEAN_FIELD)` hỏi **instance đã đăng ký có metadata thể hiện là MXBean không?**
+- `JMX.isMXBeanInterface(Some.class)` asks **is this interface class recognized under MXBean rules?**
+- `server.getMBeanInfo(name).getDescriptor().getFieldValue(JMX.MXBEAN_FIELD)` asks **does the registered instance have metadata indicating it is an MXBean?**
 
-Để kiểm tra instance:
+To check an instance:
 
 ~~~java
 Object raw = server.getMBeanInfo(name)
@@ -525,9 +525,9 @@ boolean actualMxBean =
         Boolean.parseBoolean(String.valueOf(raw));
 ~~~
 
-`JMX.MXBEAN_FIELD` là hằng chuỗi của tên descriptor field `mxbean`. Đừng so cứng kiểu trả về luôn là `Boolean` hoặc luôn là `String` khi đọc descriptor của các providers khác nhau; nên validate metadata theo contract/app.
+`JMX.MXBEAN_FIELD` is the string constant for the descriptor field name `mxbean`. Do not hardcode an assumption that the return type is always `Boolean` or always `String` when reading descriptors across different providers; validate metadata according to the contract/application.
 
-### 12.1. Tại sao test hai tham số cho kết quả khác?
+### 12.1. Why did the two-argument test produce a different result?
 
 ~~~text
 JMX.isMXBeanInterface(CacheMXBean.class)
@@ -544,11 +544,11 @@ server.registerMBean(new Cache(), name)
         when no Dynamic/Standard pattern wins
 ~~~
 
-Tất cả 4 kết quả đã được kiểm bằng runnable program. Đây không phải mâu thuẫn API; các method làm **những công việc khác nhau**.
+All 4 results have been verified by a runnable program. This is not an API contradiction; the methods perform **different jobs**.
 
-## 13. Truy cập MBean qua đúng loại proxy
+## 13. Accessing an MBean through the right proxy type
 
-Với một MXBean đã đăng ký:
+For a registered MXBean:
 
 ~~~java
 CacheMXBean proxy =
@@ -559,7 +559,7 @@ List<String> values = proxy.getTags();
 proxy.clear();
 ~~~
 
-Với Standard MBean:
+For a Standard MBean:
 
 ~~~java
 LegacyMXBean proxy =
@@ -568,44 +568,44 @@ LegacyMXBean proxy =
 String value = proxy.getValue();
 ~~~
 
-`LegacyMXBean` cố ý có `@MXBean(false)` nhưng tên vẫn mang suffix. Nó được wrap thành Standard MBean để ví dụ cho thấy **khi chọn proxy, hãy dựa vào registered semantics**, không chỉ tên interface.
+`LegacyMXBean` intentionally has `@MXBean(false)` while keeping the suffix. It is wrapped as a Standard MBean in the example to show that **when choosing a proxy, rely on registered semantics**, not just the interface name.
 
-Một số cặp proxy/attribute với types đơn giản có thể tình cờ hoạt động dù bạn dùng nhầm helper; không suy ra rằng dùng sai proxy type luôn phát sinh exception. Với complex OpenData mapping, sự khác biệt có thể dẫn tới lỗi chuyển kiểu và contract sai. Hãy đăng ký, kiểm descriptor và dùng proxy tương ứng.
+Some proxy/attribute pairs with simple types may happen to work even if you use the wrong helper; do not conclude that using the wrong proxy type always raises an exception. With complex OpenData mapping, the difference can cause type conversion errors and broken contracts. Register, inspect the descriptor, and use the matching proxy.
 
-### 13.1. MBeanServer không tự mở kết nối mạng
+### 13.1. MBeanServer does not automatically open network connections
 
-Trong demo:
+In the demo:
 
 ~~~java
 MBeanServer server =
         MBeanServerFactory.createMBeanServer("demo");
 ~~~
 
-Đây là **MBeanServer trong process**; tên domain `demo` không phải URL/host. `JMX.newMXBeanProxy(server,...)` tạo typed proxy nói chuyện với `MBeanServerConnection` tại chỗ.
+This is an **in-process MBeanServer**; the domain name `demo` is not a URL/host. `JMX.newMXBeanProxy(server,...)` creates a typed proxy talking to the local `MBeanServerConnection`.
 
-**Không có JMX remote connector nào được tạo** nếu code không tự setup connector/port. Remote JMX management là cấu hình riêng; không nên mở management interface không có TLS/authentication/authorization.
+**No JMX remote connector is created** unless code explicitly sets up a connector/port. Remote JMX management is a separate configuration; never expose a management interface without TLS/authentication/authorization.
 
-## 14. Chương trình đầy đủ #1 — nhận diện và đăng ký MXBean
+## 14. Complete Program #1 — MXBean recognition and registration
 
-### 14.1. Mục tiêu kiểm thử
+### 14.1. Test objectives
 
-File `MxBeanRecognitionDemo.java` hoạt động độc lập trên Java 17+:
+The file `MxBeanRecognitionDemo.java` runs standalone on Java 17+:
 
-1. Kiểm tất cả 8 quy tắc nhận diện `JMX.isMXBeanInterface`.
-2. Tạo MBeanServer trong JVM, **không mở JMX remote**.
-3. Đăng ký `CacheMXBean` qua `StandardMBean(...,true)`, kiểm descriptor.
-4. Đăng ký wrapper hai tham số cho cùng interface, chứng minh đó là Standard MBean.
-5. Direct-register `new Cache()`, cho JMX tự phát hiện MXBean.
-6. Đọc `List<String>` qua `MBeanServer.getAttribute` và nhận `String[]` OpenData.
-7. Dùng MXBean typed proxy để đọc Size, Tags và gọi clear.
-8. Đăng ký interface annotation không có suffix bằng explicit MXBean wrapper.
-9. Đăng ký `@MXBean(false)` interface thành Standard MBean và dùng Standard proxy.
-10. Thử một interface có return type `Object` không thể chuyển đổi.
-11. Unregister mọi demo MBean và release MBeanServer trong `finally`.
+1. Tests all 8 `JMX.isMXBeanInterface` recognition rules.
+2. Creates an in-JVM MBeanServer, **without opening remote JMX**.
+3. Registers `CacheMXBean` via `StandardMBean(...,true)`, checking the descriptor.
+4. Registers the two-argument wrapper for the same interface, proving it is a Standard MBean.
+5. Direct-registers `new Cache()`, letting JMX auto-detect the MXBean.
+6. Reads `List<String>` via `MBeanServer.getAttribute` and receives `String[]` OpenData.
+7. Uses a typed MXBean proxy to read Size, Tags, and invoke clear.
+8. Registers an annotated interface without suffix using an explicit MXBean wrapper.
+9. Registers the `@MXBean(false)` interface as a Standard MBean and uses a Standard proxy.
+10. Attempts an interface with an unconvertible `Object` return type.
+11. Unregisters all demo MBeans and releases the MBeanServer in `finally`.
 
-Mọi dữ liệu là giả lập trong memory. Không sử dụng `ManagementFactory.getPlatformMBeanServer()` để tránh thay registry dùng chung của JVM; không tạo JMX remote connection.
+All data is mocked in memory. It avoids `ManagementFactory.getPlatformMBeanServer()` so it does not alter the JVM's shared registry, and creates no JMX remote connection.
 
-### 14.2. Mã nguồn `MxBeanRecognitionDemo.java`
+### 14.2. Source code `MxBeanRecognitionDemo.java`
 
 ~~~java
 import java.util.List;
@@ -814,18 +814,18 @@ public final class MxBeanRecognitionDemo {
 }
 ~~~
 
-### 14.3. Lệnh chạy
+### 14.3. Run commands
 
-Lưu đúng tên file `MxBeanRecognitionDemo.java`:
+Save with the exact filename `MxBeanRecognitionDemo.java`:
 
 ~~~sh
 javac --release 17 MxBeanRecognitionDemo.java
 java MxBeanRecognitionDemo
 ~~~
 
-Không cần thư viện ngoài hoặc JMX remote. Test đã biên dịch qua `javac --release 17` trên JDK24 và chạy thành công.
+No external libraries or remote JMX required. The test compiled with `javac --release 17` on JDK24 and ran successfully.
 
-**Stdout chính xác gồm 18 dòng:**
+**Exact 18-line stdout:**
 
 ~~~text
 Public suffix MXBean: true
@@ -848,29 +848,29 @@ Temporary MBeanServer released: true
 No JMX remote connector opened: true
 ~~~
 
-### 14.4. Diễn giải kết quả theo từng nhóm
+### 14.4. Interpreting results by group
 
-**8 dòng đầu:** Quy tắc interface: suffix/annotation true được nhận; annotation false, interface không public, class thường và child interface không tự có annotation/suffix không được nhận.
+**First 8 lines:** Interface rules: suffix/annotation true are recognized; annotation false, non-public interfaces, concrete classes, and child interfaces without their own annotation/suffix are not recognized.
 
-**Explicit wrapper và two-arg wrapper:** Cùng một `CacheMXBean` nhưng `StandardMBean(..., true)` tạo MXBean; `StandardMBean(object, interface)` tạo Standard MBean. Đây là bằng chứng **tên hợp lệ không tự áp cho mọi wrapper constructor**.
+**Explicit wrapper and two-arg wrapper:** With the same `CacheMXBean`, `StandardMBean(..., true)` creates an MXBean; `StandardMBean(object, interface)` creates a Standard MBean. This proves **a valid name does not automatically apply MXBean semantics to every wrapper constructor**.
 
-**Direct registration:** Khi gọi `registerMBean(new Cache(), name)`, implementation class `Cache` không có Standard MBean interface `CacheMBean`, nhưng implements một MXBean interface `CacheMXBean`, nên auto-detection chọn MXBean.
+**Direct registration:** When calling `registerMBean(new Cache(), name)`, the implementation class `Cache` has no Standard MBean interface `CacheMBean`, yet implements an MXBean interface `CacheMXBean`, so auto-detection chooses MXBean.
 
-**List mapping:** `List<String>` trong Java interface được MBeanServer hiển thị thành `String[]`, đúng OpenType; typed proxy chuyển lại thành `List<String>`.
+**List mapping:** `List<String>` on the Java interface is exposed by MBeanServer as `String[]`, a valid OpenType; the typed proxy converts it back into `List<String>`.
 
-**@MXBean without suffix:** `ServiceView` được wrap với `true` và đăng ký thành MXBean thành công; getter `getMode()` trả `Mode`.
+**@MXBean without suffix:** `ServiceView` is wrapped with `true` and successfully registered as an MXBean; getter `getMode()` returns `Mode`.
 
-**Opt-out Standard MBean:** `LegacyMXBean` bị `@MXBean(false)` loại khỏi auto-recognition, nhưng vẫn là một Java interface hợp lệ để `StandardMBean` wrapper xuất như Standard; cần `newMBeanProxy` khi muốn theo Standard semantics.
+**Opt-out Standard MBean:** `LegacyMXBean` is excluded from auto-recognition by `@MXBean(false)`, yet remains a valid Java interface for `StandardMBean` wrapper to export as Standard; `newMBeanProxy` should be used to follow Standard semantics.
 
-**Invalid Java type:** `Object getAnything()` không tự ánh xạ thành một OpenType tùy ý, nên constructor yêu cầu MXBean semantics bị từ chối.
+**Invalid Java type:** `Object getAnything()` cannot be automatically mapped to an arbitrary OpenType, so the constructor requesting MXBean semantics is rejected.
 
-**Cleanup:** Demo dùng MBeanServer tạm, unregister trong `finally` và release server, không chạm tới platform MBeanServer hay JMX remote configuration.
+**Cleanup:** The demo uses a temporary MBeanServer, unregisters in `finally`, and releases the server without touching the platform MBeanServer or remote JMX configuration.
 
-## 15. Chương trình đầy đủ #2 — thứ tự ưu tiên và nhiều candidates
+## 15. Complete Program #2 — precedence order and multiple candidates
 
-Ví dụ `MxBeanSelectionDemo.java` bổ sung các quy tắc mà `JMX.isMXBeanInterface` đơn lẻ không thể chứng minh: ưu tiên Standard naming khi direct register; chọn interface con cụ thể nhất; reject nhiều MXBeans không có quan hệ kế thừa; explicit wrapper `isMXBean=true`.
+The example `MxBeanSelectionDemo.java` covers rules that `JMX.isMXBeanInterface` alone cannot demonstrate: Standard naming precedence during direct registration; selecting the most specific subinterface; rejecting multiple unrelated MXBeans; and explicit wrapper `isMXBean=true`.
 
-### 15.1. Mã nguồn `MxBeanSelectionDemo.java`
+### 15.1. Source code `MxBeanSelectionDemo.java`
 
 ~~~java
 import javax.management.JMX;
@@ -1013,14 +1013,14 @@ public final class MxBeanSelectionDemo {
 }
 ~~~
 
-### 15.2. Biên dịch và đầu ra
+### 15.2. Compilation and output
 
 ~~~sh
 javac --release 17 MxBeanSelectionDemo.java
 java MxBeanSelectionDemo
 ~~~
 
-**Stdout chính xác**, đã kiểm bằng Java17 source compatibility trên JDK24:
+**Exact stdout**, verified with Java17 source compatibility on JDK24:
 
 ~~~text
 Standard MBean name takes precedence: true
@@ -1030,21 +1030,21 @@ Explicit isMXBean=true overrides auto opt-out: true
 All demo registrations cleaned: true
 ~~~
 
-Các test này cho thấy **quy tắc chọn implementation khi đăng ký** là tầng khác với `JMX.isMXBeanInterface`. Một interface đơn lẻ có thể là MXBean candidate nhưng object implements nhiều candidates khác nhau sẽ không đăng ký tự động được nếu không có một candidate con cụ thể nhất.
+These tests show that **implementation selection rules during registration** are a separate layer from `JMX.isMXBeanInterface`. A single interface may be an MXBean candidate, yet an object implementing multiple different candidates cannot be auto-registered unless one candidate is the most specific subinterface.
 
-### 15.3. Tại sao chỉ test annotation suffix chưa đủ?
+### 15.3. Why is testing the annotation/suffix alone insufficient?
 
-Nếu chỉ viết:
+If you only write:
 
 ~~~java
 assert JMX.isMXBeanInterface(DualMXBean.class);
 ~~~
 
-Bạn có thể nhầm rằng direct-register `new Dual()` sẽ là MXBean. Trên thực tế, vì `Dual` implements `DualMBean` theo naming convention **Standard MBean** tương ứng implementation class name, nhánh Standard thắng. Phải kiểm `MBeanInfo` của object đã được đăng ký.
+You might mistakenly think direct-registering `new Dual()` produces an MXBean. In reality, because `Dual` implements `DualMBean` matching the **Standard MBean** naming convention for the implementation class name, the Standard branch wins. You must check `MBeanInfo` of the registered object.
 
-## 16. Chọn auto-detection hay explicit wrapper trong dự án thật?
+## 16. Choosing auto-detection or explicit wrapper in real projects?
 
-### 16.1. Auto-detection khi hợp đồng đơn giản
+### 16.1. Auto-detection when the contract is simple
 
 ~~~java
 server.registerMBean(
@@ -1052,9 +1052,9 @@ server.registerMBean(
         new ObjectName("example:type=Cache"));
 ~~~
 
-Đây là snippet sử dụng class `Cache` implements `CacheMXBean`. Hãy đảm bảo class không đồng thời tuân theo một Standard MBean naming pattern khác và không có nhiều MXBean candidates mơ hồ.
+This snippet uses class `Cache` implementing `CacheMXBean`. Ensure the class does not simultaneously match another Standard MBean naming pattern and does not have multiple ambiguous MXBean candidates.
 
-### 16.2. Explicit wrapper khi muốn deterministic
+### 16.2. Explicit wrapper when deterministic behavior is desired
 
 ~~~java
 server.registerMBean(
@@ -1063,185 +1063,185 @@ server.registerMBean(
         new ObjectName("example:type=Cache"));
 ~~~
 
-`true` làm rõ lựa chọn MXBean. Khi code review, người đọc có thể thấy ngay semantics mà không cần suy ngược interface names, parent interfaces hoặc ưu tiên Standard MBean naming.
+`true` makes the MXBean choice explicit. During code review, readers can immediately see the semantics without tracing back interface names, parent interfaces, or Standard MBean naming precedence.
 
-### 16.3. Lựa chọn proxy phải khớp cách đăng ký
+### 16.3. Proxy selection must match registration style
 
-- MXBean → `JMX.newMXBeanProxy(...)` khi cần typed proxy và OpenType conversions.
+- MXBean → `JMX.newMXBeanProxy(...)` when a typed proxy and OpenType conversions are needed.
 - Standard MBean → `JMX.newMBeanProxy(...)`.
-- Công cụ generic → đọc `MBeanInfo` và `Descriptor`, truy cập `MBeanServerConnection` bằng `getAttribute`/`invoke`.
+- Generic tools → read `MBeanInfo` and `Descriptor`, accessing `MBeanServerConnection` via `getAttribute`/`invoke`.
 
-Đối với MXBean có references sang MXBeans khác hoặc nested composites, kiểm kỹ mapping và type reconstruction. Không dựa vào một phép đọc `String` thành công để suy luận mọi kiểu dữ liệu sẽ hoạt động.
+For MXBeans referencing other MXBeans or nested composites, thoroughly test mapping and type reconstruction. Do not assume that because reading a `String` succeeds, every data type will work.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible cause | How to check/fix |
 | --- | --- | --- |
-| `JMX.isMXBeanInterface(...) == false` | Interface không public | Khai báo management interface public |
-| `false` dù tên chứa MXBean | Suffix không ở cuối hoặc sai chữ hoa | Đặt tên chính xác `...MXBean` |
-| `false` dù tên kết thúc MXBean | Có `@MXBean(false)` | Kiểm annotation rõ ràng |
-| `false` trên interface con | Annotation cha không tự đánh dấu interface con | Gắn annotation/convention cho con |
-| `false` trên class | Đối số không phải interface | Truyền `SomeMXBean.class` |
-| `NullPointerException` | Truyền null cho JMX.isMXBeanInterface | Không truyền null |
-| Instance có descriptor `mxbean=false` | Đăng ký Standard MBean, hai-arg wrapper hoặc Standard priority | Kiểm cách đăng ký và constructor flag |
-| Direct registration chọn Standard | Implementation phù hợp `ClassNameMBean` | Dùng explicit MXBean wrapper nếu muốn |
-| Direct registration bị từ chối | Multiple unrelated MXBeans | Chọn interface cụ thể nhất hoặc explicit wrapper |
-| Direct registration bị từ chối | Không có management interface hợp lệ | Kiểm public interface và convention |
-| Wrapper không tạo được | Object không implements interface đã chọn | Sửa contract/class |
-| MXBean construction ném lỗi | Java method type không OpenType-mappable | Thiết kế DTO/record/collection có mapping hợp lệ |
-| Getter/attribute không xuất hiện | Tên method sai `getN/isN/setN` hoặc interface chọn sai | Xem MBeanInfo attributes/operations |
-| Client nhận `String[]` thay vì List | Đọc raw OpenData MXBean | Dùng typed MXBean proxy hoặc xử lý OpenData |
-| Proxy lỗi conversion | Proxy type không khớp registered MXBean/Standard, type reconstruction sai | Kiểm descriptor và mapping |
-| Standard MBean xuất custom object khó dùng remote | Không có OpenData conversion | Chuyển sang MXBean hợp lệ |
-| Registered ObjectName trùng | Đã có MBean cùng tên | Unregister/đặt ObjectName unique theo policy |
-| MBeanServer vẫn giữ object sau test | Quên unregister | `finally` + `unregisterMBean` |
-| Kiểm nhầm platform server | Dùng ManagementFactory.getPlatformMBeanServer ngoài ý muốn | Dùng MBeanServerFactory tạo local test server |
-| Remote JMX không truy cập được | Chưa thiết lập JMX connector | Local registration không mở remote endpoint |
-| Remote JMX bị lộ | Mở connector không có auth/TLS/network ACL | Bảo vệ management port, phân quyền |
+| `JMX.isMXBeanInterface(...) == false` | Interface is not public | Declare management interface `public` |
+| `false` even though name contains MXBean | Suffix not at end or wrong case | Name strictly `...MXBean` |
+| `false` even though name ends with MXBean | Has `@MXBean(false)` | Check annotations explicitly |
+| `false` on subinterface | Parent annotation does not auto-mark subinterface | Add annotation/convention on child |
+| `false` on class | Argument is not an interface | Pass `SomeMXBean.class` |
+| `NullPointerException` | Passed null to `JMX.isMXBeanInterface` | Do not pass null |
+| Instance has descriptor `mxbean=false` | Registered as Standard MBean, two-arg wrapper, or Standard priority | Check registration mode and constructor flag |
+| Direct registration selects Standard | Implementation matches `ClassNameMBean` | Use explicit MXBean wrapper if desired |
+| Direct registration rejected | Multiple unrelated MXBeans | Select most specific interface or explicit wrapper |
+| Direct registration rejected | No valid management interface | Check public interface and convention |
+| Wrapper cannot be created | Object does not implement selected interface | Fix contract/class |
+| MXBean construction throws | Java method type is not OpenType-mappable | Design DTO/record/collection with valid mapping |
+| Getter/attribute missing | Wrong `getN/isN/setN` naming or wrong interface selected | Inspect `MBeanInfo` attributes/operations |
+| Client receives `String[]` instead of List | Reading raw OpenData MXBean | Use typed MXBean proxy or handle OpenData |
+| Proxy conversion error | Proxy type mismatches registered MXBean/Standard, or reconstruction fails | Check descriptor and mapping |
+| Standard MBean exports custom object hard to use remotely | No OpenData conversion | Switch to a valid MXBean |
+| Duplicate registered ObjectName | MBean with same name already exists | Unregister / enforce unique ObjectName per policy |
+| MBeanServer still retains object after test | Forgot to unregister | `finally` + `unregisterMBean` |
+| Checked wrong platform server | Unintentionally used `ManagementFactory.getPlatformMBeanServer` | Use `MBeanServerFactory` to create a local test server |
+| Remote JMX unreachable | No JMX connector configured | Local registration does not open remote endpoint |
+| Remote JMX exposed | Connector opened without auth/TLS/network ACL | Secure management port, enforce authorization |
 
-**Lưu ý exception:** Trong test, explicit `StandardMBean(..., true)` với kiểu không mappable báo `IllegalArgumentException`. Direct `MBeanServer.registerMBean` với interface mơ hồ báo `NotCompliantMBeanException`. Tên exception chính xác và thời điểm lỗi còn phụ thuộc đường API, provider/JDK; đừng dùng một loại exception duy nhất làm tiêu chí quyết định policy.
+**Exception note:** In testing, explicit `StandardMBean(..., true)` with an unmappable type reports `IllegalArgumentException`. Direct `MBeanServer.registerMBean` with ambiguous interfaces reports `NotCompliantMBeanException`. The exact exception class and failure timing depend on the API path and provider/JDK; do not rely on a single exception type as a policy decision trigger.
 
-## 18. An toàn khi sử dụng MXBean: nhận diện không phải access control
+## 18. Safety when using MXBeans: recognition is not access control
 
-MXBean là **management interface**. Một getter hoặc operation được export có thể tiết lộ dữ liệu hoặc thực hiện hành động, ví dụ reset counters, flush cache, thay config. Hãy:
+An MXBean is a **management interface**. An exported getter or operation can expose data or perform actions such as resetting counters, flushing caches, or changing configs. Ensure you:
 
-1. Chỉ export attributes/operations được phê duyệt; không đưa secrets, credentials, access tokens, raw customer data.
-2. Phân biệt read-only metrics với operations gây side effects.
-3. Nếu dùng `MBeanServer` từ các modules trong cùng JVM, hiểu phạm vi truy cập nội bộ; đừng coi suffix tên là security boundary.
-4. Không mở JMX remote connector công khai nếu chưa có authentication, authorization, TLS và network ACL.
-5. Không cho client tùy ý chọn `ObjectName` hoặc operation name mà không có kiểm tra quyền ở service layer.
-6. Chú ý DoS: expensive getters/operations có thể gây tắc nghẽn JMX monitoring threads.
-7. Không trả về mutable internal collections khiến state bị lộ hoặc bị thay đổi ngoài contract; MXBean OpenData mapping là chuyển kiểu, **không tự là chính sách bảo mật**.
-8. Khi export cấu trúc phức tạp, kiểm các fields/keys có tiết lộ topology, dữ liệu nội bộ hoặc thông tin nhận dạng người dùng hay không.
-9. Đóng unregister/connection resources trong shutdown/test lifecycle; không tạo tràn MBean instances.
+1. Export only approved attributes/operations; never include secrets, credentials, access tokens, or raw customer data.
+2. Separate read-only metrics from operations with side effects.
+3. If `MBeanServer` is shared across modules in the same JVM, understand internal access scope; never treat a name suffix as a security boundary.
+4. Never open a public JMX remote connector without authentication, authorization, TLS, and network ACLs.
+5. Never let clients arbitrarily choose `ObjectName` or operation names without service-layer authorization checks.
+6. Watch out for DoS: expensive getters/operations can stall JMX monitoring threads.
+7. Never return mutable internal collections that expose state or allow out-of-contract mutation; MXBean OpenData mapping is type conversion, **not a security policy itself**.
+8. When exporting complex structures, check whether fields/keys leak topology, internal data, or user identifiers.
+9. Unregister/close connection resources in shutdown/test lifecycles; do not create unbounded MBean instances.
 
-**`@MXBean(false)` không bảo vệ một interface khỏi đăng ký theo `StandardMBean(..., true)` nếu caller có quyền làm vậy.** Để hạn chế access phải dùng quản lý MBeanServer/connector và authorization, không dựa vào annotation naming.
+**`@MXBean(false)` does not stop a caller from creating a `StandardMBean(..., true)` wrapper if the caller has permission to do so.** Restricting access requires MBeanServer/connector governance and authorization, not annotation naming.
 
-## 19. Test matrix nên có cho nhận diện MXBean
+## 19. Recommended test matrix for MXBean recognition
 
-| Trường hợp | Thiết kế test | Kết quả mong đợi |
+| Case | Test design | Expected result |
 | --- | --- | --- |
-| Public interface có suffix | `CacheMXBean` | `isMXBeanInterface == true` |
-| Public interface có `@MXBean` | `ServiceView` | `true` |
-| Public interface có `@MXBean(true)` | `ActiveView` | `true` |
-| Public interface có `@MXBean(false)` và suffix | `LegacyMXBean` | `false` |
-| Public interface không suffix/annotation | `OrdinaryView` | `false` |
-| Interface không public có suffix | `HiddenMXBean` | `false` |
+| Public interface with suffix | `CacheMXBean` | `isMXBeanInterface == true` |
+| Public interface with `@MXBean` | `ServiceView` | `true` |
+| Public interface with `@MXBean(true)` | `ActiveView` | `true` |
+| Public interface with `@MXBean(false)` and suffix | `LegacyMXBean` | `false` |
+| Public interface without suffix/annotation | `OrdinaryView` | `false` |
+| Non-public interface with suffix | `HiddenMXBean` | `false` |
 | Concrete class | `NotAnInterface.class` | `false` |
-| Interface con không annotation/suffix | `ChildView` extends annotated | `false` với chính ChildView |
+| Subinterface without annotation/suffix | `ChildView` extends annotated | `false` for `ChildView` itself |
 | Null Class argument | `JMX.isMXBeanInterface(null)` | `NullPointerException` |
-| Direct register một MXBean candidate | `new Cache()` | Descriptor MXBean true |
-| Direct register class có Standard pattern | `Dual implements DualMBean, DualMXBean` | Standard được chọn |
-| Direct register nhiều candidates có subtype | `ExtendedMXBean extends BaseMXBean` | Chọn subtype |
-| Direct register nhiều unrelated candidates | `LeftMXBean + RightMXBean` | `NotCompliantMBeanException` |
+| Direct register single MXBean candidate | `new Cache()` | MXBean descriptor true |
+| Direct register class with Standard pattern | `Dual implements DualMBean, DualMXBean` | Standard selected |
+| Direct register multiple candidates with subtype | `ExtendedMXBean extends BaseMXBean` | Subtype selected |
+| Direct register multiple unrelated candidates | `LeftMXBean + RightMXBean` | `NotCompliantMBeanException` |
 | Two-argument wrapper | `new StandardMBean(cache, CacheMXBean.class)` | Standard descriptor |
 | Explicit MXBean wrapper | `new StandardMBean(cache, CacheMXBean.class, true)` | MXBean descriptor |
-| Explicit opt-out override | `@MXBean(false)` nhưng wrapper flag true | MXBean nếu types hợp lệ |
-| Standard opt-out registration | `new StandardMBean(legacy, LegacyMXBean.class)` | Standard proxy đọc được |
+| Explicit opt-out override | `@MXBean(false)` with wrapper flag true | MXBean if types valid |
+| Standard opt-out registration | `new StandardMBean(legacy, LegacyMXBean.class)` | Readable via Standard proxy |
 | OpenType mapping | `List<String> getTags()` | Raw `String[]`, typed proxy `List<String>` |
-| Unsupported type | `Object getAnything()` | MXBean construction bị từ chối |
+| Unsupported type | `Object getAnything()` | MXBean construction rejected |
 | Getter naming | `getSize()` | Attribute `Size` |
 | Operation naming | `clear()` | Operation `clear` |
-| Proxy semantics | `JMX.newMXBeanProxy` | Đọc và gọi operation đúng |
-| Descriptor metadata | `JMX.MXBEAN_FIELD` | Nhận diện loại đã đăng ký |
-| Existing ObjectName | Đăng ký trùng | Reject/handle already-exists |
-| Cleanup | `unregisterMBean`/release | Không để dư demo MBeans |
-| Remote management | Không mở JMXConnector | Không có remote listener từ unit tests |
-| Java17 compatibility | `javac --release 17` | Hai demos biên dịch và chạy |
+| Proxy semantics | `JMX.newMXBeanProxy` | Reads and invokes operation properly |
+| Descriptor metadata | `JMX.MXBEAN_FIELD` | Identifies registered kind |
+| Existing ObjectName | Duplicate registration | Rejects/handles already-exists |
+| Cleanup | `unregisterMBean`/release | Leaves no leftover demo MBeans |
+| Remote management | No `JMXConnector` opened | No remote listener from unit tests |
+| Java17 compatibility | `javac --release 17` | Both demos compile and run |
 
-**Test checklist thực tế:** Kiểm cả interface classification, object registration, MBeanInfo metadata, OpenType data readback và typed proxy. Không chỉ test naming.
+**Practical test checklist:** Verify interface classification, object registration, MBeanInfo metadata, OpenType data readback, and typed proxies. Do not test naming alone.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Một interface public có tên `CacheMXBean` có cần `@MXBean` không?
+**Question 1.** Does a public interface named `CacheMXBean` need `@MXBean`?
 
-**Trả lời:** Không, nếu không có annotation cản trở. Hậu tố `MXBean` tự đủ để nhận diện interface theo convention.
+**Answer:** No, unless another annotation overrides it. The `MXBean` suffix alone is sufficient to recognize the interface by convention.
 
-**Câu 2.** `@MXBean` khác `@MXBean(true)` thế nào?
+**Question 2.** How does `@MXBean` differ from `@MXBean(true)`?
 
-**Trả lời:** Về ý nghĩa nhận diện thì tương đương; giá trị mặc định của annotation là true.
+**Answer:** In terms of recognition semantics, they are equivalent; the default annotation value is `true`.
 
-**Câu 3.** `@MXBean(false)` trên `LegacyMXBean` làm gì?
+**Question 3.** What does `@MXBean(false)` on `LegacyMXBean` do?
 
-**Trả lời:** Nó ngăn auto-recognition là MXBean interface dù tên có hậu tố `MXBean`.
+**Answer:** It prevents auto-recognition as an MXBean interface even though the name ends with the `MXBean` suffix.
 
-**Câu 4.** Interface không public nhưng tên đúng suffix có được nhận diện không?
+**Question 4.** Is a non-public interface with the right suffix recognized?
 
-**Trả lời:** Không. Quy tắc JavaDoc yêu cầu public interface.
+**Answer:** No. The Javadoc rules require a public interface.
 
-**Câu 5.** `ChildView extends ServiceView` có tự nhận `@MXBean` của ServiceView không?
+**Question 5.** Does `ChildView extends ServiceView` automatically inherit `@MXBean` from `ServiceView`?
 
-**Trả lời:** Không; nếu ChildView không có annotation hoặc suffix, `JMX.isMXBeanInterface(ChildView.class)` vẫn false.
+**Answer:** No; if `ChildView` has neither the annotation nor the suffix, `JMX.isMXBeanInterface(ChildView.class)` remains false.
 
-**Câu 6.** `JMX.isMXBeanInterface` có tự tạo MXBean instance không?
+**Question 6.** Does `JMX.isMXBeanInterface` automatically create an MXBean instance?
 
-**Trả lời:** Không. Đây là check trên `Class<?>`, không tạo/register MBean.
+**Answer:** No. It is a check on `Class<?>`, and does not instantiate or register an MBean.
 
-**Câu 7.** Vì sao `new StandardMBean(cache, CacheMXBean.class)` có thể là Standard MBean?
+**Question 7.** Why can `new StandardMBean(cache, CacheMXBean.class)` be a Standard MBean?
 
-**Trả lời:** Vì constructor hai tham số chọn Standard MBean semantics. Nếu muốn MXBean wrapper, dùng constructor có `isMXBean=true`.
+**Answer:** Because the two-argument constructor selects Standard MBean semantics. For an MXBean wrapper, use the constructor with `isMXBean=true`.
 
-**Câu 8.** Direct register một class implements `ClassNameMBean` và `ClassNameMXBean` sẽ ưu tiên gì?
+**Question 8.** When direct-registering a class implementing both `ClassNameMBean` and `ClassNameMXBean`, which takes priority?
 
-**Trả lời:** Theo JavaDoc, Standard MBean naming được xét trước MXBean candidates, nên Standard MBean có thể thắng.
+**Answer:** Per the Javadoc, Standard MBean naming is checked before MXBean candidates, so Standard MBean can win.
 
-**Câu 9.** Nếu class implements hai MXBean interfaces không liên quan, direct registration ra sao?
+**Question 9.** If a class implements two unrelated MXBean interfaces, what happens on direct registration?
 
-**Trả lời:** Không có một interface duy nhất hoặc subtype của tất cả, nên đăng ký bị từ chối. Chọn interface quản trị rõ ràng/explicit wrapper.
+**Answer:** Since there is no single interface or subinterface of all candidates, registration is rejected. Choose an explicit management interface or explicit wrapper.
 
-**Câu 10.** Nếu một interface con extends interface MXBean cha, direct registration có thể chọn con không?
+**Question 10.** If a child interface extends a parent MXBean interface, can direct registration pick the child?
 
-**Trả lời:** Có khi con cũng là MXBean candidate và là subinterface của các candidates khác. Đây là rule chọn nhiều interfaces, không phải annotation tự được kế thừa.
+**Answer:** Yes, if the child is itself an MXBean candidate and is a subinterface of all other candidates. This is the multi-interface selection rule, not automatic annotation inheritance.
 
-**Câu 11.** `Object getAnything()` có phải một type MXBean hợp lệ mặc định?
+**Question 11.** Is `Object getAnything()` a valid default MXBean type?
 
-**Trả lời:** Không. MXBean phải chuyển Java types sang Open Types; Object tùy ý không có mapping tổng quát.
+**Answer:** No. MXBean must convert Java types to Open Types; an arbitrary `Object` has no general mapping.
 
-**Câu 12.** Vì sao raw JMX nhận `String[]` khi interface khai báo `List<String>`?
+**Question 12.** Why does raw JMX receive `String[]` when the interface declares `List<String>`?
 
-**Trả lời:** MXBean ánh xạ List<String> thành OpenType array String[] để công cụ generic đọc được.
+**Answer:** MXBean maps `List<String>` to the OpenType array `String[]` so generic tools can read it.
 
-**Câu 13.** Dùng proxy nào cho MXBean?
+**Question 13.** Which proxy should be used for an MXBean?
 
-**Trả lời:** `JMX.newMXBeanProxy(...)`; cho Standard MBean dùng `JMX.newMBeanProxy(...)` theo semantics đã đăng ký.
+**Answer:** `JMX.newMXBeanProxy(...)`; for a Standard MBean, use `JMX.newMBeanProxy(...)` matching the registered semantics.
 
-**Câu 14.** Làm sao xác nhận một instance là MXBean sau khi register?
+**Question 14.** How can you verify an instance is an MXBean after registration?
 
-**Trả lời:** Xem `MBeanInfo.getDescriptor().getFieldValue(JMX.MXBEAN_FIELD)` (hoặc OpenMBeanInfo metadata) thay vì chỉ suy luận từ interface name.
+**Answer:** Inspect `MBeanInfo.getDescriptor().getFieldValue(JMX.MXBEAN_FIELD)` (or OpenMBeanInfo metadata) rather than inferring solely from the interface name.
 
-**Câu 15.** `ObjectName` phải có suffix `MXBean` không?
+**Question 15.** Must an `ObjectName` end with the `MXBean` suffix?
 
-**Trả lời:** Không. ObjectName là danh tính MBean instance (domain/key properties), không phải tên management interface class.
+**Answer:** No. `ObjectName` is the MBean instance identity (domain/key properties), not the management interface class name.
 
-**Câu 16.** Có cần mở JMX remote port để unit test registration không?
+**Question 16.** Do you need to open a JMX remote port to unit test registration?
 
-**Trả lời:** Không. MBeanServer cục bộ đủ để kiểm nhận diện, OpenTypes, proxy và operations.
+**Answer:** No. A local `MBeanServer` is sufficient to test recognition, OpenTypes, proxies, and operations.
 
-**Câu 17.** `@MXBean(false)` có ngăn caller tạo wrapper `StandardMBean(...,true)` không?
+**Question 17.** Does `@MXBean(false)` prevent a caller from creating a `StandardMBean(...,true)` wrapper?
 
-**Trả lời:** Không; explicit isMXBean flag quyết định wrapper semantics nếu interface đáp ứng compliance. Không dùng annotation này làm cơ chế phân quyền.
+**Answer:** No; the explicit `isMXBean` flag dictates wrapper semantics if the interface satisfies compliance. Do not use this annotation as an authorization mechanism.
 
-**Câu 18.** Một getter chạy rất tốn CPU có an toàn vì nằm trong MXBean không?
+**Question 18.** Is a CPU-intensive getter safe simply because it is inside an MXBean?
 
-**Trả lời:** Không. MXBean chỉ quyết định management representation, không tự thêm CPU timeout, quotas hoặc authorization.
+**Answer:** No. MXBean only governs management representation; it does not add CPU timeouts, quotas, or authorization.
 
-**Câu 19.** Khi nào cần kiểm registration failures trong CI?
+**Question 19.** When should registration failures be tested in CI?
 
-**Trả lời:** Khi thay methods, return/parameter types, inheritance hoặc annotation; luôn kiểm OpenType mapping và proxy, không chỉ `isMXBeanInterface`.
+**Answer:** Whenever changing methods, return/parameter types, inheritance, or annotations; always verify OpenType mapping and proxies, not just `isMXBeanInterface`.
 
-**Câu 20.** Nguyên tắc quan trọng nhất là gì?
+**Question 20.** What is the most important principle?
 
-**Trả lời:** **Public + suffix/annotation quyết định nhận diện interface; registration path chọn Standard/MXBean, type mapping quyết định compliance.** Kiểm đủ cả ba lớp.
+**Answer:** **Public + suffix/annotation determines interface recognition; the registration path chooses Standard vs. MXBean; and type mapping determines compliance.** Verify all three layers.
 
-**Ghi nhớ:** Một interface được JMX nhận diện là MXBean khi **public** và (tên kết thúc `MXBean` mà không bị `@MXBean(false)`, hoặc có `@MXBean`/`@MXBean(true)`). Annotation không tự đánh dấu interface con; JMX auto-registration ưu tiên Dynamic/Standard patterns trước rồi mới chọn một MXBean candidate hoặc subtype cụ thể nhất. `StandardMBean(impl, interface)` là Standard wrapper, còn `StandardMBean(impl, interface, true)` là MXBean wrapper. Sau đó vẫn cần OpenType mapping hợp lệ, đăng ký thành công, đúng `MBeanInfo` và proxy phù hợp. **Nhận diện theo tên không thay cho tính hợp lệ hoặc bảo mật JMX.**
+**Remember:** An interface is recognized by JMX as an MXBean when it is **public** and (its name ends with `MXBean` without `@MXBean(false)`, or it has `@MXBean`/`@MXBean(true)`). Annotations do not automatically mark subinterfaces; JMX auto-registration prioritizes Dynamic/Standard patterns first before selecting a single or most specific MXBean candidate. `StandardMBean(impl, interface)` creates a Standard wrapper, whereas `StandardMBean(impl, interface, true)` creates an MXBean wrapper. Beyond that, valid OpenType mapping, successful registration, accurate `MBeanInfo`, and the matching proxy are still required. **Name recognition is no substitute for JMX compliance or security.**
 
-### Tài liệu chính thức, vẫn được áp dụng
+### Current official documentation
 
-- [Oracle Java SE 26 — MXBean annotation và MXBean specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): public/naming/annotation, direct-registration priority, OpenType mapping, method naming.
-- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `isMXBeanInterface`, MXBean/Standard proxies và descriptor constants.
+- [Oracle Java SE 26 — MXBean annotation and MXBean specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): public/naming/annotation, direct-registration priority, OpenType mapping, method naming.
+- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `isMXBeanInterface`, MXBean/Standard proxies, and descriptor constants.
 - [Oracle Java SE 26 — StandardMBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/StandardMBean.html): wrapper constructors, `isMXBean` flag, compliance.
 - [Oracle Java SE 26 — MBeanServer](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServer.html): register/unregister, access to attributes/operations.
-- [Oracle Java SE 26 — MBeanInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanInfo.html): metadata của registered MBean.
-- [Oracle Java SE 26 — OpenType](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/OpenType.html): các dạng OpenType.
-- [Oracle Java SE 26 — CompositeData](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/CompositeData.html): OpenData cho kiểu phức tạp.
-- [Oracle Java SE 17 — MXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html): API hiện diện trên Java 17 LTS.
+- [Oracle Java SE 26 — MBeanInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanInfo.html): metadata of a registered MBean.
+- [Oracle Java SE 26 — OpenType](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/OpenType.html): OpenType variants.
+- [Oracle Java SE 26 — CompositeData](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/CompositeData.html): OpenData for complex types.
+- [Oracle Java SE 17 — MXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html): API present in Java 17 LTS.

@@ -1,84 +1,84 @@
-# Spliterator.trySplit và chiến lược chia nguồn trong Java Stream
+# Spliterator.trySplit and Source Splitting Strategies in Java Stream
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-`Spliterator<T>` là giao diện vừa **duyệt** vừa **phân hoạch** nguồn dữ liệu trong Java Stream API. Đây là API ra đời từ Java 8 và vẫn đang được sử dụng. Trong khi `Iterator` chủ yếu lấy phần tử kế tiếp, `Spliterator` bổ sung khả năng tách phần dữ liệu chưa được tiêu thụ thành một `Spliterator` khác bằng `trySplit()`. Khả năng phân hoạch đó là một nền tảng để xử lý song song.
+`Spliterator<T>` is an interface that both **traverses** and **partitions** a data source in the Java Stream API. It was introduced in Java 8 and remains in active use. While `Iterator` mainly retrieves the next element, `Spliterator` adds the ability to split unconsumed data into another `Spliterator` via `trySplit()`. That partitioning capability is a foundation for parallel processing.
 
-Bài này tập trung trực tiếp vào `trySplit` và **cách chọn chiến lược chia nguồn**. Kết thúc bài, bạn cần hiểu:
+This lesson focuses directly on `trySplit` and **how to choose a source splitting strategy**. By the end of the lesson, you should understand:
 
-1. `trySplit()` trả về gì, thay đổi spliterator ban đầu như thế nào, khi nào trả `null`.
-2. Vì sao `ORDERED` buộc nhánh được tách là một **strict prefix**, còn với nguồn không có thứ tự gặp thì không có yêu cầu prefix.
-3. Cách bảo đảm **không mất, không lặp phần tử**, các phần tách không giao nhau, và ước lượng kích thước hợp lệ.
-4. Khi nào chia đôi theo chỉ số hiệu quả; khi nào cần chia theo batch, theo node/subtree hoặc không nên chia.
-5. Vai trò của `SIZED`, `SUBSIZED`, `estimateSize()` và `characteristics()` khi phân hoạch.
-6. Tạo một `Spliterator.OfInt` tùy biến đúng hợp đồng, dùng cùng `StreamSupport.intStream` ở chế độ tuần tự và song song.
-7. Kiểm thử trường hợp rỗng, một phần tử, chia nhiều tầng, dữ liệu lớn, và tránh những lỗi thường gặp khi triển khai.
+1. What `trySplit()` returns, how it modifies the original spliterator, and when it returns `null`.
+2. Why `ORDERED` forces the split-off branch to be a **strict prefix**, whereas unordered sources have no prefix requirement.
+3. How to ensure **no elements are lost or duplicated**, that split parts are disjoint, and that size estimates are valid.
+4. When index-based halving is effective; when to split by batch, by node/subtree, or not split at all.
+5. The roles of `SIZED`, `SUBSIZED`, `estimateSize()`, and `characteristics()` during partitioning.
+6. Building a contract-compliant custom `Spliterator.OfInt` and using it with `StreamSupport.intStream` in sequential and parallel modes.
+7. Testing empty, single-element, multi-level splits, and large datasets, while avoiding common implementation pitfalls.
 
-**Phiên bản:** Các giao diện Spliterator/StreamSupport và phương thức `trySplit` vẫn là API hiện hành. Chương trình đầy đủ dùng **Java 17+** để có `List.of` và `Stream.toList()`, không sử dụng API đã lỗi thời.
+**Version:** The Spliterator/StreamSupport interfaces and `trySplit` method remain current APIs. Complete programs use **Java 17+** for `List.of` and `Stream.toList()`, without using deprecated APIs.
 
-## 2. Spliterator và ba thao tác cốt lõi
+## 2. Spliterator and the Three Core Operations
 
-Với `Spliterator<T>`, các phương thức chính để duyệt và tách là:
+For `Spliterator<T>`, the primary methods for traversing and splitting are:
 
-| Phương thức | Vai trò | Điều cần nhớ |
+| Method | Role | Key point to remember |
 | --- | --- | --- |
-| `boolean tryAdvance(Consumer<? super T> action)` | Tiêu thụ tối đa một phần tử còn lại, gọi `action`, trả `true` nếu có phần tử | `false` nghĩa là đã hết |
-| `void forEachRemaining(Consumer<? super T> action)` | Tiêu thụ tất cả phần tử còn lại | Với `ORDERED`, giữ encounter order |
-| `Spliterator<T> trySplit()` | Tách một phần các phần tử chưa tiêu thụ sang spliterator mới | Trả spliterator mới hoặc `null` |
-| `long estimateSize()` | Ước lượng số phần tử **còn lại** | Có thể chính xác, ước lượng hoặc `Long.MAX_VALUE` |
-| `int characteristics()` | Báo các đặc tính của nguồn và cách duyệt | Phải trung thực, không “khai đẹp” để tối ưu |
+| `boolean tryAdvance(Consumer<? super T> action)` | Consumes at most one remaining element, invokes `action`, returns `true` if one existed | `false` means exhausted |
+| `void forEachRemaining(Consumer<? super T> action)` | Consumes all remaining elements | Preserves encounter order when `ORDERED` |
+| `Spliterator<T> trySplit()` | Splits off part of the unconsumed elements into a new spliterator | Returns a new spliterator or `null` |
+| `long estimateSize()` | Estimates the number of **remaining** elements | May be exact, an estimate, or `Long.MAX_VALUE` |
+| `int characteristics()` | Reports source and traversal characteristics | Must be honest, not “optimistically declared” to gain optimizations |
 
-`Spliterator.OfInt`, `OfLong` và `OfDouble` là biến thể cho primitive. Chúng có phiên bản `tryAdvance` nhận `IntConsumer`, `LongConsumer` và `DoubleConsumer` để tránh boxing không cần thiết.
+`Spliterator.OfInt`, `OfLong`, and `OfDouble` are primitive variants. They provide `tryAdvance` overloads accepting `IntConsumer`, `LongConsumer`, and `DoubleConsumer` to avoid unnecessary boxing.
 
-**Mô hình tinh thần quan trọng:** Một Spliterator đại diện cho **phần tử chưa được tiêu thụ**, không phải một collection có thể đọc lại tùy ý. `tryAdvance`, `forEachRemaining` và `trySplit` làm thay đổi vùng công việc còn lại. Không viết code giả định cùng một Spliterator có thể được “reset”.
+**Important mental model:** A Spliterator represents **unconsumed elements**, not a collection that can be reread at will. `tryAdvance`, `forEachRemaining`, and `trySplit` mutate the remaining work range. Never write code assuming the same Spliterator can be “reset”.
 
-## 3. Hợp đồng của `trySplit()`
+## 3. The Contract of `trySplit()`
 
-Ví dụ một nguồn có encounter order:
+Example of a source with encounter order:
 
 ```text
-Nguồn chưa duyệt: [1, 2, 3, 4, 5, 6, 7, 8]
-                  └──────── Spliterator S ────────┘
+Untraversed source: [1, 2, 3, 4, 5, 6, 7, 8]
+                    └──────── Spliterator S ────────┘
 
 Spliterator P = S.trySplit()
 
-P (trả về)      : [1, 2, 3, 4]   // phần prefix
-S (sau khi tách): [5, 6, 7, 8]   // phần còn lại
+P (returned)    : [1, 2, 3, 4]   // prefix part
+S (after split) : [5, 6, 7, 8]   // remaining part
 
-Duyệt P rồi duyệt S: [1, 2, 3, 4, 5, 6, 7, 8]
+Traverse P then S: [1, 2, 3, 4, 5, 6, 7, 8]
 ```
 
-Nếu `trySplit()` trả non-null, **phần tử mà spliterator trả về quản lý không còn thuộc phần do spliterator gốc quản lý**. Không được để hai spliterator cùng duyệt một phần tử, cũng không được bỏ sót phần tử.
+If `trySplit()` returns non-null, **the elements managed by the returned spliterator no longer belong to the original spliterator**. Two spliterators must never traverse the same element, nor may any element be dropped.
 
-### 3.1. Những quy tắc mà API bảo đảm
+### 3.1. Rules guaranteed by the API
 
-1. **Trả `null` là hợp lệ:** không còn phần tử, quá ít phần tử, không thể chia, chi phí chia không đáng, nguồn đặc thù, hoặc sau khi đã tiêu thụ một phần. Không có hợp đồng bắt buộc mỗi lời gọi phải tách được.
-2. **`ORDERED` ⇒ strict prefix:** nếu spliterator có đặc tính `ORDERED`, nhánh trả về phải phủ phần đầu **liên tiếp theo encounter order** của vùng còn lại; spliterator gốc giữ phần phía sau.
-3. **Không `ORDERED`:** có thể trả một tập phần tử khác, không nhất thiết là prefix, miễn phân hoạch đúng tập phần tử chưa duyệt.
-4. **Dừng chia với nguồn hữu hạn:** gọi lặp `trySplit()` trên các phần con phải dần kết thúc với `null`; không tạo vô hạn spliterator mang cùng dữ liệu.
-5. **Ước lượng kích thước:** với một lần tách non-null, kích thước ước lượng **trước tách** phải lớn hơn hoặc bằng kích thước ước lượng của từng nhánh **sau tách**. Nếu có `SUBSIZED` thì kích thước trước tách phải bằng **tổng kích thước** hai nhánh sau tách.
+1. **Returning `null` is valid:** no elements remain, too few elements, unsplittable, splitting overhead is unwarranted, specialized source, or after partial consumption. There is no contract forcing every call to split.
+2. **`ORDERED` ⇒ strict prefix:** if the spliterator has the `ORDERED` characteristic, the returned branch must cover a **contiguous leading prefix in encounter order** of the remaining region; the original spliterator retains the trailing part.
+3. **Without `ORDERED`:** it may return another subset of elements, not necessarily a prefix, as long as it cleanly partitions the untraversed elements.
+4. **Termination on finite sources:** repeated `trySplit()` calls on sub-parts must eventually terminate with `null`; never generate infinitely many spliterators carrying the same data.
+5. **Size estimation:** for a non-null split, the estimated size **before split** must be greater than or equal to the estimated size of each branch **after split**. If `SUBSIZED` is present, the pre-split size must equal the **sum of sizes** of the two post-split branches.
 
-Lưu ý: **`trySplit()` không tự thực thi song song**. Nó chỉ tạo một phần công việc riêng. Người gọi, chẳng hạn framework Stream, quyết định có giao hai phần đó cho các tác vụ khác nhau hay không.
+Note: **`trySplit()` does not execute in parallel on its own**. It only produces a separate piece of work. The caller, such as the Stream framework, decides whether to hand those two parts to different tasks.
 
-### 3.2. Nguồn có thứ tự và không có thứ tự
+### 3.2. Ordered vs. unordered sources
 
-- Với `ArrayList`, mảng hoặc dải chỉ số có thứ tự, cần giữ encounter order nếu công bố `ORDERED`. Bộ chia theo chỉ số thường trả nửa đầu và giữ nửa sau.
-- Với một nguồn mà thứ tự gặp không được định nghĩa, ví dụ mô hình tập hợp không thứ tự, việc tạo phân vùng theo cấu trúc nội bộ có thể hợp lệ mà không cố giữ prefix. **Không gắn `ORDERED`** khi không đáp ứng được.
-- Ngay cả khi tác vụ xử lý song song, một terminal operation quan tâm thứ tự như `forEachOrdered` vẫn cần được thực hiện theo hợp đồng encounter order nếu nguồn có thứ tự.
+- For `ArrayList`, arrays, or ordered index ranges, encounter order must be preserved if `ORDERED` is declared. Index-based splitters typically return the first half and retain the second half.
+- For a source whose encounter order is undefined, such as an unordered set model, partitioning along internal structure can be valid without maintaining a prefix. **Do not declare `ORDERED`** when you cannot satisfy it.
+- Even when tasks run in parallel, an order-sensitive terminal operation like `forEachOrdered` must still honor the encounter order contract if the source is ordered.
 
-**Đừng nhầm:** có thể chia nguồn song song mà vẫn **giữ thứ tự kết quả** khi terminal operation cam kết điều đó. Ngược lại, `forEach` trên parallel stream không cam kết thứ tự gọi action; không dùng thứ tự in log làm tiêu chí đúng/sai.
+**Do not confuse:** you can split a source in parallel and still **preserve output order** when the terminal operation promises it. Conversely, `forEach` on a parallel stream does not promise action invocation order; do not use log print order as a correctness criterion.
 
-## 4. Chia nguồn cân bằng: chiến lược nửa trái / nửa phải
+## 4. Balanced Source Splitting: Left-Half / Right-Half Strategy
 
-Khi nguồn hỗ trợ truy cập theo vị trí O(1) — chẳng hạn mảng hoặc một đoạn mảng — chiến lược đơn giản, thường hiệu quả là **chia đôi theo midpoint**.
+When a source supports O(1) positional access — such as an array or array slice — a simple and usually effective strategy is **splitting at the midpoint**.
 
-Mỗi Spliterator giữ:
+Each Spliterator holds:
 
-- `array`: mảng nguồn dùng chung để **đọc**, không tạo bản sao khi chia.
-- `index`: chỉ số phần tử tiếp theo chưa đọc, tính từ đầu đoạn còn lại.
-- `fence`: chỉ số biên cuối **không bao gồm**, cố định cho spliterator đó.
+- `array`: shared source array for **reading**, without copying during splits.
+- `index`: index of the next unread element from the start of the remaining slice.
+- `fence`: exclusive upper bound index, fixed for that spliterator.
 
-Với đoạn `[index, fence)`, tính:
+For the range `[index, fence)`, compute:
 
 ```java
 int lo = index;
@@ -86,151 +86,151 @@ int mid = lo + (fence - lo) / 2;
 if (mid <= lo) {
     return null;
 }
-index = mid; // spliterator ban đầu giữ [mid, fence)
-return new IntSlice(array, lo, mid); // nhánh mới giữ [lo, mid)
+index = mid; // original spliterator keeps [mid, fence)
+return new IntSlice(array, lo, mid); // new branch keeps [lo, mid)
 ```
 
-Đây là **đoạn trích** từ lớp hoàn chỉnh ở mục 8; không phải một phương thức Java độc lập.
+This is an **excerpt** from the full class in section 8; it is not a standalone Java method.
 
-Dùng `lo + (fence - lo)/2` thay vì `(lo + fence)/2` giúp tránh cộng hai chỉ số lớn gây overflow `int`. Với `fence - lo` là số phần tử còn lại:
+Using `lo + (fence - lo)/2` instead of `(lo + fence)/2` avoids adding two large indices and causing `int` overflow. With `fence - lo` as the remaining element count:
 
-- `0` hoặc `1`: `mid <= lo`, trả `null`.
-- `2`: trả một phần tử, giữ một phần tử.
-- `8`: trả bốn phần tử, giữ bốn phần tử.
-- `9`: trả bốn phần tử, giữ năm phần tử.
+- `0` or `1`: `mid <= lo`, returns `null`.
+- `2`: returns one element, keeps one element.
+- `8`: returns four elements, keeps four elements.
+- `9`: returns four elements, keeps five elements.
 
-Độ phức tạp của `trySplit` theo cách này là **O(1)** về thao tác phân hoạch: chỉ tạo một đối tượng mô tả đoạn, **không copy nội dung mảng**. Chi phí duyệt dữ liệu thực được phân tán sang các tác vụ sau đó.
+The complexity of `trySplit` this way is **O(1)** for the partitioning step: it only allocates an object describing the slice, **without copying array contents**. Actual data traversal cost is spread across subsequent tasks.
 
-### 4.1. Chia đệ quy
+### 4.1. Recursive splitting
 
 ```text
 [1 2 3 4 5 6 7 8]                   S
        /        \
-[1 2 3 4]          [5 6 7 8]        nhánh trả về / nhánh gốc
+[1 2 3 4]          [5 6 7 8]        returned branch / original branch
    /   \
-[1 2]  [3 4]                        tiếp tục trySplit trên nhánh trái
+[1 2]  [3 4]                        further trySplit on left branch
 ```
 
-Mỗi nhánh là vùng không giao nhau. Một kế hoạch kiểm thử có thể nối theo thứ tự **prefix của prefix**, phần còn lại của prefix, rồi suffix, để kiểm chứng tất cả phần tử xuất hiện đúng một lần. Framework Stream có thể chọn thứ tự tổ chức tác vụ khác; việc phân hoạch và xử lý dữ liệu vẫn phải tuân thủ hợp đồng.
+Each branch is a disjoint region. A test plan can concatenate in order **prefix of prefix**, remainder of prefix, then suffix, to verify every element appears exactly once. The Stream framework may choose a different task orchestration order; partitioning and data processing must still uphold the contract.
 
-### 4.2. Vì sao không chia vô hạn đến một phần tử?
+### 4.2. Why not always split down to a single element?
 
-Một Spliterator có thể chia đến từng phần tử và vẫn đúng về mặt ngữ nghĩa, nhưng số tác vụ quá nhỏ gây overhead. Framework thường cân nhắc kích thước nguồn và môi trường thực thi để quyết định số lần chia. Nếu bạn tự xây thuật toán fork/join, có thể đặt **ngưỡng xử lý tuần tự** dựa trên chi phí thực tế của mỗi phần tử. Ngưỡng không có một con số đúng cho mọi ứng dụng.
+A Spliterator can split down to individual elements and remain semantically correct, but tiny tasks create excessive overhead. Frameworks usually weigh source size and execution environment to decide how many splits to make. If you write a custom fork/join algorithm, you can set a **sequential processing threshold** based on actual per-element cost. There is no single threshold number right for every application.
 
-Phương thức `trySplit` **được phép trả `null` sớm** vì lý do hiệu quả; tuy nhiên trả `null` quá sớm với nguồn lớn có thể làm giảm lợi ích song song. Đừng biến `trySplit` thành thao tác sao chép toàn bộ phần dữ liệu chỉ để “tách cho đều”.
+The `trySplit` method **is allowed to return `null` early** for efficiency; however, returning `null` too early on a large source can limit parallel gains. Never turn `trySplit` into an operation that copies the entire data slice just to “split evenly”.
 
-## 5. `estimateSize`, `SIZED` và `SUBSIZED`
+## 5. `estimateSize`, `SIZED`, and `SUBSIZED`
 
-`estimateSize()` báo kích thước **chưa tiêu thụ**, không phải số phần tử ban đầu của collection. Nó giúp client quyết định khi nào chia thêm.
+`estimateSize()` reports the **unconsumed** size, not the collection's initial element count. It helps clients decide when to split further.
 
-Ví dụ split theo midpoint:
+Midpoint split example:
 
 ```text
-Trước split:
+Before split:
     S.estimateSize() = 8
 
-Sau split:
+After split:
     P.estimateSize() = 4
     S.estimateSize() = 4
 
-Vì SUBSIZED:
+Because of SUBSIZED:
     8 = 4 + 4
 ```
 
-Các đặc tính liên quan:
+Related characteristics:
 
-| Đặc tính | Ý nghĩa chuẩn | Cách áp dụng trong ví dụ |
+| Characteristic | Standard meaning | How it applies in the example |
 | --- | --- | --- |
-| `SIZED` | Kích thước có thể xác định chính xác trong điều kiện nguồn không bị can thiệp như hợp đồng | `fence - index` chính xác cho đoạn mảng |
-| `SUBSIZED` | Mọi Spliterator được tách trực tiếp/gián tiếp đều có `SIZED` và `SUBSIZED`; khi split kích thước hai nhánh cộng lại bằng kích thước trước split | Đoạn mảng luôn biết hai biên |
-| Không có `SIZED` | Ước lượng có thể không chính xác hoặc là `Long.MAX_VALUE` | Iterator kích thước không biết |
-| `getExactSizeIfKnown()` | Trả `estimateSize` nếu có `SIZED`; nếu không trả `-1` | Có thể kiểm tra ngay từ đầu nguồn |
+| `SIZED` | Size can be determined accurately assuming no out-of-contract source interference | `fence - index` is exact for an array slice |
+| `SUBSIZED` | Every Spliterator split directly/indirectly also has `SIZED` and `SUBSIZED`; on split, child sizes sum to pre-split size | Array slice always knows both bounds |
+| Without `SIZED` | Estimate may be inaccurate or `Long.MAX_VALUE` | Iterator of unknown size |
+| `getExactSizeIfKnown()` | Returns `estimateSize` if `SIZED`; otherwise returns `-1` | Can be checked upfront at the source |
 
-**Điều kiện trung thực:** Nếu một nguồn bị sửa khi duyệt, bạn không thể tiếp tục khẳng định kích thước hoặc thứ tự theo giả định cũ. Với nguồn động mà số phần tử thật không biết chính xác, không tùy tiện gắn `SIZED` hay `SUBSIZED`.
+**Honesty condition:** If a source is modified during traversal, you can no longer assert size or order under the old assumptions. For dynamic sources whose true element count is unknown, do not arbitrarily attach `SIZED` or `SUBSIZED`.
 
-Lưu ý: spliterator có `SIZED` ở cấp gốc **chưa chắc** `SUBSIZED` — ví dụ một cấu trúc cây có số phần tử tổng thể đã biết nhưng không biết kích thước chính xác của mỗi cây con. Chỉ gắn `SUBSIZED` khi mọi nhánh tiếp tục được chia đều có size đúng như hợp đồng.
+Note: a spliterator that is `SIZED` at the root is **not necessarily** `SUBSIZED` — for instance, a tree structure whose overall node count is known while the exact size of each subtree is not. Only attach `SUBSIZED` when every further-split branch also maintains an exact size per contract.
 
-## 6. Những đặc tính khác ảnh hưởng chiến lược chia
+## 6. Other Characteristics Affecting Splitting Strategy
 
-| Characteristic | Khi nào nên công bố | Hệ quả quan trọng |
+| Characteristic | When to declare | Important consequence |
 | --- | --- | --- |
-| `ORDERED` | Nguồn thực sự có encounter order | `trySplit` trả strict prefix |
-| `DISTINCT` | Các phần tử được bảo đảm khác nhau theo quan hệ bằng nhau phù hợp | Không đúng chỉ vì hiện tại dữ liệu tình cờ không trùng |
-| `SORTED` | Nguồn được duyệt theo thứ tự so sánh đã cam kết | Phải bảo đảm đúng comparator và điều kiện liên quan |
-| `NONNULL` | Nguồn không thể có phần tử `null` | Primitive `OfInt` không chứa null |
-| `IMMUTABLE` | Không thể có structural interference theo ngữ nghĩa nguồn | Không gắn chỉ vì ta **dự định** không sửa mảng |
-| `CONCURRENT` | Nguồn có chính sách thay đổi đồng thời phù hợp | Không được dùng để “bật song song” một cách giả tạo |
-| `SIZED` | Kích thước chính xác theo hợp đồng | Hỗ trợ lập kế hoạch |
-| `SUBSIZED` | Kích thước mọi phần con chính xác, giữ đặc tính khi chia | Hỗ trợ phân hoạch có dự đoán |
+| `ORDERED` | Source truly has an encounter order | `trySplit` returns a strict prefix |
+| `DISTINCT` | Elements are guaranteed distinct under appropriate equality | Not valid merely because current sample data happens to have no duplicates |
+| `SORTED` | Source is traversed in a promised comparison order | Must guarantee proper comparator and related conditions |
+| `NONNULL` | Source cannot contain `null` elements | Primitive `OfInt` cannot contain null |
+| `IMMUTABLE` | Structural interference cannot occur per source semantics | Do not set merely because we **intend** not to mutate the array |
+| `CONCURRENT` | Source has a suitable concurrent modification policy | Must not be used to artificially “enable parallelism” |
+| `SIZED` | Exact size per contract | Assists planning |
+| `SUBSIZED` | Exact sizes for all sub-parts, preserved across splits | Assists predictable partitioning |
 
-Với `IntSlice` sử dụng `int[]` thông thường, những đặc tính được công bố là:
+For `IntSlice` using a regular `int[]`, the declared characteristics are:
 
 ```java
 return ORDERED | SIZED | SUBSIZED | NONNULL;
 ```
 
-Không công bố `SORTED` vì các số trong mảng có thể không được sắp. Không công bố `DISTINCT` vì phần tử có thể trùng. Không công bố `IMMUTABLE` vì mảng Java có thể bị thay đổi. Không công bố `CONCURRENT` vì lớp này có `index` mutable, không được thiết kế để nhiều thread cùng gọi vào **một instance**.
+Do not declare `SORTED` because numbers in the array might not be sorted. Do not declare `DISTINCT` because elements may repeat. Do not declare `IMMUTABLE` because Java arrays can be mutated. Do not declare `CONCURRENT` because this class has mutable `index` and is not designed for multiple threads calling into **a single instance**.
 
-Việc nhiều worker sử dụng **những Spliterator đã tách riêng** không có nghĩa Spliterator ban đầu thread-safe. Theo hợp đồng Java, Spliterator nhìn chung **không bắt buộc thread-safe**; code xử lý song song phải quản lý quyền sở hữu hoặc bàn giao các nhánh sao cho không sử dụng cùng một instance đồng thời.
+Multiple workers using **separately split Spliterators** does not mean the initial Spliterator is thread-safe. By Java's contract, a Spliterator is generally **not required to be thread-safe**; parallel processing code must manage ownership or hand off branches so no single instance is used concurrently.
 
-## 7. Chọn chiến lược chia theo cấu trúc nguồn
+## 7. Choosing a Splitting Strategy by Source Structure
 
-### 7.1. Mảng, dải chỉ số và cấu trúc truy cập ngẫu nhiên
+### 7.1. Arrays, index ranges, and random-access structures
 
-**Ưu tiên:** chia ở midpoint, tạo hai đoạn bằng chỉ số không giao nhau.
+**Preferred:** split at the midpoint, creating two disjoint index slices.
 
-- Chi phí chia thường O(1), không copy phần tử.
-- Dễ giữ encounter order bằng cách trả nửa đầu.
-- Dễ biết size chính xác cho `SIZED`, `SUBSIZED`.
-- Phù hợp khi khối lượng tính toán giữa các phần tử tương đối đồng đều.
+- Split cost is typically O(1), with no element copying.
+- Easy to preserve encounter order by returning the first half.
+- Easy to know exact sizes for `SIZED`, `SUBSIZED`.
+- Works well when per-element computation cost is relatively uniform.
 
-Ví dụ nguồn là `int[]`. **Trong ứng dụng thông thường, ưu tiên `Arrays.spliterator(array)` hoặc `Arrays.stream(array).parallel()` đã có sẵn**. Tự triển khai chỉ khi phải kiểm soát đặc thù về nguồn, giới hạn đoạn hay phép duyệt.
+For an `int[]` source, **in regular applications, prefer the built-in `Arrays.spliterator(array)` or `Arrays.stream(array).parallel()`**. Implement your own only when you need specialized control over the source, slice bounds, or traversal.
 
-### 7.2. Collection có iterator hoặc danh sách liên kết
+### 7.2. Collections with iterators or linked lists
 
-Nếu muốn chia một iterator không có truy cập ngẫu nhiên, mỗi lần “nhảy” đến midpoint có thể phải duyệt nhiều phần tử. **Không mặc nhiên sao chép toàn bộ collection sang mảng** trong mỗi lần `trySplit`, vì chi phí phân hoạch có thể lấn át việc xử lý.
+When splitting an iterator without random access, jumping to the midpoint may require traversing many elements. **Do not automatically copy the entire remaining collection into an array** on every `trySplit`, as partitioning cost can overwhelm actual processing.
 
-Một chiến lược phù hợp là **tách theo batch**:
+A suitable strategy is **batch splitting**:
 
-1. Lấy một lượng hữu hạn phần tử từ iterator vào buffer mới.
-2. Trả spliterator duyệt buffer đó.
-3. Giữ iterator cùng các phần tử chưa duyệt trong spliterator gốc.
-4. Điều chỉnh batch size theo khối lượng dữ liệu và overhead phân phối tác vụ, dừng khi không còn phần tử.
+1. Pull a bounded batch of elements from the iterator into a new buffer.
+2. Return a spliterator traversing that buffer.
+3. Keep the iterator and remaining untraversed elements in the original spliterator.
+4. Tune batch size to data volume and task dispatch overhead, stopping when exhausted.
 
-Thư viện JDK đã có các tiện ích như `Spliterators.spliteratorUnknownSize(iterator, characteristics)` hay `Spliterators.AbstractSpliterator` / `AbstractIntSpliterator`, hỗ trợ trường hợp khó phân hoạch. Các helper này có thể cho phép mức độ song song **hạn chế**, không bảo đảm chia đôi hoàn hảo.
+The JDK already provides utilities such as `Spliterators.spliteratorUnknownSize(iterator, characteristics)` and `Spliterators.AbstractSpliterator` / `AbstractIntSpliterator` for hard-to-partition sources. These helpers may enable **limited** parallelism without guaranteeing perfect halving.
 
-Với iterator không biết kích thước, **không gắn `SIZED`** để ép giả vờ chính xác. Chỉ gắn các đặc tính có thể chứng minh từ nguồn.
+For an iterator of unknown size, **do not attach `SIZED`** to fake exactness. Declare only characteristics provable from the source.
 
-### 7.3. Cây, trie hoặc cấu trúc có các subtree
+### 7.3. Trees, tries, or subtree-based structures
 
-Một lựa chọn là tách theo node hoặc subtree độc lập:
+One option is splitting by independent node or subtree:
 
-- Nếu mỗi subtree có đủ công việc và dễ tách, có thể chia rất nhanh.
-- Nếu cây lệch, tách “một nhánh trái / phần còn lại” có thể tạo khối lượng quá mất cân bằng.
-- Nếu biết tổng size nhưng không biết size chính xác từng subtree, có thể có `SIZED` ở gốc mà **không có `SUBSIZED`**.
-- Nếu nguồn có thứ tự duyệt cụ thể (ví dụ inorder), phải bảo đảm phần được trả về là prefix phù hợp; không được trao ngẫu nhiên một subtree nằm giữa rồi vẫn công bố `ORDERED`.
+- If each subtree has sufficient work and splits cheaply, splitting can be very fast.
+- If the tree is skewed, splitting “one left branch / remainder” can produce severely unbalanced workloads.
+- If total size is known without knowing each subtree's exact size, you can declare `SIZED` at the root **without `SUBSIZED`**.
+- If the source has a specific traversal order (e.g., inorder), you must ensure the returned part is an appropriate prefix; never hand out an arbitrary middle subtree while still declaring `ORDERED`.
 
-### 7.4. I/O, cursor, dữ liệu từ mạng hoặc nguồn khó chia
+### 7.4. I/O, cursors, network streams, or hard-to-split sources
 
-Nếu một cursor chỉ có thể đọc tuần tự, việc tách có thể rất đắt hoặc không khả thi. Một Spliterator **không chia được** vẫn có thể dùng để duyệt đúng. Trả `null` thay vì tạo nhiều đối tượng cùng giữ một cursor gây tranh chấp.
+If a cursor can only be read sequentially, splitting may be very expensive or infeasible. A **non-splitting** Spliterator can still traverse properly. Return `null` instead of creating multiple objects contending on a single cursor.
 
-Đừng mặc định rằng `parallelStream()` sẽ giúp tăng tốc cho nguồn I/O này. Nếu mỗi tác vụ cần kết nối/cursor riêng, thiết kế phân hoạch phải tính đến tài nguyên, backpressure, xử lý lỗi và chính sách đóng tài nguyên. Stream API không tự giải quyết những yêu cầu đó.
+Do not assume `parallelStream()` will speed up such an I/O source. If each task needs its own connection/cursor, partitioning design must account for resources, backpressure, error handling, and resource-closing policies. The Stream API does not handle those requirements automatically.
 
-### 7.5. Công việc của mỗi phần tử không đồng đều
+### 7.5. Uneven per-element work
 
-Chia đôi số phần tử chưa chắc chia đôi **thời gian tính toán**. Nếu phần tử có chi phí khác biệt lớn, hãy cân nhắc:
+Splitting element counts in half does not necessarily split **computation time** in half. If elements vary widely in cost, consider:
 
-- Bóc các phần việc lớn theo thông tin ước lượng thực tế nếu đã có.
-- Thiết kế nhánh nhỏ hơn ở phần có chi phí cao.
-- Giảm overhead của split/merge; đo throughput và độ lệch tải thay vì chỉ đo số phần tử.
+- Peeling off heavy work units using actual cost estimates if available.
+- Designing smaller branches for high-cost regions.
+- Reducing split/merge overhead; measuring throughput and load skew rather than just element counts.
 
-Tuy nhiên đừng phá hợp đồng `ORDERED` hoặc `SUBSIZED` để tối ưu. Nếu không thể giữ đặc tính đã khai báo, phải sửa chiến lược hay bỏ đặc tính không còn đúng.
+However, never break the `ORDERED` or `SUBSIZED` contract to optimize. If a declared characteristic can no longer be upheld, fix the strategy or drop the characteristic that no longer holds.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: `Spliterator.OfInt` chia đôi theo chỉ số
+## 8. Complete Java 17+ Program: Index-Halving `Spliterator.OfInt`
 
-Chương trình sau tự triển khai `Spliterator.OfInt` trên `int[]` để minh họa đầy đủ hợp đồng `trySplit`. Mảng được giả định **không bị sửa trong quá trình duyệt**. Trong sản phẩm thực tế, `Arrays.spliterator` đã hỗ trợ kịch bản mảng thông thường nên không cần viết lớp này chỉ để duyệt `int[]`.
+The following program implements `Spliterator.OfInt` over `int[]` to fully illustrate the `trySplit` contract. The array is assumed **not to be modified during traversal**. In real production code, `Arrays.spliterator` already handles standard array scenarios, so there is no need to write this class just to traverse an `int[]`.
 
-Tạo tệp **`SplitStrategyDemo.java`**:
+Create file **`SplitStrategyDemo.java`**:
 
 ```java
 import java.util.*;
@@ -320,7 +320,7 @@ public class SplitStrategyDemo {
         System.out.println("prefix=" + left);
         System.out.println("suffix=" + right);
 
-        // Chia tiếp nhánh đã tách rồi ghép các phần còn lại.
+        // Further split an already split branch and merge remaining parts.
         IntSlice nested = new IntSlice(data, 0, data.length);
         Spliterator.OfInt half = nested.trySplit();
         Spliterator.OfInt quarter = half.trySplit();
@@ -334,7 +334,7 @@ public class SplitStrategyDemo {
         require(Arrays.equals(data, merged), "Recursive coverage");
         System.out.println("recursiveCoverage=true");
 
-        // Nguồn rỗng và một phần tử không cần chia.
+        // Empty and single-element sources do not need splitting.
         IntSlice empty = new IntSlice(new int[0], 0, 0);
         IntSlice single = new IntSlice(new int[]{42}, 0, 1);
         boolean emptyNoSplit = empty.trySplit() == null;
@@ -354,7 +354,7 @@ public class SplitStrategyDemo {
         System.out.println("singleAdvance=" + holder[0]
                 + ", exhausted=" + exhausted);
 
-        // Dùng nguồn mới cho từng terminal operation.
+        // Use a fresh source for each terminal operation.
         int[] large = IntStream.rangeClosed(1, 10_000).toArray();
         long seq = StreamSupport.intStream(
                 new IntSlice(large, 0, large.length), false)
@@ -380,14 +380,14 @@ public class SplitStrategyDemo {
 }
 ```
 
-Dùng JDK 17 trở lên:
+Use JDK 17 or higher:
 
 ```bash
 javac SplitStrategyDemo.java
 java SplitStrategyDemo
 ```
 
-**Stdout mong đợi chính xác:**
+**Exact expected stdout:**
 
 ```text
 sizeBefore=8
@@ -404,42 +404,42 @@ validCharacteristics=true
 ALL TESTS PASSED
 ```
 
-### 8.1. Phân tích kiểu trả về và phần dữ liệu
+### 8.1. Analyzing return types and data partitions
 
-- `IntSlice implements Spliterator.OfInt`: mỗi phần tử đầu vào là primitive `int`, dùng `IntConsumer` cho `tryAdvance`/`forEachRemaining`.
-- `new IntSlice(array, lo, mid)`: nhánh trả về quản lý **[lo, mid)**.
-- Sau `index = mid`, nhánh gốc chỉ còn **[mid, fence)**.
-- `prefix.estimateSize() + root.estimateSize() == originalSize`: kích thước được bảo toàn cho `SUBSIZED`.
-- Hai nhánh dùng chung mảng **chỉ đọc**, nhưng quản lý hai dải chỉ số không giao nhau; vì mảng có thể sửa, ví dụ không công bố `IMMUTABLE`.
-- `Objects.checkFromToIndex` kiểm tra phạm vi khởi tạo hợp lệ, tránh đọc vượt giới hạn.
+- `IntSlice implements Spliterator.OfInt`: each input element is a primitive `int`, using `IntConsumer` for `tryAdvance`/`forEachRemaining`.
+- `new IntSlice(array, lo, mid)`: the returned branch manages **[lo, mid)**.
+- After `index = mid`, the original branch keeps only **[mid, fence)**.
+- `prefix.estimateSize() + root.estimateSize() == originalSize`: size is conserved for `SUBSIZED`.
+- Both branches share a **read-only** reference to the array, while managing disjoint index ranges; because arrays are mutable, the example does not declare `IMMUTABLE`.
+- `Objects.checkFromToIndex` validates initialization bounds to prevent out-of-bounds reads.
 
-### 8.2. Tại sao có `forEachRemaining` riêng?
+### 8.2. Why have a dedicated `forEachRemaining`?
 
-`Spliterator.OfInt` có triển khai mặc định của `forEachRemaining` dựa vào `tryAdvance`, nhưng một lớp duyệt mảng có thể viết vòng `while` để duyệt trực tiếp hiệu quả hơn. Cả hai phải tuân thủ cùng quy tắc **tiêu thụ phần còn lại đúng một lần và theo thứ tự** nếu đã báo `ORDERED`.
+`Spliterator.OfInt` has a default `forEachRemaining` implementation based on `tryAdvance`, but an array-traversing class can write a `while` loop to traverse directly more efficiently. Both must follow the same rule of **consuming remaining elements once and in order** if `ORDERED` is declared.
 
-`tryAdvance` gọi `action.accept(array[index++])` khi còn dữ liệu; với nguồn hết thì trả `false`. `Objects.requireNonNull(action)` giúp kiểm tra đối số null. Không cần tự tạo một `Stream` mới bên trong `tryAdvance`.
+`tryAdvance` invokes `action.accept(array[index++])` when data remains and returns `false` when exhausted. `Objects.requireNonNull(action)` enforces the non-null argument check. You do not need to create a new `Stream` inside `tryAdvance`.
 
-### 8.3. Tại sao phải có hai `IntSlice` mới khi so sánh tuần tự/song song?
+### 8.3. Why create two new `IntSlice` instances when comparing sequential vs. parallel?
 
-Một đối tượng Spliterator bị **tiêu thụ** bởi terminal operation. Khi đã truyền nó vào `StreamSupport.intStream(...).sum()`, không được sử dụng lại object để tính tổng lần thứ hai.
+A Spliterator object is **consumed** by a terminal operation. Once passed to `StreamSupport.intStream(...).sum()`, you must not reuse that object to compute a second sum.
 
-Vì vậy chương trình tạo:
+Therefore the program creates:
 
 ```java
 new IntSlice(large, 0, large.length)
 ```
 
-cho cả hai pipeline. Chúng đọc cùng mảng nguồn không bị sửa, nhưng giữ trạng thái duyệt riêng.
+for both pipelines. They read the same unmodified source array, while maintaining separate traversal state.
 
-### 8.4. Chế độ song song không bảo đảm nhiều thread
+### 8.4. Parallel mode does not guarantee multiple threads
 
-Tham số `true` của `StreamSupport.intStream(spliterator, true)` đánh dấu stream có thể thực thi song song. Nó **không bảo đảm** từng nhánh chạy ở thread riêng, không bảo đảm hiệu năng nhanh hơn và không bảo đảm một số lần gọi `trySplit` cụ thể. Kết quả `sum` vẫn phải đúng theo hợp đồng toán học và miền kiểu dữ liệu.
+Passing `true` to `StreamSupport.intStream(spliterator, true)` marks the stream as eligible for parallel execution. It **does not guarantee** each branch runs on a separate thread, does not guarantee faster performance, and does not guarantee a specific number of `trySplit` calls. The `sum` result must still adhere to the mathematical contract and data type range.
 
-Trong ví dụ, `asLongStream()` được dùng để tổng không phụ thuộc miền `int` nếu sau này nâng số phần tử. Với dữ liệu 1..10.000, kết quả `50_005_000` nằm trong cả `int` và `long`, nhưng `long` cho hợp đồng kết quả rộng hơn.
+In the example, `asLongStream()` is used so the sum does not depend on `int` range limits if the element count is later increased. For 1..10,000, `50_005_000` fits in both `int` and `long`, but `long` offers a wider result contract.
 
-## 9. Tách bằng cách gọi tay so với để Stream tự quyết định
+## 9. Manual Splitting vs. Letting Stream Decide
 
-**Gọi tay** thường để kiểm thử/triển khai thuật toán tùy biến:
+**Manual calls** are usually for testing or implementing custom algorithms:
 
 ```java
 Spliterator.OfInt first = new IntSlice(data, 0, data.length);
@@ -451,9 +451,9 @@ if (prefix != null) {
 first.forEachRemaining((IntConsumer) System.out::println);
 ```
 
-Đây là **đoạn minh họa trong ngữ cảnh** đã khai báo `IntSlice`, `data` và các import. Với `ORDERED`, đoạn này sẽ in theo encounter order. Nhưng việc gọi `forEachRemaining` hai lần như trên vẫn **chạy tuần tự**, chưa tạo tác vụ song song nào.
+This is an **illustrative snippet in a context** where `IntSlice`, `data`, and imports are declared. With `ORDERED`, this snippet prints in encounter order. However, calling `forEachRemaining` twice like this still **runs sequentially**, creating no parallel tasks.
 
-**Dùng Stream**:
+**Using Stream**:
 
 ```java
 long sum = StreamSupport.intStream(
@@ -462,168 +462,168 @@ long sum = StreamSupport.intStream(
         .sum();
 ```
 
-Đây là đoạn minh họa với `IntSlice`, `data` đã có. Framework Stream chịu trách nhiệm quyết định có gọi `trySplit` nhiều lần, chia việc cho ai, và kết hợp kết quả thế nào. Cần bảo đảm `trySplit` đúng hợp đồng; **không** cần tự gọi `trySplit` rồi truyền từng phần vào các `parallelStream()` khác nhau.
+This is an illustrative snippet with `IntSlice` and `data` available. The Stream framework takes responsibility for deciding how many times to call `trySplit`, whom to assign work to, and how to combine results. You only need to ensure `trySplit` satisfies its contract; do **not** manually call `trySplit` and pass each slice into separate `parallelStream()` calls.
 
-Với nguồn phổ biến, **ưu tiên Stream sẵn có**:
+For common sources, **prefer built-in Streams**:
 
 ```java
 long builtIn = Arrays.stream(data).parallel()
         .asLongStream().sum();
 ```
 
-Một custom Spliterator chỉ có ý nghĩa khi nguồn riêng hoặc chiến lược đọc riêng cần được tích hợp vào Stream API.
+A custom Spliterator only makes sense when a custom source or reading strategy needs to integrate into the Stream API.
 
-## 10. Kiểm thử chiến lược chia nguồn đúng cách
+## 10. Properly Testing a Source Splitting Strategy
 
-Bộ test tốt không chỉ hỏi “chạy được `parallel()` hay không”, mà xác minh hợp đồng phân hoạch độc lập với lịch luồng.
+A good test suite does not merely ask “does `parallel()` run?”, it verifies the partitioning contract independently of thread scheduling.
 
-| Test | Kỳ vọng | Lỗi phát hiện |
+| Test | Expectation | Bug caught |
 | --- | --- | --- |
-| Nguồn rỗng | `estimateSize()==0`; `trySplit()==null`; không phần tử nào được phát | Split ảo hoặc trả data rác |
-| Một phần tử | `trySplit()==null`; `tryAdvance` lần đầu true, lần tiếp false | Đọc quá biên, lặp phần tử |
-| Hai phần tử | Tách được hai nhánh không giao nhau nếu chiến lược cho phép | Off-by-one |
-| Số chẵn (8) | Nhánh prefix 4, nhánh gốc 4 | Midpoint/biên sai |
-| Số lẻ (9) | Prefix 4, còn lại 5 theo ví dụ | Một phần tử mất hoặc lặp |
-| Chia đệ quy | Duyệt mọi nhánh ghép theo encounter order tái tạo dữ liệu ban đầu | Trùng/bỏ phần tử giữa nhiều cấp |
-| Kích thước có `SUBSIZED` | `before == prefixSize + remainderSize` | Báo size sai |
-| Traversal một nhánh | `tryAdvance` giảm `estimateSize` chính xác với ví dụ `SIZED` | Trạng thái index không cập nhật |
-| Nguồn lớn và parallel | Kết quả đúng bằng oracle độc lập | Lỗi phân vùng chỉ lộ khi chia nhiều |
-| Dữ liệu lặp/âm | Không bỏ qua, không nhân đôi, không âm thầm đổi thứ tự | Nhầm giá trị với chỉ số |
+| Empty source | `estimateSize()==0`; `trySplit()==null`; no elements emitted | Phantom split or garbage data returned |
+| Single element | `trySplit()==null`; first `tryAdvance` true, next false | Out-of-bounds read, duplicated element |
+| Two elements | Splits into two disjoint branches if strategy allows | Off-by-one |
+| Even count (8) | Prefix branch 4, original branch 4 | Wrong midpoint/bounds |
+| Odd count (9) | Prefix 4, remaining 5 in example | One element dropped or duplicated |
+| Recursive splitting | Traversing all branches in encounter order reconstructs original data | Overlap/gap across multiple levels |
+| Sizes with `SUBSIZED` | `before == prefixSize + remainderSize` | Inaccurate size reporting |
+| Single-branch traversal | `tryAdvance` decrements `estimateSize` accurately for `SIZED` example | Index state not updated |
+| Large source and parallel | Result matches independent oracle | Partitioning bug only exposed under deep splitting |
+| Duplicate/negative values | Not skipped, duplicated, or silently reordered | Confusing values with indices |
 
-### 10.1. So sánh theo tập dữ liệu gốc
+### 10.1. Comparing against the original dataset
 
-Với nguồn có thứ tự, sau một lần split, duyệt **nhánh trả về rồi nhánh gốc** phải khớp dữ liệu chưa tiêu thụ trước split:
+For an ordered source, after a split, traversing **the returned branch then the original branch** must match the untraversed data before the split:
 
 ```text
 concat(traverse(returnedPrefix), traverse(originalRemainder))
     == originalRemainingSequence
 ```
 
-Với nguồn **unordered**, không thể lấy thứ tự để so. Thay vào đó kiểm chứng **multiset** (giá trị cùng số lần xuất hiện), không chỉ `Set` vì `Set` làm mất thông tin dữ liệu trùng.
+For an **unordered** source, order cannot be used for comparison. Instead verify as a **multiset** (values with occurrence counts), not just a `Set` because a `Set` discards duplicate information.
 
-### 10.2. Đừng chỉ so kết quả tuần tự với song song
+### 10.2. Do not only compare sequential against parallel results
 
-Nếu cả hai pipeline đều bỏ sót cùng một phần tử do `tryAdvance` viết sai, so `seq == parallel` vẫn có thể pass. Nên tính **expected độc lập** từ dữ liệu biết trước. Trong ví dụ, công thức tổng `1 + ... + 10_000 = 10_000 × 10_001 / 2 = 50_005_000` là oracle.
+If both pipelines drop the exact same element due to a buggy `tryAdvance`, comparing `seq == parallel` can still pass. Compute an **independent expected value** from known data. In the example, the sum formula `1 + ... + 10_000 = 10_000 × 10_001 / 2 = 50_005_000` serves as an oracle.
 
-### 10.3. Test không nên phụ thuộc chi tiết thực thi
+### 10.3. Tests should not depend on implementation details
 
-Đừng assert số thread, thứ tự in log từ `parallel().forEach`, số lần framework gọi `trySplit`, hoặc một ngưỡng phân hoạch cụ thể do framework chọn. Những điều này không phải hợp đồng chức năng công khai và có thể thay đổi giữa các JDK/thiết bị.
+Do not assert thread counts, log print order from `parallel().forEach`, how many times the framework calls `trySplit`, or a specific framework-chosen partitioning threshold. Those are not public functional contracts and can vary across JDKs/machines.
 
-Nên kiểm thử **một số trường hợp rỗng, nhỏ, lệch, lớn**, và với custom Spliterator nên có test duyệt/tách **trực tiếp**, không phụ thuộc parallel stream kích hoạt đúng nhánh như mong muốn.
+Test **empty, small, skewed, and large cases**, and for a custom Spliterator include **direct** split/traversal tests rather than relying on parallel streams happening to trigger the desired branches.
 
-## 11. Những lỗi thường gặp khi tự cài `trySplit`
+## 11. Common Mistakes When Implementing `trySplit` Yourself
 
-### 11.1. Trả chính `this` thay vì spliterator con
+### 11.1. Returning `this` instead of a child spliterator
 
-**Sai:** `return this;` từ `trySplit()` mà không phân chia dữ liệu độc lập. Khi nhánh gốc và nhánh trả về là cùng một instance, các tác vụ có thể cùng thay đổi `index`, gây trùng, mất dữ liệu hoặc hành vi không xác định.
+**Wrong:** `return this;` from `trySplit()` without independently partitioning the data. When the original branch and returned branch are the same instance, tasks can concurrently mutate `index`, causing duplicates, lost data, or undefined behavior.
 
-**Đúng:** trả một object mới quản lý dải con riêng, cập nhật trạng thái dải còn lại của object gốc.
+**Right:** return a new object managing its own sub-range, updating the original object's remaining range state.
 
-### 11.2. Không thu hẹp phạm vi ban đầu
+### 11.2. Failing to narrow the original range
 
-**Sai:** tạo `new IntSlice(array, lo, mid)` nhưng quên `index = mid` ở nhánh gốc. Nhánh gốc vẫn đọc cả mảng hoặc cả đoạn cũ, khiến phần prefix bị duyệt hai lần.
+**Wrong:** creating `new IntSlice(array, lo, mid)` while forgetting `index = mid` on the original branch. The original branch still reads the full array or old range, causing the prefix to be traversed twice.
 
-**Đúng:** ghi cập nhật ranh giới của nhánh gốc **trước khi trả** con và bảo đảm hai đoạn không giao nhau.
+**Right:** update the original branch's boundary **before returning** the child and guarantee the two ranges are disjoint.
 
-### 11.3. Trả nửa sau dù có `ORDERED`
+### 11.3. Returning the second half despite `ORDERED`
 
-**Sai:** với `ORDERED`, trả `[5,6,7,8]` từ một nguồn `[1..8]` và để nhánh gốc giữ `[1,2,3,4]`. `trySplit()` phải trả **strict prefix**, tức nửa đầu trong ví dụ.
+**Wrong:** with `ORDERED`, returning `[5,6,7,8]` from `[1..8]` and leaving `[1,2,3,4]` on the original branch. `trySplit()` must return a **strict prefix**, i.e., the first half in the example.
 
-**Đúng:** trả `[lo, mid)`, nhánh gốc giữ `[mid, fence)`.
+**Right:** return `[lo, mid)`, original branch keeps `[mid, fence)`.
 
-### 11.4. Chia sai midpoint hoặc không có điều kiện dừng
+### 11.4. Bad midpoint calculation or missing stopping condition
 
-Tính sai midpoint có thể tạo nhánh dài bằng nguồn ban đầu, làm `trySplit()` không tiến triển. Với nguồn hữu hạn, phải có điểm dừng. Kiểm tra `mid <= lo` hoặc số phần tử còn lại trước khi tạo con.
+Miscomputing the midpoint can yield a branch as long as the original source, preventing `trySplit()` from making progress. For finite sources, there must be a stopping point. Check `mid <= lo` or remaining element count before creating a child.
 
-Đối với `int[]`, công thức `lo + (fence-lo)/2` dễ kiểm tra và không bị overflow do cộng hai biên lớn.
+For `int[]`, the formula `lo + (fence-lo)/2` is easy to verify and avoids overflow from adding two large bounds.
 
-### 11.5. Khai báo `SUBSIZED` khi size con không chính xác
+### 11.5. Declaring `SUBSIZED` when child sizes are not exact
 
-`SUBSIZED` đòi hỏi mọi spliterator con được tách đều duy trì size và đặc tính tương ứng. Nếu chỉ biết số phần tử ước lượng, không được giả báo `SUBSIZED`. Framework có thể tối ưu dựa trên khai báo này và kết quả có thể không đúng hợp đồng khi số lượng thực khác ước lượng.
+`SUBSIZED` requires every split-off child spliterator to maintain exact size and the corresponding characteristics. If only an estimated count is known, never falsely report `SUBSIZED`. The framework may optimize based on this declaration and produce contract-violating results when actual counts differ from estimates.
 
-### 11.6. Cho nhiều thread thao tác cùng một instance
+### 11.6. Letting multiple threads operate on the same instance
 
-Một spliterator thường không thread-safe. Sau khi `trySplit`, hai nhánh có trạng thái riêng; mỗi nhánh có thể được một tác vụ nhận. **Không** chia sẻ chính object có `index` mutable cho hai thread cùng gọi `tryAdvance`/`trySplit` nếu không có thiết kế đồng bộ phù hợp.
+A spliterator is generally not thread-safe. After `trySplit`, the two branches have separate state; each branch may be assigned to one task. **Never** share the same object with mutable `index` across two threads calling `tryAdvance`/`trySplit` concurrently without proper synchronization design.
 
-### 11.7. Thay đổi nguồn khi đang duyệt
+### 11.7. Mutating the source during traversal
 
-Mảng trong `IntSlice` có thể bị code khác sửa nội dung khi Stream đang duyệt. Ví dụ cố ý **không công bố `IMMUTABLE`**. Hãy xử lý nguồn như dữ liệu ổn định hoặc tạo snapshot khi nghiệp vụ cần, không phụ thuộc hành vi khi có sửa đổi đồng thời.
+The array in `IntSlice` can have its contents modified by other code while a Stream is traversing it. The example intentionally **does not declare `IMMUTABLE`**. Treat the source as stable data or create a snapshot when business logic requires it, without relying on behavior under concurrent mutation.
 
-### 11.8. Tách bằng cách copy quá nhiều dữ liệu
+### 11.8. Splitting by copying too much data
 
-Tạo `new ArrayList<>(...)` từ toàn bộ phần còn lại mỗi lần split có thể đẩy chi phí phân hoạch lên rất cao. Với nguồn chỉ số, chỉ tạo **view bằng hai biên**. Với iterator không có random access, batch nhỏ có chủ đích thường hợp lý hơn sao chép toàn bộ liên tục.
+Creating `new ArrayList<>(...)` from the entire remainder on every split can drive partitioning cost very high. For indexed sources, only create **two-bound views**. For iterators lacking random access, purposeful small batches are usually more reasonable than repeatedly copying everything.
 
-### 11.9. Nhầm “được tách” với “chắc chắn chạy nhanh hơn”
+### 11.9. Confusing “splittable” with “guaranteed faster”
 
-Một bộ chia cân bằng không bảo đảm nhanh hơn do các yếu tố như độ nhỏ của phép toán, scheduling overhead, locality, cache contention, blocking I/O và chi phí kết hợp kết quả. Chỉ dùng parallel khi workload và benchmark cho thấy lợi ích.
+A balanced splitter does not guarantee better speed due to factors like tiny per-element operations, scheduling overhead, locality, cache contention, blocking I/O, and result-merging cost. Only use parallel execution when workloads and benchmarks show benefit.
 
-### 11.10. Tái sử dụng spliterator đã tiêu thụ
+### 11.10. Reusing a consumed spliterator
 
-Các thao tác terminal trên Stream đã dùng hết Spliterator. Không truyền cùng instance vào hai Stream hoặc cố tính lại từ đầu. Tạo Spliterator mới từ nguồn gốc, hoặc đưa một `Supplier<Spliterator<T>>` tạo instance mới nếu làm test nhiều lượt.
+Stream terminal operations exhaust the Spliterator. Never pass the same instance to two Streams or attempt to recompute from the beginning. Create a new Spliterator from the original source, or supply a `Supplier<Spliterator<T>>` that produces fresh instances for multi-pass tests.
 
-## 12. Quy trình quyết định chiến lược `trySplit`
+## 12. Decision Process for a `trySplit` Strategy
 
-<escape>**Bước 1 — Xác định nguồn.**</escape> Mảng hoặc đoạn chỉ số? Iterator? Cây? Stream dữ liệu bên ngoài? Một số nguồn đã có spliterator chuẩn của JDK; tránh viết lại nếu không cần.
+<escape>**Step 1 — Identify the source.**</escape> Array or index range? Iterator? Tree? External data stream? Some sources already have standard JDK spliterators; avoid reimplementing unnecessarily.
 
-<escape>**Bước 2 — Xác định thứ tự.**</escape> Nếu có encounter order, `trySplit` phải tách prefix. Nếu không có, khai báo và xử lý unordered trung thực.
+<escape>**Step 2 — Determine ordering.**</escape> If there is an encounter order, `trySplit` must split off a prefix. If not, declare and treat it honestly as unordered.
 
-<escape>**Bước 3 — Xác định size.**</escape> Có biết size thực của từng phần không? Có thì `SIZED`/`SUBSIZED` theo điều kiện phù hợp. Không thì dùng estimate và bỏ đặc tính không chứng minh được.
+<escape>**Step 3 — Determine sizing.**</escape> Are exact sizes known for every part? If so, `SIZED`/`SUBSIZED` under appropriate conditions. Otherwise use estimates and omit unprovable characteristics.
 
-<escape>**Bước 4 — Chọn điểm chia.**</escape> Midpoint với truy cập theo chỉ số; batch với iterator; subtree với cây; trả `null` nếu nguồn không thể tách hiệu quả.
+<escape>**Step 4 — Choose the split point.**</escape> Midpoint for index access; batching for iterators; subtrees for trees; return `null` if the source cannot be split efficiently.
 
-<escape>**Bước 5 — Kiểm tra tính độc lập.**</escape> Hai spliterator con không quản lý chung phần tử chưa đọc; không dùng một state cursor chung không đồng bộ.
+<escape>**Step 5 — Verify independence.**</escape> The two child spliterators must not share responsibility for unread elements; do not share an unsynchronized mutable cursor state.
 
-<escape>**Bước 6 — Đo chi phí thực.**</escape> Chia quá nhỏ tốn overhead; chia lệch có thể làm một worker thành nút cổ chai. Tối ưu bằng benchmark có kiểm soát.
+<escape>**Step 6 — Measure real cost.**</escape> Splitting too fine adds overhead; skewed splits can make one worker a bottleneck. Optimize via controlled benchmarks.
 
-<escape>**Bước 7 — Kiểm thử hợp đồng.**</escape> Empty, singleton, chẵn/lẻ, chia đệ quy, size, thứ tự, nguồn lớn, seq/parallel cùng oracle độc lập.
+<escape>**Step 7 — Test the contract.**</escape> Empty, singleton, even/odd, recursive splitting, sizing, ordering, large source, seq/parallel against an independent oracle.
 
-## 13. Bài tập tự luyện và đáp án
+## 13. Self-Practice Exercises and Answers
 
-**Bài 1.** Spliterator `ORDERED` bao phủ `[10,20,30,40,50]`. `trySplit` có thể trả `[40,50]` và để nhánh gốc giữ `[10,20,30]` không?
+**Exercise 1.** An `ORDERED` Spliterator covers `[10,20,30,40,50]`. Can `trySplit` return `[40,50]` and leave `[10,20,30]` in the original branch?
 
-**Đáp án:** **Không.** Nhánh trả về phải là **strict prefix** của phần chưa duyệt. Một phương án đúng là trả `[10,20]` và giữ `[30,40,50]`.
+**Answer:** **No.** The returned branch must be a **strict prefix** of the untraversed part. A valid option is returning `[10,20]` and keeping `[30,40,50]`.
 
-**Bài 2.** Nguồn mảng dài 9 phần tử dùng `mid = lo + (fence-lo)/2`, khi chưa tiêu thụ phần tử nào có size hai nhánh bằng bao nhiêu?
+**Exercise 2.** An array source of length 9 uses `mid = lo + (fence-lo)/2`; before consuming any elements, what are the sizes of the two branches?
 
-**Đáp án:** `4` và `5`.
+**Answer:** `4` and `5`.
 
-**Bài 3.** Nếu `SIZED` có mặt nhưng `SUBSIZED` không có, có chắc mọi nhánh con đều biết size chính xác không?
+**Exercise 3.** If `SIZED` is present but `SUBSIZED` is absent, are all child branches guaranteed to know their exact size?
 
-**Đáp án:** **Không.** `SIZED` của gốc không tự bảo đảm các nhánh con có kích thước chính xác. `SUBSIZED` là lời hứa áp dụng cho cả cây tách.
+**Answer:** **No.** Root `SIZED` does not automatically guarantee child branches have exact sizes. `SUBSIZED` is the promise applying to the entire split tree.
 
-**Bài 4.** `trySplit()` trả `null` có nghĩa nguồn đã hết mọi phần tử?
+**Exercise 4.** Does `trySplit()` returning `null` mean the source has run out of all elements?
 
-**Đáp án:** **Không nhất thiết.** Nó có thể chỉ báo rằng không nên hoặc không thể tách; Spliterator vẫn có thể còn phần tử để duyệt.
+**Answer:** **Not necessarily.** It may simply indicate that splitting should not or cannot happen; the Spliterator can still have elements left to traverse.
 
-**Bài 5.** Có thể cho một `IntSlice` đọc mảng chạy song song dù `IntSlice` không có `CONCURRENT` không?
+**Exercise 5.** Can an `IntSlice` reading an array run in parallel even though `IntSlice` does not have `CONCURRENT`?
 
-**Đáp án:** **Có**, nếu framework được phép chia ra các **instance riêng** và nguồn không bị sửa trong khi xử lý; `CONCURRENT` không phải điều kiện để một Spliterator hỗ trợ song song.
+**Answer:** **Yes**, provided the framework splits into **separate instances** and the source is not mutated during processing; `CONCURRENT` is not a prerequisite for a Spliterator to support parallelism.
 
-**Bài 6.** Khi dùng `StreamSupport.intStream(new IntSlice(data, 0, data.length), true)`, muốn biết Java sẽ tạo chính xác bao nhiêu thread thì nên assert số thread nào?
+**Exercise 6.** When using `StreamSupport.intStream(new IntSlice(data, 0, data.length), true)`, if you want to verify how many threads Java will create, what thread count should you assert?
 
-**Đáp án:** **Không assert số lượng cụ thể.** Đó không phải hợp đồng chức năng; kiểm thử dữ liệu và kết quả.
+**Answer:** **Do not assert a specific count.** That is not a functional contract; test the data and results instead.
 
-**Bài 7.** Một `trySplit` trả non-null cho dữ liệu hữu hạn nhưng hai nhánh có tổng size không bằng size trước split trong khi đã báo `SUBSIZED`. Có hợp lệ không?
+**Exercise 7.** A `trySplit` returns non-null for finite data, yet the two branches' sizes do not sum to the pre-split size even though `SUBSIZED` is declared. Is this valid?
 
-**Đáp án:** **Không.** Nó vi phạm hợp đồng `SUBSIZED`.
+**Answer:** **No.** It violates the `SUBSIZED` contract.
 
-## 14. Checklist ngắn trước khi đưa vào dự án
+## 14. Short Checklist Before Production Use
 
-- [ ] Nếu JDK đã có `Arrays.spliterator` hoặc `collection.spliterator()` phù hợp, ưu tiên sử dụng.
-- [ ] `trySplit` trả một phần **không chồng lấn**, không mất phần tử, hữu hạn thì có điểm dừng.
-- [ ] Nếu `ORDERED`, phần được trả về là **prefix**, không phải suffix tùy tiện.
-- [ ] `estimateSize` phản ánh phần tử **còn lại**; `SIZED`/`SUBSIZED` công bố đúng mức bảo đảm.
-- [ ] Các characteristics khác (`SORTED`, `DISTINCT`, `IMMUTABLE`, `CONCURRENT`) không được khai báo khi thiếu chứng cứ.
-- [ ] Vùng dữ liệu/tác vụ sau chia là độc lập về quyền tiêu thụ; không chia sẻ state duyệt mutable giữa thread.
-- [ ] Chọn chiến lược theo loại nguồn: chia đôi O(1), batching, subtree hoặc không chia.
-- [ ] Không sửa dữ liệu nguồn giữa lúc duyệt; mỗi Stream/Spliterator được tiêu thụ một lần.
-- [ ] Test trực tiếp split/traversal và test song song với expected độc lập.
-- [ ] Chỉ tuyên bố cải thiện hiệu năng khi đã đo đúng workload.
+- [ ] If the JDK already provides a suitable `Arrays.spliterator` or `collection.spliterator()`, prefer using it.
+- [ ] `trySplit` returns a **non-overlapping** portion without losing elements, and terminates on finite sources.
+- [ ] If `ORDERED`, the returned portion is a **prefix**, not an arbitrary suffix.
+- [ ] `estimateSize` reflects **remaining** elements; `SIZED`/`SUBSIZED` are declared only to the level guaranteed.
+- [ ] Other characteristics (`SORTED`, `DISTINCT`, `IMMUTABLE`, `CONCURRENT`) are never declared without proof.
+- [ ] Post-split data regions/tasks have independent consumption ownership; mutable traversal state is not shared across threads.
+- [ ] Strategy matches source type: O(1) halving, batching, subtree, or no splitting.
+- [ ] Do not mutate source data mid-traversal; each Stream/Spliterator is consumed once.
+- [ ] Test split/traversal directly and test parallel execution against an independent expected oracle.
+- [ ] Claim performance improvements only after measuring on realistic workloads.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Current Official References
 
-- [Oracle JDK 25 — Spliterator: trySplit, ORDERED, SIZED, SUBSIZED, ước lượng và threading](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)
+- [Oracle JDK 25 — Spliterator: trySplit, ORDERED, SIZED, SUBSIZED, estimation and threading](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)
 - [Oracle JDK 25 — Spliterator.OfInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.OfInt.html)
 - [Oracle JDK 25 — Spliterators.AbstractIntSpliterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.AbstractIntSpliterator.html)
-- [Oracle JDK 25 — Spliterators utility, spliteratorUnknownSize và spliterator cho mảng](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html)
+- [Oracle JDK 25 — Spliterators utility, spliteratorUnknownSize and array spliterators](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html)
 - [Oracle JDK 25 — StreamSupport.intStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/StreamSupport.html)

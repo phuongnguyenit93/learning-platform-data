@@ -1,106 +1,106 @@
-# Quản lý truststore, locale, charset và tài nguyên hệ thống khi kiểm chứng API trong Java 11
+# Managing Truststores, Locales, Charsets, and System Resources in Java 11 API Verification
 
-**Chủ đề cha:** Kiểm chứng API  
-**Bài học:** Quản lý truststore, locale, charset và tài nguyên hệ thống  
-**Phạm vi:** Kiểm chứng hợp đồng của API Java 11 khi môi trường TLS, ngôn ngữ, mã hóa văn bản, hệ điều hành, process/thread và tài nguyên I/O khác nhau. Ưu tiên **API công khai và thực hành vẫn còn áp dụng trên Java hiện đại**; phân biệt chính xác hành vi Java 11 với thay đổi sau Java 11, không khuyên tắt xác minh chứng chỉ hoặc dùng API nội bộ/đã lỗi thời.
+**Parent topic:** API Verification  
+**Lesson:** Managing Truststores, Locales, Charsets, and System Resources  
+**Scope:** Verifying Java 11 API contracts when TLS environments, languages, text encodings, operating systems, processes/threads, and I/O resources vary. Prioritizes **public APIs and practices still applicable on modern Java**; accurately distinguishes Java 11 behavior from post-Java 11 changes, without recommending disabling certificate verification or using internal/obsolete APIs.
 
-Một API có thể chạy đúng ở máy phát triển nhưng thất bại sau khi chuyển môi trường chỉ vì **truststore khác**, **locale mặc định khác**, **charset mặc định khác**, **múi giờ khác**, hoặc một test trước đó đã để lại **system property, file/socket/process chưa đóng**. Trong kiểm chứng API, các thay đổi như vậy phải được xem là **đầu vào và điều kiện chạy** cần kiểm soát, không phải phần “ngẫu nhiên của hệ thống” mà có thể bỏ qua.
+An API can pass on a developer machine yet fail after moving environments solely because of a **different truststore**, **different default locale**, **different default charset**, **different timezone**, or because a previous test left behind **unclosed system properties, files, sockets, or processes**. In API verification, such variations must be treated as **inputs and execution preconditions** to control, not "system randomness" to ignore.
 
-Ví dụ: một REST client Java 11 gửi đúng JSON UTF-8 nhưng kết nối HTTPS bị từ chối khi JVM không có CA phù hợp; một giá trị `1,234.5` bị đọc thành số khác ở locale khác; chữ `TITLE` đổi sang chữ thường khác ở Turkish locale; hoặc test chạy song song bị lỗi vì test khác vừa gọi `Locale.setDefault`. Những trường hợp này liên quan trực tiếp đến **tính đúng, an toàn bảo mật và khả năng tái lập của API**, chứ không chỉ vấn đề cấu hình triển khai.
+For instance: a Java 11 REST client sends valid UTF-8 JSON yet the HTTPS connection is rejected because the JVM lacks the right CA; a `1,234.5` value parses as a different number under another locale; `TITLE` lowercases differently under the Turkish locale; or parallel tests fail because another test just called `Locale.setDefault`. These scenarios directly impact **correctness, security, and API reproducibility**, not merely deployment configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **truststore** (những danh tính/CA được tin cậy) với **keystore chứa identity/private key** (thông tin định danh của client/server).
-2. Giải thích JSSE dùng truststore mặc định trong HotSpot/Java 11, và kiểm soát `javax.net.ssl.trustStore`, `trustStoreType`, `trustStorePassword` đúng mục đích.
-3. Tạo `KeyStore("PKCS12")`, `TrustManagerFactory` và **`SSLContext` riêng** cho một API client/test, thay vì thay đổi trạng thái TLS chung của JVM.
-4. Kiểm tra cả **certificate chain trust** và **hostname/endpoint identity**, không chọn trust manager chấp nhận mọi chứng chỉ.
-5. Viết bài kiểm thử TLS localhost có chứng chỉ test chứa SAN, xác nhận kết nối hợp lệ, từ chối sai hostname và từ chối truststore rỗng.
-6. Truyền `Locale` tường minh cho định dạng số/ngày, dùng `Locale.ROOT` cho chuẩn hóa key có ý nghĩa locale-independent, và tách **Locale** khỏi **ZoneId**.
-7. Dùng `StandardCharsets.UTF_8` cho bytes, file và HTTP; giải mã malformed input theo chính sách `CodingErrorAction.REPORT`.
-8. Phân biệt **default charset của Java 11** với thay đổi UTF-8-by-default từ **Java 18** (JEP 400).
-9. Quản lý `InputStream`, `OutputStream`, `BufferedReader/Writer`, TLS sockets, temp files, subprocess và HTTP response streams bằng **try-with-resources + timeout + cleanup**.
-10. Cô lập những thiết lập process-global như `Locale.setDefault` và `System.setProperty` bằng child JVM khi cần test thay đổi môi trường.
-11. Kiểm chứng API tích hợp qua một HTTP server chỉ chạy ở loopback, có `Accept-Language`, `Content-Type`, UTF-8 và kiểm tra response body.
-12. Thiết kế ma trận test có giá trị bất biến, test âm tính, quota, bí mật và portability giữa các môi trường JDK hiện đại.
+1. Distinguish a **truststore** (trusted identities/CAs) from a **keystore containing identity/private keys** (client/server identity material).
+2. Explain how JSSE uses the default truststore in HotSpot/Java 11, and properly control `javax.net.ssl.trustStore`, `trustStoreType`, and `trustStorePassword`.
+3. Create an isolated `KeyStore("PKCS12")`, `TrustManagerFactory`, and **`SSLContext`** for an API client/test rather than mutating JVM-wide TLS state.
+4. Verify both **certificate chain trust** and **hostname/endpoint identity**, never opting for a trust manager that accepts all certificates.
+5. Write a localhost TLS test with a test certificate containing SANs, confirming valid connections succeed while wrong hostnames and empty truststores are rejected.
+6. Pass `Locale` explicitly for number/date formatting, use `Locale.ROOT` for locale-independent technical key normalization, and separate **Locale** from **ZoneId**.
+7. Use `StandardCharsets.UTF_8` for bytes, files, and HTTP; decode malformed input using `CodingErrorAction.REPORT`.
+8. Distinguish **Java 11's default charset** from the UTF-8-by-default change in **Java 18** (JEP 400).
+9. Manage `InputStream`, `OutputStream`, `BufferedReader/Writer`, TLS sockets, temp files, subprocesses, and HTTP response streams using **try-with-resources + timeouts + cleanup**.
+10. Isolate process-global settings like `Locale.setDefault` and `System.setProperty` using child JVMs when environment changes must be tested.
+11. Verify integration APIs via a loopback-only HTTP server with `Accept-Language`, `Content-Type`, UTF-8, and response body checks.
+12. Design a test matrix covering invariants, negative cases, quotas, secrets, and portability across modern JDK environments.
 
-## 2. Bốn nguồn sai khác của API nên kiểm soát
+## 2. Four sources of API variance to control
 
-| Trục môi trường | Ví dụ | Rủi ro | Quy tắc kiểm thử |
+| Environment axis | Examples | Risks | Testing rule |
 |---|---|---|---|
-| **TLS/truststore** | CA nội bộ, self-signed cert, SAN, chain khác | Handshake lỗi, hoặc tệ hơn là tắt validation | Dùng CA/test cert riêng, kiểm tra trusted + rejected |
-| **Locale/format** | English, German, Vietnamese, Turkish | Số, chữ, ngày, currency và key khác | Truyền `Locale` rõ ràng, không phụ thuộc default |
-| **Charset/bytes** | UTF-8, Windows code page, malformed bytes | Mojibake, thay ký tự, sai chữ ký/hash | Charset tường minh và kiểm tra byte-level |
-| **Tài nguyên/trạng thái** | File, stream, socket, thread, system property, timezone | Leak, port conflict, test phụ thuộc thứ tự | Resource lifecycle, cleanup, timeout, process isolation |
+| **TLS/truststore** | Internal CA, self-signed cert, SAN, different chain | Handshake failure, or worse, disabling validation | Use dedicated CA/test cert, verify both trusted + rejected |
+| **Locale/format** | English, German, Vietnamese, Turkish | Numbers, case, dates, currency, and keys differ | Pass `Locale` explicitly, never depend on default |
+| **Charset/bytes** | UTF-8, Windows code pages, malformed bytes | Mojibake, character replacement, invalid signatures/hashes | Explicit charset and byte-level verification |
+| **Resources/state** | Files, streams, sockets, threads, system properties, timezone | Leaks, port conflicts, order-dependent tests | Resource lifecycle, cleanup, timeouts, process isolation |
 
-Điểm khác biệt lớn nhất giữa *kiểm tra đúng một lần* và **kiểm chứng API có thể tái lập** là test phải biết mình đang phụ thuộc vào đâu. Mọi phụ thuộc môi trường nên thuộc một trong hai nhóm: (1) **truyền tường minh** và kiểm soát trong code, (2) **ghi nhận/kiểm tra như một precondition** khi chạy trên JVM mục tiêu.
+The biggest difference between *works once* and **reproducible API verification** is that tests know what they depend on. Every environmental dependency should fall into one of two groups: (1) **explicitly passed** and controlled in code, or (2) **recorded/checked as a precondition** when running on the target JVM.
 
-### 2.1 Thứ tự ưu tiên trong thiết kế
+### 2.1 Design priority order
 
 ```text
-Dữ liệu / request / credential fixture có nguồn tin cậy
+Trusted data / request / credential fixtures
                  |
                  v
-    Đặt Locale / ZoneId / Charset tường minh
+   Set explicit Locale / ZoneId / Charset
                  |
                  v
-    Tạo SSLContext riêng + trust policy nghiêm ngặt
+   Create isolated SSLContext + strict trust policy
                  |
                  v
-    Thời hạn kết nối, request và tổng test
+   Deadlines for connect, request, and total test
                  |
                  v
-      try-with-resources / bounded work
+     try-with-resources / bounded work
                  |
                  v
-    So sánh contract, không so giả định máy
+   Assert contract, not machine assumptions
                  |
                  v
-      Cleanup và báo kết quả PASS/FAIL
+     Cleanup and report PASS/FAIL
 ```
 
-Không chỉnh `Locale.setDefault`, `TimeZone.setDefault` hoặc `SSLContext.setDefault` trong một test chạy song song rồi tin rằng restore trong `finally` đã xóa hết rủi ro tranh chấp. Những state global này có thể đã bị thread khác quan sát hoặc cache trong thư viện.
+Do not mutate `Locale.setDefault`, `TimeZone.setDefault`, or `SSLContext.setDefault` inside a parallel test assuming restoring in `finally` eliminates contention risks. Other threads or library caches may already observe those global states.
 
-## 3. Truststore và keystore: hai vai trò khác nhau
+## 3. Truststore and keystore: two distinct roles
 
-**Truststore** thường chứa **trusted certificates** hoặc **CA trust anchors** dùng để đánh giá chứng chỉ mà peer trình bày. **Keystore của identity** thường chứa **private key + certificate chain** để một phía chứng minh danh tính, ví dụ HTTPS server hoặc client sử dụng mutual TLS (mTLS).
+A **truststore** typically holds **trusted certificates** or **CA trust anchors** used to evaluate certificates presented by a peer. An **identity keystore** typically holds a **private key + certificate chain** so one side can prove its identity, such as an HTTPS server or a client using mutual TLS (mTLS).
 
-| Thành phần | Câu hỏi nó trả lời | API Java 11 |
+| Component | Question it answers | Java 11 API |
 |---|---|---|
-| Truststore | “Tôi tin ai đã ký/chứng thực peer?” | `KeyStore`, `TrustManagerFactory` |
-| Server identity keystore | “Tôi trình bày chứng chỉ nào và ký handshake bằng private key nào?” | `KeyStore`, `KeyManagerFactory` |
-| Client identity keystore cho mTLS | “Client chứng minh danh tính của mình ra sao?” | `KeyManagerFactory` với key pair của client |
-| SSLContext | “Dùng các key/trust managers và TLS policy nào?” | `SSLContext.getInstance("TLS")`, `init` |
-| Endpoint identity policy | “Peer có đúng hostname mong đợi?” | `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` |
-| HTTP layer | “Request/response có đúng method, status, headers, body?” | `java.net.http.HttpClient` hoặc HTTPS API phù hợp |
+| Truststore | "Who do I trust to sign/vouch for the peer?" | `KeyStore`, `TrustManagerFactory` |
+| Server identity keystore | "Which certificate do I present and which private key signs the handshake?" | `KeyStore`, `KeyManagerFactory` |
+| Client identity keystore for mTLS | "How does the client prove its identity?" | `KeyManagerFactory` with client key pair |
+| SSLContext | "Which key/trust managers and TLS policy are used?" | `SSLContext.getInstance("TLS")`, `init` |
+| Endpoint identity policy | "Does the peer match the expected hostname?" | `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` |
+| HTTP layer | "Do request/response match method, status, headers, body?" | `java.net.http.HttpClient` or appropriate HTTPS API |
 
-**Một chứng chỉ “được trust” không có nghĩa hostname bất kỳ đều hợp lệ.** Ví dụ truststore chứa chứng chỉ của `localhost` nhưng API đang gọi `not-localhost.invalid`, thì endpoint identification vẫn phải từ chối. Ngược lại, hostname đúng không làm một chain không được trust trở thành hợp lệ.
+**A "trusted" certificate does not mean any hostname is valid.** For example, if the truststore contains a certificate for `localhost` while the API calls `not-localhost.invalid`, endpoint identification must still reject it. Conversely, a matching hostname does not make an untrusted chain valid.
 
-### 3.1 Truststore mặc định trong Java 11
+### 3.1 Default truststore in Java 11
 
-Theo **JSSE Reference Guide Java SE 11** cho triển khai SunJSSE:
+According to the **Java SE 11 JSSE Reference Guide** for the SunJSSE implementation:
 
-1. Nếu `javax.net.ssl.trustStore` được chỉ định, mặc định trust manager thử sử dụng file đó và các properties liên quan như `javax.net.ssl.trustStoreType`, `javax.net.ssl.trustStorePassword`.
-2. Nếu **không** chỉ định `trustStore`, JSSE tìm `java.home/lib/security/jssecacerts` nếu tồn tại.
-3. Nếu không có `jssecacerts`, thử `java.home/lib/security/cacerts`.
-4. Khi không tìm được trust material phù hợp, trust manager có thể được khởi tạo với **empty truststore**.
+1. If `javax.net.ssl.trustStore` is specified, the default trust manager attempts to use that file and related properties such as `javax.net.ssl.trustStoreType` and `javax.net.ssl.trustStorePassword`.
+2. If `trustStore` is **not** specified, JSSE looks for `java.home/lib/security/jssecacerts` if it exists.
+3. If `jssecacerts` does not exist, it tries `java.home/lib/security/cacerts`.
+4. When no suitable trust material is found, the trust manager may initialize with an **empty truststore**.
 
-**Bẫy quan trọng:** với SunJSSE, **đã đặt** `javax.net.ssl.trustStore` nhưng path **không tồn tại** thì trust manager mặc định có thể dùng **empty keystore**, **không tự fallback** về `cacerts`. Triệu chứng thường là `SSLHandshakeException` hoặc lỗi PKIX khi client không tìm được trust anchor. Không sửa bằng “accept-all TrustManager”.
+**Important trap:** with SunJSSE, if `javax.net.ssl.trustStore` **is set** to a path that **does not exist**, the default trust manager may use an **empty keystore**, **without automatically falling back** to `cacerts`. Symptoms are typically `SSLHandshakeException` or PKIX errors when the client cannot find a trust anchor. Never fix this with an "accept-all TrustManager".
 
-Ví dụ cấu hình mặc định bằng system properties, chỉ để hiểu cơ chế:
+Example of default configuration via system properties, solely to understand the mechanism:
 
 ```bash
 java -Djavax.net.ssl.trustStore=/path/to/app-trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 YourApplication
 ```
 
-Đây là **mẫu lệnh**, `/path/to/app-trust.p12` và `YourApplication` phải thay cho môi trường thật. Nếu truststore có password, đặt thông qua cơ chế secret/config được bảo vệ; tránh cung cấp **secret thật dưới dạng `-D...Password=...` ở command line**, vì process listing/log/diagnostic có thể lộ.
+This is a **command pattern**; `/path/to/app-trust.p12` and `YourApplication` must be replaced for your real environment. If the truststore has a password, pass it through a protected secret/config mechanism; avoid supplying **real secrets as `-D...Password=...` on the command line**, as process listings, logs, and diagnostics can expose them.
 
-**Lưu ý:** quy tắc đường dẫn mặc định và các system properties trên mô tả **SunJSSE/HotSpot** trong Java 11, không phải cam kết mọi provider/VM đều tuân thủ tất cả chi tiết. Cùng một ứng dụng chạy trên custom runtime image/container có thể có `cacerts` khác với máy phát triển.
+**Note:** the default path rules and system properties above describe **SunJSSE/HotSpot** in Java 11, not a guarantee every provider/VM follows every detail. The same application running inside a custom runtime image/container may have a different `cacerts` than the development machine.
 
-### 3.2 PKCS#12 thay vì suy đoán JKS
+### 3.2 PKCS#12 instead of assuming JKS
 
-Từ Java 9, **PKCS12** là default keystore type trong Java SE triển khai phổ biến (JEP 229). Vì vậy trên Java 11, dùng tường minh `KeyStore.getInstance("PKCS12")` khi tệp thực sự là PKCS#12. Không suy từ phần mở rộng tên file để khẳng định định dạng: `.p12/.pfx` thường biểu thị PKCS#12, nhưng source of truth là file và provider.
+Since Java 9, **PKCS12** has been the default keystore type in mainstream Java SE implementations (JEP 229). Thus on Java 11, explicitly use `KeyStore.getInstance("PKCS12")` when the file is actually PKCS#12. Do not infer format solely from filename extensions: `.p12/.pfx` typically denote PKCS#12, yet the file itself and provider are the source of truth.
 
 ```java
 KeyStore trust = KeyStore.getInstance("PKCS12");
@@ -116,40 +116,40 @@ SSLContext context = SSLContext.getInstance("TLS");
 context.init(null, managers.getTrustManagers(), null);
 ```
 
-Đây là **trích đoạn**, cần khai báo `path` (Path), `passwordChars` (char[]) và imports `KeyStore`, `Files`, `SSLContext`, `TrustManagerFactory`. Nó tạo một trust policy **riêng** theo object `context`, không tự sửa truststore mặc định của toàn JVM. Đối với server/mTLS, `context.init` còn cần đúng `KeyManager[]` từ identity keystore. Tham số null của `init` không có nghĩa “tin mọi chứng chỉ”; trong ví dụ này trust managers đã được tạo từ truststore chủ động.
+This is an **excerpt**, requiring declarations for `path` (`Path`), `passwordChars` (`char[]`), and imports for `KeyStore`, `Files`, `SSLContext`, `TrustManagerFactory`. It creates an **isolated** trust policy on the `context` object without modifying the JVM-wide default truststore. For servers/mTLS, `context.init` also needs the right `KeyManager[]` from the identity keystore. Passing null in `init` here does not mean "trust all certificates"; in this snippet trust managers were explicitly initialized from the truststore.
 
-### 3.3 Vì sao nên tạo SSLContext riêng?
+### 3.3 Why create an isolated SSLContext?
 
-- **Cô lập:** Client A có thể trust CA A, Client B trust CA B mà không sửa `System.setProperty("javax.net.ssl.trustStore", ...)` ở process global.
-- **Tái lập:** test biết chính xác certificate(s) nào có trong truststore, không phụ thuộc JDK `cacerts`/container image.
-- **Dễ kiểm tra âm tính:** cùng host nhưng dùng truststore rỗng phải bị từ chối.
-- **Bảo mật:** không đụng `X509TrustManager` accept-all hay tắt hostname verification.
-- **Vòng đời:** khi certificate rotation, tạo **SSLContext/client/connection pool mới** theo chính sách rồi chuyển traffic; đừng cho rằng sửa file truststore là mọi socket/context đang tồn tại tự nhận ngay thay đổi.
+- **Isolation:** Client A can trust CA A and Client B can trust CA B without mutating process-global `System.setProperty("javax.net.ssl.trustStore", ...)`.
+- **Reproducibility:** tests know exactly which certificate(s) are in the truststore, independent of the JDK's `cacerts` or container image.
+- **Easy negative testing:** the same host tested with an empty truststore must be rejected.
+- **Security:** avoids `X509TrustManager` accept-all implementations or disabling hostname verification.
+- **Lifecycle:** upon certificate rotation, create a **new SSLContext/client/connection pool** per policy and shift traffic; do not assume editing a truststore file on disk automatically updates existing sockets/contexts.
 
-Với `java.net.http.HttpClient` Java 11 có thể truyền `HttpClient.newBuilder().sslContext(context)`, nhưng vẫn cần giữ verification của HTTPS; không cố tình dùng các internal flags/property để vô hiệu hóa endpoint identification. Với raw `SSLSocket`, phải đặt endpoint identification algorithm bằng `SSLParameters`.
+With Java 11 `java.net.http.HttpClient`, you can pass `HttpClient.newBuilder().sslContext(context)` while preserving HTTPS verification; do not deliberately use internal flags/properties to disable endpoint identification. With raw `SSLSocket`, enable the endpoint identification algorithm via `SSLParameters`.
 
-## 4. Các kiểm tra bảo mật cần có cho TLS API
+## 4. Security checks required for TLS APIs
 
-Một test HTTPS có ích **không chỉ kiểm tra status=200**, mà phải xác minh chính sách kết nối:
+A useful HTTPS test **does not check only status=200**; it must verify the connection policy:
 
-| Ca | Điều kiện | Kết quả hợp lệ |
+| Case | Condition | Valid outcome |
 |---|---|---|
-| Positive | Cert hợp lệ, chain nằm trong truststore, hostname khớp SAN | Handshake thành công |
-| Wrong host | Cert trusted nhưng SAN không khớp hostname đang gọi | Handshake bị từ chối |
-| Empty truststore | Cert không có trust anchor tương ứng | Handshake bị từ chối |
-| Missing truststore | Path không tồn tại hoặc không đọc được | Setup fail rõ, không fallback insecure |
-| Wrong password | Không load được keystore/truststore | Fail rõ, không bỏ integrity check |
-| Expired cert | Chứng chỉ hết hạn theo policy PKIX | Bị từ chối |
-| Invalid chain | Chuỗi không hợp lệ hoặc thuật toán bị policy cấm | Bị từ chối |
-| Rotated CA | Đổi sang CA đã được phê duyệt | Test positive/negative tương ứng |
-| Redirect đến host khác | HTTPS destination thay đổi | Kiểm tra TLS peer identity của đích mới |
-| mTLS | Server yêu cầu client certificate | Client gửi identity đúng, bị từ chối nếu thiếu |
+| Positive | Valid cert, chain in truststore, hostname matches SAN | Handshake succeeds |
+| Wrong host | Trusted cert, yet SAN does not match called hostname | Handshake rejected |
+| Empty truststore | Cert lacks matching trust anchor | Handshake rejected |
+| Missing truststore | Path nonexistent or unreadable | Explicit setup failure, no insecure fallback |
+| Wrong password | Unable to load keystore/truststore | Explicit failure, no integrity bypass |
+| Expired cert | Certificate expired per PKIX policy | Rejected |
+| Invalid chain | Invalid chain or policy-forbidden algorithm | Rejected |
+| Rotated CA | Switched to approved CA | Corresponding positive/negative tests pass |
+| Redirect to another host | HTTPS destination changes | Verifies TLS peer identity of new target |
+| mTLS | Server requests client certificate | Client sends valid identity; rejected if absent |
 
-Không đánh đồng `javax.net.ssl.trustStore` với `javax.net.ssl.keyStore`; property thứ hai phục vụ identity key material. Đừng import hàng loạt bất kỳ chứng chỉ nhìn thấy trên Internet vào `cacerts` chỉ để hết lỗi handshake. Xác minh CA/cert fingerprint bằng một kênh tin cậy, tuân thủ PKI policy, certificate expiry và rotation.
+Do not confuse `javax.net.ssl.trustStore` with `javax.net.ssl.keyStore`; the second property is for identity key material. Do not import arbitrary certificates seen on the Internet into `cacerts` merely to silence handshake errors. Verify CA/cert fingerprints through a trusted channel, following PKI policy, certificate expiry, and rotation.
 
-### 4.1 Hostname verification không phải tùy chọn “để test dễ chạy”
+### 4.1 Hostname verification is not an option to turn off "for easier tests"
 
-Với raw `SSLSocket`, JSSE Reference Guide khuyên kiểm tra credential/endpoint identity trước khi gửi dữ liệu ứng dụng. Có thể thiết lập:
+For raw `SSLSocket`, the JSSE Reference Guide advises checking peer credentials/endpoint identity before sending application data. You can configure:
 
 ```java
 SSLParameters parameters = sslSocket.getSSLParameters();
@@ -158,38 +158,38 @@ sslSocket.setSSLParameters(parameters);
 sslSocket.startHandshake();
 ```
 
-Đây là **trích đoạn** sau khi tạo `sslSocket` bằng `SSLSocketFactory` với đúng expected peer hostname. Khi dùng layered socket `createSocket(tcpSocket, expectedHost, port, true)`, `expectedHost` cung cấp tên sẽ kiểm chứng trên chứng chỉ. **Không** dùng tên sai hoặc giá trị null để “tránh” SAN check.
+This is an **excerpt** after creating `sslSocket` via `SSLSocketFactory` with the exact expected peer hostname. When using a layered socket `createSocket(tcpSocket, expectedHost, port, true)`, `expectedHost` supplies the name checked against the certificate. **Do not** pass a wrong name or null to "skip" the SAN check.
 
-API certificate/hostname failure thường báo `SSLHandshakeException` (subclass `SSLException`), nhưng wording chi tiết khác theo JDK/version/chain. Trong kiểm thử, assert handshake **thất bại vì lớp bảo mật thích hợp**, không phụ thuộc toàn văn thông điệp lỗi do provider tạo.
+Certificate/hostname validation failures typically throw `SSLHandshakeException` (a subclass of `SSLException`), though exact wording varies by JDK/version/chain. In tests, assert the handshake **fails at the appropriate security layer** rather than relying on verbatim provider-generated error messages.
 
-### 4.2 Đừng vô hiệu hóa TrustManager/HostnameVerifier
+### 4.2 Do not disable TrustManager/HostnameVerifier
 
-Các anti-pattern sau bị **loại bỏ** khỏi hướng dẫn hiện đại:
+The following anti-patterns are **removed** from modern guidance:
 
-- `X509TrustManager.checkServerTrusted(...)` bỏ trống, không xác minh chain.
-- `HostnameVerifier` luôn trả `true`.
-- Dùng API nội bộ để bỏ endpoint identification cho `HttpClient`.
-- Bật protocol/cipher suite yếu chỉ để tương thích server cũ.
-- Đưa password/chứng chỉ khóa riêng vào repository hoặc log.
+- Empty `X509TrustManager.checkServerTrusted(...)` that skips chain verification.
+- `HostnameVerifier` always returning `true`.
+- Using internal APIs to disable endpoint identification for `HttpClient`.
+- Enabling weak protocols/cipher suites solely for compatibility with old servers.
+- Committing passwords or private-key certificates into repositories or logs.
 
-Test local nên tạo **cert test riêng** rồi trust đúng cert đó. Production phải có PKI, key storage và rotation được quản lý; không tái sử dụng self-signed private key của fixture.
+Local tests should generate **dedicated test certs** and trust only those certs. Production must have managed PKI, key storage, and rotation; never reuse a fixture's self-signed private key.
 
-## 5. Demo chạy được 1 — PKCS#12 + TLS localhost, có cả positive và negative cases
+## 5. Runnable demo 1 — PKCS#12 + localhost TLS with positive and negative cases
 
-Đây là integration test về **truststore và certificate/hostname verification** trên Java 11. Chương trình không kết nối Internet, chỉ dùng `127.0.0.1` và ephemeral port.
+This is an integration test for **truststores and certificate/hostname verification** on Java 11. The program does not connect to the Internet, using only `127.0.0.1` and an ephemeral port.
 
-Nó tạo hai `SSLContext` cho client: một từ truststore chứa chứng chỉ test `localhost`, một từ **empty PKCS12 truststore**. Server có identity riêng chứa private key. Ba kết nối được thử **trên cùng server certificate**:
+It creates two client `SSLContext` instances: one from a truststore holding the `localhost` test certificate, and one from an **empty PKCS12 truststore**. The server has its own identity containing the private key. Three connections are attempted **against the same server certificate**:
 
-1. Trusted store + expected hostname `localhost` → **thành công**.
-2. Trusted store + expected hostname `not-localhost.invalid` → **bị từ chối** do name mismatch.
-3. Empty truststore + expected hostname `localhost` → **bị từ chối** do thiếu trust anchor.
+1. Trusted store + expected hostname `localhost` → **succeeds**.
+2. Trusted store + expected hostname `not-localhost.invalid` → **rejected** due to name mismatch.
+3. Empty truststore + expected hostname `localhost` → **rejected** due to missing trust anchor.
 
-### 5.1 Tạo fixture hoàn toàn tạm thời bằng keytool
+### 5.1 Creating purely temporary fixtures with keytool
 
-Dùng JDK `keytool` trên một **thư mục thử nghiệm riêng**. Đây là các câu lệnh cho test/disposable certificate, **password `local-test-only` cố ý là giá trị giả trong mã và CLI, không phải ví dụ quản lý secret production**.
+Run JDK `keytool` in a **dedicated test directory**. These commands create disposable test certificates; **the password `local-test-only` is intentionally a dummy value in code and CLI, not an example of production secret management**.
 
 ```bash
-# Chỉ chạy trong thư mục test trống, không sử dụng trên truststore thật.
+# Run only in an empty test directory; never run against real truststores.
 keytool -genkeypair -noprompt -alias localhost-test -keystore identity.p12 -storetype PKCS12 -storepass local-test-only -keypass local-test-only -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 2 -dname "CN=localhost, OU=Test, O=Local, C=US" -ext "SAN=dns:localhost,ip:127.0.0.1"
 
 keytool -exportcert -rfc -alias localhost-test -keystore identity.p12 -storetype PKCS12 -storepass local-test-only -file localhost.pem
@@ -197,11 +197,11 @@ keytool -exportcert -rfc -alias localhost-test -keystore identity.p12 -storetype
 keytool -importcert -noprompt -alias localhost-test -file localhost.pem -keystore trust.p12 -storetype PKCS12 -storepass local-test-only
 ```
 
-Lệnh thứ nhất tạo **identity.p12** có private key/cert self-signed với SAN `dns:localhost` và `ip:127.0.0.1`. Lệnh thứ hai xuất **public certificate**. Lệnh thứ ba import public cert vào **trust.p12**, không đưa private key vào truststore. Mỗi cert test chỉ có thời hạn 2 ngày; khi chạy lại sau hạn hoặc dùng tên khác, phải tạo fixture mới có SAN đúng và không reuse test identity trong production. `-noprompt` chỉ phù hợp với fixture test được kiểm soát, không dành cho nhập trust anchors không kiểm chứng.
+The first command creates **identity.p12** containing a self-signed private key/cert with SAN `dns:localhost` and `ip:127.0.0.1`. The second exports the **public certificate**. The third imports the public cert into **trust.p12**, without putting the private key in the truststore. Each test cert has a 2-day validity; when re-running after expiration or with different names, generate fresh fixtures with matching SANs and never reuse test identities in production. `-noprompt` is appropriate only for controlled test fixtures, never for importing unverified trust anchors.
 
-### 5.2 Chương trình đầy đủ
+### 5.2 Complete program
 
-Lưu thành **`TrustStoreIsolationDemo.java`**:
+Save as **`TrustStoreIsolationDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -347,14 +347,14 @@ public class TrustStoreIsolationDemo {
 }
 ```
 
-Biên dịch/chạy trong **chính thư mục có hai tệp PKCS#12**:
+Compile/run inside the **exact directory containing the two PKCS#12 files**:
 
 ```bash
 javac --release 11 -encoding UTF-8 TrustStoreIsolationDemo.java
 java TrustStoreIsolationDemo identity.p12 trust.p12
 ```
 
-**Stdout đã chạy kiểm chứng:**
+**Verified stdout from execution:**
 
 ```text
 truststore-cert-count=1
@@ -366,48 +366,48 @@ server-successes=1
 global-sslcontext-not-overridden=true
 ```
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-- `truststore-cert-count=1`: truststore kiểm thử có đúng một chứng chỉ được import.
-- `trusted-local-handshake=true`: client trust cert và kiểm tra hostname `localhost`, sau đó handshake thành công.
-- `wrong-host-rejected=true`: client vẫn trust certificate chain, nhưng endpoint name không khớp SAN.
-- `empty-truststore-rejected=true`: không thể xác minh peer từ empty truststore.
-- `server-connections=3`: server chấp nhận ba kết nối thử; negative cases có thể hủy handshake và server xử lý I/O exception tương ứng.
-- `server-successes=1`: chỉ lần positive hoàn thành TLS handshake ở server.
-- `global-sslcontext-not-overridden=true`: source code không gọi `SSLContext.setDefault` và không sửa `javax.net.ssl.*` global properties. Dòng này mô tả cách viết test, không phải phép đo tất cả đối tượng TLS khác trong JVM.
+- `truststore-cert-count=1`: test truststore contains exactly one imported certificate.
+- `trusted-local-handshake=true`: client trusts cert and checks hostname `localhost`, then handshake succeeds.
+- `wrong-host-rejected=true`: client still trusts the certificate chain, yet endpoint name does not match SAN.
+- `empty-truststore-rejected=true`: unable to verify peer from empty truststore.
+- `server-connections=3`: server accepted three connection attempts; negative cases abort the handshake and the server handles the corresponding I/O exception.
+- `server-successes=1`: only the positive attempt completed the TLS handshake on the server.
+- `global-sslcontext-not-overridden=true`: source code does not call `SSLContext.setDefault` and does not mutate `javax.net.ssl.*` global properties. This line describes how the test is written, not an inspection of every other TLS object in the JVM.
 
-Trong demo, server dùng socket loopback địa chỉ 127.0.0.1, client tạo TCP tới địa chỉ đó rồi wrap TLS với peer hostname do test quy định. Hai thông tin không mâu thuẫn: **endpoint identification** của TLS dựa vào expected hostname và SAN. Việc bắt `java.io.IOException` ở phía server cho các negative cases là cần thiết vì client hủy handshake có thể hiện thành `SSLException`, EOF hoặc IOException khác ở phía nhận.
+In the demo, the server binds loopback address 127.0.0.1, and the client opens TCP to that address then wraps TLS with the test-specified peer hostname. These two facts do not conflict: TLS **endpoint identification** compares the expected hostname against the SAN. Catching `java.io.IOException` on the server side for negative cases is necessary because a client aborting a handshake can surface as `SSLException`, EOF, or another IOException on the receiving side.
 
-**Điểm an toàn:** Test đặt timeouts, dùng ephemeral port, đóng sockets/keystore streams, xử lý kết quả từng lần. `TEST_PASSWORD` hardcode chỉ được phép trong fixture test **được sinh mới rồi hủy**; production phải lấy password từ secret manager/credential provider bằng cơ chế phù hợp, xóa char[] tạm khi có thể, kiểm soát quyền file và tránh in password ra log.
+**Safety points:** The test sets timeouts, uses an ephemeral port, closes sockets/keystore streams, and checks each attempt's result. Hardcoded `TEST_PASSWORD` is permissible only in **freshly generated and discarded** test fixtures; production must obtain passwords from a secret manager/credential provider through proper mechanisms, clear temporary `char[]` arrays when possible, restrict file permissions, and never log passwords.
 
-### 5.3 Vì sao không thao tác global truststore ở runtime?
+### 5.3 Why not manipulate the global truststore at runtime?
 
-Một pattern sai trong test song song:
+An erroneous pattern in parallel tests:
 
 ```java
 System.setProperty("javax.net.ssl.trustStore", "a.p12");
-// Sau đó test B lại set "b.p12" trong cùng JVM.
+// Later test B sets "b.p12" inside the same JVM.
 ```
 
-Đây là trích đoạn anti-pattern. Tùy provider và thứ tự khởi tạo, default `SSLContext` hoặc connection pools đã được tạo/cached từ trước; việc đổi property ở runtime **không có cam kết** mọi kết nối đang tồn tại sẽ dùng file mới. Hai test cùng process có thể gây race. Cách tốt hơn: tạo `SSLContext` riêng như ví dụ, inject vào client phù hợp và kiểm tra bằng test âm tính.
+This is an anti-pattern excerpt. Depending on the provider and initialization order, the default `SSLContext` or connection pools may already be created/cached; changing properties at runtime **carries no guarantee** that existing connections will pick up the new file. Two tests in the same process can race. Better approach: create isolated `SSLContext` instances as shown, inject them into clients, and verify with negative tests.
 
-## 6. Locale: tham số đầu vào của định dạng chứ không phải chi tiết phụ
+## 6. Locale: a formatting input parameter, not an incidental detail
 
-`java.util.Locale` quy định quy ước ngôn ngữ/vùng, ảnh hưởng:
+`java.util.Locale` governs language/region conventions, affecting:
 
-- Tên ngày/tháng, cách hiển thị số, tiền tệ, phần trăm và dấu phân cách.
-- Chuyển đổi chữ hoa/chữ thường khi dùng overload nhận `Locale`.
-- Chọn resource bundle/localized messages.
-- Một số thao tác parsing/formatting có locale default.
-- Giá trị truyền qua HTTP như `Accept-Language` khi ứng dụng yêu cầu.
+- Day/month names, formatting of numbers, currencies, percentages, and separators.
+- Uppercase/lowercase conversions when calling overloads accepting `Locale`.
+- Selection of resource bundles/localized messages.
+- Certain default-locale parsing/formatting operations.
+- Values sent over HTTP such as `Accept-Language` when required by the app.
 
-**Locale không tự quyết định múi giờ.** `Locale.forLanguageTag("vi-VN")` là vùng/ngôn ngữ; `ZoneId.of("Asia/Ho_Chi_Minh")` là time zone. Hai thứ cần tách ra. Một người dùng vi-VN có thể đang sống tại Tokyo, một API sử dụng UTC cho mọi dữ liệu; đừng suy ra zone từ locale một cách ngầm định.
+**Locale does not automatically determine time zone.** `Locale.forLanguageTag("vi-VN")` is a region/language; `ZoneId.of("Asia/Ho_Chi_Minh")` is a time zone. Keep the two separate. A `vi-VN` user may live in Tokyo, and an API may store all data in UTC; never implicitly infer a zone from a locale.
 
-### 6.1 Default Locale là process-global state
+### 6.1 Default Locale is process-global state
 
-Các method như `Locale.getDefault()` và `Locale.setDefault(...)` sử dụng/thay đổi default process-wide, có thể ảnh hưởng thread khác. `Locale.getDefault(Locale.Category.FORMAT)` và `Locale.getDefault(Locale.Category.DISPLAY)` còn cho phép phân biệt nhóm mặc định theo chức năng. Dùng default trong thư viện/test có thể khiến kết quả khác giữa môi trường.
+Methods like `Locale.getDefault()` and `Locale.setDefault(...)` read/mutate the process-wide default, affecting other threads. `Locale.getDefault(Locale.Category.FORMAT)` and `Locale.getDefault(Locale.Category.DISPLAY)` further allow distinguishing functional default categories. Relying on defaults in libraries/tests can make results vary across environments.
 
-**Thực hành khuyến nghị:** truyền `Locale` trực tiếp:
+**Recommended practice:** pass `Locale` directly:
 
 ```java
 NumberFormat n = NumberFormat.getNumberInstance(Locale.US);
@@ -416,29 +416,29 @@ DateTimeFormatter dt = DateTimeFormatter.ofPattern(
 String normalized = "TITLE".toLowerCase(Locale.ROOT);
 ```
 
-Đây là trích đoạn; imports `NumberFormat`, `DateTimeFormatter`, `Locale`. Với payload API có định dạng máy đọc (ISO 8601, JSON number, HTTP headers), ưu tiên contract chuẩn và parser phù hợp thay vì format tùy locale của UI.
+These are excerpts; imports `NumberFormat`, `DateTimeFormatter`, `Locale`. For machine-readable API payloads (ISO 8601, JSON numbers, HTTP headers), prefer standard contracts and dedicated parsers rather than UI-locale formatting.
 
-### 6.2 Locale.ROOT dùng lúc nào?
+### 6.2 When to use Locale.ROOT?
 
-`Locale.ROOT` là locale trung lập ngôn ngữ, thường hợp lý cho chuẩn hóa tên **kỹ thuật** như protocol tokens/identifiers khi spec yêu cầu case-insensitive chuẩn đơn giản. Ví dụ `"TITLE".toLowerCase(Locale.ROOT)` trả `"title"`; Turkish locale có quy tắc riêng cho `I`/`i`, nên `toLowerCase(Locale.getDefault())` có thể tạo key khác.
+`Locale.ROOT` is the language-neutral locale, usually sensible for normalizing **technical** names such as protocol tokens/identifiers when the spec calls for simple case-insensitivity. For example, `"TITLE".toLowerCase(Locale.ROOT)` returns `"title"`; the Turkish locale has special rules for `I`/`i`, so `toLowerCase(Locale.getDefault())` can produce a different key.
 
-**Ranh giới:** `Locale.ROOT` không thay thế một bộ thuật toán Unicode case folding/normalization đầy đủ. Với username/identifier đa ngôn ngữ, validation phải theo **protocol/security spec**, tránh tự suy ra case normalization là phép so sánh Unicode an toàn cho mọi ngôn ngữ.
+**Boundary:** `Locale.ROOT` does not replace full Unicode case-folding/normalization algorithms. For multilingual usernames/identifiers, validation must follow the **protocol/security spec** rather than assuming simple case normalization is safe Unicode comparison across all languages.
 
-### 6.3 NumberFormat và DateTimeFormatter
+### 6.3 NumberFormat and DateTimeFormatter
 
-- `NumberFormat.getNumberInstance(Locale.US)` có thể hiển thị `1234.5` là `1,234.5`.
-- `NumberFormat.getNumberInstance(Locale.GERMANY)` thường hiển thị `1.234,5`.
-- `DateTimeFormatter.ofPattern("MMMM", Locale.US)` dùng tên tháng tiếng Anh.
-- `DateTimeFormatter.ofPattern("MMMM", Locale.forLanguageTag("vi-VN"))` dùng tên tháng theo locale tiếng Việt.
-- `DateTimeFormatter.withZone(ZoneId.of(...))` xác định zone; **không đồng nghĩa Locale**.
+- `NumberFormat.getNumberInstance(Locale.US)` formats `1234.5` as `1,234.5`.
+- `NumberFormat.getNumberInstance(Locale.GERMANY)` typically formats it as `1.234,5`.
+- `DateTimeFormatter.ofPattern("MMMM", Locale.US)` uses English month names.
+- `DateTimeFormatter.ofPattern("MMMM", Locale.forLanguageTag("vi-VN"))` uses Vietnamese locale month names.
+- `DateTimeFormatter.withZone(ZoneId.of(...))` sets the zone; **not synonymous with Locale**.
 
-`NumberFormat`/`DecimalFormat` mutable, không dùng chung giữa threads mà không đồng bộ. `DateTimeFormatter` immutable và thread-safe, phù hợp tái sử dụng nếu định dạng/zone đã rõ. Với unit test multi-JDK, nội dung localized text có thể đổi theo **CLDR/locale data update**; chỉ assert chính xác chuỗi dịch khi đó là hợp đồng API cần kiểm chứng, còn test business value nên kiểm tra semantic equivalence.
+`NumberFormat`/`DecimalFormat` are mutable and must not be shared across threads without synchronization. `DateTimeFormatter` is immutable and thread-safe, suitable for reuse once format/zone are defined. In multi-JDK unit tests, localized text can change across **CLDR/locale data updates**; assert exact translated strings only when that is the API contract under test, while business-value tests should verify semantic equivalence.
 
-## 7. Demo chạy được 2 — locale, Turkish case, số và timezone
+## 7. Runnable demo 2 — locale, Turkish case, numbers, and timezone
 
-Chương trình chủ động tạo các `Locale` và `ZoneId`, không đọc hay thay đổi default locale. Test có date/time cố định để chạy bất kể ngày hiện tại, máy CI và múi giờ OS.
+This program explicitly creates `Locale` and `ZoneId` instances without reading or altering the default locale. Tests use a fixed date/time to run identically regardless of current date, CI machine, or OS timezone.
 
-Lưu thành **`LocaleExplicitDemo.java`**:
+Save as **`LocaleExplicitDemo.java`**:
 
 ```java
 import java.math.BigDecimal;
@@ -505,14 +505,14 @@ public class LocaleExplicitDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 -encoding UTF-8 LocaleExplicitDemo.java
 java LocaleExplicitDemo
 ```
 
-**Stdout trên runtime đã kiểm chứng:**
+**Verified stdout on runtime:**
 
 ```text
 us-number=1,234.5
@@ -526,38 +526,38 @@ root-decimal=2.50
 de-decimal=2,50
 ```
 
-Giải thích:
+Explanation:
 
-1. Một giá trị toán học `1234.5` cho hai biểu diễn ký tự khác nhau, nên không parse số từ UI locale như một chuỗi bất biến của API máy đọc.
-2. `turkish-lower-different=true` chứng minh dùng `String.toLowerCase()` không chỉ rõ locale có thể nguy hiểm cho identifiers.
-3. `month-vi=tháng 11` là localized display hiện tại; nội dung dịch tháng có thể phụ thuộc dữ liệu locale của bản JDK.
-4. `zone-explicit` chuyển `2026-11-07T08:15:00Z` sang múi giờ Việt Nam `+07:00`, không cần gọi `TimeZone.setDefault`.
-5. `String.format(Locale.ROOT,"%.2f",...)` tạo `2.50`, còn German locale dùng `2,50`. Không dựa vào `Locale.getDefault()` trong một assertion cần ổn định qua nhiều máy.
+1. One mathematical value `1234.5` yields two different character representations, so never parse UI-locale numbers as invariant machine-readable API strings.
+2. `turkish-lower-different=true` proves calling `String.toLowerCase()` without a locale can be dangerous for identifiers.
+3. `month-vi=tháng 11` is current localized display; month translation wording can depend on the JDK's locale data.
+4. `zone-explicit` converts `2026-11-07T08:15:00Z` to Vietnam time `+07:00` without calling `TimeZone.setDefault`.
+5. `String.format(Locale.ROOT,"%.2f",...)` yields `2.50`, whereas German locale yields `2,50`. Never rely on `Locale.getDefault()` in assertions meant to be stable across machines.
 
-**Tách contract khỏi hiển thị:** Nếu API contract yêu cầu `2026-11-07T08:15:00Z`, nên so theo `Instant.parse(...)` hoặc `OffsetDateTime` thay vì so string hiển thị của một múi giờ tuỳ locale. Khi kiểm tra UX localized, có thể cố tình so chuỗi sau khi pin phiên bản dữ liệu localization.
+**Separate contract from display:** If the API contract requires `2026-11-07T08:15:00Z`, compare `Instant.parse(...)` or `OffsetDateTime` rather than comparing a locale-dependent display string. When testing localized UX, only compare exact strings after pinning localization data versions.
 
-## 8. Charset: chuỗi Java khác bytes trên mạng/tệp
+## 8. Charset: Java strings differ from bytes on the network/disk
 
-`String` ở Java biểu diễn các ký tự Unicode theo cơ chế JVM, nhưng khi đi qua file, HTTP body, network hoặc chữ ký số, dữ liệu phải được **encode thành bytes**. `Charset` xác định mapping giữa characters và bytes.
+Java `String` represents Unicode characters per JVM internals, yet when crossing files, HTTP bodies, networks, or digital signatures, data must be **encoded into bytes**. `Charset` defines the mapping between characters and bytes.
 
-### 8.1 Java 11 và sự thay đổi từ Java 18
+### 8.1 Java 11 and the change in Java 18
 
-**Trong Java 11** và các JDK trước Java 18, **default charset có thể phụ thuộc OS/locale/cấu hình khởi động**, đặc biệt trên Windows với các code pages khác nhau. Vì thế `new String(bytes)`, `string.getBytes()`, `new InputStreamReader(stream)` mà **không truyền Charset** có thể cho kết quả khác giữa môi trường.
+**In Java 11** and JDKs before Java 18, the **default charset can depend on OS/locale/startup configuration**, especially on Windows with varying code pages. Thus `new String(bytes)`, `string.getBytes()`, and `new InputStreamReader(stream)` **without passing a Charset** can produce different results across environments.
 
-Từ **Java 18**, **JEP 400** quy định UTF-8 là default charset của các Java SE APIs trong điều kiện mặc định. Đây là thay đổi hiện hành cần biết khi nâng JDK, **không phải lý do để bỏ chỉ định encoding cho dữ liệu qua biên API**. Các chế độ tương thích/vận hành khác có thể vẫn làm khác kết quả; source code rõ contract hơn khi truyền charset.
+Starting in **Java 18**, **JEP 400** specifies UTF-8 as the default charset for Java SE APIs under default conditions. This is a current change to know when upgrading JDKs, **not a reason to omit encoding specifications for data crossing API boundaries**. Compatibility/operational modes can still alter results; code expresses contracts more clearly when passing charsets explicitly.
 
 ```java
 byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
 String restored = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-Đây là trích đoạn; cần import `StandardCharsets` và có biến `value`. Khi gửi HTTP, cần đặt header đúng (`Content-Type: application/json; charset=UTF-8` nếu contract yêu cầu) và kiểm tra bytes thực tế. JSON interop hiện đại nên dùng UTF-8 theo protocol; không tự encode ISO-8859-1 vì default hệ điều hành.
+This is an excerpt; requires `StandardCharsets` import and `value` variable. When sending HTTP, set the proper header (`Content-Type: application/json; charset=UTF-8` if required by contract) and verify the actual bytes. Modern JSON interop should use UTF-8 per protocol; never silently encode as ISO-8859-1 due to an OS default.
 
-**Lưu ý ngoại lệ có ích:** `Files.newBufferedReader(Path)` và `Files.newBufferedWriter(Path,...)` của `java.nio.file.Files` đã dùng UTF-8 khi không truyền charset theo contract Java 11; dù vậy, truyền `StandardCharsets.UTF_8` rõ ràng giúp review code thống nhất và tránh nhầm sang `FileReader`/`InputStreamReader` vốn có quy tắc khác.
+**Helpful exception note:** `Files.newBufferedReader(Path)` and `Files.newBufferedWriter(Path,...)` in `java.nio.file.Files` already use UTF-8 when no charset is passed per Java 11's contract; even so, passing `StandardCharsets.UTF_8` explicitly keeps code reviews consistent and avoids confusion with `FileReader`/`InputStreamReader`, which follow different rules.
 
-### 8.2 Strict decoding so với replacement
+### 8.2 Strict decoding vs replacement
 
-Một số API giải mã có thể thay chuỗi byte malformed bằng ký tự replacement (như `�`) thay vì ném lỗi, dẫn tới mất dữ liệu âm thầm. Khi kiểm chứng payload phải tuân thủ UTF-8 nghiêm ngặt, dùng:
+Some decoding APIs silently substitute malformed byte sequences with a replacement character (like `�`) instead of throwing an error, causing silent data loss. When verifying payloads that must strictly adhere to UTF-8, use:
 
 ```java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -566,28 +566,28 @@ CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
 CharBuffer characters = decoder.decode(ByteBuffer.wrap(bytes));
 ```
 
-Đây là **trích đoạn**, cần import `CharsetDecoder`, `CodingErrorAction`, `StandardCharsets`, `CharBuffer`, `ByteBuffer`, có biến `bytes`. Với bytes không hợp lệ, `decode` ném `CharacterCodingException`; chương trình phải quyết định reject/report lỗi input thay vì âm thầm đổi nội dung. Với API nhận raw bytes để kiểm chứng chữ ký/hash, **kiểm bytes gốc trước khi chuyển đổi**.
+This is an **excerpt** requiring imports for `CharsetDecoder`, `CodingErrorAction`, `StandardCharsets`, `CharBuffer`, `ByteBuffer`, and variable `bytes`. For invalid bytes, `decode` throws `CharacterCodingException`; the program must reject/report the input error instead of silently altering content. For APIs receiving raw bytes to verify signatures/hashes, **verify the raw bytes before converting**.
 
-### 8.3 UTF-8 BOM, line endings và tệp cấu hình
+### 8.3 UTF-8 BOM, line endings, and configuration files
 
-- UTF-8 BOM không bắt buộc; một số parser giữ BOM như ký tự đầu tiên, một số bỏ. Không thêm/bỏ BOM tùy ý nếu contract yêu cầu exact bytes.
-- `System.lineSeparator()` trả newline theo môi trường; với protocol/file format quy định `\n` hoặc `\r\n`, hãy dùng đúng ký tự hợp đồng.
-- `Properties.load(InputStream)` sử dụng mã hóa theo quy định **ISO-8859-1** với escape sequences; khi cần file properties UTF-8 và dùng `Properties`, có thể mở bằng `InputStreamReader(..., StandardCharsets.UTF_8)` rồi gọi `load(Reader)`. Không suy rằng mọi Java properties parser đều đọc UTF-8 vì Java 18 đổi default charset.
-- `Files.writeString/readString` có trên Java 11 và có overload nhận `Charset`; với file cấu hình quan trọng, truyền `StandardCharsets.UTF_8` tường minh.
-- Dữ liệu được ghép/chữ ký số phải xác định normalization/newline/charset để hai phía tạo **cùng byte sequence**. Locale không thay thế charset, và charset không thay thế việc chọn normalization/hợp đồng.
+- UTF-8 BOM is optional; some parsers keep BOM as the first character while others strip it. Do not arbitrarily add/strip BOM if the contract demands exact bytes.
+- `System.lineSeparator()` returns the environment's newline; for protocols/file formats specifying `\n` or `\r\n`, use the exact contract characters.
+- `Properties.load(InputStream)` uses **ISO-8859-1** with escape sequences per specification; when needing UTF-8 properties files with `Properties`, open via `InputStreamReader(..., StandardCharsets.UTF_8)` and call `load(Reader)`. Do not assume every Java properties parser reads UTF-8 just because Java 18 changed the default charset.
+- `Files.writeString/readString` exist in Java 11 and have overloads taking `Charset`; for important config files, pass `StandardCharsets.UTF_8` explicitly.
+- Concatenated/digitally signed data must specify normalization/newlines/charset so both sides produce the **exact same byte sequence**. Locale does not replace charset, and charset does not replace choosing normalization/contract rules.
 
-## 9. Demo chạy được 3 — UTF-8, malformed bytes và đóng tài nguyên
+## 9. Runnable demo 3 — UTF-8, malformed bytes, and closing resources
 
-Demo này:
+This demo:
 
-1. Tạo temporary directory riêng cho một lần test.
-2. Ghi text chứa dấu tiếng Việt, dấu gạch ngang và tiếng Nhật bằng `BufferedWriter` với UTF-8 tường minh.
-3. Đọc lại bằng `BufferedReader` UTF-8, kiểm tra nội dung và EOF.
-4. Dùng `InputStream.transferTo(OutputStream)` (có từ Java 9) để copy bytes và so sánh chính xác hai tệp.
-5. Giải mã dãy bytes UTF-8 malformed bằng `CodingErrorAction.REPORT` và yêu cầu exception.
-6. Đóng streams bằng `try-with-resources` rồi xóa file/thư mục test; không leak file handles.
+1. Creates an isolated temporary directory for one test run.
+2. Writes text containing Vietnamese diacritics, dashes, and Japanese using `BufferedWriter` with explicit UTF-8.
+3. Reads it back using UTF-8 `BufferedReader`, verifying content and EOF.
+4. Uses `InputStream.transferTo(OutputStream)` (available since Java 9) to copy bytes and verify both files match identically.
+5. Decodes a malformed UTF-8 byte sequence using `CodingErrorAction.REPORT` and requires an exception.
+6. Closes streams via `try-with-resources` and deletes test files/directories; zero leaked file handles.
 
-Lưu thành **`CharsetResourcesDemo.java`**:
+Save as **`CharsetResourcesDemo.java`**:
 
 ```java
 import java.io.BufferedReader;
@@ -674,14 +674,14 @@ public class CharsetResourcesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 11 -encoding UTF-8 CharsetResourcesDemo.java
 java CharsetResourcesDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 utf8-roundtrip=true
@@ -692,13 +692,13 @@ default-charset-is-used=false
 temporary-directory-deleted=true
 ```
 
-**Giải thích:** `utf8-roundtrip=true` chỉ chứng minh text test được giữ chính xác khi cả hai phía dùng UTF-8. `stream-copy-exact=true` là so bytes, không phải chỉ so chuỗi. `malformed-utf8-rejected=true` xác nhận decoder ném lỗi thay vì thay thế dữ liệu. Dòng `default-charset-is-used=false` mô tả source test chủ động chỉ định charset; nó không đo `Charset.defaultCharset()` của toàn JVM.
+**Explanation:** `utf8-roundtrip=true` proves test text is preserved identically when both sides use UTF-8. `stream-copy-exact=true` compares bytes, not merely strings. `malformed-utf8-rejected=true` confirms the decoder throws instead of silently replacing data. The line `default-charset-is-used=false` describes the test source explicitly specifying the charset; it does not inspect `Charset.defaultCharset()` JVM-wide.
 
-**Đừng dùng `Files.readAllBytes` để copy file cực lớn trong production**: demo gọi nó chỉ để xác minh fixture nhỏ. Khi API cần xử lý body/file lớn, dùng streaming và đặt giới hạn byte. `InputStream.transferTo` có thể sao chép dữ liệu đến EOF, nên nếu input không tin cậy cần thêm quota/giới hạn để tránh tiêu thụ disk không kiểm soát.
+**Do not use `Files.readAllBytes` to copy huge files in production**: the demo calls it only to verify small fixtures. When an API must handle large bodies/files, use streaming with byte limits. `InputStream.transferTo` can copy data until EOF, so untrusted input needs quotas/limits to prevent uncontrolled disk consumption.
 
-## 10. Tài nguyên hệ thống: vòng đời là một phần của hợp đồng API
+## 10. System resources: lifecycle is part of the API contract
 
-Một integration test ổn định phải quản lý cả **streams, sockets, files, background threads, process và HTTP connections**. Dùng `try-with-resources` cho loại `AutoCloseable`:
+A stable integration test must manage **streams, sockets, files, background threads, processes, and HTTP connections**. Use `try-with-resources` for `AutoCloseable` types:
 
 ```java
 try (InputStream in = Files.newInputStream(source);
@@ -707,61 +707,61 @@ try (InputStream in = Files.newInputStream(source);
 }
 ```
 
-Đây là trích đoạn, cần `source/target` hợp lệ. Java 11 `InputStream.transferTo` là API công khai còn phù hợp, không cần API nội bộ.
+This is an excerpt requiring valid `source/target`. Java 11 `InputStream.transferTo` is a still-recommended public API; no internal APIs needed.
 
-| Resource | Quy tắc Java 11 | Dấu hiệu test lỗi |
+| Resource | Java 11 rule | Failure symptom |
 |---|---|---|
-| File input/output stream | `try-with-resources` | File bị khóa, FD/handle leak |
-| BufferedReader/Writer | `try-with-resources`, flush khi cần | Output thiếu cuối, file không xóa được |
-| SSLSocket/Socket/ServerSocket | `try-with-resources` + connect/read timeout | Test treo, port bận, handshake pending |
-| HttpResponse.BodyHandlers.ofInputStream | **Đóng InputStream body** sau khi đọc | Connection/resource chưa được release |
-| `HttpClient` Java 11 | Tái sử dụng, quản lý lifecycle bằng thiết kế client | Tạo quá nhiều clients/connections/executors |
-| ExecutorService | `shutdown`/`awaitTermination`, fallback `shutdownNow` | Thread sống sau test |
-| Process từ ProcessBuilder | `waitFor(timeout,unit)`, destroy khi timeout | Child JVM zombie/hanging |
-| `Files.list/walk/lines` streams | Close `Stream` bằng try-with-resources | Mở file/directory handles quá lâu |
-| Temp files/directories | Tạo tên riêng, cleanup `finally` | Test không idempotent, disk đầy |
-| CharsetDecoder/DateTimeFormatter | Không có file handle | Dùng đúng contract/thread-safety |
+| File input/output stream | `try-with-resources` | Locked files, FD/handle leaks |
+| BufferedReader/Writer | `try-with-resources`, flush when needed | Truncated output, file cannot be deleted |
+| SSLSocket/Socket/ServerSocket | `try-with-resources` + connect/read timeouts | Test hangs, port busy, pending handshake |
+| HttpResponse.BodyHandlers.ofInputStream | **Close body InputStream** after reading | Connection/resource never released |
+| Java 11 `HttpClient` | Reuse, manage lifecycle by client design | Creating excessive clients/connections/executors |
+| ExecutorService | `shutdown`/`awaitTermination`, fallback `shutdownNow` | Threads alive after test |
+| Process from ProcessBuilder | `waitFor(timeout,unit)`, destroy on timeout | Zombie/hanging child JVM |
+| `Files.list/walk/lines` streams | Close `Stream` with try-with-resources | Open file/directory handles held too long |
+| Temp files/directories | Unique names, `finally` cleanup | Non-idempotent tests, full disk |
+| CharsetDecoder/DateTimeFormatter | No file handles | Follow contract/thread-safety rules |
 
-**Version-specific:** `HttpClient` trong **Java 11** **chưa** có lifecycle `close()`/`AutoCloseable` kiểu JDK mới; không viết `try (HttpClient c = ...)` trong bài hướng Java 11. Nó vẫn quản lý connections nội bộ; tạo client theo lifecycle hợp lý và đóng **response InputStream** nếu dùng streaming body. Tương tự, `ExecutorService` Java 11 **không được sử dụng như một AutoCloseable resource**; phải shutdown và await, không viết `try (ExecutorService e=...)` dựa vào API JDK đời sau.
+**Version-specific:** `HttpClient` in **Java 11** **does not yet** have a `close()`/`AutoCloseable` lifecycle like newer JDKs; do not write `try (HttpClient c = ...)` in Java 11-targeted code. It still manages internal connections; instantiate clients with a reasonable lifecycle and close the **response InputStream** when streaming bodies. Similarly, Java 11 `ExecutorService` **cannot be used as an AutoCloseable resource**; call shutdown and await rather than writing `try (ExecutorService e=...)` from newer JDK APIs.
 
-### 10.1 Timeouts không phải lựa chọn tùy ý
+### 10.1 Timeouts are not optional
 
-- `HttpClient.Builder.connectTimeout(Duration)` giới hạn thời gian kết nối.
-- `HttpRequest.Builder.timeout(Duration)` giới hạn request timeout phù hợp.
-- `Socket.setSoTimeout` giới hạn thời gian blocking read trên socket.
-- `Process.waitFor(timeout, TimeUnit)` tránh test treo vô thời hạn.
-- Server test nên chọn **ephemeral port** (bind port 0), không hardcode 8080/8443 và gây xung đột CI.
-- Với việc tải/ghi response dài, phải giới hạn **số bytes, thời gian và tốc độ**, không chỉ timeout mở kết nối.
+- `HttpClient.Builder.connectTimeout(Duration)` limits connection establishment time.
+- `HttpRequest.Builder.timeout(Duration)` sets an appropriate per-request timeout.
+- `Socket.setSoTimeout` bounds blocking socket read durations.
+- `Process.waitFor(timeout, TimeUnit)` prevents tests from hanging indefinitely.
+- Test servers should bind an **ephemeral port** (port 0), never hardcoding 8080/8443 and causing CI conflicts.
+- For reading/writing long responses, bound **byte count, total duration, and rate**, not just connection establishment timeout.
 
-Khi timeout xảy ra, test phải **cleanup** worker, file và socket, báo lỗi rõ. Không coi “đợi đủ lâu” là giải pháp chuẩn cho race/concurrency hoặc dependency không phản hồi.
+When a timeout occurs, tests must **clean up** workers, files, and sockets and fail clearly. Never treat "waiting long enough" as a fix for races/concurrency bugs or unresponsive dependencies.
 
-### 10.2 Temp paths và bảo mật
+### 10.2 Temp paths and security
 
-- Dùng `Files.createTempDirectory`/`createTempFile` để tên riêng, tránh tên file cố định bị ghi đè bởi test khác.
-- Đóng streams trước khi `Files.deleteIfExists`, nhất là trên Windows nơi file đang mở thường không thể xóa.
-- Không nối đường dẫn từ user input không tin cậy rồi viết vào hệ thống tệp; tránh path traversal và symlink attacks bằng validation/policy.
-- Khi tạo temp files chứa key/cert/response nhạy cảm, đặt permissions phù hợp, dọn sau test và không upload vào artifact công khai.
-- Đừng thay đổi `System.setProperty("java.io.tmpdir",...)` giữa test rồi giả định mọi JDK API sẽ chuyển thư mục tạm ngay lập tức; chọn directory rõ ràng trong test.
+- Use `Files.createTempDirectory`/`createTempFile` for unique names, preventing fixed filenames from being overwritten by other tests.
+- Close streams before calling `Files.deleteIfExists`, especially on Windows where open files usually cannot be deleted.
+- Never concatenate paths from untrusted user input and write to the filesystem; prevent path traversal and symlink attacks via validation/policy.
+- When creating temp files holding sensitive keys/certs/responses, apply proper permissions, clean up after tests, and never upload them to public artifacts.
+- Do not change `System.setProperty("java.io.tmpdir",...)` mid-test expecting all JDK APIs to switch temp directories immediately; pass explicit directories in tests.
 
-## 11. Process-global configuration và test isolation
+## 11. Process-global configuration and test isolation
 
-Ngoài TLS default context, các cấu hình sau thường có tác dụng rộng trong JVM:
+Beyond the default TLS context, the following settings have JVM-wide effects:
 
-| API/Property | Phạm vi ảnh hưởng |
+| API/Property | Scope of impact |
 |---|---|
-| `Locale.setDefault(...)` | Default locale của **process**, có thể ảnh hưởng nhiều threads |
-| `Locale.setDefault(Locale.Category.FORMAT,...)` | Default định dạng của process |
-| `TimeZone.setDefault(...)` | Default time zone của process |
-| `System.setProperty("user.language",...)` | Property process-wide, không bảo đảm mọi object đã cache sẽ cập nhật |
-| `System.setProperty("file.encoding",...)` | Không phải cách portable để đổi charset default đã khởi tạo |
-| `System.setProperty("javax.net.ssl.trustStore",...)` | Có thể ảnh hưởng default JSSE contexts mới, nhưng cache/old contexts vẫn tồn tại |
-| `SSLContext.setDefault(...)` | Thay đổi default SSL context toàn JVM |
-| `System.setOut(...)` | Global stdout, có thể ảnh hưởng test/song song |
-| `Security.setProperty(...)` | Ảnh hưởng security algorithms/JCA policy rộng |
+| `Locale.setDefault(...)` | **Process** default locale, can affect multiple threads |
+| `Locale.setDefault(Locale.Category.FORMAT,...)` | Process default format category |
+| `TimeZone.setDefault(...)` | Process default time zone |
+| `System.setProperty("user.language",...)` | Process-wide property, no guarantee cached objects update |
+| `System.setProperty("file.encoding",...)` | Not a portable way to change already-initialized default charset |
+| `System.setProperty("javax.net.ssl.trustStore",...)` | May affect new default JSSE contexts, while cached/old contexts remain |
+| `SSLContext.setDefault(...)` | Replaces JVM-wide default SSL context |
+| `System.setOut(...)` | Global stdout, can interfere with parallel tests |
+| `Security.setProperty(...)` | Broadly affects security algorithms/JCA policy |
 
-Nếu test cần mô phỏng môi trường hệ thống khác, cách sạch hơn là **spawn JVM riêng** với process/system properties phù hợp. Dùng `ProcessBuilder` với **arguments riêng biệt**, không ghép command shell từ chuỗi người dùng. Trong cùng process, truyền `Locale`, `ZoneId`, `Charset`, `SSLContext` vào các component thay vì dựa vào defaults.
+If a test must simulate a different system environment, a cleaner approach is to **spawn a separate JVM** with the desired process/system properties. Use `ProcessBuilder` with **separate argument strings**, never concatenating shell commands from user strings. Within the same process, pass `Locale`, `ZoneId`, `Charset`, and `SSLContext` into components rather than relying on defaults.
 
-### 11.1 Ví dụ vì sao restore default chưa đủ
+### 11.1 Example of why restoring defaults is not enough
 
 ```java
 Locale original = Locale.getDefault();
@@ -773,13 +773,13 @@ try {
 }
 ```
 
-Đây là một đoạn code **có cleanup nhưng vẫn là anti-pattern cho parallel test**: thread khác có thể định dạng dữ liệu đúng vào khoảng default German đang bật, hoặc thư viện có thể cache formatter/locale trong thời gian đó. Dùng child JVM hoặc dependency injection; nếu bắt buộc sửa global state, test phải chạy serial và được bảo vệ bởi test isolation phù hợp.
+This code **cleans up yet remains an anti-pattern for parallel tests**: another thread may format data precisely while the German default is active, or a library may cache a formatter/locale during that window. Use a child JVM or dependency injection; if mutating global state is unavoidable, run tests serially under proper test isolation.
 
-## 12. Demo chạy được 4 — cô lập Locale và System properties bằng child JVM
+## 12. Runnable demo 4 — isolating Locale and System properties via child JVM
 
-Ví dụ tạo một child Java process bằng `ProcessBuilder`. Child thay `Locale.setDefault(Locale.FRANCE)` và một system property có tên test. Parent chờ tối đa 15 giây, đọc output nhỏ, kiểm tra child thực sự thay state của **child**, nhưng locale/property của parent vẫn không đổi.
+This example launches a child Java process via `ProcessBuilder`. The child changes `Locale.setDefault(Locale.FRANCE)` and a test-named system property. The parent waits up to 15 seconds, reads small output, and verifies the child genuinely changed **its own** state while the parent's locale and property remained unchanged.
 
-Lưu thành **`SystemResourceIsolationDemo.java`**:
+Save as **`SystemResourceIsolationDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -852,14 +852,14 @@ public class SystemResourceIsolationDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 -encoding UTF-8 SystemResourceIsolationDemo.java
 java SystemResourceIsolationDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 child-exit-zero=true
@@ -869,13 +869,13 @@ parent-locale-unchanged=true
 parent-property-unchanged=true
 ```
 
-**Giải thích:** `ProcessBuilder` tìm binary `java` trong `java.home/bin`, dùng cùng classpath hiện tại và chạy class với argument `child`. Chỉ child gọi `Locale.setDefault`/`System.setProperty`; parent so lại với giá trị ban đầu. Đây là phép thử *isolation* đáng tin hơn so với kiểm tra có restore đúng property trong cùng JVM khi các test chạy parallel.
+**Explanation:** `ProcessBuilder` locates the `java` binary under `java.home/bin`, reuses the current classpath, and runs the class with argument `child`. Only the child calls `Locale.setDefault`/`System.setProperty`; the parent compares against its initial values. This is a far more reliable *isolation* check than trying to verify property restoration inside the same JVM when tests run in parallel.
 
-**Giới hạn demo:** Child chỉ in vài dòng nên parent chờ exit rồi `InputStream.readAllBytes()` không bị đầy pipe buffer. Trong production, **đọc/redirect stdout và stderr đồng thời** nếu child có thể in nhiều dữ liệu, không đợi child exit với pipe đầy; có thể dùng `ProcessBuilder.redirectOutput/redirectError` vào file temp được quản lý và theo dõi size. `Process.waitFor(timeout)` phải đi cùng `destroyForcibly()` và cleanup nếu child treo; đo process exit code, không dựa vào message substring tùy ý khi output protocol phức tạp.
+**Demo limitation:** The child prints only a few lines, so the parent waits for exit and calls `InputStream.readAllBytes()` without filling the pipe buffer. In production, **read/redirect stdout and stderr concurrently** if the child might print substantial data rather than waiting for exit on a full pipe; you can use `ProcessBuilder.redirectOutput/redirectError` to managed temp files with size monitoring. `Process.waitFor(timeout)` must pair with `destroyForcibly()` and cleanup if the child hangs; check the process exit code rather than relying on arbitrary message substrings when output protocols are complex.
 
-## 13. Kiểm chứng API HTTP: locale, charset và stream body
+## 13. Verifying HTTP APIs: locale, charset, and stream body
 
-Java 11 có HTTP Client công khai tại `java.net.http`:
+Java 11 includes the public HTTP Client in `java.net.http`:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -891,17 +891,17 @@ HttpRequest request = HttpRequest.newBuilder(URI.create(url))
 HttpResponse<InputStream> response = client.send(
         request, HttpResponse.BodyHandlers.ofInputStream());
 try (InputStream body = response.body()) {
-    // Decode response theo Content-Type/charset contract.
+    // Decode response according to Content-Type/charset contract.
 }
 ```
 
-Đây là **trích đoạn**, cần imports `HttpClient`, `HttpRequest`, `HttpResponse`, `InputStream`, `Duration`, `URI` và biến `url`. `HttpClient` không tự suy ra locale của người gọi để thêm `Accept-Language` theo business contract; test phải đặt header nếu service yêu cầu. Và `BodyHandlers.ofInputStream` giao trách nhiệm **đọc/đóng body** cho caller.
+This is an **excerpt**, requiring imports for `HttpClient`, `HttpRequest`, `HttpResponse`, `InputStream`, `Duration`, `URI`, and variable `url`. `HttpClient` does not automatically infer the caller's locale to add `Accept-Language` per business contract; tests must set the header if the service expects it. And `BodyHandlers.ofInputStream` delegates **reading/closing the body** to the caller.
 
-### 13.1 Demo chạy được 5 — local HTTP API không cần mạng ngoài
+### 13.1 Runnable demo 5 — local HTTP API without external network
 
-Demo cuối sử dụng `jdk.httpserver` (module có trong JDK 11) để dựng server chỉ lắng nghe trên `127.0.0.1` ở port động. API trả `Content-Type: text/plain; charset=UTF-8` và body `Xin chào – locale=vi-VN`. Client Java 11 gửi `Accept-Language: vi-VN`, có timeout và đóng response body stream trước khi dừng server.
+The final demo uses `jdk.httpserver` (a module included in JDK 11) to spin up a server listening only on `127.0.0.1` on an ephemeral port. The API returns `Content-Type: text/plain; charset=UTF-8` and body `Xin chào – locale=vi-VN`. The Java 11 client sends `Accept-Language: vi-VN`, sets timeouts, and closes the response body stream before stopping the server.
 
-Lưu thành **`ApiHttpLocalDemo.java`**:
+Save as **`ApiHttpLocalDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -978,14 +978,14 @@ public class ApiHttpLocalDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 ApiHttpLocalDemo.java
 java --add-modules jdk.httpserver ApiHttpLocalDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 http-status=200
@@ -995,254 +995,254 @@ utf8-payload-matches=true
 body-stream-closed=true
 ```
 
-**Đọc kết quả:** `http-status=200` xác nhận status, nhưng API contract còn kiểm `Content-Type`, locale đưa trong request, **bytes UTF-8 của response body** và việc stream đã được đóng. Dòng `explicit-locale-request=true` trong demo mô tả thao tác tạo request tường minh; giá trị tiếng Việt xuất hiện trong body giúp xác nhận server nhận header và phản hồi phù hợp.
+**Reading the output:** `http-status=200` confirms the status, yet the API contract also verifies `Content-Type`, the locale sent in the request, **UTF-8 bytes of the response body**, and closing the stream. The line `explicit-locale-request=true` in the demo describes the explicit request construction; the Vietnamese text appearing in the body confirms the server received the header and responded accordingly.
 
-**Không biến server fixture thành server production:** `com.sun.net.httpserver.HttpServer` là API công khai trong module `jdk.httpserver`, rất tiện cho test local, nhưng chương trình minh họa cố ý tối giản, không có authentication, throttling, request size limit hay logging policy cho môi trường Internet. Nó chỉ bind loopback, không expose ra public network.
+**Do not turn a server fixture into a production server:** `com.sun.net.httpserver.HttpServer` is a public API in the `jdk.httpserver` module, convenient for local testing, yet this illustrative program is intentionally minimal with no authentication, throttling, request size limits, or logging policy for Internet exposure. It binds loopback only and never exposes to a public network.
 
-### 13.2 Từ HTTP local đến HTTPS production
+### 13.2 From local HTTP to production HTTPS
 
-Đối với API HTTPS thực, thêm:
+For real HTTPS APIs, add:
 
-- `HttpClient.newBuilder().sslContext(customContext)` với `TrustManagerFactory` được khởi tạo từ truststore phù hợp.
-- Để default TLS/hostname verification hoạt động, không dùng property “disable hostname verification”.
-- Điều khiển redirect và target host để không vô tình gửi Authorization header/credential đến origin khác.
-- Đảm bảo body charset/schema theo Content-Type/JSON contract và xử lý errors đúng status.
-- Timeout và bounded body processing; với body lớn dùng stream/JSON parser streaming thay vì `readAllBytes`.
-- Server test qua localhost certificate SAN đã được kiểm chứng trong demo TLS; không dùng certificate test vừa tạo trong môi trường production.
+- `HttpClient.newBuilder().sslContext(customContext)` with `TrustManagerFactory` initialized from the appropriate truststore.
+- Keep default TLS/hostname verification active; never use properties to "disable hostname verification".
+- Control redirects and target hosts so Authorization headers/credentials are never accidentally forwarded to another origin.
+- Ensure body charset/schema adhere to Content-Type/JSON contracts and handle error statuses properly.
+- Apply timeouts and bounded body processing; for large bodies use streaming/streaming JSON parsers instead of `readAllBytes`.
+- Test servers via localhost SAN certificates as verified in the TLS demo; never use those generated test certificates in production.
 
-## 14. Quản lý truststore như tài nguyên của deployment
+## 14. Managing truststores as deployment resources
 
-### 14.1 Nguồn cert và quản lý trust
+### 14.1 Certificate provenance and trust management
 
-Một truststore production nên chứa **chỉ trust anchors được phê duyệt**. Quy trình quản lý:
+A production truststore should contain **only approved trust anchors**. Management workflow:
 
-1. Lấy CA/root/intermediate certificate theo kênh chính thức, xác minh fingerprint/chain với nguồn độc lập.
-2. Lưu truststore ở vị trí phù hợp, không đè trực tiếp lên `cacerts` trong JDK image nếu không có chiến lược quản lý nâng cấp.
-3. Đặt file permissions tối thiểu, bảo vệ secret, kiểm soát mount/volume trong container.
-4. Kiểm tra certificate expiry/algorithm constraints và kế hoạch rotation trước thời hạn.
-5. Tạo truststore mới/SSLContext mới khi cập nhật, kiểm tra handshake, chỉ sau đó chuyển client/connection pool sang trust policy mới.
-6. Không trộn dev/test CA với production CA một cách mặc định.
-7. Log **metadata không nhạy cảm** (alias/count/certificate fingerprints nếu policy cho phép), không log private key/password hay raw token.
-8. Với mTLS, quản lý identity keystore và truststore riêng, có key/permission lifecycle độc lập.
+1. Obtain CA/root/intermediate certificates through official channels and verify fingerprints/chains against an independent source.
+2. Store the truststore in an appropriate location rather than directly overwriting `cacerts` inside the JDK image without an upgrade management strategy.
+3. Apply minimal file permissions, protect secrets, and control container mounts/volumes.
+4. Track certificate expiry/algorithm constraints and plan rotation ahead of expiration.
+5. Create a new truststore/SSLContext on updates, test handshakes, and only then switch clients/connection pools to the new trust policy.
+6. Never mix dev/test CAs with production CAs by default.
+7. Log **non-sensitive metadata** (aliases/counts/certificate fingerprints if policy permits), never private keys, passwords, or raw tokens.
+8. With mTLS, manage identity keystores and truststores separately with independent key/permission lifecycles.
 
-**Password của truststore không đồng nghĩa encryption bảo vệ private key** — truststore có thể chỉ chứa public certs, password thường dùng cho file integrity. Identity keystore có private key nhạy cảm hơn nhiều và đòi hỏi bảo mật mạnh. Không lấy lý do “chỉ là test cert” để commit private key production lên Git.
+**A truststore password does not equate to encryption protecting a private key** — a truststore may hold only public certs, with the password mostly guarding file integrity. An identity keystore holds far more sensitive private keys and demands stronger protection. Never use "it's only a test cert" as an excuse to commit a production private key to Git.
 
-### 14.2 Test truststore path lỗi sớm
+### 14.2 Fail-fast truststore path testing
 
-Nếu cấu hình path riêng, kiểm tra file tồn tại/đọc được ở bước setup và khi `KeyStore.load`, thay vì để request đầu tiên đi ra ngoài rồi mới báo lỗi PKIX khó truy vết. Với file bị thay đổi trong lúc chạy, phải có cơ chế reload có kiểm soát, tránh đọc một phần file đang được ghi. Một cách vận hành là **atomic swap** tệp cấu hình mới tại cùng filesystem nơi hỗ trợ, sau đó tạo client/context mới.
+When configuring a custom path, verify the file exists/is readable during setup and `KeyStore.load`, rather than letting the first outbound request fail later with a hard-to-trace PKIX error. For files updated while running, implement controlled reloading to avoid reading a partially written file. One operational pattern is an **atomic swap** of the new config file on the same filesystem where supported, followed by creating a new client/context.
 
-Không dựa vào việc một client Java tự theo dõi và cập nhật truststore khi file trên disk thay đổi. SSL sessions/connection pools có thể tiếp tục dùng trạng thái cũ; đo, test và triển khai lifecycle rõ.
+Do not rely on a Java client automatically watching and reloading a truststore when the file on disk changes. SSL sessions/connection pools may keep using old state; measure, test, and implement an explicit lifecycle.
 
-### 14.3 Chẩn đoán TLS nhưng không lộ bí mật
+### 14.3 TLS diagnostics without leaking secrets
 
-Trên SunJSSE/HotSpot, có thể dùng logging thử nghiệm như:
+On SunJSSE/HotSpot, diagnostic logging can be enabled such as:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake YourApplication
 ```
 
-Đây là **mẫu lệnh**, chưa phải chương trình đầy đủ. TLS debug logs có thể rất lớn và chứa thông tin nội bộ như hostnames, certificates, session metadata. Chỉ bật trong môi trường kiểm soát, giới hạn thời gian và retention, redact trước khi chia sẻ. Không bật logging TLS chi tiết thường trực trên production chỉ để thấy lỗi.
+This is a **command pattern**, not a complete program. TLS debug logs can be huge and contain internal details like hostnames, certificates, and session metadata. Enable only in controlled environments, bound duration and retention, and redact before sharing. Never leave verbose TLS logging permanently enabled in production just to catch errors.
 
-Phân loại lỗi thường gặp:
+Common error classification:
 
-| Thông báo/nhóm lỗi | Nguyên nhân hay gặp | Cách kiểm tra |
+| Error message/category | Common cause | Check |
 |---|---|---|
-| `PKIX path building failed` | CA/cert thiếu, chain không hợp lệ | Truststore đúng file và CA được phép |
-| `No subject alternative DNS name matching` | SAN không khớp hostname | Expected peer hostname và cert SAN |
-| `Keystore was tampered with, or password was incorrect` | Sai password/type hoặc dữ liệu hỏng | Keystore format, secret, checksum, provider |
-| `No such file`/`AccessDenied` | Sai path/quyền | Filesystem/mount/permissions |
-| `handshake_failure` | Cert, auth, protocol hoặc cipher mismatch | SSL debug, provider and TLS policy |
-| `certificate expired` | Hết hạn | Rotation/certificate validity |
-| Kết nối treo | Không có timeout/dependency không trả lời | Connect/read/request timeout và process budget |
+| `PKIX path building failed` | Missing CA/cert, invalid chain | Correct truststore file and approved CAs |
+| `No subject alternative DNS name matching` | SAN does not match hostname | Expected peer hostname and cert SAN |
+| `Keystore was tampered with, or password was incorrect` | Wrong password/type or corrupted data | Keystore format, secret, checksum, provider |
+| `No such file`/`AccessDenied` | Wrong path/permissions | Filesystem/mount/permissions |
+| `handshake_failure` | Cert, auth, protocol, or cipher mismatch | SSL debug, provider, and TLS policy |
+| `certificate expired` | Expired | Rotation/certificate validity |
+| Connection hangs | Missing timeout/unresponsive dependency | Connect/read/request timeouts and process budget |
 
-Thông điệp có thể khác nhau theo JDK/provider, nên test nên kiểm **loại lỗi/behavior** chứ không hardcode nguyên văn exception message.
+Messages can vary across JDKs/providers, so tests should assert **error type/behavior** rather than hardcoding verbatim exception text.
 
-## 15. Portability: Java 11 so với JDK đời mới
+## 15. Portability: Java 11 vs newer JDKs
 
-| Chủ đề | Java 11 | Java hiện đại | Hướng làm bền |
+| Topic | Java 11 | Modern Java | Durable practice |
 |---|---|---|---|
-| Charset mặc định | Có thể khác theo OS/locale/startup | JEP 400: UTF-8 default từ Java 18 | Truyền `StandardCharsets.UTF_8` |
-| Keystore mặc định | PKCS12 theo JEP 229 | PKCS12 tiếp tục phổ biến | Ghi rõ type khi load |
-| Truststore mặc định | JSSE properties/jssecacerts/cacerts | Phụ thuộc VM/image/provider | Dùng per-app truststore/context khi cần |
-| TLS | JSSE hỗ trợ TLS 1.3 trong Java 11 | Cấu hình security/algorithms thay đổi qua JDK | Không hardcode cipher yếu, test handshake |
-| Locale data | Dữ liệu CLDR của JDK/vendor | Có thể được cập nhật | Pin locale và test semantic |
-| Zone rules | tzdb của JDK | Có thể cập nhật | Dùng `ZoneId` rõ ràng, test dates có chủ đích |
-| HttpClient | Java 11 API, không có AutoCloseable | Một số API lifecycle mở rộng sau này | Viết theo baseline thực tế |
-| Resource streams | `AutoCloseable` phổ biến | Vẫn được áp dụng | try-with-resources |
-| ExecutorService | Shutdown thủ công trong Java11 | Có APIs mới ở các JDK mới | Shutdown/await cho Java11 |
-| System properties | Process-global | Vẫn là process-global | Inject config hoặc child JVM |
+| Default charset | Can vary by OS/locale/startup | JEP 400: UTF-8 default since Java 18 | Pass `StandardCharsets.UTF_8` |
+| Default keystore | PKCS12 per JEP 229 | PKCS12 remains standard | Specify type explicitly on load |
+| Default truststore | JSSE properties/jssecacerts/cacerts | Depends on VM/image/provider | Use per-app truststore/context when needed |
+| TLS | JSSE supports TLS 1.3 in Java 11 | Security/algorithm configs evolve across JDKs | Never hardcode weak ciphers; test handshakes |
+| Locale data | JDK/vendor CLDR data | May be updated | Pin locale and test semantics |
+| Zone rules | JDK tzdb | May be updated | Use explicit `ZoneId`; test specific dates intentionally |
+| HttpClient | Java 11 API, not AutoCloseable | Lifecycle APIs extended later | Code to actual baseline |
+| Resource streams | `AutoCloseable` standard | Still standard | try-with-resources |
+| ExecutorService | Manual shutdown in Java 11 | Newer APIs in later JDKs | Shutdown/await for Java 11 |
+| System properties | Process-global | Still process-global | Inject config or use child JVM |
 
-**Đừng viết test “chỉ pass nếu default charset UTF-8”** cho codebase Java 11 phục vụ nhiều môi trường, trừ khi đó là **precondition có chủ đích** được áp dụng ở runtime. Điều bền vững hơn là không lệ thuộc default khi encoding protocol/file đã xác định. Mặt khác, khi nâng lên Java 18+, phải test các đoạn code cũ dùng default charset vì behavior có thể thay đổi; đây là một kiểm chứng tương thích quan trọng hiện nay.
+**Do not write tests that "only pass if default charset is UTF-8"** for a Java 11 codebase serving multiple environments, unless that is an **intentional precondition** enforced at runtime. It is more durable not to depend on defaults when protocol/file encodings are defined. Conversely, when upgrading to Java 18+, test older code relying on default charsets because behavior may change; this is an important modern compatibility check.
 
-### 15.1 Locale có thể ảnh hưởng parse nhưng không nên ảnh hưởng numeric JSON
+### 15.1 Locale can affect parsing but should never affect numeric JSON
 
-Theo JSON, decimal separator là dấu chấm, không phụ thuộc locale UI. Nếu chương trình dùng `String.format(Locale.GERMANY, "%.2f",value)` để dựng JSON number, nó có thể tạo `2,50` thay cho `2.50` và khiến JSON sai. Dùng JSON serializer đúng chuẩn hoặc API numeric serialization locale-independent; không tự ghép response JSON từ text đã localized.
+Per JSON rules, the decimal separator is a dot, independent of UI locale. If a program uses `String.format(Locale.GERMANY, "%.2f", value)` to build JSON numbers, it can emit `2,50` instead of `2.50` and produce invalid JSON. Use a compliant JSON serializer or locale-independent numeric serialization; never assemble JSON responses from localized text.
 
-### 15.2 Time zone và clock phải là dependency có kiểm soát
+### 15.2 Time zones and clocks must be controlled dependencies
 
-Kiểm chứng API có timestamp nên dùng `Clock.fixed(Instant, ZoneId)` hoặc truyền `Clock` vào code test được, thay vì giả định `LocalDateTime.now()` trả thời điểm giống nhau trên mọi máy. `Instant` phù hợp mốc thời gian tuyệt đối, `OffsetDateTime`/`ZonedDateTime` phù hợp khi contract có offset/zone. Không gọi `TimeZone.setDefault` trong test song song để “làm ổn” timestamp.
+Verification of timestamped APIs should use `Clock.fixed(Instant, ZoneId)` or inject a `Clock` into testable code, instead of assuming `LocalDateTime.now()` yields consistent instants across machines. `Instant` suits absolute timestamps, while `OffsetDateTime`/`ZonedDateTime` suit contracts carrying offsets/zones. Never call `TimeZone.setDefault` in parallel tests to "stabilize" timestamps.
 
-### 15.3 Dòng lệnh và console encoding
+### 15.3 Command line and console encoding
 
-Console/terminal trên Windows và Linux có thể hiển thị Unicode khác nhau tùy encoding và locale dù byte file đúng. Khi test API, ưu tiên so **Unicode strings** hoặc **bytes UTF-8** nhận từ I/O, không dùng cách console render một ký tự làm oracle duy nhất. Biên dịch bằng `javac -encoding UTF-8` và chọn file encodings rõ ràng. Java 11 có JDK-specific console behavior; không tự suy từ `Charset.defaultCharset()` rằng mọi console đều dùng cùng encoding.
+Consoles/terminals on Windows and Linux can render Unicode differently depending on encoding and locale even when file bytes are right. When testing APIs, prefer comparing **Unicode strings** or **UTF-8 bytes** read from I/O rather than relying solely on how a console renders characters. Compile with `javac -encoding UTF-8` and specify file encodings explicitly. Java 11 has JDK-specific console behavior; never infer from `Charset.defaultCharset()` that all consoles share the same encoding.
 
-## 16. Checklist trước khi chạy test API
+## 16. Pre-run checklist for API tests
 
-- **Trust material:** file truststore đúng, type rõ, password/permissions đúng, test cert còn hạn, SAN chính xác.
-- **TLS:** xác minh chain và hostname, test cả reject cases, không tắt validation.
-- **Locale:** locale dùng trong request và number/date formatting được truyền tường minh.
-- **Time zone/clock:** ZoneId và thời điểm test cố định hoặc inject Clock.
-- **Charset:** byte encoding và Content-Type charset rõ; strict decoder khi cần từ chối malformed bytes.
-- **File resource:** đóng InputStream/OutputStream/Reader/Writer và cleanup temp artifacts.
-- **Socket resource:** loopback/port động cho test, timeout cho connect/read/handshake.
-- **HTTP client:** response body được đọc/đóng, không tạo client mới mỗi request vô cớ.
-- **Global state:** không mutate defaults trong parallel tests; dùng child process khi phải kiểm tra thay đổi.
-- **Concurrency:** có bounded executor/queue, shutdown và await, tránh thread leak.
-- **Secrets:** không in password/key/tokens hoặc đưa credential thật vào command line/test fixture.
-- **Portability:** kiểm thử trên JDK/vendor/OS mục tiêu, đặc biệt charset/CLDR/tzdb và TLS defaults.
-- **Assertions:** kiểm đúng behavior/status/headers/bytes và negative security cases, không phụ thuộc error message hoặc phiên bản locale text khi không phải contract.
-- **Quotas:** giới hạn response bytes, thời gian, số files/processes, disk và quyền truy cập của test runner.
-- **Cleanup:** kết quả test phải không phụ thuộc thứ tự chạy, có thể chạy lại, không phá state người dùng.
+- **Trust material:** right truststore file, explicit type, valid password/permissions, unexpired test cert, accurate SAN.
+- **TLS:** verify chain and hostname, test rejection cases too, never disable validation.
+- **Locale:** locales used in requests and number/date formatting passed explicitly.
+- **Time zone/clock:** fixed ZoneId and test instant, or injected Clock.
+- **Charset:** explicit byte encoding and Content-Type charset; strict decoder when malformed bytes must be rejected.
+- **File resources:** close InputStream/OutputStream/Reader/Writer and clean up temp artifacts.
+- **Socket resources:** loopback/ephemeral port for tests, timeouts for connect/read/handshake.
+- **HTTP client:** response body read/closed; avoid needlessly creating a new client per request.
+- **Global state:** never mutate defaults in parallel tests; use child processes when changes must be tested.
+- **Concurrency:** bounded executors/queues, shutdown and await, prevent thread leaks.
+- **Secrets:** never log passwords/keys/tokens or embed real credentials in command lines/test fixtures.
+- **Portability:** test on target JDK/vendor/OS, especially charset/CLDR/tzdb and TLS defaults.
+- **Assertions:** check behavior/status/headers/bytes and negative security cases; avoid brittle error messages or localized strings when not part of the contract.
+- **Quotas:** bound response bytes, time, file/process counts, disk, and test-runner permissions.
+- **Cleanup:** test results must be order-independent, repeatable, and leave user state intact.
 
-## 17. Ma trận QA đề xuất
+## 17. Recommended QA matrix
 
-| Nhóm | Kịch bản | Kết quả cần xác minh |
+| Group | Scenario | Expected outcome to verify |
 |---|---|---|
-| TLS/truststore | PKCS12 chứa 1 localhost cert | Load thành công, cert count=1 |
-| TLS/truststore | Client với truststore đúng | Handshake thành công |
-| TLS/identity | Hostname không khớp SAN | Handshake bị từ chối |
-| TLS/trust | Empty truststore | Bị từ chối |
-| TLS/config | Path không tồn tại | Fail sớm, không trust-all/fallback không mong muốn |
-| TLS/config | Wrong password | Fail load rõ |
-| TLS/lifecycle | Rotation cert trong deployment | Context/client mới được tạo & test |
-| TLS/security | SSLParameters hostname check | Có `HTTPS` endpoint identification |
-| Locale | US/German number format | Dấu phân cách đúng theo locale |
-| Locale | Turkish uppercase I | ROOT normalization khác Turkish |
-| Locale | English/Vietnamese month | Dữ liệu localized theo JDK |
-| Time zone | Instant fixed + Asia/Ho_Chi_Minh | Offset/thời gian rõ, không lệ thuộc system default |
-| Charset | UTF-8 tiếng Việt/Japanese | Roundtrip và byte compare đúng |
-| Charset | Invalid UTF-8 | Strict decoding báo lỗi |
-| Charset | Default khác UTF-8 | App vẫn chạy vì truyền charset tường minh |
-| Files | BufferedReader/Writer đóng | Không còn open handle, cleanup thành công |
+| TLS/truststore | PKCS12 with 1 localhost cert | Loads cleanly, cert count=1 |
+| TLS/truststore | Client with matching truststore | Handshake succeeds |
+| TLS/identity | Hostname mismatches SAN | Handshake rejected |
+| TLS/trust | Empty truststore | Rejected |
+| TLS/config | Nonexistent path | Fails fast, no unwanted trust-all/fallback |
+| TLS/config | Wrong password | Clear load failure |
+| TLS/lifecycle | Cert rotation in deployment | New context/client created & tested |
+| TLS/security | SSLParameters hostname check | `HTTPS` endpoint identification enabled |
+| Locale | US/German number format | Separators match locale |
+| Locale | Turkish uppercase I | ROOT normalization differs from Turkish |
+| Locale | English/Vietnamese month | Localized data matches JDK |
+| Time zone | Fixed Instant + Asia/Ho_Chi_Minh | Explicit offset/time, independent of system default |
+| Charset | Vietnamese/Japanese UTF-8 | Roundtrip and byte comparison match |
+| Charset | Invalid UTF-8 | Strict decoding throws error |
+| Charset | Non-UTF-8 default | App still works via explicit charset |
+| Files | BufferedReader/Writer closed | No open handles left, cleanup succeeds |
 | Files | Stream copy | Byte-for-byte equal |
-| Process | Child thay Locale | Parent locale giữ nguyên |
-| Process | Child thay system property | Parent property giữ nguyên |
-| Process | Child treo | Timeout/kill/cleanup |
-| HTTP | Local server `127.0.0.1:0` | Không đụng Internet/port cứng |
-| HTTP | Accept-Language vi-VN | Server đọc header đúng |
-| HTTP | Content-Type UTF-8 | Client kiểm đúng response metadata |
-| HTTP | UTF-8 payload | Đọc body và so Unicode đúng |
-| HTTP | BodyHandlers.ofInputStream | Đóng InputStream sau đọc |
-| Resources | Server/client đóng | Không tồn tại tài nguyên bỏ quên sau test |
+| Process | Child changes Locale | Parent locale unchanged |
+| Process | Child changes system property | Parent property unchanged |
+| Process | Hanging child | Timeout/kill/cleanup |
+| HTTP | Local server `127.0.0.1:0` | Does not touch Internet or hardcoded ports |
+| HTTP | Accept-Language vi-VN | Server reads header accurately |
+| HTTP | Content-Type UTF-8 | Client verifies response metadata |
+| HTTP | UTF-8 payload | Body read and Unicode matched accurately |
+| HTTP | BodyHandlers.ofInputStream | InputStream closed after reading |
+| Resources | Server/client closed | No orphaned resources left after test |
 
-Nếu một test thay đổi system properties rồi phải chạy độc lập mới pass, rất có thể **test isolation** chưa đủ. Nếu cùng body trả về khác nhau do default Locale/charset, hãy kiểm tra input/headers/encoding contract trước khi sửa assertion để “chạy qua”. Với lỗi TLS, đừng vô hiệu hóa validation chỉ để làm suite xanh.
+If a test mutates system properties and only passes when run in isolation, **test isolation** is likely insufficient. If the same returned body differs due to default Locale/charset, check input/headers/encoding contracts rather than loosening assertions to "make it pass". For TLS errors, never disable validation just to turn the suite green.
 
-## 18. Các sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Thực hành đúng |
+| Mistake | Consequence | Proper practice |
 |---|---|---|
-| Nhầm keystore identity với truststore | Có key pair nhưng không tin peer | Phân biệt KeyManager và TrustManager |
-| Set trustStore path sai nhưng tin sẽ fallback `cacerts` | Có thể dùng truststore rỗng | Fail-fast path, validate material |
-| Import mọi cert tìm thấy | Mở rộng trust anchors không kiểm soát | Xác minh fingerprint và least trust |
-| Tắt hostname verification | MITM/peer spoofing | Kiểm tra SAN/HTTPS endpoint identification |
-| Viết trust-all X509TrustManager | Mọi cert đều được nhận | PKIX trust manager đúng cấu hình |
-| Dùng PKCS12 file nhưng mặc định ép JKS | Load lỗi/provider mismatch | Explicit `KeyStore.getInstance("PKCS12")` |
-| Commit private key vào Git | Rò bí mật | Secret manager, test fixture ephemeral |
-| Dùng `System.setProperty` TLS trong parallel tests | Race/cached contexts | Per-client `SSLContext` |
-| Sửa truststore file và mong live clients cập nhật ngay | Kết nối giữ trust policy cũ | Quản lý rotation/context lifecycle |
-| Dùng `String.toLowerCase()` cho technical keys | Turkish-I bug | `Locale.ROOT` khi hợp đồng cho phép |
-| Dùng `NumberFormat` mặc định cho JSON number | Dấu phẩy sai JSON | Serializer chuẩn và locale-invariant |
-| Dùng `Locale` để suy ra timezone | Date/time sai theo user | Explicit `ZoneId` |
-| Chia sẻ `NumberFormat` giữa threads | Race/malformed output | Per-thread/per-call hoặc đồng bộ |
-| Dùng `new String(bytes)` khi charset API cố định | Mojibake theo OS/JDK | `new String(bytes, UTF_8)` |
-| Giải mã malformed UTF-8 bằng replacement mà không biết | Mất dữ liệu âm thầm | `CodingErrorAction.REPORT` khi contract yêu cầu |
-| Xem JDK18 default UTF-8 là thuộc tính Java11 | Thất bại Windows/runtime cũ | Kiểm tra version hoặc chỉ định charset |
-| Dùng `Properties.load(InputStream)` và nghĩ mặc nhiên UTF-8 | Đọc sai tiếng Việt | `load(Reader)` với UTF-8 rõ |
-| Bỏ đóng `HttpResponse<InputStream>.body()` | Leak connection/resource | Try-with-resources |
-| Dùng `try(HttpClient c=...)` theo API đời mới | Java11 không biên dịch | Lifecycle đúng baseline |
-| Dùng `try(ExecutorService e=...)` trong Java11 | Java11 không có AutoCloseable contract | Shutdown/awaitTermination |
-| Không timeout cho TLS/HTTP/process | CI treo vô hạn | Connect/read/request/wait timeout |
-| Gắn port cố định cho integration tests | Collision giữa suites | Loopback + ephemeral port 0 |
-| Không xóa temp file sau test | Rò secrets/disk/FD | Finally cleanup sau khi close |
-| Gọi `Locale.setDefault` rồi restore trong parallel tests | Race vẫn xảy ra | Child JVM hoặc inject locale |
-| Không kiểm soát response size | Exhaust memory/disk | Bound bytes/streaming |
-| Hardcode exception message TLS | Dễ flaky giữa JDK/provider | Kiểm behavior/exception class |
-| Coi Content-Type header đủ chứng minh charset | Có thể body bytes sai | So bytes và decode đúng |
-| Không test negative security cases | Code tắt validation vẫn pass positive | Assert rejection của wrong host/CA |
+| Confusing identity keystore with truststore | Has key pair yet doesn't trust peer | Distinguish KeyManager and TrustManager |
+| Setting bad trustStore path expecting fallback to `cacerts` | May initialize an empty truststore | Fail-fast path check, validate material |
+| Importing every encountered cert | Uncontrolled expansion of trust anchors | Verify fingerprints and least trust |
+| Disabling hostname verification | MITM/peer spoofing | Check SAN/HTTPS endpoint identification |
+| Writing a trust-all X509TrustManager | Every cert accepted | Properly configured PKIX trust manager |
+| Loading PKCS12 file assuming JKS default | Load error/provider mismatch | Explicit `KeyStore.getInstance("PKCS12")` |
+| Committing private key to Git | Secret exposure | Secret manager, ephemeral test fixtures |
+| Using `System.setProperty` for TLS in parallel tests | Races/cached contexts | Per-client `SSLContext` |
+| Editing truststore file expecting live clients to update immediately | Connections keep old trust policy | Manage rotation/context lifecycle |
+| Calling `String.toLowerCase()` on technical keys | Turkish-I bug | `Locale.ROOT` when contract permits |
+| Using default `NumberFormat` for JSON numbers | Commas break JSON | Standard serializer, locale-invariant |
+| Inferring timezone from `Locale` | Wrong user date/time | Explicit `ZoneId` |
+| Sharing `NumberFormat` across threads | Races/malformed output | Per-thread/per-call or synchronized |
+| Using `new String(bytes)` when API charset is fixed | Mojibake across OS/JDKs | `new String(bytes, UTF_8)` |
+| Decoding malformed UTF-8 via silent replacement | Silent data loss | `CodingErrorAction.REPORT` when contract requires |
+| Treating JDK 18 default UTF-8 as a Java 11 property | Fails on older Windows/runtimes | Check version or specify charset explicitly |
+| Calling `Properties.load(InputStream)` expecting default UTF-8 | Misreads Vietnamese | `load(Reader)` with explicit UTF-8 |
+| Forgetting to close `HttpResponse<InputStream>.body()` | Connection/resource leaks | Try-with-resources |
+| Using `try(HttpClient c=...)` from newer APIs | Does not compile on Java 11 | Lifecycle matching baseline |
+| Using `try(ExecutorService e=...)` in Java 11 | Java 11 lacks AutoCloseable contract | Shutdown/awaitTermination |
+| No timeouts on TLS/HTTP/processes | CI hangs indefinitely | Connect/read/request/wait timeouts |
+| Binding fixed ports in integration tests | Collisions between suites | Loopback + ephemeral port 0 |
+| Not deleting temp files after tests | Leaks secrets/disk/FDs | Finally cleanup after closing |
+| Calling `Locale.setDefault` then restoring in parallel tests | Races still occur | Child JVM or inject locale |
+| Leaving response size unbounded | Exhausts memory/disk | Bound bytes/streaming |
+| Hardcoding TLS exception messages | Flaky across JDKs/providers | Check behavior/exception class |
+| Treating Content-Type header as proof of body charset | Body bytes might still be wrong | Check bytes and decode properly |
+| Skipping negative security tests | Validation disabled silently passes positive tests | Assert rejection of wrong host/CA |
 
-## 19. Bài tập kèm đáp án
+## 19. Exercises with answers
 
-**Bài 1 — Truststore rỗng.** Client HTTPS Java 11 có cert SAN đúng, nhưng truststore không chứa CA cần thiết. Có nên bật HostnameVerifier luôn trả true?  
-**Đáp án:** Không. Hostname verifier và trust chain là hai điều kiện riêng. Cần trust đúng CA/cert được phê duyệt, vẫn kiểm tra hostname.
+**Exercise 1 — Empty truststore.** A Java 11 HTTPS client sees a cert with a matching SAN, yet the truststore lacks the required CA. Should a `HostnameVerifier` that always returns `true` be enabled?  
+**Answer:** No. Hostname verification and trust-chain validation are two separate conditions. Trust the proper approved CA/cert while continuing to verify hostnames.
 
-**Bài 2 — Default truststore.** Trên SunJSSE, khi không khai báo `javax.net.ssl.trustStore`, JSSE tìm những file nào?  
-**Đáp án:** `jssecacerts` trước, rồi `cacerts` trong `java.home/lib/security`. Nếu property được đặt tới file **không tồn tại**, có thể tạo empty truststore thay vì fallback; phải validate path.
+**Exercise 2 — Default truststore.** On SunJSSE, when `javax.net.ssl.trustStore` is not declared, which files does JSSE look for?  
+**Answer:** `jssecacerts` first, then `cacerts` in `java.home/lib/security`. If the property is set to a **nonexistent** file, it may create an empty truststore rather than falling back; validate paths explicitly.
 
-**Bài 3 — PKCS12.** Vì sao tạo `SSLContext` riêng thay vì gọi `SSLContext.setDefault` khi nhiều test song song?  
-**Đáp án:** Giảm ảnh hưởng process-global, cho phép mỗi client/test có trust policy riêng, tránh race/cache của default context.
+**Exercise 3 — PKCS12.** Why create an isolated `SSLContext` instead of calling `SSLContext.setDefault` across parallel tests?  
+**Answer:** Avoids process-global side effects, gives each client/test its own trust policy, and prevents races/caching issues with the default context.
 
-**Bài 4 — Keystore và truststore.** Server chứa private key/cert trong identity.p12; client chỉ muốn tin certificate public của server. Nó cần file nào?  
-**Đáp án:** Server dùng identity keystore; client dùng truststore chứa public certificate hoặc CA anchor đã xác minh, không cần/private key của server.
+**Exercise 4 — Keystore vs truststore.** A server holds its private key/cert in `identity.p12`; the client only wants to trust the server's public certificate. Which file does each need?  
+**Answer:** The server uses the identity keystore; the client uses a truststore containing the verified public certificate or CA anchor, without the server's private key.
 
-**Bài 5 — SAN.** Client trust certificate `localhost` nhưng kết nối với expectedHost `other.invalid`. Test đúng phải ra sao?  
-**Đáp án:** Handshake bị từ chối do endpoint identification/hostname không khớp, dù chain được trust.
+**Exercise 5 — SAN.** A client trusts the `localhost` certificate yet connects with `expectedHost` set to `other.invalid`. What must a proper test produce?  
+**Answer:** The handshake must be rejected due to endpoint identification/hostname mismatch, even though the chain is trusted.
 
-**Bài 6 — Turkish.** Vì sao `"TITLE".toLowerCase()` có thể không tạo một technical key giống nhau ở mọi máy?  
-**Đáp án:** Overload không tham số sử dụng default locale, Turkish có quy tắc I khác English. Dùng `Locale.ROOT` khi spec muốn key neutral, nhưng vẫn phải theo quy tắc Unicode/protocol của ứng dụng.
+**Exercise 6 — Turkish.** Why might `"TITLE".toLowerCase()` produce different technical keys across machines?  
+**Answer:** The no-arg overload uses the default locale, and Turkish has different rules for `I` than English. Use `Locale.ROOT` when the spec calls for neutral keys, while adhering to the application's Unicode/protocol rules.
 
-**Bài 7 — Zone.** Gọi `Locale.forLanguageTag("vi-VN")` có bảo đảm giờ hiển thị là Việt Nam không?  
-**Đáp án:** Không. Dùng `ZoneId.of("Asia/Ho_Chi_Minh")` hoặc offset/clock theo contract thời gian.
+**Exercise 7 — Zone.** Does calling `Locale.forLanguageTag("vi-VN")` ensure displayed times use Vietnam time?  
+**Answer:** No. Use `ZoneId.of("Asia/Ho_Chi_Minh")` or offsets/clocks per the time contract.
 
-**Bài 8 — Java11 charset.** Tại sao `new String(bytes)` có nguy cơ khác kết quả ở Windows Java11 so với JDK18?  
-**Đáp án:** Java11 default charset phụ thuộc môi trường, trong khi JEP400 chọn UTF-8 default từ Java18. Dùng charset tường minh để ổn định.
+**Exercise 8 — Java 11 charset.** Why does `new String(bytes)` risk differing results on Windows Java 11 compared to JDK 18?  
+**Answer:** Java 11's default charset depends on the environment, whereas JEP 400 made UTF-8 the default starting in Java 18. Pass an explicit charset for stability.
 
-**Bài 9 — Malformed UTF8.** API yêu cầu reject bytes không phải UTF-8. Có thể dùng decoder mặc định với replacement không?  
-**Đáp án:** Không nếu cần strict validation. `CodingErrorAction.REPORT` và bắt `CharacterCodingException`.
+**Exercise 9 — Malformed UTF-8.** An API requires rejecting non-UTF-8 bytes. Can a default decoder with replacement be used?  
+**Answer:** Not when strict validation is required. Use `CodingErrorAction.REPORT` and catch `CharacterCodingException`.
 
-**Bài 10 — File resource.** Ghi UTF-8 rồi không close BufferedWriter trước khi đọc lại. Có nguy cơ gì?  
-**Đáp án:** Chưa flush hết bytes, giữ file handle, có thể không xóa được. Dùng try-with-resources.
+**Exercise 10 — File resources.** Writing UTF-8 without closing `BufferedWriter` before reading back: what are the risks?  
+**Answer:** Unflushed bytes, held file handles, and inability to delete the file. Use try-with-resources.
 
-**Bài 11 — HttpClient.** Trong Java11, có viết `try (HttpClient client = ...)` được không?  
-**Đáp án:** Không theo API Java11; quản lý lifecycle client và đóng body InputStream khi dùng `BodyHandlers.ofInputStream`.
+**Exercise 11 — HttpClient.** In Java 11, can you write `try (HttpClient client = ...)`?  
+**Answer:** Not under the Java 11 API; manage client lifecycle explicitly and close the response body `InputStream` when using `BodyHandlers.ofInputStream`.
 
-**Bài 12 — Child process.** Vì sao test đổi `Locale.setDefault` trong child JVM đáng tin hơn test đổi rồi restore trong một test chạy song song?  
-**Đáp án:** Child có process-global state riêng, thay đổi không thể bị thread test trong parent quan sát.
+**Exercise 12 — Child process.** Why is testing `Locale.setDefault` in a child JVM more reliable than changing and restoring it in a parallel test?  
+**Answer:** The child has its own process-global state, so mutations cannot be observed by test threads in the parent.
 
-**Bài 13 — Content-Type.** API trả header `charset=UTF-8` nhưng body không phải bytes UTF-8 hợp lệ. Có được xem là pass không?  
-**Đáp án:** Không. Kiểm cả header và payload decoding/bytes, báo lỗi contract.
+**Exercise 13 — Content-Type.** An API returns header `charset=UTF-8` yet the body is invalid UTF-8 bytes. Should this pass?  
+**Answer:** No. Verify both header and payload bytes/decoding, reporting a contract violation.
 
-**Bài 14 — Test password.** Password `local-test-only` hardcoded trong fixture có dùng như hướng dẫn quản lý secret production không?  
-**Đáp án:** Không. Đây là giá trị giả cho cert tự sinh, tạm thời; secret thật phải được cấp/giữ bởi hệ thống quản lý bí mật và quyền truy cập.
+**Exercise 14 — Test password.** Does the hardcoded `local-test-only` password in fixtures serve as guidance for managing production secrets?  
+**Answer:** No. It is a dummy value for temporary self-generated certs; real secrets must be provisioned/protected via secret management systems and access controls.
 
-**Bài 15 — Default locale.** Test A tạm đặt German locale, Test B định dạng số không truyền locale. Vì sao B có thể flaky?  
-**Đáp án:** Locale default là process-wide; B có thể chạy trúng khoảng A đổi default. Truyền Locale tường minh hoặc cô lập JVM.
+**Exercise 15 — Default locale.** Test A temporarily sets German locale while Test B formats numbers without passing a locale. Why can Test B be flaky?  
+**Answer:** Default locale is process-wide; B may execute while A has changed the default. Pass `Locale` explicitly or isolate JVMs.
 
-**Bài 16 — Timeout.** Khi subprocess test có thể in vài MB stdout, có nên chờ `waitFor` rồi mới đọc pipe?  
-**Đáp án:** Không, pipe buffer có thể đầy và child bị block trước khi exit. Đọc output đồng thời, redirect file, hoặc thiết kế protocol output hữu hạn.
+**Exercise 16 — Timeouts.** When a subprocess test might print several MB of stdout, should you call `waitFor` before reading the pipe?  
+**Answer:** No, the pipe buffer can fill and block the child before exit. Read output concurrently, redirect to files, or design bounded output protocols.
 
-**Bài 17 — Certificate rotation.** Sau khi cập nhật trust.p12 trên disk, có thể chắc chắn `HttpClient` đang chạy dùng trust anchors mới không?  
-**Đáp án:** Không. Quản lý SSLContext/client/connection pool lifecycle và test sau rotation.
+**Exercise 17 — Certificate rotation.** After updating `trust.p12` on disk, can you be sure a running `HttpClient` uses the new trust anchors?  
+**Answer:** No. Manage `SSLContext`/client/connection pool lifecycles and verify after rotation.
 
-**Bài 18 — UTF-8 default ở Files.** `Files.newBufferedReader(path)` Java11 mặc định dùng UTF-8. Vì sao vẫn truyền `StandardCharsets.UTF_8`?  
-**Đáp án:** Làm rõ contract khi review, tránh nhầm với các API khác dùng default charset, và giúp test intent nhất quán.
+**Exercise 18 — UTF-8 default in Files.** Java 11 `Files.newBufferedReader(path)` already defaults to UTF-8. Why still pass `StandardCharsets.UTF_8`?  
+**Answer:** Clarifies the contract during review, avoids confusion with APIs using the default charset, and keeps test intent consistent.
 
-## 20. Tài liệu chuẩn và nguồn kiến thức còn áp dụng
+## 20. Standard references and still-applicable knowledge sources
 
 - [Java SE 11 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/11/security/java-secure-socket-extension-jsse-reference-guide.html): default truststore lookup, SSLContext, SunJSSE properties, TLS authentication.
-- [Java SE 11 — SSLContext](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLContext.html): tạo custom TLS context.
-- [Java SE 11 — SSLParameters](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html): `setEndpointIdentificationAlgorithm` và hostname verification.
-- [Java SE 11 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): khởi tạo trust manager.
+- [Java SE 11 — SSLContext](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLContext.html): creating custom TLS contexts.
+- [Java SE 11 — SSLParameters](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html): `setEndpointIdentificationAlgorithm` and hostname verification.
+- [Java SE 11 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): initializing trust managers.
 - [Java SE 11 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): server/client identity.
-- [Java SE 11 — KeyStore](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/KeyStore.html): load PKCS12, keystore entries.
-- [JEP 229 — Create PKCS12 Keystores by Default](https://openjdk.org/jeps/229): default keystore type từ Java9.
+- [Java SE 11 — KeyStore](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/KeyStore.html): loading PKCS12, keystore entries.
+- [JEP 229 — Create PKCS12 Keystores by Default](https://openjdk.org/jeps/229): default keystore type since Java 9.
 - [Java SE 11 — Locale](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Locale.html): Locale.ROOT, forLanguageTag, default locale.
-- [Java SE 11 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/format/DateTimeFormatter.html): locale và zone của time formatting.
-- [Java SE 11 — Charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/Charset.html), [StandardCharsets](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html), [CharsetDecoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html): UTF-8, aliases và decoding.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi từ Java18, điểm cần test khi nâng Java11 lên phiên bản mới.
-- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): charset rõ, temp files, file streams và resource lifecycle.
+- [Java SE 11 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/format/DateTimeFormatter.html): locale and zone in time formatting.
+- [Java SE 11 — Charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/Charset.html), [StandardCharsets](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html), [CharsetDecoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html): UTF-8, aliases, and decoding.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): change from Java 18, a key check when upgrading Java 11 to newer releases.
+- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): explicit charsets, temp files, file streams, and resource lifecycle.
 - [Java SE 11 — ProcessBuilder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ProcessBuilder.html): subprocess isolation.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html), [HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html), [HttpResponse](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): thời gian chờ, locale headers, streaming response.
-- [Java SE 11 — AutoCloseable](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources và cleanup.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback HTTP fixture public API để test.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html), [HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html), [HttpResponse](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): timeouts, locale headers, streaming responses.
+- [Java SE 11 — AutoCloseable](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources and cleanup.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): public loopback HTTP fixture API for testing.
 
-**Kết luận:** Để kiểm chứng API Java 11 đúng và có thể tái lập, quản lý truststore/identity/hostname verification như **security contract**, truyền `Locale`/`ZoneId`/`Charset` tường minh như **data contract**, và quản lý streams/sockets/process/temp files như **resource contract**. Tạo SSLContext riêng thay vì thay đổi trust toàn JVM; test cả kết nối TLS bị từ chối; dùng UTF-8 rõ và decoder nghiêm ngặt; cô lập global properties bằng process nếu cần; dùng timeout/try-with-resources/cleanup; kiểm cả status, headers và bytes của HTTP API. Những nguyên tắc này vẫn phù hợp trên Java hiện đại dù default charset, security policy và locale data có thể thay đổi theo JDK.
+**Conclusion:** For accurate and reproducible Java 11 API verification, manage truststores/identities/hostname verification as a **security contract**, pass `Locale`/`ZoneId`/`Charset` explicitly as a **data contract**, and manage streams/sockets/processes/temp files as a **resource contract**. Create isolated `SSLContext` instances rather than changing JVM-wide trust; test rejected TLS connections too; use explicit UTF-8 and strict decoders; isolate global properties with processes when needed; enforce timeouts/try-with-resources/cleanup; and verify HTTP API status, headers, and bytes. These principles remain relevant on modern Java even as default charsets, security policies, and locale data evolve across JDKs.

@@ -1,44 +1,44 @@
-# Phân biệt khả năng biên dịch với phiên bản runtime tối thiểu trong Java
+# Distinguishing Compilability from Minimum Runtime Version in Java
 
-## 1. Mục tiêu và câu hỏi cần trả lời
+## 1. Goal and questions to answer
 
-Một chương trình Java **biên dịch thành công** không có nghĩa nó sẽ chạy trên mọi phiên bản Java. Khi kiểm thử tương thích, phải phân biệt:
+A Java program **compiling successfully** does not mean it will run on every Java version. During compatibility testing, you must distinguish:
 
-1. **JDK dùng để biên dịch (build JDK):** phiên bản thực tế của `javac`, chẳng hạn JDK 24.
-2. **Mức ngôn ngữ, API và class file đích:** cấu hình `javac --release 17`.
-3. **Runtime tối thiểu được sản phẩm cam kết hỗ trợ:** chẳng hạn JVM Java 17, phải được kiểm thử bằng Java 17 thật.
-4. **Runtime thực khi triển khai:** `java` từ PATH, service/container image, hoặc runtime riêng do `jlink/jpackage` đóng gói.
+1. **Build JDK:** the actual version of `javac`, for example JDK 24.
+2. **Target language, API, and class-file level:** configuration `javac --release 17`.
+3. **Minimum runtime the product commits to support:** for example JVM Java 17, which must be tested on a real Java 17.
+4. **Actual deployment runtime:** `java` from PATH, a service/container image, or a custom runtime packaged by `jlink/jpackage`.
 
-Ba khái niệm đầu thường bị trộn thành một câu “ứng dụng dùng Java 17”. Trong thực tế, cùng một mã nguồn có thể build trên JDK 24, xuất class file Java 17, nhưng một dependency hoặc lời gọi API vẫn yêu cầu Java 21. Khi chạy Java 17, chương trình sẽ lỗi dù trước đó compile pass.
+The first three concepts are often conflated into a single sentence: “the application uses Java 17”. In reality, the same source code can build on JDK 24, emit Java 17 class files, yet still have a dependency or API call requiring Java 21. When run on Java 17, the program will fail even though compilation previously passed.
 
-**Nguyên tắc trung tâm:** sử dụng `--release` để kiểm soát ngôn ngữ, bytecode và API JDK ở bước compile; sau đó **chạy artifact thật bằng runtime thấp nhất** để xác nhận mức tương thích mà sản phẩm công bố. Hai bước bổ sung cho nhau, không thay thế nhau.
+**Core principle:** use `--release` to control language, bytecode, and JDK APIs at compile time; then **run the actual artifact on the lowest runtime** to confirm the compatibility level the product advertises. The two steps complement each other; neither replaces the other.
 
-Nội dung dùng các tính năng **đã chính thức và còn được hỗ trợ trên Java hiện đại**, ưu tiên Java 17+. Java 14 chỉ là bối cảnh của lộ trình; bài không dùng API incubator hoặc mẹo biên dịch legacy để giải quyết tương thích mới.
+This content uses **official features still supported in modern Java**, prioritizing Java 17+. Java 14 is only the curriculum context; this lesson does not use incubator APIs or legacy compiler tricks to solve modern compatibility.
 
-## 2. Bốn lớp của hợp đồng tương thích
+## 2. Four layers of the compatibility contract
 
-| Lớp | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| **Compiler/JDK build** | JDK 24, `javac -version` | Công cụ tạo bytecode và kiểm tra mã nguồn |
-| **Compile target** | `--release 17` | Giới hạn syntax, JDK API và class format về Java 17 |
-| **Minimum runtime** | Java 17 | JVM thấp nhất **phải chạy đúng** theo cam kết |
-| **Runtime được triển khai** | Java 17/21/24 hoặc runtime trong app image | Môi trường thực sự tải class và gọi thư viện |
+| **Compiler/build JDK** | JDK 24, `javac -version` | Tool that generates bytecode and checks source code |
+| **Compile target** | `--release 17` | Restricts syntax, JDK APIs, and class format to Java 17 |
+| **Minimum runtime** | Java 17 | Lowest JVM that **must run properly** as committed |
+| **Deployed runtime** | Java 17/21/24 or runtime inside app image | Environment that actually loads classes and calls libraries |
 
-Một nhóm có thể dùng JDK 24 để build nhưng đặt `--release 17` và vẫn hỗ trợ Java 17. Ngược lại, một phần mềm đóng gói bằng JDK 24 mà **không chỉ định `--release`** thường tạo bytecode mặc định của JDK 24, nên Java 17 không chạy được.
+A team can use JDK 24 to build while setting `--release 17` and still support Java 17. Conversely, software packaged with JDK 24 **without specifying `--release`** normally generates JDK 24 default bytecode, so Java 17 cannot run it.
 
-“Minimum runtime” còn có nghĩa **mức được nhà phát triển hỗ trợ**, không nhất thiết là phiên bản cũ nhất mà chương trình tình cờ có thể khởi động. Tổ chức có thể chủ động chỉ hỗ trợ Java 21+ vì chính sách bảo mật, patch hoặc vận hành, dù một class nào đó chạy trên Java 17.
+“Minimum runtime” also means **the level supported by the developers**, not necessarily the oldest version on which the program happens to start. An organization may intentionally support only Java 21+ due to security, patch, or operational policy, even if a given class runs on Java 17.
 
-### Ba điều biên dịch thành công không bảo đảm
+### Three things successful compilation does not guarantee
 
-- Không chứng minh mọi **dependency** cùng có class-file major hợp lệ trên JVM cũ.
-- Không chứng minh các **API nạp ở runtime** (reflection, `ServiceLoader`, plugin, JNI) tồn tại trên JVM cũ.
-- Không chứng minh môi trường OS/container, module path, TLS, file permissions và các đường nghiệp vụ chạy đúng.
+- Does not prove every **dependency** also has valid class-file major versions on the older JVM.
+- Does not prove **APIs loaded at runtime** (reflection, `ServiceLoader`, plugins, JNI) exist on the older JVM.
+- Does not prove OS/container environment, module path, TLS, file permissions, and business paths run correctly.
 
-Vì vậy, phải tách **compile checks**, **artifact inspection** và **runtime tests** thành những bước riêng.
+Therefore, **compile checks**, **artifact inspection**, and **runtime tests** must be separated into distinct steps.
 
-## 3. Class file major version: ranh giới định dạng JVM
+## 3. Class file major version: the JVM format boundary
 
-`javac` tạo tệp `.class`. Mỗi file mang `major_version`, cho biết phiên bản class-file format.
+`javac` produces `.class` files. Each file carries `major_version`, indicating the class-file format version.
 
 | Java | Major version |
 | --- | ---: |
@@ -52,82 +52,82 @@ Vì vậy, phải tách **compile checks**, **artifact inspection** và **runtim
 | Java 25 | 69 |
 | Java 26 | 70 |
 
-Theo Java Virtual Machine Specification, JVM Java 17 nhận class files thông thường đến major **61**; JVM Java 21 đến **65**; JVM Java 24 đến **68**.
+According to the Java Virtual Machine Specification, JVM Java 17 accepts regular class files up to major **61**; JVM Java 21 up to **65**; JVM Java 24 up to **68**.
 
-Class file major 68 không thể được nạp trên Java 17, bất kể source chỉ dùng vài phép toán đơn giản. Trường hợp đó thường dẫn đến **`UnsupportedClassVersionError`**.
+A major 68 class file cannot be loaded on Java 17, regardless of whether the source only uses a few simple operations. That case typically results in **`UnsupportedClassVersionError`**.
 
-### Cách xem major version
+### How to inspect major version
 
 ~~~bash
 javap -verbose -classpath out17 CompatibilityDemo
 ~~~
 
-Trong output có thể tìm:
+In the output you can find:
 
 ~~~text
 major version: 61
 ~~~
 
-Đây là kết quả đã kiểm chứng của ví dụ biên dịch `--release 17` ở mục 5.
+This is the verified output of the `--release 17` compiled example in Section 5.
 
-Nếu ứng dụng gồm nhiều class, cần kiểm tra **tất cả những class có thể được tải**, không chỉ main class. Một JAR được tạo từ nhiều module hoặc một fat JAR có thể trộn class files của nhiều phiên bản Java.
+If an application contains many classes, inspect **all classes that may be loaded**, not only the main class. A JAR built from multiple modules or a fat JAR can mix class files from multiple Java versions.
 
-Để xem thành phần:
+To list contents:
 
 ~~~bash
 jar --list --file application.jar
 ~~~
 
-Đây là lệnh minh họa; `application.jar` phải là file đã build thực tế. Với một class trong JAR:
+This is an illustrative command; `application.jar` must be an actually built file. For a class inside a JAR:
 
 ~~~bash
 javap -verbose -classpath application.jar com.example.Main
 ~~~
 
-Hãy thay tên lớp bằng tên fully qualified thật trong artifact. `javap` kiểm tra class format và bytecode, **không tự chứng minh API hoặc hành vi runtime tương thích**.
+Replace the class name with the real fully qualified name in the artifact. `javap` checks class format and bytecode; **it does not automatically prove API or runtime behavior compatibility**.
 
-### Vì sao class major 61 chưa đủ?
+### Why is class major 61 not enough?
 
-Một class major 61 có thể chứa lời gọi tới phương thức chỉ xuất hiện từ Java 21, nếu được compile trên JDK 24 bằng cấu hình sai. JVM 17 nạp class thành công về mặt định dạng nhưng **không tìm thấy method khi resolve**. Khi đó lỗi điển hình là `NoSuchMethodError`, không phải `UnsupportedClassVersionError`.
+A major 61 class can contain a call to a method that only appeared in Java 21, if compiled on JDK 24 with the wrong configuration. JVM 17 loads the class format successfully, but **cannot find the method during resolution**. In that case the typical error is `NoSuchMethodError`, not `UnsupportedClassVersionError`.
 
-Tóm lại: major version là **cửa kiểm tra đầu tiên**, không phải giấy chứng nhận minimum runtime.
+In short: major version is the **first gate**, not a minimum-runtime certificate.
 
-## 4. Dùng javac --release thay vì chỉ -source/-target
+## 4. Use javac --release instead of only -source/-target
 
-Lệnh khuyến nghị cho mã Java cần chạy từ Java 17:
+Recommended command for Java code that must run on Java 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out17 CompatibilityDemo.java
 ~~~
 
-`--release 17` kiểm soát ba khía cạnh:
+`--release 17` controls three aspects:
 
-1. **Language level:** chỉ những tính năng cú pháp đã có trong Java 17.
-2. **Target class file:** sinh định dạng phù hợp Java 17, thông thường major 61.
-3. **Platform API:** kiểm tra lời gọi trực tiếp đối với tập **Java SE/JDK APIs công khai, được hỗ trợ cho Java 17**, không mặc nhiên cho gọi API mới của JDK build.
+1. **Language level:** only syntax features available in Java 17.
+2. **Target class file:** emits format suitable for Java 17, typically major 61.
+3. **Platform API:** checks direct calls against the **public, supported Java SE/JDK APIs for Java 17**, not implicitly allowing newer APIs from the build JDK.
 
-Đặc biệt, điểm (3) làm `--release` khác với:
+Specifically, point (3) separates `--release` from:
 
 ~~~bash
 javac -source 17 -target 17 -d outLoose NewApiPitfall.java
 ~~~
 
-`-source 17` chủ yếu giới hạn ngôn ngữ; `-target 17` chủ yếu giới hạn class format. Trên JDK mới, chúng có thể vẫn dùng **platform APIs của JDK mới** khi không cấu hình đúng system modules. Đây là một bẫy đã được kiểm thử bằng chương trình Java 21 API ở mục 6.
+`-source 17` mainly constrains language; `-target 17` mainly constrains class format. On a newer JDK, they can still use **platform APIs of the newer JDK** when system modules are not configured properly. This is a pitfall tested with a Java 21 API program in Section 6.
 
-### Những điều cần lưu ý về --release
+### Things to note about --release
 
-- `--release` không tự cài JRE 17, không chọn JVM của người dùng và không tạo runtime 17.
-- Không kết hợp `--release 17` với `-source 17` hoặc `-target 17` trong cùng lệnh.
-- Các bản `javac` chỉ hỗ trợ một số release trước đó; chạy `javac --help` để xem danh sách được hỗ trợ trên JDK đang dùng.
-- `--release` hạn chế truy cập API nội bộ không được công bố ở release đích; không tìm cách vô hiệu hóa kiểm tra bằng `--add-exports`.
-- `--release` **không biên dịch lại thư viện bên thứ ba** và không bảo đảm thư viện đó tương thích Java 17.
-- `--release` không phát hiện tất cả reflection, dynamic loading, JNI hoặc thay đổi semantics/hành vi giữa các runtime.
+- `--release` does not install JRE 17, select the user's JVM, or create a Java 17 runtime.
+- Do not combine `--release 17` with `-source 17` or `-target 17` in the same command.
+- `javac` versions only support a certain set of earlier releases; run `javac --help` to see the list supported on the active JDK.
+- `--release` restricts access to internal APIs not exported in the target release; do not try to disable checks with `--add-exports`.
+- `--release` **does not recompile third-party libraries** and does not guarantee those libraries are Java 17 compatible.
+- `--release` does not detect all reflection, dynamic loading, JNI, or semantics/behavior changes across runtimes.
 
-Nếu muốn dùng một tính năng từ Java 21, cần **nâng minimum runtime lên Java 21** hoặc thiết kế phần optional implementation riêng, thay vì lách compiler rồi công bố hỗ trợ Java 17.
+If you want to use a feature from Java 21, you must **raise the minimum runtime to Java 21** or design a separate optional implementation, rather than bypassing the compiler and still advertising Java 17 support.
 
-## 5. Ví dụ hoàn chỉnh: build trên JDK 24, chạy bằng Java 17 và 21
+## 5. Complete example: build on JDK 24, run with Java 17 and 21
 
-Tạo **`CompatibilityDemo.java`**:
+Create **`CompatibilityDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -159,9 +159,9 @@ public class CompatibilityDemo {
 }
 ~~~
 
-Đây là **chương trình độc lập Java 17+**. Record, `List.of`, `Math.addExact` và `Class.isRecord()` đều thuộc các API/tính năng đã có trên Java 17.
+This is a **standalone Java 17+ program**. Records, `List.of`, `Math.addExact`, and `Class.isRecord()` are all APIs/features already present in Java 17.
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out17 CompatibilityDemo.java
@@ -169,13 +169,13 @@ javap -verbose -classpath out17 CompatibilityDemo
 java -cp out17 CompatibilityDemo
 ~~~
 
-**`javap` đã in**:
+**`javap` printed**:
 
 ~~~text
 major version: 61
 ~~~
 
-**Stdout đã kiểm thử thực tế trên Java 17 và Java 21**, sau khi biên dịch bằng JDK 24:
+**Actual stdout verified on Java 17 and Java 21**, after compiling with JDK 24:
 
 ~~~text
 total-cents=3550
@@ -183,39 +183,39 @@ record-type=true
 runtime-at-least-17=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- Tổng = `1250 × 2 + 350 × 3 = 3550` cents.
-- `Line` là record, `Line.class.isRecord()` trả `true`.
-- `Runtime.version().feature()` trả feature version của JVM **đang chạy**, không phải của compiler đã tạo class.
-- Trên Java 17 và Java 21, điều kiện `>= 17` đều đúng.
-- Quan trọng nhất: mã **thật sự đã chạy** trên runtime thấp nhất trong tuyên bố thử nghiệm (Java 17).
+- Total = `1250 × 2 + 350 × 3 = 3550` cents.
+- `Line` is a record; `Line.class.isRecord()` returns `true`.
+- `Runtime.version().feature()` returns the feature version of the **running** JVM, not the compiler that produced the class.
+- On both Java 17 and Java 21, the condition `>= 17` is true.
+- Most importantly: the code **actually ran** on the lowest runtime in the test claim (Java 17).
 
-**Một phép kiểm tra Runtime.version() trong main không phải cơ chế bảo đảm tương thích.** Nếu bytecode quá mới, JVM cũ có thể không nạp được main class nên code check này không bao giờ được thực thi.
+**A `Runtime.version()` check inside `main` is not a compatibility guarantee.** If the bytecode is too new, an older JVM cannot load the main class, so this check code will never execute.
 
-### Cách gọi đúng Java trên máy có nhiều JDK
+### How to invoke the right Java on a machine with multiple JDKs
 
-Nếu nhóm build đã cấu hình hai biến môi trường `JAVA17_HOME` và `JAVA21_HOME` tới thư mục gốc của các JDK trên Windows PowerShell:
+If the build team configured two environment variables `JAVA17_HOME` and `JAVA21_HOME` pointing to the root directories of those JDKs on Windows PowerShell:
 
 ~~~powershell
 & (Join-Path $env:JAVA17_HOME "bin\java.exe") -cp out17 CompatibilityDemo
 & (Join-Path $env:JAVA21_HOME "bin\java.exe") -cp out17 CompatibilityDemo
 ~~~
 
-Hai biến môi trường này **phải được cấu hình trước**; ví dụ không giả định chúng có sẵn trên mọi máy. Trên Linux/macOS, dùng đường dẫn tới `bin/java` của JDK tương ứng. Luôn kiểm tra:
+These two environment variables **must be configured beforehand**; the example does not assume they exist on every machine. On Linux/macOS, use the path to `bin/java` of the corresponding JDK. Always verify:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-trong chính shell/container/runner được dùng để build hoặc test. PATH có thể khác với JAVA_HOME; xác nhận **đường dẫn thực** khi nghi có nhiều JDK.
+inside the exact shell/container/runner used to build or test. PATH can differ from JAVA_HOME; verify the **actual executable path** when multiple JDKs might be present.
 
-## 6. Bẫy đã kiểm thử: class Java 17 nhưng lại gọi List.getFirst() của Java 21
+## 6. Tested pitfall: a Java 17 class calling Java 21's List.getFirst()
 
-`java.util.List.getFirst()` được bổ sung từ **Java 21**. Nó không có trong Java 17.
+`java.util.List.getFirst()` was added in **Java 21**. It does not exist in Java 17.
 
-Tạo **`NewApiPitfall.java`**:
+Create **`NewApiPitfall.java`**:
 
 ~~~java
 import java.util.List;
@@ -227,61 +227,61 @@ public class NewApiPitfall {
 }
 ~~~
 
-### 6.1. -source/-target không đủ để giới hạn API
+### 6.1. -source/-target is not enough to restrict APIs
 
-Biên dịch bằng **JDK 24**:
+Compile with **JDK 24**:
 
 ~~~bash
 javac -source 17 -target 17 -encoding UTF-8 -d outLoose NewApiPitfall.java
 ~~~
 
-Trong thử nghiệm, chương trình **compile pass**, kèm warning từ `javac` rằng vị trí system modules không được đặt cho `-source 17` và nên dùng `--release 17`.
+In testing, the program **compiled cleanly**, with a warning from `javac` that the location of system modules is not set for `-source 17` and `--release 17` is recommended.
 
-Chạy:
+Run:
 
 ~~~bash
 javap -verbose -classpath outLoose NewApiPitfall
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 major version: 61
 ~~~
 
-**Nhưng trên runtime Java 17 thật**, nó **không chạy được**, báo lỗi:
+**Yet on a real Java 17 runtime**, it **cannot run**, failing with:
 
 ~~~text
 java.lang.NoSuchMethodError: 'java.lang.Object java.util.List.getFirst()'
 ~~~
 
-Stack trace và chữ ký trong message có thể thay đổi giữa JDK vendors; loại lỗi `NoSuchMethodError` và nguyên nhân method không tồn tại mới là trọng tâm.
+The stack trace and signature formatting in the message may vary across JDK vendors; the `NoSuchMethodError` type and the missing-method cause are what matter.
 
-Chính class file đó **chạy thành công trên Java 21**, in:
+That exact same class file **runs successfully on Java 21**, printing:
 
 ~~~text
 old
 ~~~
 
-Vì sao?
+Why?
 
-1. Cú pháp gọi `list.getFirst()` hợp lệ về mặt Java language 17: nó chỉ là một lời gọi method.
-2. `-target 17` sinh class major 61.
-3. Compiler JDK 24 thấy `List.getFirst()` trong API JDK 24, nên compile thành công.
-4. Runtime Java 17 biết class major 61 nhưng **không có method getFirst() trên List**.
-5. Khi thực hiện lời gọi, JVM phát sinh `NoSuchMethodError`.
+1. The call syntax `list.getFirst()` is valid in Java 17 language syntax: it is just a method call.
+2. `-target 17` emits class major 61.
+3. The JDK 24 compiler sees `List.getFirst()` in the JDK 24 API, so compilation succeeds.
+4. Runtime Java 17 understands class major 61, but **has no `getFirst()` method on `List`**.
+5. When executing the call, the JVM throws `NoSuchMethodError`.
 
-Vậy nên **class-file version bằng Java 17 không đồng nghĩa với minimum runtime Java 17**.
+Thus, **a class-file version equal to Java 17 does not mean a minimum runtime of Java 17**.
 
-### 6.2. --release 17 bắt API mới ngay khi compile
+### 6.2. --release 17 catches the new API at compile time
 
-Biên dịch lại:
+Recompile:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d outStrict NewApiPitfall.java
 ~~~
 
-Kết quả thực nghiệm trên JDK 24: **compile fail**, vì compiler không tìm thấy `getFirst()` trong tập API Java 17.
+Experimental result on JDK 24: **compile fail**, because the compiler cannot find `getFirst()` in the Java 17 API set.
 
 ~~~text
 error: cannot find symbol
@@ -289,174 +289,174 @@ error: cannot find symbol
   location: interface java.util.List<String>
 ~~~
 
-Đây là **trích phần thông tin chính** chứ không phải toàn bộ output, vì đường dẫn nguồn và dấu mũ vị trí thay đổi theo môi trường.
+This is an **excerpt of the core information**, not the full output, as source paths and caret positions depend on the environment.
 
-Nếu hợp đồng là Java 17, dùng API có mặt trong Java 17; với list chắc chắn không rỗng:
+If the contract is Java 17, use an API present in Java 17; for a list guaranteed non-empty:
 
 ~~~java
 List<String> names = List.of("old", "new");
 System.out.println(names.get(0));
 ~~~
 
-Đây là **mảnh mã minh họa**, không phải file độc lập. `get(0)` có hành vi khác khi list rỗng, nên lựa chọn API cần phù hợp hợp đồng.
+This is an **illustrative code snippet**, not a standalone file. `get(0)` behaves differently when the list is empty, so API choice must match the contract.
 
-### 6.3. Bảng kiểm thử thực tế
+### 6.3. Actual test table
 
-| Thao tác | Kết quả compile/class | Java 17 | Java 21 |
+| Operation | Compile/class result | Java 17 | Java 21 |
 | --- | --- | --- | --- |
 | JDK 24 `--release 17`, `CompatibilityDemo` | PASS, major 61 | PASS | PASS |
-| JDK 24 `-source 17 -target 17`, `NewApiPitfall` | PASS, major 61 | **NoSuchMethodError** | PASS, in `old` |
-| JDK 24 `--release 17`, `NewApiPitfall` | **Không biên dịch** | Không tới bước chạy | Không tới bước chạy |
-| JDK 24 compile mặc định `CompatibilityDemo` | PASS, major 68 | **UnsupportedClassVersionError** | **UnsupportedClassVersionError** |
+| JDK 24 `-source 17 -target 17`, `NewApiPitfall` | PASS, major 61 | **NoSuchMethodError** | PASS, prints `old` |
+| JDK 24 `--release 17`, `NewApiPitfall` | **Does not compile** | Never reaches run | Never reaches run |
+| JDK 24 default compile `CompatibilityDemo` | PASS, major 68 | **UnsupportedClassVersionError** | **UnsupportedClassVersionError** |
 
-Các kết quả trên đã được xác nhận với **compiler OpenJDK 24, runtime Java 17 và Java 21**. Đây là kết quả thử nghiệm xác thực, không phải suy đoán.
+The results above were verified with **OpenJDK 24 compiler, Java 17 runtime, and Java 21 runtime**. These are verified experimental findings, not speculation.
 
-## 7. Bẫy khác: compile mặc định trên JDK 24 tạo class major 68
+## 7. Another pitfall: default compilation on JDK 24 creates class major 68
 
-Nếu bỏ `--release`:
+If `--release` is omitted:
 
 ~~~bash
 javac -encoding UTF-8 -d out24 CompatibilityDemo.java
 ~~~
 
-thì `javac` JDK 24 mặc định dùng target JDK 24, mặc dù source chưa dùng tính năng mới hơn Java 17.
+then JDK 24 `javac` defaults to targeting JDK 24, even though the source uses no features newer than Java 17.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 javap -verbose -classpath out24 CompatibilityDemo
 ~~~
 
-Đã kiểm chứng:
+Verified:
 
 ~~~text
 major version: 68
 ~~~
 
-Khi chạy trên Java 17, JVM không thể nạp class major 68 và báo **`UnsupportedClassVersionError`**. Thông điệp thử nghiệm giải thích JVM Java 17 chỉ hỗ trợ tối đa class file **61.0**, trong khi class mới là **68.0**.
+When run on Java 17, the JVM cannot load class major 68 and throws **`UnsupportedClassVersionError`**. The test message explains that the Java 17 JVM only supports class file versions up to **61.0**, whereas the new class is **68.0**.
 
-Khác biệt quan trọng:
+Important difference:
 
-| Lỗi | JVM đã nạp được class format chưa? | Đề xuất đầu tiên |
+| Error | Did the JVM load the class format? | First suggested action |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Chưa, version quá mới | Sửa release/bytecode hoặc chọn JVM mới hơn |
-| `NoSuchMethodError` | Có thể có, nhưng phương thức cần gọi không có | Kiểm tra JDK API/dependency thực của runtime |
+| `UnsupportedClassVersionError` | No, version too new | Fix release/bytecode or choose a newer JVM |
+| `NoSuchMethodError` | Possibly yes, but the target method is absent | Inspect actual JDK APIs/dependencies of the runtime |
 
-Cả hai có thể xuất hiện khi chương trình “compile tốt trên máy tôi” nhưng lỗi khi được triển khai ở máy khác.
+Both can happen when a program “compiles fine on my machine” yet fails when deployed to another machine.
 
-## 8. Minimum runtime không thể suy ra từ major version duy nhất
+## 8. Minimum runtime cannot be inferred from major version alone
 
-Để công bố minimum runtime, phải kiểm tra:
+To declare a minimum runtime, you must inspect:
 
-1. **Class major** của app, generated classes và dependencies.
-2. **API Java/JDK** mà code dùng trực tiếp hoặc thông qua thư viện.
-3. **Các modules** có sẵn trong runtime (như `java.sql`, `java.net.http`, `jdk.management`).
-4. **Thư viện ngoài**, gồm cả những thư viện được nạp động.
-5. **Reflection**, `Class.forName`, `ServiceLoader`, MethodHandles và code generation.
-6. **Native libraries** và điều kiện OS/CPU architecture/ABI.
-7. **Preview features** và JDK-specific functionality nếu có.
-8. **Hành vi lúc chạy**: TLS/security providers, encoding, locale, file system, container limits.
-9. **Đường triển khai**: JAR chạy với Java cài sẵn, container runtime, `jlink` image hay `jpackage` app image.
+1. **Class major version** of the app, generated classes, and dependencies.
+2. **Java/JDK APIs** used by the code directly or via libraries.
+3. **Modules** available in the runtime (such as `java.sql`, `java.net.http`, `jdk.management`).
+4. **External libraries**, including dynamically loaded ones.
+5. **Reflection**, `Class.forName`, `ServiceLoader`, MethodHandles, and code generation.
+6. **Native libraries** and OS/CPU architecture/ABI conditions.
+7. **Preview features** and JDK-specific functionality if any.
+8. **Runtime behavior**: TLS/security providers, encoding, locale, file system, container limits.
+9. **Deployment path**: JAR run with installed Java, container runtime, `jlink` image, or `jpackage` app image.
 
-Một công thức kiểm thử thực tế là:
+A practical testing formula is:
 
 ~~~text
-Biên dịch với --release <baseline>
-    + Kiểm tra class files/dependencies
-    + Kiểm tra JDK APIs/modules bắt buộc
-    + Kiểm thử trên JVM <baseline> thật
-    + Kiểm thử packaged artifact trên OS/container đích
-    = Bằng chứng hỗ trợ runtime <baseline>
+Compile with --release <baseline>
+    + Inspect class files/dependencies
+    + Verify required JDK APIs/modules
+    + Test on a real <baseline> JVM
+    + Test packaged artifact on target OS/container
+    = Evidence of <baseline> runtime support
 ~~~
 
-Dòng trên là **quy trình kiểm thử**, không phải chứng minh toán học tuyệt đối cho mọi nhánh ứng dụng. Cần chọn phạm vi test đủ bao phủ các chức năng được hỗ trợ.
+The above is a **testing workflow**, not an absolute mathematical proof for every application branch. You must choose test scope covering the supported functionality.
 
-### Third-party dependency nâng mức Java tối thiểu
+### Third-party dependency raising the minimum Java level
 
-Một ứng dụng chính major 61 có thể tham chiếu một thư viện major 65. Khi JVM Java 17 phải tải class thư viện đó, lỗi **`UnsupportedClassVersionError`** vẫn xảy ra.
+A main application at major 61 may reference a library at major 65. When a Java 17 JVM has to load a class from that library, **`UnsupportedClassVersionError`** still occurs.
 
-Hoặc một library major 61 có thể được build trên JDK mới nhưng gọi API Java 21 do dùng `-source/-target` chưa đúng. Lúc đó lỗi liên kết có thể phát sinh về sau.
+Or a major 61 library might have been built on a newer JDK while calling a Java 21 API due to misconfigured `-source/-target`. In that case, linkage errors can occur later.
 
-`--release 17` **không sửa bytecode của third-party JAR**. Khi nâng dependency, đọc release notes về minimum Java version và chạy lại test matrix.
+`--release 17` **does not modify third-party JAR bytecode**. When upgrading dependencies, read release notes for minimum Java version and re-run the test matrix.
 
-### jdeps giúp gì và không giúp gì?
+### What jdeps helps with and what it does not
 
-Lệnh ví dụ:
+Example commands:
 
 ~~~bash
 jdeps --recursive --summary application.jar
 jdeps --jdk-internals application.jar
 ~~~
 
-`jdeps` giúp phân tích **static dependencies**, mô-đun và truy cập JDK internal APIs trong bytecode. Khi classpath/module path có các JAR ngoài, phải truyền đủ dependency locations theo lựa chọn `jdeps` của JDK đó.
+`jdeps` analyzes **static dependencies**, modules, and JDK internal API access in bytecode. When external JARs reside on the classpath/module path, pass full dependency locations using the options of that JDK's `jdeps`.
 
-Nó **không thể đảm bảo tìm hết** class được nạp qua reflection, ServiceLoader, JNI hoặc plugin. Kết quả jdeps là đầu vào điều tra, **không thay thế kiểm thử chạy thật**.
+It **cannot guarantee finding all** classes loaded via reflection, ServiceLoader, JNI, or plugins. `jdeps` output is diagnostic input, **not a substitute for real runtime testing**.
 
-## 9. Xác định phiên bản Java qua Runtime.version() có đủ không?
+## 9. Is detecting Java version via Runtime.version() enough?
 
-Java cho phép:
+Java allows:
 
 ~~~java
 int feature = Runtime.version().feature();
 System.out.println(feature);
 ~~~
 
-Đây là **mảnh mã**. Giá trị in là feature version của runtime đang chạy, không phải JDK dùng để biên dịch.
+This is a **code snippet**. The printed value is the feature version of the running runtime, not the JDK used to compile.
 
-Nhưng nếu main class major 68 được đưa vào JVM 17, class **không nạp được**, nên phương thức `main` không thể chạy tới kiểm tra này. Vì vậy:
+However, if a major 68 main class is handed to JVM 17, the class **cannot be loaded**, so `main` never runs to reach this check. Therefore:
 
-- `Runtime.version()` hữu ích để hiển thị hoặc quyết định hành vi tùy chọn **sau khi app đã nạp**.
-- Không dùng nó thay `--release`.
-- Không dùng một `if (feature >= 21)` để mặc nhiên tin code chứa API21 sẽ an toàn trên JVM17.
-- Nếu cần phần tính năng chỉ cho Java21, nên tách implementation nạp có điều kiện, kiểm soát class linkage và test trên JVM17 và JVM21.
-- Nếu ứng dụng **bắt buộc** Java21, cách đơn giản hơn là công bố minimum Java21 và dùng `--release 21`, rồi test JVM21.
+- `Runtime.version()` is useful for displaying or deciding optional behavior **after the app has loaded**.
+- Do not use it in place of `--release`.
+- Do not use `if (feature >= 21)` and assume code containing Java 21 APIs is automatically safe on JVM 17.
+- If a Java 21-only feature is needed, separate a conditionally loaded implementation, control class linkage, and test on both JVM 17 and JVM 21.
+- If the application **requires** Java 21, it is simpler to declare minimum Java 21, use `--release 21`, and test on JVM 21.
 
-## 10. Preview features không phải cách hạ mức runtime
+## 10. Preview features are not a way to downgrade runtime
 
-Một số tính năng ngôn ngữ/JVM từng được cung cấp ở dạng preview trước khi final. Preview có quy tắc `--enable-preview` và **class file minor version 65535** theo JVM Specification.
+Some language/JVM features were shipped as previews before becoming final. Previews carry `--enable-preview` rules and **class file minor version 65535** per the JVM Specification.
 
-Không suy rằng code được biên dịch preview trên JDK mới sẽ chạy với preview runtime cũ hoặc mọi runtime mới hơn. Nếu minimum runtime cần tính ổn định cao:
+Do not assume code compiled with preview on a newer JDK will run with an older preview runtime or every newer runtime. If minimum runtime needs high stability:
 
-- Ưu tiên tính năng **đã final** ở baseline.
-- Không dùng các API incubator/preview chỉ để viết code kiểu mới rồi quảng bá hỗ trợ Java cũ.
-- Kiểm tra `major_version` và `minor_version` nếu artifact có preview.
-- Test bằng **đúng JVM phiên bản được yêu cầu và flag preview**.
-- Khi build đa phiên bản, cân nhắc mô-đun hoặc thư viện được tách theo runtime thay vì gắn preview khắp code base.
+- Prefer features **already final** at the baseline.
+- Do not use incubator/preview APIs just to write new-style code and then advertise older Java support.
+- Inspect `major_version` and `minor_version` if an artifact uses preview.
+- Test with the **exact required JVM version and preview flag**.
+- When building for multiple versions, consider runtime-separated modules or libraries rather than sprinkling preview across the codebase.
 
-Ví dụ `record` chính thức từ Java 16, nên hợp lệ với baseline Java 17. Nó không phải tính năng ổn định của Java 14. Trái lại, `List.getFirst()` chỉ xuất hiện từ Java21 dù cú pháp method call vốn đã tồn tại lâu.
+For example, `record` became official in Java 16, so it is valid with a Java 17 baseline. It is not a stable feature of Java 14. Conversely, `List.getFirst()` only appeared in Java 21 even though method call syntax has existed for a long time.
 
-## 11. Multi-release JAR: dùng API mới nhưng vẫn có baseline cũ
+## 11. Multi-release JAR: using newer APIs while keeping an older baseline
 
-**Multi-release JAR** là cơ chế chính thức trong JAR File Specification để cung cấp nhiều implementation tương thích những phiên bản Java khác nhau.
+**Multi-release JAR** is an official mechanism in the JAR File Specification for providing multiple implementations compatible with different Java versions.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-và bố cục:
+and layout:
 
 ~~~text
 com/example/Feature.class
 META-INF/versions/21/com/example/Feature.class
 ~~~
 
-Giả sử class ở root được biên dịch cho Java 17, class trong `META-INF/versions/21` dùng API Java 21:
+Suppose the root class is compiled for Java 17 and the class in `META-INF/versions/21` uses Java 21 APIs:
 
-- JVM Java 17 dùng bản class **ở root**.
-- JVM Java 21+ có thể chọn bản versioned phù hợp, theo nguyên tắc phiên bản cao nhất không vượt JVM.
-- Cấu trúc và metadata JAR phải chính xác; có những ràng buộc nhất quán đối với **public/protected API** giữa các variants.
-- Mỗi variant cần được compile bằng release phù hợp và kiểm thử trên JVM mục tiêu.
-- Chỉ đặt một class vào đường dẫn `META-INF/versions/21` **không tự sửa** các dependency hoặc tương thích của bản baseline.
+- JVM Java 17 uses the **root** class version.
+- JVM Java 21+ can choose the appropriate versioned class, picking the highest version not exceeding the JVM.
+- JAR structure and metadata must be exact; there are consistency constraints on **public/protected API** across variants.
+- Each variant must be compiled with the appropriate release and tested on the target JVM.
+- Simply placing a class under `META-INF/versions/21` **does not automatically fix** dependencies or baseline compatibility.
 
-Đây là **sơ đồ artifact minh họa**, không phải script xây MR-JAR hoàn chỉnh. Nếu không có nhu cầu phát hành thư viện hỗ trợ nhiều Java versions, dùng một baseline release thống nhất thường dễ vận hành hơn.
+This is an **illustrative artifact layout**, not a complete MR-JAR build script. Unless you need to distribute a library supporting multiple Java versions, using a single unified baseline release is usually easier to operate.
 
-Với `jdeps` kiểm tra multi-release JAR, xem option `--multi-release` của phiên bản JDK đang dùng để phân tích đúng runtime view.
+With `jdeps` inspecting a multi-release JAR, check the `--multi-release` option of the JDK version in use to analyze the right runtime view.
 
-## 12. Maven: compiler release khác JVM chạy tests
+## 12. Maven: compiler release differs from the JVM running tests
 
-Trong **`pom.xml`**, có thể cấu hình:
+In **`pom.xml`**, you can configure:
 
 ~~~xml
 <properties>
@@ -464,24 +464,24 @@ Trong **`pom.xml`**, có thể cấu hình:
 </properties>
 ~~~
 
-Đây là **mảnh cấu hình**, yêu cầu Maven Compiler Plugin phiên bản phù hợp.
+This is a **configuration snippet**, requiring an appropriate version of Maven Compiler Plugin.
 
-Nó định nghĩa mục tiêu compile nhưng **không có nghĩa `mvn test` chắc chắn đang chạy trên Java 17**.
+It defines the compile target, **not that `mvn test` is definitely running on Java 17**.
 
-Một quy trình Maven:
+A Maven workflow:
 
-1. Kiểm tra `mvn -version` và JDK mà Maven thật sự sử dụng.
-2. Đặt compiler release 17.
-3. Chọn dependency versions còn hỗ trợ Java17.
-4. Chạy unit/integration tests trong CI job dùng **JVM17 thật**.
-5. Chạy thêm job trên Java21 và những Java versions khác được cam kết hỗ trợ.
-6. Kiểm thử final JAR/container/app image, không chỉ `target/classes`.
+1. Check `mvn -version` and the JDK Maven actually uses.
+2. Set compiler release 17.
+3. Choose dependency versions that still support Java 17.
+4. Run unit/integration tests in a CI job using a **real JVM 17**.
+5. Also run jobs on Java 21 and other committed supported Java versions.
+6. Test the final JAR/container/app image, not only `target/classes`.
 
-Maven Toolchains có thể giúp cố định JDK dùng bởi plugin. Nếu toolchain build và runtime test dùng hai JDK khác nhau, cần ghi rõ từng nhiệm vụ thay vì để PATH quyết định âm thầm.
+Maven Toolchains can help pin the JDK used by plugins. If the build toolchain and test runtime use two different JDKs, state each explicitly rather than letting PATH decide silently.
 
-### Gradle: toolchain và release đều cần hiểu riêng
+### Gradle: toolchain and release must each be understood separately
 
-Ví dụ **`build.gradle.kts`** khi muốn compiler JDK17:
+Example **`build.gradle.kts`** when wanting a JDK 17 compiler:
 
 ~~~kotlin
 java {
@@ -495,70 +495,70 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là **mảnh Kotlin DSL** trong dự án đã sử dụng Java plugin.
+This is a **Kotlin DSL snippet** in a project already using the Java plugin.
 
-- `toolchain` chọn JDK để thực hiện tác vụ build tương ứng.
-- `options.release.set(17)` đặt source/API/bytecode target.
-- Test runtime vẫn cần được cấu hình và kiểm tra qua toolchain/test launcher hoặc CI job.
-- Nếu build compiler trên JDK mới hơn, vẫn có thể đặt release 17, nhưng phải xác nhận compiler hỗ trợ release đó.
+- `toolchain` selects the JDK to run the corresponding build tasks.
+- `options.release.set(17)` sets the source/API/bytecode target.
+- The test runtime still needs to be configured and verified via toolchain/test launcher or CI job.
+- If the build compiler runs on a newer JDK, you can still set release 17, but you must verify the compiler supports that release.
 
-**Minimum Java để chạy Gradle/Maven bản đang dùng là chuyện khác minimum Java để chạy ứng dụng đã build.** Không nhầm yêu cầu của build tool với compatibility policy của artifact.
+**The minimum Java to run the active Gradle/Maven version is a separate matter from the minimum Java to run the built application.** Do not confuse build tool requirements with artifact compatibility policy.
 
-## 13. jlink, jpackage và container không tự chọn Java tối thiểu
+## 13. jlink, jpackage, and containers do not automatically select minimum Java
 
-Tình huống:
+Scenario:
 
-1. `javac --release 17` tạo class major 61.
-2. Dùng `jpackage --type app-image` bằng JDK 24.
-3. Không truyền `--runtime-image`.
+1. `javac --release 17` produces class major 61.
+2. Run `jpackage --type app-image` using JDK 24.
+3. Do not pass `--runtime-image`.
 
-`jpackage` có thể dùng `jlink` để tạo runtime **dựa trên JDK build (24)**. Ứng dụng trong app image chạy với runtime đó, **không tự chuyển thành runtime 17** do bytecode target 17.
+`jpackage` can invoke `jlink` to create a runtime **based on the build JDK (24)**. The application inside the app image runs with that runtime; **it does not automatically become runtime 17** just because the bytecode target is 17.
 
-Phân biệt:
+Distinguish:
 
-| Công cụ | Kiểm soát |
+| Tool | Controls |
 | --- | --- |
-| `javac --release 17` | Ngôn ngữ, JDK API và class file |
-| `jlink` | Tập modules và phiên bản Java runtime image được link |
-| `jpackage` | Launcher, app image/installer, runtime đi kèm |
-| Container base image | Java runtime thực có sẵn trong container, nếu không đóng runtime riêng |
+| `javac --release 17` | Language, JDK APIs, and class files |
+| `jlink` | Set of modules and Java runtime image version being linked |
+| `jpackage` | Launcher, app image/installer, bundled runtime |
+| Container base image | Actual Java runtime present in the container, if not bundling a separate runtime |
 
-Với một app image đóng runtime, người dùng cuối **không cần cài Java toàn cục**. Câu hỏi deployment khi ấy là runtime nào được nhúng, OS/architecture nào hỗ trợ và ai chịu trách nhiệm cập nhật runtime bảo mật.
+With an app image bundling a runtime, end users **do not need a global Java installation**. The deployment questions then become which runtime is embedded, which OS/architecture is supported, and who is responsible for security runtime updates.
 
-Với JAR chạy trực tiếp, việc chọn `java` ở service config/PATH/JAVA_HOME/container ảnh hưởng trực tiếp đến Java runtime thật.
+With a directly executed JAR, the `java` chosen via service config/PATH/JAVA_HOME/container directly determines the real Java runtime.
 
-**Kiểm thử artifact sau đóng gói** là thiết yếu. Chạy mã trong IDE không chứng minh rằng bản jpackage, shaded JAR hoặc container cuối cùng giống môi trường đã test.
+**Testing the packaged artifact** is essential. Running code in the IDE does not prove that the final jpackage image, shaded JAR, or container matches the tested environment.
 
-## 14. Các lỗi runtime nên nhận diện đúng
+## 14. Runtime errors to diagnose accurately
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common cause | Action |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Class file major/minor không được JVM hỗ trợ | Xem runtime version, `javap -verbose` và build release |
-| `NoSuchMethodError` | Runtime không có method signature đã dùng khi compile | Kiểm tra JDK API và phiên bản dependency thực được tải |
-| `NoSuchFieldError` | Field có lúc compile nhưng vắng lúc link runtime | Phân tích binary compatibility/classpath |
-| `NoClassDefFoundError` | Class phụ thuộc không tải được hoặc khởi tạo lỗi | Kiểm tra JAR/module path và `Caused by` |
-| `ClassNotFoundException` | Dynamic class loading theo tên thất bại | Kiểm tra class loader, JAR và plugin config |
-| `java.lang.module.FindException` | Missing required module hoặc module resolution lỗi | Kiểm tra `module-info.java`, jlink image/module path |
-| `UnsatisfiedLinkError` | JNI/native library không tương thích hoặc không có | Kiểm tra OS/arch/ABI/library path |
-| `InaccessibleObjectException` | Reflection vi phạm module encapsulation | Dùng public API hoặc thiết kế module access phù hợp |
-| Kết quả sai dù không exception | Runtime/OS/locale/provider semantics khác | Kiểm thử tích hợp, logs và số liệu môi trường |
+| `UnsupportedClassVersionError` | Class file major/minor not supported by JVM | Check runtime version, `javap -verbose`, and build release |
+| `NoSuchMethodError` | Runtime lacks the method signature used at compile time | Check JDK APIs and actual loaded dependency version |
+| `NoSuchFieldError` | Field existed at compile time but absent at runtime link | Analyze binary compatibility/classpath |
+| `NoClassDefFoundError` | Dependent class failed to load or initialize | Inspect JAR/module path and `Caused by` |
+| `ClassNotFoundException` | Dynamic class loading by name failed | Check class loader, JARs, and plugin config |
+| `java.lang.module.FindException` | Missing required module or module resolution failure | Inspect `module-info.java`, jlink image/module path |
+| `UnsatisfiedLinkError` | JNI/native library incompatible or missing | Check OS/arch/ABI/library path |
+| `InaccessibleObjectException` | Reflection violates module encapsulation | Use public API or design proper module access |
+| Wrong output without exception | Runtime/OS/locale/provider semantics differ | Integration testing, logs, and environment diagnostics |
 
-**`NoSuchMethodError` không nhất thiết do JDK quá cũ.** Nó còn do library version conflict, classpath shadowing hoặc JAR không tương thích nhị phân. Điều tra chữ ký method, module/JAR thực và runtime loader trước khi kết luận.
+**`NoSuchMethodError` is not always caused by an overly old JDK.** It also happens due to library version conflicts, classpath shadowing, or binary-incompatible JARs. Investigate method signature, actual module/JAR, and runtime loader before concluding.
 
-## 15. CI matrix để chứng nhận minimum runtime
+## 15. CI matrix to certify minimum runtime
 
-Giả sử sản phẩm công bố **Java 17+**:
+Suppose the product advertises **Java 17+**:
 
-| Job | Build | Runtime tests | Mục tiêu |
+| Job | Build | Runtime tests | Goal |
 | --- | --- | --- | --- |
-| Compile baseline | JDK hiện hành, `--release 17` | — | Chặn syntax/API/bytecode trên mức 17 |
-| Runtime thấp nhất | Artifact `--release 17` | **Java 17** | Xác nhận compatibility quan trọng nhất |
-| Runtime tiếp theo | Cùng artifact | Java 21 | Bắt khác biệt hành vi ở JVM mới hơn |
-| Runtime hiện hành | Cùng artifact | JDK build/mới hơn | Phát hiện thay đổi mới |
-| Dependency/plugin checks | Artifact đã đóng gói | **Java 17** | Đọc/nạp các nhánh plugin, reflection, JNI |
-| Container/app-image tests | Image phát hành thật | Runtime của image | Xác nhận OS/modules/runtime thực tế |
+| Compile baseline | Current JDK, `--release 17` | — | Block syntax/API/bytecode above level 17 |
+| Lowest runtime | `--release 17` artifact | **Java 17** | Confirm the most critical compatibility claim |
+| Next runtime | Same artifact | Java 21 | Catch behavior differences on newer JVMs |
+| Current runtime | Same artifact | Build/newer JDK | Detect recent changes |
+| Dependency/plugin checks | Packaged artifact | **Java 17** | Load plugin, reflection, and JNI paths |
+| Container/app-image tests | Actual release image | Image's runtime | Confirm real OS/modules/runtime |
 
-Để CI có bằng chứng:
+To provide CI evidence:
 
 ~~~bash
 java -version
@@ -566,161 +566,161 @@ javac -version
 javap -verbose -classpath out17 CompatibilityDemo
 ~~~
 
-Với Maven/Gradle, ghi thêm build tool version và JDK của job. Tên nhãn “test on Java 17” không đủ nếu PATH đang trỏ tới `java` của JDK24; hãy kiểm tra executable.
+With Maven/Gradle, also log the build tool version and job JDK. A job label saying “test on Java 17” is not enough if PATH points to JDK 24's `java`; check the executable.
 
-**Tối thiểu phải test trên JVM thấp nhất.** Tests chỉ chạy trên JVM24 không phát hiện lỗi `List.getFirst()` trong artifact có major 61 được tạo bằng `-source/-target`.
+**At minimum, test on the lowest JVM.** Tests run only on JVM 24 will not catch the `List.getFirst()` bug in a major 61 artifact built with `-source/-target`.
 
-### Các đường kiểm thử thiết yếu
+### Essential test paths
 
-- Khởi động app entry point, chạy các flows quan trọng.
-- Unit tests và integration tests cho API, database, network, TLS và serialization.
-- Nạp plugins, reflection, `ServiceLoader`, code-generated classes.
-- Test native/JNI và resources khi runtime/OS khác nhau.
-- Test module resolution khi chạy trong jlink image.
-- Test packaged artifact final, không chỉ bản classes ở thư mục build.
-- Test đường xử lý lỗi, startup/shutdown, scheduled jobs và worker threads.
+- Launch the app entry point and exercise critical flows.
+- Unit and integration tests for APIs, database, network, TLS, and serialization.
+- Load plugins, reflection, `ServiceLoader`, and code-generated classes.
+- Test native/JNI and resources across different runtimes/OSes.
+- Test module resolution when running inside a jlink image.
+- Test the final packaged artifact, not just classes in the build directory.
+- Test error-handling paths, startup/shutdown, scheduled jobs, and worker threads.
 
-Không có đủ coverage thì phải mô tả phạm vi xác nhận thay vì tuyên bố **mọi tính năng** đều tương thích.
+Without sufficient coverage, describe the verified scope rather than claiming **every feature** is compatible.
 
-## 16. Quy trình chẩn đoán khi triển khai thất bại
+## 16. Diagnostic workflow when deployment fails
 
-### A. Lỗi class-file version
+### A. Class-file version error
 
-Nếu log ghi:
+If logs show:
 
 ~~~text
 UnsupportedClassVersionError: ... class file version 68.0
 ... runtime only recognizes versions up to 61.0
 ~~~
 
-Hành động:
+Actions:
 
-1. Chạy `java -version` ngay trong container/service bị lỗi.
-2. Dùng `javap -verbose` kiểm tra class thực được đóng gói.
-3. Xác định main class hay dependency tạo major 68.
-4. Nếu contract là Java17, sửa compile release, chọn dependency hỗ trợ Java17, build lại và test trên Java17.
-5. Nếu contract được nâng lên Java24, cập nhật tài liệu/CI/deployment runtime tương ứng.
+1. Run `java -version` right inside the failing container/service.
+2. Use `javap -verbose` to inspect the actually packaged classes.
+3. Identify whether the main class or a dependency produced major 68.
+4. If the contract is Java 17, fix the compile release, pick Java 17-compatible dependencies, rebuild, and test on Java 17.
+5. If the contract is upgraded to Java 24, update docs/CI/deployment runtime accordingly.
 
-Đừng sửa thủ công byte major trong tệp `.class`; bytecode hoặc API có thể không còn hợp lệ.
+Do not manually patch the major byte in a `.class` file; bytecode or APIs may no longer be valid.
 
-### B. Lỗi NoSuchMethodError dù major 61
+### B. NoSuchMethodError despite major 61
 
-Kiểm tra method được nêu là **JDK method hay dependency method**. Tra Javadoc đúng Java17; nếu method chỉ có từ Java21 thì dùng API cũ hơn hoặc nâng minimum. Nếu method thuộc thư viện, kiểm tra đúng version JAR ở runtime và tránh trùng class.
+Check whether the named method is a **JDK method or dependency method**. Look up the exact Java 17 Javadoc; if the method only appeared in Java 21, use an older API or raise the minimum. If the method belongs to a library, verify the runtime JAR version and eliminate duplicate classes.
 
-`--release 17` giúp bắt các lời gọi JDK API mới **trực tiếp trong source** khi biên dịch; nó không tự bắt mọi class nạp động.
+`--release 17` catches calls to newer JDK APIs **directly in source** at compile time; it does not automatically catch all dynamically loaded classes.
 
-### C. App chạy ở local nhưng lỗi trong container/app image
+### C. App runs locally but fails in container/app image
 
-Kiểm tra image có runtime nào, modules nào, architecture và native libraries ra sao. Một runtime rút gọn có thể thiếu modules mặc dù full JDK17 hoạt động. Cùng một Java major nhưng hai environment vẫn khác về filesystem, certificates, locale và permissions.
+Check which runtime, modules, architecture, and native libraries the image has. A trimmed runtime may lack modules even though a full JDK 17 works. Even with the same Java major version, two environments can differ in filesystem, certificates, locale, and permissions.
 
-## 17. Những nhầm lẫn cần tránh
+## 17. Common misconceptions to avoid
 
-| Nhầm lẫn | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Compiler JDK24 thì runtime phải Java24.” | Có thể nhắm Java17 bằng `--release 17` và test JVM17. |
-| “Compiler pass chứng minh runtime tối thiểu.” | Compile không thay cho runtime test. |
-| “-source 17 và -target 17 tương đương --release 17.” | Chúng có thể cho phép API JDK mới lọt vào class major61. |
-| “Major 61 chắc chắn chạy Java17.” | Có thể gặp `NoSuchMethodError` do API mới. |
-| “List.getFirst() có từ trước vì List đã có từ lâu.” | Method này mới từ **Java21**. |
-| “Chỉ cần kiểm main class major.” | Dependencies và plugin cũng có class files của riêng chúng. |
-| “--release 17 hạ bytecode third-party JAR.” | Không, dependencies phải tương thích riêng. |
-| “Runtime.version() trong main sửa được class quá mới.” | JVM cũ có thể không nạp nổi main class. |
-| “Preview từ JVM cũ sẽ chạy trên mọi JVM mới.” | Preview có quy tắc version/flag riêng. |
-| “Maven compiler release17 khiến mvn test chạy trên Java17.” | Test runtime phụ thuộc CI/toolchain. |
-| “App compile release17 nên jpackage tự nhúng runtime17.” | Runtime được chọn độc lập với compiler release. |
-| “Java trong container là Java của host.” | Container có runtime do image/container config quyết định. |
-| “NoSuchMethodError luôn là JVM thấp.” | Có thể do xung đột phiên bản thư viện. |
-| “Kiểm thử JDK24 đủ để công bố Java17.” | Phải kiểm thử **JVM17 thật**. |
+| “JDK 24 compiler means runtime must be Java 24.” | You can target Java 17 with `--release 17` and test on JVM 17. |
+| “Compiler pass proves minimum runtime.” | Compilation does not replace runtime tests. |
+| “-source 17 and -target 17 equal --release 17.” | They can allow newer JDK APIs into major 61 classes. |
+| “Major 61 is guaranteed to run on Java 17.” | Can still fail with `NoSuchMethodError` from newer APIs. |
+| “List.getFirst() existed before because List is old.” | That method is new from **Java 21**. |
+| “Only need to check main class major version.” | Dependencies and plugins also have their own class files. |
+| “--release 17 downgrades third-party JAR bytecode.” | No, dependencies must be compatible independently. |
+| “Runtime.version() in main fixes a too-new class.” | Older JVMs may fail to load the main class. |
+| “Preview from an old JVM runs on every newer JVM.” | Preview has specific version/flag rules. |
+| “Maven compiler release 17 makes mvn test run on Java 17.” | Test runtime depends on CI/toolchain. |
+| “App compiled with release 17 makes jpackage embed runtime 17.” | Bundled runtime is chosen independently from compiler release. |
+| “Java in container equals host Java.” | Container runtime is determined by image/container config. |
+| “NoSuchMethodError always means too-old JVM.” | Can be caused by library version conflicts. |
+| “Testing JDK 24 is enough to claim Java 17.” | Must test on a **real JVM 17**. |
 
-## 18. Checklist trước khi công bố phiên bản Java tối thiểu
+## 18. Checklist before publishing a minimum Java version
 
-1. Đã định nghĩa **minimum runtime**, vendor/OS/architecture được hỗ trợ chưa?
-2. Đã chạy `javac -version` và xác định JDK của CI chưa?
-3. Đã đặt `--release` đúng baseline, thay vì chỉ `-target` chưa?
-4. Đã kiểm tra class major/minor của artifact thực tế chưa?
-5. Có lời gọi JDK API chỉ xuất hiện sau baseline không?
-6. Đã kiểm tra **minimum Java của dependencies**, plugins và generated code chưa?
-7. Đã thử nạp reflection/ServiceLoader/JNI trên JVM thấp nhất chưa?
-8. Runtime có các modules cần thiết không, nhất là trong jlink image?
-9. Có dùng preview/experimental API gây version restriction không?
-10. Có chạy integration tests với **JVM thấp nhất** thật chưa?
-11. Có test JVM mới hơn mà sản phẩm công bố hỗ trợ chưa?
-12. Có thử packaged JAR/app image/container cuối cùng chưa?
-13. Đã kiểm tra OS/architecture, TLS, native libs và permissions chưa?
-14. Có ghi lại compiler JDK, release target, dependency versions và runtime versions trong CI logs chưa?
-15. Khi nâng dependency hoặc toolchain, có chạy lại toàn bộ matrix không?
+1. Have you defined the **minimum runtime**, supported vendors/OS/architectures?
+2. Have you run `javac -version` and verified the CI JDK?
+3. Have you set `--release` to the right baseline rather than only `-target`?
+4. Have you inspected class major/minor versions of the actual artifact?
+5. Are there JDK API calls introduced only after the baseline?
+6. Have you checked the **minimum Java of dependencies**, plugins, and generated code?
+7. Have you tested loading reflection/ServiceLoader/JNI on the lowest JVM?
+8. Does the runtime have the required modules, especially in a jlink image?
+9. Are any preview/experimental APIs introducing version restrictions?
+10. Have you run integration tests on a **real lowest JVM**?
+11. Have you tested newer JVMs that the product claims to support?
+12. Have you tested the final packaged JAR/app image/container?
+13. Have you checked OS/architecture, TLS, native libs, and permissions?
+14. Are compiler JDK, release target, dependency versions, and runtime versions recorded in CI logs?
+15. When upgrading dependencies or toolchains, do you re-run the entire matrix?
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice exercises with answers
 
-### Bài 1 — JDK24 compile, Java17 chạy
+### Exercise 1 — JDK 24 compile, Java 17 run
 
-**Đề:** ứng dụng chỉ dùng API Java17, máy build là JDK24. Lệnh compiler nào nên dùng?
+**Prompt:** An app only uses Java 17 APIs; the build machine is JDK 24. Which compiler command should be used?
 
-**Đáp án:** `javac --release 17 ...`, rồi chạy chương trình bằng Java17 thật. Kiểm tra bytecode major61 và các dependencies.
+**Answer:** `javac --release 17 ...`, then run the program with a real Java 17. Verify major 61 bytecode and dependencies.
 
-### Bài 2 — Lỗi major
+### Exercise 2 — Major version error
 
-**Đề:** tệp class major68 chạy trên Java21.
+**Prompt:** A major 68 class file runs on Java 21.
 
-**Đáp án:** Java21 chỉ hỗ trợ tới major65. Nếu muốn hỗ trợ Java21 phải biên dịch/đóng gói theo Java21 và dùng API tương thích; không sửa số major thủ công.
+**Answer:** Java 21 only supports up to major 65. To support Java 21 you must compile/package for Java 21 and use compatible APIs; do not manually edit the major number.
 
-### Bài 3 — Class major61 nhưng NoSuchMethodError
+### Exercise 3 — Class major 61 yet NoSuchMethodError
 
-**Đề:** `NewApiPitfall` class major61 được tạo từ JDK24 bằng `-source17 -target17`, gọi `List.getFirst()`.
+**Prompt:** `NewApiPitfall` class major 61 built on JDK 24 with `-source 17 -target 17` calls `List.getFirst()`.
 
-**Đáp án:** method có từ Java21, nên Java17 thiếu API. `--release17` sẽ ngăn compile. Đây không phải lỗi class format.
+**Answer:** The method appeared in Java 21, so Java 17 lacks the API. `--release 17` will block compilation. This is not a class format error.
 
-### Bài 4 — Maven CI xanh
+### Exercise 4 — Green Maven CI
 
-**Đề:** Maven đặt `maven.compiler.release=17` nhưng toàn bộ test chạy trên Java24.
+**Prompt:** Maven sets `maven.compiler.release=17` but all tests run on Java 24.
 
-**Đáp án:** chưa chứng minh tương thích Java17. Bổ sung job chạy test thật trên Java17, kiểm tra dependency và artifact cuối.
+**Answer:** Java 17 compatibility is not yet proven. Add a job running real tests on Java 17, and verify dependencies and the final artifact.
 
-### Bài 5 — Third-party plugin
+### Exercise 5 — Third-party plugin
 
-**Đề:** `App.class` major61, `Plugin.class` major65.
+**Prompt:** `App.class` is major 61, `Plugin.class` is major 65.
 
-**Đáp án:** khi Java17 cần nạp plugin, nó có thể báo UnsupportedClassVersionError. Phải chọn plugin tương thích Java17 hoặc nâng minimum runtime.
+**Answer:** When Java 17 needs to load the plugin, it can throw `UnsupportedClassVersionError`. You must choose a Java 17-compatible plugin or raise the minimum runtime.
 
-### Bài 6 — Java version check
+### Exercise 6 — Java version check
 
-**Đề:** một app major65 thêm `if (Runtime.version().feature() < 21)` ở đầu main, rồi thử chạy trên Java17.
+**Prompt:** A major 65 app adds `if (Runtime.version().feature() < 21)` at the top of `main`, then tries running on Java 17.
 
-**Đáp án:** JVM17 không nạp được class major65; check trong main không chạy. Muốn thông báo đẹp trước khi nạp code mới, cần bootstrap/launcher tương thích thấp hơn hoặc kiểm tra runtime bên ngoài JVM.
+**Answer:** JVM 17 cannot load a major 65 class; the check inside `main` does not run. To show a clean message before loading newer code, you need a lower-compatible bootstrap/launcher or an external runtime check outside the JVM.
 
-### Bài 7 — Multi-release JAR
+### Exercise 7 — Multi-release JAR
 
-**Đề:** JAR có root class target17, `META-INF/versions/21` chứa class dùng Java21, manifest có `Multi-Release: true`.
+**Prompt:** A JAR has root classes targeting 17, `META-INF/versions/21` containing classes using Java 21, and manifest `Multi-Release: true`.
 
-**Đáp án:** Java17 dùng root; Java21+ có thể dùng class versioned phù hợp. Cả hai cần build/test đúng version và ràng buộc public API.
+**Answer:** Java 17 uses the root; Java 21+ can use the matching versioned class. Both must be built/tested on the right versions and follow public API constraints.
 
-### Bài 8 — Đóng gói bằng jpackage
+### Exercise 8 — Packaging with jpackage
 
-**Đề:** app compile release17, sau đó jpackage bằng JDK24 không cấp `--runtime-image`.
+**Prompt:** App compiled with release 17, then packaged with JDK 24 `jpackage` without passing `--runtime-image`.
 
-**Đáp án:** app image có thể nhúng runtime từ JDK24. Release17 mô tả target bytecode/API, không nói runtime nào được đóng vào image.
+**Answer:** The app image can embed a runtime from JDK 24. Release 17 describes the bytecode/API target, not which runtime is bundled into the image.
 
-### Bài 9 — Lập test matrix
+### Exercise 9 — Build a test matrix
 
-Hãy tự chạy `CompatibilityDemo.java` và `NewApiPitfall.java` trong bài với bốn cấu hình ở mục 6.3. Ghi lại:
+Run `CompatibilityDemo.java` and `NewApiPitfall.java` from this lesson yourself with the four configurations in Section 6.3. Record:
 
 - `javac` version/flags.
 - Compile pass/fail.
 - Class major version.
-- Java17/Java21 run pass/fail.
-- Exception loại nào khi fail và vì sao.
+- Java 17/Java 21 run pass/fail.
+- Exception type when failing and why.
 
-Đối chiếu với kết quả đã kiểm chứng, rồi viết một câu công bố **minimum runtime** dựa trên bằng chứng chứ không dựa vào tên thư mục build.
+Compare with the verified results, then write a **minimum runtime** statement based on evidence rather than the build directory name.
 
-## 20. Tài liệu chính thức hiện còn áp dụng
+## 20. Currently applicable official documentation
 
-- [Oracle JDK 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` so với `--source/--target`, giới hạn API nền tảng, cross-compilation.
-- [Oracle JDK 17 — javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): cấu hình Java17 target.
-- [Java Virtual Machine Specification 26 — Class-file versions](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-1.html): bảng major 55, 58, 61, 65, 68, 69, 70.
+- [Oracle JDK 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` vs `--source/--target`, platform API restriction, cross-compilation.
+- [Oracle JDK 17 — javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): configuring Java 17 target.
+- [Java Virtual Machine Specification 26 — Class-file versions](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-1.html): major table 55, 58, 61, 65, 68, 69, 70.
 - [Java Virtual Machine Specification 25 — ClassFile structure](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.1): major/minor version, preview.
-- [Oracle JDK 21 — List.getFirst()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#getFirst()): API có từ Java21, dùng trong tình huống minh họa.
-- [Oracle JDK 25 — javap Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): xem metadata/class versions.
-- [Oracle JDK 25 — jdeps Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): phân tích phụ thuộc và multi-release JARs.
-- [Oracle Java 17 — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): `Multi-Release: true` và `META-INF/versions/N`.
-- [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): cấu hình `maven.compiler.release`.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): cấu hình Java compiler/toolchain/test runtime.
+- [Oracle JDK 21 — List.getFirst()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#getFirst()): API available from Java 21, used in the pitfall scenario.
+- [Oracle JDK 25 — javap Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): inspecting metadata/class versions.
+- [Oracle JDK 25 — jdeps Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): dependency analysis and multi-release JARs.
+- [Oracle Java 17 — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): `Multi-Release: true` and `META-INF/versions/N`.
+- [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): configuring `maven.compiler.release`.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): configuring Java compiler/toolchain/test runtime.

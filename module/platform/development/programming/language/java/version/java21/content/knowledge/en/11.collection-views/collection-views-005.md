@@ -1,12 +1,12 @@
-# Giới hạn của unmodifiable view khi dữ liệu gốc vẫn có thể thay đổi
+# Limitations of Unmodifiable Views When Source Data Can Still Change
 
-Trong Java 21, `Collections.unmodifiableList`, `unmodifiableSet`, `unmodifiableMap` và các wrapper tương ứng tạo ra một **unmodifiable view**: mã đang giữ view không thể dùng API của view để thay đổi cấu trúc collection. Tuy nhiên, view vẫn được liên kết với collection gốc. Nếu một nơi khác còn giữ tham chiếu đến collection gốc và thay đổi nó, các thay đổi đó sẽ xuất hiện khi đọc qua view.
+In Java 21, `Collections.unmodifiableList`, `unmodifiableSet`, `unmodifiableMap`, and corresponding wrappers create an **unmodifiable view**: code holding the view cannot use the view's API to change the collection structure. However, the view remains linked to the original collection. If another place still holds a reference to the original collection and modifies it, those changes will appear when reading through the view.
 
-Vì vậy, unmodifiable view không đồng nghĩa với một bản sao bất biến độc lập. Cũng cần phân biệt việc không thể thay đổi cấu trúc collection với việc các object được lưu bên trong có thể thay đổi trạng thái. Bài này tập trung vào những giới hạn đó và cách chọn giải pháp phù hợp khi công khai dữ liệu chỉ đọc.
+Therefore, an unmodifiable view does not mean an independent immutable copy. One must also distinguish between the inability to modify the collection's structure and the ability of objects stored inside to mutate their state. This lesson focuses on those limitations and how to choose an appropriate solution when exposing read-only data.
 
-## 1. Unmodifiable view là một lớp bọc đọc qua dữ liệu gốc
+## 1. An Unmodifiable View Is a Wrapper Reading Through Original Data
 
-`Collections.unmodifiableList(source)` tạo một view không cho phép sửa đổi thông qua view, nhưng vẫn đọc dữ liệu từ `source`:
+`Collections.unmodifiableList(source)` creates a view that forbids modifications through the view, while still reading data from `source`:
 
 ```java
 import java.util.ArrayList;
@@ -26,22 +26,22 @@ System.out.println(view); // [Java, Kotlin]
 view.add("Scala"); // UnsupportedOperationException
 ```
 
-Lệnh `source.add("Kotlin")` thành công vì `source` vẫn là một `ArrayList` có thể sửa đổi. `view` hiển thị phần tử mới vì nó đọc từ cùng collection đó. Lệnh `view.add("Scala")` bị từ chối vì wrapper không cho sửa đổi thông qua view.
+`source.add("Kotlin")` succeeds because `source` is still a mutable `ArrayList`. `view` displays the new element because it reads from that same collection. `view.add("Scala")` is rejected because the wrapper does not allow modification through the view.
 
-Đây là đặc điểm cốt lõi của view:
+This is the core characteristic of a view:
 
-- Không tạo snapshot độc lập của các phần tử tại thời điểm gọi.
-- Đọc qua view sẽ thấy các thay đổi mà collection gốc cho phép thực hiện.
-- Không thể dùng các phương thức sửa đổi của view để thay đổi collection gốc.
-- Mọi tham chiếu khác đến collection gốc vẫn có thể thay đổi dữ liệu theo quyền của chúng.
+- Does not create an independent snapshot of elements at call time.
+- Reading through the view sees changes that the original collection permits.
+- Cannot use the view's modification methods to alter the original collection.
+- Any other reference to the original collection can still modify the data according to its permissions.
 
-Các wrapper `unmodifiableSet`, `unmodifiableMap`, `unmodifiableSortedSet`, `unmodifiableNavigableMap` và những biến thể khác cũng có nguyên tắc tương tự. Với map, thay đổi mapping qua tham chiếu gốc sẽ được phản ánh qua view, bao gồm các view `keySet()`, `values()` và `entrySet()` được cung cấp bởi unmodifiable map.
+The wrappers `unmodifiableSet`, `unmodifiableMap`, `unmodifiableSortedSet`, `unmodifiableNavigableMap`, and other variants follow the same principle. For maps, modifying mappings through the original reference is reflected through the view, including the `keySet()`, `values()`, and `entrySet()` views provided by the unmodifiable map.
 
-## 2. Những đường sửa đổi bị chặn qua view
+## 2. Modification Paths Blocked Through the View
 
-Wrapper unmodifiable chặn các thao tác làm thay đổi collection thông qua chính wrapper. Điều này áp dụng cả các phương thức sửa đổi trực tiếp, iterator và các view con.
+An unmodifiable wrapper blocks operations that mutate the collection through the wrapper itself. This applies to direct modification methods, iterators, and subviews.
 
-Với `List`, các thao tác sau không được phép:
+For `List`, the following operations are disallowed:
 
 ```java
 import java.util.ArrayList;
@@ -60,7 +60,7 @@ view.replaceAll(String::toLowerCase);
 view.removeIf(String::isBlank);
 ```
 
-Mỗi lời gọi cố gắng sửa đổi view sẽ ném `UnsupportedOperationException`. Các dòng minh họa là những trường hợp độc lập; một lời gọi ném exception sẽ kết thúc luồng thực thi hiện tại. Iterator và list iterator lấy từ view cũng không cho phép sửa collection:
+Each call attempting to modify the view throws `UnsupportedOperationException`. The illustrated lines are independent cases; one call throwing an exception terminates the current execution flow. Iterators and list iterators obtained from the view also do not allow modifying the collection:
 
 ```java
 var iterator = view.iterator();
@@ -73,7 +73,7 @@ listIterator.set("X"); // UnsupportedOperationException
 listIterator.add("C"); // UnsupportedOperationException
 ```
 
-Với `Map`, các thao tác cập nhật qua wrapper như `put`, `remove`, `clear`, `putAll`, `replace`, `replaceAll`, `compute`, `computeIfAbsent`, `computeIfPresent` và `merge` đều không được hỗ trợ. Các view `keySet`, `values`, `entrySet` cũng không cho phép xóa hoặc cập nhật mapping.
+For `Map`, update operations through the wrapper such as `put`, `remove`, `clear`, `putAll`, `replace`, `replaceAll`, `compute`, `computeIfAbsent`, `computeIfPresent`, and `merge` are all unsupported. The `keySet`, `values`, and `entrySet` views also do not allow removing or updating mappings.
 
 ```java
 import java.util.Collections;
@@ -93,20 +93,20 @@ entryIterator.next();
 entryIterator.remove();             // UnsupportedOperationException
 ```
 
-Các lời gọi sửa đổi trong ví dụ map cũng là các trường hợp độc lập; dừng hoặc bắt exception sau từng lời gọi nếu muốn quan sát từng kết quả.
+The modification calls in the map example are also independent cases; stop or catch exceptions after each call if you want to observe individual results.
 
-Entry lấy từ `entrySet()` của unmodifiable map cũng không thể dùng `setValue()` để cập nhật mapping:
+An entry obtained from `entrySet()` of an unmodifiable map also cannot use `setValue()` to update the mapping:
 
 ```java
 Map.Entry<String, Integer> entry = view.entrySet().iterator().next();
 entry.setValue(99); // UnsupportedOperationException
 ```
 
-Các thao tác truy vấn như `get`, `containsKey`, `size`, duyệt phần tử và đọc entry vẫn hoạt động bình thường. Chúng đọc trạng thái hiện tại của collection gốc thông qua wrapper.
+Query operations such as `get`, `containsKey`, `size`, iterating elements, and reading entries continue to work normally. They read the current state of the original collection through the wrapper.
 
-## 3. Thay đổi từ collection gốc vẫn xuất hiện trong view
+## 3. Changes from the Original Collection Still Appear in the View
 
-Một unmodifiable view chỉ giới hạn quyền truy cập qua một đường tham chiếu. Nó không thu hồi quyền sửa đổi của những nơi khác đang giữ collection gốc.
+An unmodifiable view only restricts access along one reference path. It does not revoke modification rights from other places holding the original collection.
 
 ```java
 import java.util.Collections;
@@ -124,13 +124,13 @@ source.remove("A");
 System.out.println(readOnly); // {B=2}
 ```
 
-View phản ánh cả việc thêm và xóa mapping. Đây có thể là hành vi mong muốn nếu ứng dụng cần công khai một góc nhìn chỉ đọc luôn theo sát dữ liệu đang được cập nhật. Nhưng nếu yêu cầu là công bố một trạng thái ổn định tại thời điểm tạo, unmodifiable view trực tiếp trên collection có thể sửa đổi không đáp ứng yêu cầu đó.
+The view reflects both mapping additions and removals. This may be desirable if the application needs to expose a read-only perspective that closely tracks live updates. However, if the requirement is to publish a stable state at creation time, an unmodifiable view directly over a modifiable collection does not meet that requirement.
 
-Một view có thể được tạo từ một view khác. Ví dụ `Collections.unmodifiableList(source).subList(0, n)` vẫn phụ thuộc vào list gốc; việc thay đổi cấu trúc list gốc có thể ảnh hưởng view con và iterator. Không nên xem việc tạo thêm một lớp view là tạo ra bản sao độc lập.
+A view can be created from another view. For example, `Collections.unmodifiableList(source).subList(0, n)` still depends on the original list; structurally modifying the original list can affect the subview and iterators. Do not treat layering another view as creating an independent copy.
 
-## 4. Unmodifiable không có nghĩa là phần tử bất biến
+## 4. Unmodifiable Does Not Mean Immutable Elements
 
-Wrapper chặn thay đổi cấu trúc collection, nhưng không tự làm bất biến các object được lưu bên trong. Nếu một phần tử là object mutable, người đọc vẫn có thể gọi phương thức thay đổi trạng thái của object đó.
+The wrapper blocks structural changes to the collection, yet does not automatically make objects stored inside immutable. If an element is a mutable object, readers can still call methods that mutate that object's state.
 
 ```java
 import java.util.ArrayList;
@@ -158,26 +158,26 @@ view.get(0).complete();
 System.out.println(view.get(0).isCompleted()); // true
 ```
 
-Lệnh `view.get(0).complete()` không thay đổi số lượng hoặc vị trí phần tử trong list; nó thay đổi object `Task` mà list đang tham chiếu. Unmodifiable view không thể ngăn hành động đó.
+`view.get(0).complete()` does not change the count or positions of elements in the list; it mutates the `Task` object referenced by the list. An unmodifiable view cannot prevent that action.
 
-Điều tương tự xảy ra với map: `unmodifiableMap` ngăn thay đổi mapping qua `put` hoặc `entry.setValue`, nhưng nếu value là object mutable, người đọc vẫn có thể gọi phương thức làm thay đổi object value.
+The same applies to maps: `unmodifiableMap` prevents changing mappings via `put` or `entry.setValue`, yet if a value is a mutable object, readers can still invoke methods that mutate the value object.
 
-Do đó, cần phân biệt:
+Therefore, distinguish the following:
 
-| Thuộc tính | Unmodifiable view bảo đảm? |
+| Property | Guaranteed by unmodifiable view? |
 |---|---|
-| Không thêm/xóa/thay thế phần tử qua view | Có |
-| Không cập nhật mapping qua view | Có |
-| Không thấy thay đổi từ collection gốc | Không |
-| Không thay đổi trạng thái object phần tử | Không |
-| Thread-safe khi nhiều thread cùng truy cập | Không tự bảo đảm |
-| Deep immutability của toàn bộ object graph | Không |
+| No adding/removing/replacing elements via view | Yes |
+| No updating mappings via view | Yes |
+| No seeing changes from original collection | No |
+| No mutating element object state | No |
+| Thread-safe under concurrent multi-threaded access | Not guaranteed automatically |
+| Deep immutability of the entire object graph | No |
 
-Muốn dữ liệu thực sự ổn định, cần kiểm soát cả collection gốc lẫn các object có thể truy cập từ collection. Có thể dùng phần tử immutable, tạo defensive copy cho từng phần tử, hoặc chỉ công khai DTO/giá trị không cho phép sửa đổi.
+To make data truly stable, you must control both the original collection and the objects reachable from it. You can use immutable elements, create defensive copies of individual elements, or expose only unmodifiable DTOs/values.
 
-## 5. So sánh unmodifiable view với List.copyOf và Map.copyOf
+## 5. Comparing Unmodifiable Views with `List.copyOf` and `Map.copyOf`
 
-Java cung cấp các factory `List.copyOf`, `Set.copyOf` và `Map.copyOf` để tạo collection không cho sửa đổi. Khác với `Collections.unmodifiableX(source)`, các phương thức `copyOf` tạo kết quả có nội dung không phản ánh những thay đổi collection về sau của nguồn đầu vào.
+Java provides factories `List.copyOf`, `Set.copyOf`, and `Map.copyOf` to create unmodifiable collections. Unlike `Collections.unmodifiableX(source)`, `copyOf` methods produce results whose contents do not reflect subsequent collection changes in the input source.
 
 ```java
 import java.util.ArrayList;
@@ -195,21 +195,21 @@ System.out.println(view);     // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ```
 
-| Tiêu chí | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
+| Criterion | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
 |---|---|---|
-| Mục đích | Tạo view không cho sửa đổi qua view | Tạo list không cho sửa đổi từ nội dung nguồn tại thời điểm gọi |
-| Thay đổi cấu trúc nguồn sau đó | Được phản ánh trong view | Không được phản ánh trong kết quả |
-| Sửa đổi qua kết quả | Bị chặn | Bị chặn |
-| Chấp nhận phần tử null | Phụ thuộc collection nguồn; wrapper không tự loại null | Không; ném `NullPointerException` nếu có phần tử null |
-| Phần tử mutable | Vẫn có thể thay đổi qua tham chiếu phần tử | Vẫn có thể thay đổi qua tham chiếu phần tử |
+| Purpose | Creates a view disallowing modification via the view | Creates an unmodifiable list from source contents at call time |
+| Subsequent structural source changes | Reflected in view | Not reflected in result |
+| Modification through result | Blocked | Blocked |
+| Accepts null elements | Depends on source collection; wrapper does not strip null | No; throws `NullPointerException` if null element present |
+| Mutable elements | Still mutable via element reference | Still mutable via element reference |
 
-`Set.copyOf` và `Map.copyOf` có cùng mục đích tạo collection không sửa đổi độc lập với thay đổi cấu trúc nguồn. `Set.copyOf` không chấp nhận phần tử null; `Map.copyOf` không chấp nhận null key hoặc null value.
+`Set.copyOf` and `Map.copyOf` share the same purpose of creating unmodifiable collections independent of source structural changes. `Set.copyOf` does not accept null elements; `Map.copyOf` does not accept null keys or null values.
 
-Lưu ý rằng “copy” ở đây là copy cấu trúc collection và các tham chiếu phần tử/key/value. Nó không tự sao chép sâu từng object. Nếu một phần tử mutable được giữ trong cả nguồn và kết quả, thay đổi object đó vẫn được nhìn thấy từ cả hai nơi.
+Note that "copy" here copies the collection structure and element/key/value references. It does not automatically deep-copy each object. If a mutable element is held in both source and result, mutating that object is still visible from both places.
 
-### Tạo defensive copy rồi bọc unmodifiable
+### Creating a Defensive Copy Then Wrapping as Unmodifiable
 
-Khi cần giữ null trong collection, hoặc muốn chủ động chọn implementation, có thể sao chép nguồn trước rồi bọc bản sao:
+When you need to retain `null` in a collection, or want explicit control over the implementation choice, copy the source first and then wrap the copy:
 
 ```java
 List<String> source = new ArrayList<>();
@@ -224,9 +224,9 @@ source.add("B");
 System.out.println(independentReadOnly); // [A, null]
 ```
 
-Bản sao `ArrayList` không còn bị thay đổi khi `source` thay đổi. Wrapper chặn người dùng sửa cấu trúc bản sao thông qua `independentReadOnly`. Đây vẫn là defensive copy nông: nếu phần tử là object mutable, bản sao và nguồn vẫn giữ cùng tham chiếu đến object đó.
+The `ArrayList` copy is no longer altered when `source` changes. The wrapper prevents users from modifying the copy's structure through `independentReadOnly`. This is still a shallow defensive copy: if elements are mutable objects, the copy and source still hold references to the same objects.
 
-Với map có thứ tự trong Java 21, có thể sao chép sang `LinkedHashMap` rồi bọc bằng `Collections.unmodifiableSequencedMap`:
+For an ordered map in Java 21, you can copy to `LinkedHashMap` and then wrap with `Collections.unmodifiableSequencedMap`:
 
 ```java
 import java.util.Collections;
@@ -241,48 +241,48 @@ SequencedMap<String, Integer> independentReadOnly =
         Collections.unmodifiableSequencedMap(new LinkedHashMap<>(source));
 ```
 
-Kết quả giữ encounter order tại thời điểm sao chép và không phản ánh những thay đổi cấu trúc về sau của `source`. Các API `unmodifiableSequencedCollection`, `unmodifiableSequencedSet` và `unmodifiableSequencedMap` là các wrapper theo thứ tự được cung cấp trong Java 21; chúng vẫn là view trên đối tượng được truyền vào, nên nếu truyền trực tiếp collection có thể sửa đổi thì các thay đổi từ tham chiếu gốc vẫn được phản ánh.
+The result preserves the encounter order at copy time and does not reflect subsequent structural changes to `source`. The APIs `unmodifiableSequencedCollection`, `unmodifiableSequencedSet`, and `unmodifiableSequencedMap` are ordered wrappers provided in Java 21; they remain views over the passed-in object, so if a modifiable collection is passed directly, changes through the original reference are still reflected.
 
-## 6. Chọn giải pháp theo yêu cầu dữ liệu
+## 6. Choosing a Solution by Data Requirement
 
-| Yêu cầu | Cách tiếp cận phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Muốn người nhận không sửa được collection, nhưng vẫn thấy cập nhật từ nguồn | `Collections.unmodifiableList(source)` hoặc wrapper tương ứng |
-| Muốn kết quả không phản ánh thay đổi cấu trúc nguồn sau thời điểm tạo | `List.copyOf`, `Set.copyOf`, `Map.copyOf` |
-| Cần giữ null trong bản sao độc lập | Sao chép sang implementation phù hợp rồi bọc bằng `Collections.unmodifiableX` |
-| Cần giữ thứ tự của map trong Java 21 | Sao chép sang `LinkedHashMap` hoặc implementation có thứ tự phù hợp, sau đó dùng `unmodifiableSequencedMap` |
-| Cần trạng thái phần tử cũng không thay đổi | Dùng phần tử immutable hoặc tạo defensive copy sâu/DTO phù hợp |
-| Cần chia sẻ dữ liệu giữa nhiều thread | Chọn cấu trúc đồng thời hoặc cơ chế đồng bộ riêng; unmodifiable wrapper không thay thế concurrency control |
+| Want recipients unable to modify collection, yet still see source updates | `Collections.unmodifiableList(source)` or corresponding wrapper |
+| Want result not to reflect source structural changes after creation time | `List.copyOf`, `Set.copyOf`, `Map.copyOf` |
+| Need to keep `null` in an independent copy | Copy into a suitable implementation then wrap with `Collections.unmodifiableX` |
+| Need to preserve map order in Java 21 | Copy into `LinkedHashMap` or an appropriate ordered implementation, then use `unmodifiableSequencedMap` |
+| Need element state to also remain unchanged | Use immutable elements or create appropriate deep defensive copies/DTOs |
+| Need to share data across multiple threads | Choose a concurrent data structure or separate synchronization mechanism; unmodifiable wrappers do not replace concurrency control |
 
-Nếu mục tiêu là công khai dữ liệu chỉ đọc từ một service, hãy xác định trước API muốn cung cấp live view hay snapshot. Live view phù hợp khi người gọi cần quan sát trạng thái cập nhật liên tục; snapshot phù hợp khi người gọi cần một kết quả ổn định để xử lý hoặc lưu lại.
+If the goal is to expose read-only data from a service, decide upfront whether the API intends to provide a live view or a snapshot. A live view is appropriate when callers need to observe continuously updating state; a snapshot is appropriate when callers need a stable result to process or store.
 
-## 7. Iterator, thay đổi đồng thời và thread safety
+## 7. Iterators, Concurrent Modification, and Thread Safety
 
-Vì view đọc từ collection gốc, việc một tham chiếu khác sửa đổi cấu trúc nguồn trong lúc đang duyệt có thể ảnh hưởng iterator. Với các collection fail-fast như `ArrayList` hoặc `HashMap`, iterator có thể ném `ConcurrentModificationException` khi phát hiện thay đổi cấu trúc không thông qua iterator đó.
+Because a view reads from the original collection, another reference structurally modifying the source during iteration can affect iterators. With fail-fast collections like `ArrayList` or `HashMap`, the iterator may throw `ConcurrentModificationException` when it detects structural changes made outside that iterator.
 
-Fail-fast chỉ là cơ chế phát hiện lỗi theo best-effort, không phải bảo đảm đồng bộ hay bảo vệ dữ liệu giữa các thread. `Collections.unmodifiableList` và `Collections.unmodifiableMap` không tự biến collection gốc thành thread-safe. Một thread vẫn có thể sửa nguồn trong khi thread khác đọc view.
+Fail-fast is only a best-effort bug-detection mechanism, not a synchronization guarantee or cross-thread data protection. `Collections.unmodifiableList` and `Collections.unmodifiableMap` do not automatically make the original collection thread-safe. One thread can still modify the source while another thread reads the view.
 
-Nếu cần chia sẻ an toàn:
+If safe sharing is required:
 
-- Dùng collection concurrent phù hợp với kiểu truy cập, hoặc đồng bộ hóa tất cả đường đọc/ghi theo cùng một quy tắc.
-- Nếu chỉ cần công bố một trạng thái ổn định, tạo snapshot/defensive copy dưới cơ chế đồng bộ thích hợp rồi công khai bản sao.
-- Không giả định rằng wrapper unmodifiable làm cho object mutable bên trong trở nên thread-safe.
+- Use a concurrent collection matching the access pattern, or synchronize all read/write paths under the same rule.
+- If only a stable state needs to be published, create a snapshot/defensive copy under appropriate synchronization and expose the copy.
+- Do not assume that an unmodifiable wrapper makes mutable objects inside thread-safe.
 
-## 8. Checklist trước khi công khai unmodifiable view
+## 8. Checklist Before Exposing an Unmodifiable View
 
-- [ ] Đã quyết định cần live view hay snapshot độc lập.
-- [ ] Nếu dùng `Collections.unmodifiableX(source)`, đã kiểm soát các tham chiếu khác có thể sửa `source`.
-- [ ] Đã hiểu thay đổi từ nguồn sẽ xuất hiện trong view.
-- [ ] Đã kiểm tra người nhận có thể thay đổi trạng thái object phần tử hoặc value hay không.
-- [ ] Đã xem xét null: `copyOf` không chấp nhận null, còn wrapper unmodifiable giữ quy tắc của nguồn.
-- [ ] Đã sao chép cấu trúc trước khi bọc nếu cần defensive copy độc lập.
-- [ ] Đã chọn phần tử immutable hoặc cách copy sâu nếu cần bảo vệ cả object graph.
-- [ ] Đã có quy tắc đồng bộ/concurrency riêng khi chia sẻ giữa nhiều thread.
+- [ ] Decided whether a live view or an independent snapshot is needed.
+- [ ] If using `Collections.unmodifiableX(source)`, controlled other references that can modify `source`.
+- [ ] Understood that changes from the source will appear in the view.
+- [ ] Checked whether recipients can mutate the state of element or value objects.
+- [ ] Considered nulls: `copyOf` rejects null, whereas unmodifiable wrappers retain the source's rules.
+- [ ] Copied the structure before wrapping if an independent defensive copy is needed.
+- [ ] Chosen immutable elements or a deep copy strategy if the entire object graph needs protection.
+- [ ] Established separate synchronization/concurrency rules when sharing across multiple threads.
 
-## Tài liệu tham khảo
+## References
 
-- [Collections — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): các wrapper `unmodifiableX`, gồm collection, list, set, map và sequenced collection.
-- [List — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): hợp đồng của `List.copyOf` và các factory list không sửa đổi.
-- [Set — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html): hợp đồng của `Set.copyOf`.
-- [Map — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): hợp đồng của `Map.copyOf` và các view của map.
-- [ArrayList — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html): iterator fail-fast và giới hạn best-effort của cơ chế phát hiện sửa đổi đồng thời.
+- [Collections — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): `unmodifiableX` wrappers, including collection, list, set, map, and sequenced collection.
+- [List — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): contracts of `List.copyOf` and unmodifiable list factories.
+- [Set — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html): contract of `Set.copyOf`.
+- [Map — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): contract of `Map.copyOf` and map views.
+- [ArrayList — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html): fail-fast iterators and best-effort limits of concurrent modification detection.

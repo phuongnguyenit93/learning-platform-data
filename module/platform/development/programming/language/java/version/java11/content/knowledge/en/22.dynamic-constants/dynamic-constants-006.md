@@ -1,29 +1,29 @@
-# ConstantBootstraps và các bootstrap dùng sẵn trong Java 11
+# `ConstantBootstraps` and Built-in Bootstraps in Java 11
 
-**Chủ đề cha:** Hằng số động  
-**Trọng tâm:** `java.lang.invoke.ConstantBootstraps` — các bootstrap method dựng sẵn cho `CONSTANT_Dynamic`, cơ chế JVM resolution, sử dụng đúng `Lookup`/`name`/`type`, tham số tĩnh, các lỗi thường gặp và tình huống nên dùng. Bài chỉ tập trung kiến thức **vẫn còn áp dụng hiện nay** và các API thực sự có ở Java 11; ví dụ được biên dịch với `javac --release 11`, không dùng `jdk.internal.*` hoặc API nội bộ dễ bị thay đổi.
+**Parent topic:** Dynamic Constants  
+**Focus:** `java.lang.invoke.ConstantBootstraps` — built-in bootstrap methods for `CONSTANT_Dynamic`, JVM resolution mechanics, proper use of `Lookup`/`name`/`type`, static arguments, common errors, and appropriate use cases. This article focuses solely on knowledge **still applicable today** and APIs genuinely available in Java 11; examples are compiled with `javac --release 11`, without `jdk.internal.*` or unstable internal APIs.
 
-Java 11 bổ sung `CONSTANT_Dynamic` (thường gọi **condy**) qua JEP 309. Khác với hằng số được biểu diễn trực tiếp trong constant pool bằng giá trị có sẵn, một dynamic constant được mô tả bởi **tên, field descriptor, một bootstrap method và các bootstrap arguments**. Khi JVM cần sử dụng hằng số, nó gọi bootstrap để tạo ra giá trị, kiểm tra kiểu và giữ giá trị được chọn như một constant đã resolve trong run-time constant pool. Điều này phục vụ chủ yếu **compiler, bytecode generator, runtime ngôn ngữ trên JVM và thư viện infrastructure**, chứ không phải cú pháp mới để người viết Java ứng dụng thay mọi `static final`.
+Java 11 added `CONSTANT_Dynamic` (commonly called **condy**) via JEP 309. Unlike a constant represented directly in the constant pool by a pre-existing value, a dynamic constant is described by **a name, a field descriptor, a bootstrap method, and bootstrap arguments**. When the JVM needs the constant, it invokes the bootstrap to produce a value, checks its type, and retains the chosen value as a resolved constant in the run-time constant pool. This primarily serves **compilers, bytecode generators, JVM language runtimes, and infrastructure libraries**, rather than new syntax for application developers to replace every `static final`.
 
-`ConstantBootstraps` là lớp công khai trong `java.lang.invoke`, cung cấp những bootstrap có sẵn như `nullConstant`, `primitiveClass`, `enumConstant`, `getStaticFinal`, `invoke` và các bộ tạo `VarHandle`. Dùng các phương thức này giúp tool phát sinh classfile giảm lượng boilerplate bootstrap riêng và tận dụng kiểm tra quyền truy cập của `MethodHandles.Lookup`.
+`ConstantBootstraps` is a public class in `java.lang.invoke`, providing built-in bootstraps such as `nullConstant`, `primitiveClass`, `enumConstant`, `getStaticFinal`, `invoke`, and `VarHandle` factories. Using these methods helps classfile-generating tools reduce custom bootstrap boilerplate and leverage `MethodHandles.Lookup` access checks.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này bạn có thể:
+After this lesson you can:
 
-1. Mô tả `CONSTANT_Dynamic` (tag **17**, class file major **55**) và sự khác nhau với `CONSTANT_InvokeDynamic` (tag **18**).
-2. Giải thích vai trò của `BootstrapMethods` attribute, `bootstrap_method_attr_index`, `CONSTANT_NameAndType`, field descriptor và lệnh `ldc`/`ldc_w`/`ldc2_w`.
-3. Hiểu ba đối số JVM truyền đầu tiên khi resolve condy: `MethodHandles.Lookup`, `String name` và `Class<?> type`; các static arguments xuất hiện sau đó.
-4. Liệt kê và áp dụng **đúng các bootstrap có sẵn của Java SE 11**: `nullConstant`, `primitiveClass`, `enumConstant`, hai overload `getStaticFinal`, `invoke`, `fieldVarHandle`, `staticFieldVarHandle`, `arrayVarHandle`.
-5. Phân biệt lời gọi trực tiếp `ConstantBootstraps.foo(...)` với **resolution/cache** do JVM thực hiện qua entry `CONSTANT_Dynamic`.
-6. Dự đoán lỗi khi descriptor sai, enum name sai, field thiếu/không `final`, lookup không đủ quyền, bootstrap trả sai kiểu hoặc ném exception.
-7. Chạy một demo thuần Java 11 gọi bootstrap trực tiếp và một demo **tạo classfile thật** chứa các entry `CONSTANT_Dynamic` mà không cần thư viện nội bộ.
-8. Thiết kế bootstrap an toàn khi nhiều thread chạy lần đầu: không dựa vào tác dụng phụ “chính xác một lần” dưới tranh chấp resolution.
-9. Xác định lúc nên dùng condy và lúc nên dùng `static final`, `enum`, `MethodHandle` hay API Java đơn giản hơn.
+1. Describe `CONSTANT_Dynamic` (tag **17**, class file major **55**) and how it differs from `CONSTANT_InvokeDynamic` (tag **18**).
+2. Explain the roles of the `BootstrapMethods` attribute, `bootstrap_method_attr_index`, `CONSTANT_NameAndType`, field descriptors, and `ldc`/`ldc_w`/`ldc2_w`.
+3. Understand the first three arguments passed by the JVM when resolving condy: `MethodHandles.Lookup`, `String name`, and `Class<?> type`; static arguments follow afterward.
+4. List and apply **the exact built-in bootstraps of Java SE 11**: `nullConstant`, `primitiveClass`, `enumConstant`, both `getStaticFinal` overloads, `invoke`, `fieldVarHandle`, `staticFieldVarHandle`, and `arrayVarHandle`.
+5. Distinguish calling `ConstantBootstraps.foo(...)` directly from **JVM resolution/caching** via a `CONSTANT_Dynamic` entry.
+6. Predict errors caused by wrong descriptors, wrong enum names, missing/non-`final` fields, insufficient lookup access, wrong bootstrap return types, or thrown exceptions.
+7. Run a pure Java 11 demo calling bootstraps directly and a demo **creating a real classfile** containing `CONSTANT_Dynamic` entries without internal libraries.
+8. Design bootstraps that are safe when multiple threads run first-use concurrently: do not rely on "exactly-once" side effects under resolution contention.
+9. Identify when to use condy versus `static final`, `enum`, `MethodHandle`, or simpler Java APIs.
 
-## 2. Hằng số động hoạt động ở lớp nào?
+## 2. At What Layer Do Dynamic Constants Operate?
 
-Một class file Java 11 có thể chứa cấu trúc:
+A Java 11 class file can contain the structure:
 
 ```text
 constant_pool:
@@ -36,44 +36,44 @@ constant_pool:
 BootstrapMethods attribute:
   bootstrap_methods[bootstrap_method_attr_index]:
       bootstrap_method_ref  -> CONSTANT_MethodHandle
-      bootstrap_arguments[] -> các loadable constants
+      bootstrap_arguments[] -> loadable constants
 
 CONSTANT_NameAndType:
-  name_index       -> tên symbolic constant
-  descriptor_index -> FIELD descriptor, ví dụ Ljava/lang/String;
+  name_index       -> symbolic constant name
+  descriptor_index -> FIELD descriptor, e.g., Ljava/lang/String;
 ```
 
-Trước khi giá trị được dùng, JVM resolve symbolic reference đó, chuyển descriptor thành kiểu `Class<?>` và gọi bootstrap được chỉ định:
+Before the value is used, the JVM resolves that symbolic reference, translates the descriptor to a `Class<?>`, and invokes the specified bootstrap:
 
 ```java
-// Pseudocode về ý nghĩa, KHÔNG phải một lệnh Java compiler sinh condy:
+// Conceptual pseudocode, NOT a Java compiler statement emitting condy:
 Object value = bootstrap(lookupForReferencingClass, name, expectedType,
                          resolvedStaticArg1, resolvedStaticArg2);
 ```
 
-Dữ liệu từ bootstrap phải tương thích với kiểu được khai báo trong `CONSTANT_NameAndType`. Sau khi resolution thành công, JVM dùng giá trị được **chọn và cache** cho entry symbolic constant đó. Vì thế “dynamic” chỉ nói **giá trị được tính khi runtime**, không nói “được tính lại mỗi lần `ldc` chạy”.
+The data returned by the bootstrap must be compatible with the type declared in `CONSTANT_NameAndType`. After successful resolution, the JVM uses the **selected and cached** value for that symbolic constant entry. Therefore "dynamic" only means **the value is computed at runtime**, not "recomputed every time `ldc` executes".
 
-### 2.1 So sánh condy, static final và invokedynamic
+### 2.1 Comparing Condy, `static final`, and `invokedynamic`
 
-| Cơ chế | Đối tượng được tạo/resolve | Cách sử dụng | Tính chất |
+| Mechanism | Object Created / Resolved | How It Is Used | Properties |
 |---|---|---|---|
-| Literal `"hello"`, integer constant | Giá trị có sẵn trong pool | `ldc` | Không cần bootstrap condy |
-| `static final` field Java | Giá trị field do Java initialization/`ConstantValue` quy định | `getstatic` hoặc literal được compiler inline | Là thành viên lớp, không mặc nhiên là `CONSTANT_Dynamic` |
-| `CONSTANT_Dynamic` (tag 17) | **Một giá trị có kiểu field descriptor** | `ldc`, `ldc_w`, `ldc2_w` hoặc bootstrap static argument | Resolve, chọn kết quả và cache |
-| `CONSTANT_InvokeDynamic` (tag 18) | **Một `CallSite`** phù hợp method descriptor | `invokedynamic` | Link dynamic call site rồi invoke target |
-| `MethodHandle` | Đối tượng biểu diễn method/field access | `invokeExact`, `invoke` hoặc static arg | Không tự là dynamic constant nếu chưa đặt vào entry condy |
-| `VarHandle` | Đối tượng thao tác biến/field/array element | `get/set/compareAndSet` | Là handle, không phải snapshot dữ liệu ở field |
+| Literal `"hello"`, integer constant | Pre-existing value in pool | `ldc` | Needs no condy bootstrap |
+| Java `static final` field | Field value governed by Java initialization / `ConstantValue` | `getstatic` or compiler-inlined literal | Class member, not implicitly `CONSTANT_Dynamic` |
+| `CONSTANT_Dynamic` (tag 17) | **A value typed by a field descriptor** | `ldc`, `ldc_w`, `ldc2_w`, or bootstrap static argument | Resolved, chosen, and cached |
+| `CONSTANT_InvokeDynamic` (tag 18) | **A `CallSite`** matching a method descriptor | `invokedynamic` | Links dynamic call site then invokes target |
+| `MethodHandle` | Object representing method/field access | `invokeExact`, `invoke`, or static arg | Not a dynamic constant by itself unless placed in a condy entry |
+| `VarHandle` | Object operating on a variable/field/array element | `get/set/compareAndSet` | Is a handle, not a snapshot of field data |
 
-Điểm phân biệt quan trọng: **`invokedynamic` resolve `CallSite`**, còn **`CONSTANT_Dynamic` resolve một giá trị**. Một string, enum, class mirror, MethodHandle, VarHandle hay object khác có thể là giá trị condy nếu descriptor/loại hợp lệ. Không ghi mọi thứ liên quan đến bootstrap là `invokedynamic`.
+Key distinction: **`invokedynamic` resolves a `CallSite`**, whereas **`CONSTANT_Dynamic` resolves a value**. A string, enum, class mirror, `MethodHandle`, `VarHandle`, or other object can be a condy value if its descriptor/kind is valid. Do not label everything involving a bootstrap as `invokedynamic`.
 
-### 2.2 Dùng ldc, ldc_w hay ldc2_w?
+### 2.2 Using `ldc`, `ldc_w`, or `ldc2_w`?
 
-- `ldc` và `ldc_w` tải một giá trị từ constant pool (điểm khác là độ rộng operand index). Với `CONSTANT_Dynamic` kiểu tham chiếu, `int`, `float` hoặc các giá trị một slot khác, dùng hình thức phù hợp `ldc`/`ldc_w`.
-- `ldc2_w` dành cho `long`/`double` dynamic constant có hai slot.
-- Dynamic constant descriptor là **field descriptor** như `Ljava/lang/String;`, `Ljava/lang/Class;`, `I`, `J`; không phải method descriptor `()Ljava/lang/Object;`. Method descriptor dùng cho tham chiếu tới chính bootstrap method.
-- Một entry condy có thể được dùng như **static argument của một bootstrap khác**, tạo cấu trúc lồng nhau. Cần tránh chu trình bootstrap args/constant resolution.
+- `ldc` and `ldc_w` load a value from the constant pool (the difference is operand index width). For `CONSTANT_Dynamic` of reference type, `int`, `float`, or other single-slot values, use `ldc`/`ldc_w` appropriately.
+- `ldc2_w` is dedicated to two-slot `long`/`double` dynamic constants.
+- A dynamic constant descriptor is a **field descriptor** like `Ljava/lang/String;`, `Ljava/lang/Class;`, `I`, `J`; not a method descriptor `()Ljava/lang/Object;`. Method descriptors are used for referencing the bootstrap method itself.
+- A condy entry can be used as a **static argument of another bootstrap**, forming nested structures. Avoid cycles in bootstrap args/constant resolution.
 
-## 3. Lược đồ resolution
+## 3. Resolution Flow
 
 ```text
 classfile version >=55
@@ -84,118 +84,118 @@ CONSTANT_NameAndType(name, FIELD descriptor)
          |
 BootstrapMethods[0-based index]
          | -> bootstrap MethodHandle
-         | -> static args (nếu có)
+         | -> static args (if any)
          v
-JVM giải quyết lookup, name, Class<?> type, static args
+JVM resolves lookup, name, Class<?> type, static args
          |
 MethodHandle.invoke(adapted arguments)
          |
        +-----------------------+
        |                       |
-  Kết quả hợp lệ           Lỗi / giá trị sai kiểu
+  Valid result             Error / wrong-type value
        |                       |
-  Chọn & cache value      bootstrap resolution failure
-       |                  BootstrapMethodError hoặc Error
+  Pick & cache value      bootstrap resolution failure
+       |                  BootstrapMethodError or Error
        v                       |
-ldc trả cached value      lần sau gặp lại cached error
+ldc returns cached value  next access hits cached error
 ```
 
-**Khi nào bootstrap chạy?** Theo tài liệu Java SE 11, condy được resolve ngay trước **lần sử dụng đầu tiên**, chẳng hạn khi một `ldc` đẩy nó lên operand stack hoặc khi nó làm static argument của bootstrap khác. Việc chỉ nạp/định nghĩa class chưa phải lý do để khẳng định tất cả condy đã chạy.
+**When does the bootstrap run?** According to Java SE 11 documentation, condy is resolved immediately before **first use**, such as when an `ldc` pushes it onto the operand stack or when it serves as a static argument to another bootstrap. Merely loading or defining the class is no reason to claim all condys have already run.
 
-**Bao nhiêu lần?** Ở đường chạy đơn luồng tuần tự, sau khi thành công, cùng entry không cần bootstrap nữa. Tuy nhiên nếu nhiều thread đồng thời gặp first-use, JVM **có thể gọi bootstrap nhiều lần**, rồi chỉ cài đặt **một kết quả được chọn** vào pool; các kết quả khác bị bỏ qua. Vì vậy bootstrap phải không phụ thuộc side effect “đúng một lần”, không tạo tài nguyên không thể giải phóng ở lần thua, và phải an toàn dưới concurrency. Caching áp dụng theo **symbolic reference trong runtime constant pool/class loader context**, không phải một cache toàn cầu cho mọi class.
+**How many times?** Along a sequential single-threaded path, once it succeeds, the same entry does not need bootstrapping again. However, if multiple threads encounter first-use concurrently, the JVM **may invoke the bootstrap multiple times**, then install only **one chosen result** into the pool; the other results are discarded. Thus bootstraps must not depend on "exactly-once" side effects, must not leak unreleasable resources on losing invocations, and must be concurrency-safe. Caching applies per **symbolic reference within the runtime constant pool / class loader context**, not a global cache across all classes.
 
-**Lỗi cũng được nhớ:** nếu resolution thất bại, các lần truy cập sau tiếp tục thất bại theo quy tắc JVM; bootstrap không được thực hiện lại chỉ để “thử vận may”. Dùng class loader/khuôn class khác hoặc sửa chương trình là câu chuyện khác, không phải reset một condy đã resolve lỗi.
+**Errors are remembered too:** if resolution fails, subsequent accesses continue to fail per JVM rules; the bootstrap is not re-executed merely to "try its luck". Using a different class loader/class definition or fixing the program is another matter—not resetting an already-failed condy.
 
-## 4. Ba đối số bootstrap đầu tiên: Lookup, name, type
+## 4. The First Three Bootstrap Arguments: `Lookup`, `name`, `type`
 
-Chữ ký khái quát của bootstrap cho condy:
+General signature of a condy bootstrap:
 
 ```java
 public static Object bootstrap(
         MethodHandles.Lookup lookup,
         String name,
         Class<?> type,
-        /* các static arguments tùy chọn */) {
-    // Trả giá trị tương thích với type.
+        /* optional static arguments */) {
+    // Return a value compatible with type.
 }
 ```
 
-Đây là **mẫu signature minh họa**: Java không chấp nhận cú pháp dấu phẩy/biến đổi parameter comment như một class runnable hoàn chỉnh, cần tự định nghĩa class và giá trị trả về. Các bootstrap có sẵn dùng kiểu trả về cụ thể hơn khi phù hợp.
+This is an **illustrative signature template**: Java does not allow comma/commented parameter placeholders in a runnable class, so you must define a concrete class and return value. Built-in bootstraps use more specific return types where appropriate.
 
-- `lookup`: lookup context liên quan class đang tham chiếu tới condy. Quyền truy cập được JVM/`MethodHandles` kiểm tra, không phải token “superuser”.
-- `name`: tên symbolic constant từ `CONSTANT_NameAndType`; có bootstrap sử dụng (ví dụ tên enum/field), có bootstrap cố ý bỏ qua.
-- `type`: `Class<?>` biểu diễn **kiểu kết quả yêu cầu** từ field descriptor, khác với `MethodType` của `invokedynamic`.
-- `static arguments`: những loadable constant phụ thêm được lưu trong `BootstrapMethods`. Ví dụ class khai báo field, loại phần tử field, `MethodHandle` cần gọi, số, chuỗi, hoặc condy được resolve lồng nhau.
-- JVM có quy tắc thích nghi đối số/kiểu trả về tương ứng với `MethodHandle.invoke`. Không suy rằng Java compiler sẽ tự “đóng hộp” mọi descriptor sai; phải test contract cụ thể.
+- `lookup`: lookup context associated with the class referencing the condy. Access permissions are enforced by JVM/`MethodHandles`, not a "superuser" token.
+- `name`: symbolic constant name from `CONSTANT_NameAndType`; some bootstraps use it (e.g., enum/field name), while others intentionally ignore it.
+- `type`: `Class<?>` representing the **requested result type** from the field descriptor, distinct from `invokedynamic`'s `MethodType`.
+- `static arguments`: extra loadable constants stored in `BootstrapMethods`. Examples include the declaring class of a field, field element type, `MethodHandle` to invoke, numbers, strings, or nested resolved condys.
+- The JVM has argument/return-type adaptation rules matching `MethodHandle.invoke`. Do not assume the Java compiler automatically "boxes" every mismatched descriptor; check the specific contract.
 
-Trong một class file có condy tham chiếu `java.lang.invoke.ConstantBootstraps`, owner của BSM handle là `java/lang/invoke/ConstantBootstraps`, method handle thường có `REF_invokeStatic`; descriptor JVM dùng dạng `Ljava/lang/invoke/MethodHandles$Lookup;` cho đối số đầu. Ở method reference type của BSM, chữ `$` là tên nhị phân của nested class, không phải cách viết Java source import.
+In a class file whose condy references `java.lang.invoke.ConstantBootstraps`, the owner of the BSM handle is `java/lang/invoke/ConstantBootstraps`, the method handle typically uses `REF_invokeStatic`, and the JVM descriptor uses `Ljava/lang/invoke/MethodHandles$Lookup;` for the first argument. In the BSM method reference type, `$` is the binary name separator of a nested class, not Java source import syntax.
 
-## 5. Toàn bộ nhóm bootstrap có sẵn trong Java SE 11
+## 5. The Complete Set of Built-in Bootstraps in Java SE 11
 
-Theo Javadoc Java 11, `ConstantBootstraps` có **tám tên phương thức public static**, trong đó `getStaticFinal` có hai overload, thành **chín chữ ký**.
+Per the Java 11 Javadoc, `ConstantBootstraps` has **eight `public static` method names**, of which `getStaticFinal` has two overloads, making **nine signatures**.
 
-| Method | Giá trị tạo ra | Dữ liệu thiết yếu |
+| Method | Produced Value | Essential Data |
 |---|---|---|
-| `nullConstant(lookup,name,type)` | `null` | `type` phải là reference type |
-| `primitiveClass(lookup,name,type)` | `Class<?>` của primitive | `name` là field descriptor như `I`; `type == Class.class` |
-| `enumConstant(lookup,name,type)` | Hằng enum | `name` là tên enum chính xác; `type` là enum class |
-| `getStaticFinal(lookup,name,type,declaringClass)` | Giá trị của field `static final` | `name` field, `type` field type, `declaringClass` chứa field |
-| `getStaticFinal(lookup,name,type)` | Giá trị `static final` trong class thích hợp | `type` là class chứa constant cùng kiểu, hoặc wrapper cho primitive |
-| `invoke(lookup,name,type,handle,args...)` | Kết quả gọi `MethodHandle` | `handle` và static args phải thích nghi được với kiểu đã yêu cầu |
-| `fieldVarHandle(lookup,name,VarHandle.class,declaringClass,fieldType)` | `VarHandle` instance field | Lookup có quyền truy cập và field đúng kiểu |
-| `staticFieldVarHandle(lookup,name,VarHandle.class,declaringClass,fieldType)` | `VarHandle` static field | Lookup có quyền truy cập và field đúng kiểu |
-| `arrayVarHandle(lookup,name,VarHandle.class,arrayClass)` | `VarHandle` phần tử mảng | `arrayClass` là array type hợp lệ |
+| `nullConstant(lookup,name,type)` | `null` | `type` must be a reference type |
+| `primitiveClass(lookup,name,type)` | Primitive `Class<?>` | `name` is a field descriptor like `I`; `type == Class.class` |
+| `enumConstant(lookup,name,type)` | Enum constant | `name` is the exact enum name; `type` is the enum class |
+| `getStaticFinal(lookup,name,type,declaringClass)` | Value of `static final` field | `name` field, `type` field type, `declaringClass` owning field |
+| `getStaticFinal(lookup,name,type)` | Value of `static final` in inferred class | `type` is class owning constant of same type, or primitive wrapper |
+| `invoke(lookup,name,type,handle,args...)` | Result of invoking `MethodHandle` | `handle` and static args must adapt to requested type |
+| `fieldVarHandle(lookup,name,VarHandle.class,declaringClass,fieldType)` | Instance field `VarHandle` | Lookup has access and field has matching type |
+| `staticFieldVarHandle(lookup,name,VarHandle.class,declaringClass,fieldType)` | Static field `VarHandle` | Lookup has access and field has matching type |
+| `arrayVarHandle(lookup,name,VarHandle.class,arrayClass)` | Array element `VarHandle` | `arrayClass` is a valid array type |
 
-Không tự lấy danh sách phương thức từ Javadoc Java mới hơn rồi cho rằng **mọi API ở đó đã có trên Java 11**. Ví dụ `ConstantBootstraps.explicitCast` có trong một số Java đời sau, nhưng **không** thuộc danh sách Java SE 11 ở đây; mọi mã chạy bằng `--release 11` trong bài chỉ dùng đúng các API Java 11.
+Do not copy a method list from a newer Java Javadoc and assume **every API there exists in Java 11**. For instance, `ConstantBootstraps.explicitCast` exists in some later Java versions, yet is **not** in this Java SE 11 list; all `--release 11` code in this lesson uses strictly Java 11 APIs.
 
-### 5.1 nullConstant — tạo null typed constant
+### 5.1 `nullConstant` — Creating a Typed Null Constant
 
-Chữ ký:
+Signature:
 
 ```java
 public static Object nullConstant(
         MethodHandles.Lookup lookup, String name, Class<?> type)
 ```
 
-Nó trả `null` khi `type` là reference type, không thể tạo null của `int`/`long`/`boolean`. Đây là cách biểu diễn null như một dynamic constant typed reference, không nên nhầm với `aconst_null` bytecode truyền thống. Khi gọi trực tiếp `nullConstant(..., int.class)`, API báo `IllegalArgumentException`; khi xảy ra trong quá trình condy resolution, lỗi được áp dụng theo quy tắc bootstrap resolution.
+It returns `null` when `type` is a reference type; it cannot produce null for `int`/`long`/`boolean`. This is how `null` is represented as a typed reference dynamic constant, not to be confused with the traditional `aconst_null` bytecode. Calling `nullConstant(..., int.class)` directly throws `IllegalArgumentException`; when it occurs during condy resolution, bootstrap resolution failure rules apply.
 
-### 5.2 primitiveClass — `Class` mirror từ field descriptor
+### 5.2 `primitiveClass` — `Class` Mirror from a Field Descriptor
 
-`primitiveClass(lookup, "I", Class.class)` trả `int.class`; tên `"I"` là descriptor kiểu primitive `int` theo JVMS, không phải chuỗi `"int"`. Những descriptor thông dụng khác: `Z` (boolean), `B` (byte), `S` (short), `C` (char), `J` (long), `F` (float), `D` (double). Kết quả có kiểu `Class<?>`, vì thế condy descriptor phù hợp là `Ljava/lang/Class;`.
+`primitiveClass(lookup, "I", Class.class)` returns `int.class`; the name `"I"` is the JVMS type descriptor for primitive `int`, not the string `"int"`. Other common descriptors: `Z` (`boolean`), `B` (`byte`), `S` (`short`), `C` (`char`), `J` (`long`), `F` (`float`), `D` (`double`). The result has type `Class<?>`, so the matching condy descriptor is `Ljava/lang/Class;`.
 
-Không tạo `primitiveClass(..., "java.lang.Integer", Class.class)`; đây không phải primitive field descriptor. Với reference class, các cơ chế class constants thông thường có thể phù hợp hơn.
+Do not call `primitiveClass(..., "java.lang.Integer", Class.class)`; that is not a primitive field descriptor. For reference classes, ordinary class constants may be more appropriate.
 
-### 5.3 enumConstant — enum theo tên symbolic
+### 5.3 `enumConstant` — Enum by Symbolic Name
 
-`enumConstant(lookup, "SECONDS", TimeUnit.class)` trả `TimeUnit.SECONDS`. Tên phân biệt hoa/thường và phải trùng **tên enum constant**, không phải tên label hiển thị. Bootstrap chịu các quy tắc kiểm tra loại enum và accessibility; không xem enum key không hợp lệ là một hằng số default ngầm.
+`enumConstant(lookup, "SECONDS", TimeUnit.class)` returns `TimeUnit.SECONDS`. The name is case-sensitive and must match the **enum constant name**, not a display label. The bootstrap enforces enum type checks and accessibility rules; an invalid enum key does not fall back to any implicit default constant.
 
-Có thể dùng constant dynamic cho giá trị enum do bytecode generator muốn link theo tên và kiểu. Còn ở code Java bình thường, viết trực tiếp `TimeUnit.SECONDS` là rõ ràng, không cần tạo condy.
+A dynamic constant can be used for an enum value when a bytecode generator wants to link by name and type. In ordinary Java code, writing `TimeUnit.SECONDS` directly is clearer and needs no condy.
 
-### 5.4 getStaticFinal — đọc đúng field và yêu cầu final
+### 5.4 `getStaticFinal` — Reading Exact Fields and Requiring `final`
 
-Dạng đầy đủ:
+Full form:
 
 ```java
 ConstantBootstraps.getStaticFinal(
         lookup, "MARKER", String.class, Holder.class);
 ```
 
-Dạng rút gọn:
+Short form:
 
 ```java
 ConstantBootstraps.getStaticFinal(
         lookup, "MAX_VALUE", int.class);
 ```
 
-Dạng rút gọn hoạt động vì field primitive `int` có thể được tìm trong wrapper `Integer.class` như ví dụ `Integer.MAX_VALUE`. Dạng đầy đủ có tham số `declaringClass`, dùng khi cần chỉ rõ class chứa field. Cả hai phải tìm field `static final` theo quyền truy cập, tên và kiểu; field không `final` có thể gây `IncompatibleClassChangeError`, field không tồn tại có thể gây `NoSuchFieldError`, không đủ quyền có thể gây `IllegalAccessError`.
+The short form works because a primitive `int` field can be looked up in its wrapper `Integer.class`, as in `Integer.MAX_VALUE`. The full form takes `declaringClass`, used when specifying the field-owning class explicitly. Both require finding a `static final` field matching access, name, and type; a non-`final` field can cause `IncompatibleClassChangeError`, a missing field can cause `NoSuchFieldError`, and insufficient access can cause `IllegalAccessError`.
 
-Đừng dùng `getStaticFinal` để đọc field thay đổi theo thời gian. Hãy nhớ giá trị mà condy resolve thành công sẽ được **cache**; nếu field chứa một reference tới object mutable, **reference** được giữ lại, nội dung object vẫn có thể đổi.
+Do not use `getStaticFinal` to read a field that changes over time. Remember that a successfully resolved condy value is **cached**; if the field holds a reference to a mutable object, the **reference** is retained while the object's contents can still mutate.
 
-### 5.5 invoke — gọi MethodHandle bằng static arguments
+### 5.5 `invoke` — Invoking a `MethodHandle` with Static Arguments
 
-`ConstantBootstraps.invoke(lookup, name, desiredType, handle, args...)` gọi một `MethodHandle` được truyền như static argument và thích nghi kiểu trả về theo quy tắc API. Phù hợp khi muốn tạo giá trị runtime qua factory, ví dụ chuỗi bất biến, object cấu hình bất biến hoặc method/field handle được tính một lần.
+`ConstantBootstraps.invoke(lookup, name, desiredType, handle, args...)` invokes a `MethodHandle` passed as a static argument and adapts the return type per API rules. This fits creating runtime values through a factory, such as immutable strings, immutable configuration objects, or once-computed method/field handles.
 
-**Ví dụ trực tiếp:**
+**Direct example:**
 
 ```java
 MethodHandle mh = MethodHandles.lookup().findStatic(
@@ -205,13 +205,13 @@ Object value = ConstantBootstraps.invoke(
         MethodHandles.lookup(), "ignored", String.class, mh);
 ```
 
-Đây là **trích đoạn**, class `Demo` cần có static method `buildLabel()` và các import. Nếu method handle không thích nghi được về số/kiểu đối số, có thể gặp `WrongMethodTypeException` hoặc `ClassCastException`; bootstrap có thể ném mọi `Throwable` do target invocation ném.
+This is an **excerpt**; class `Demo` needs static method `buildLabel()` and imports. If the method handle cannot be adapted to the argument count/types, `WrongMethodTypeException` or `ClassCastException` may occur; the bootstrap can throw any `Throwable` thrown by the target invocation.
 
-Đừng dùng bootstrap như hook có side effect bắt buộc (gửi email, ghi DB, increment counter nghiệp vụ) vì concurrency first-use có thể kích hoạt nhiều lần; bootstrap result được chọn mới là thứ JVM cache, không phải mọi side effect được rollback.
+Do not use this bootstrap as a hook with mandatory side effects (sending email, writing DB, incrementing a business counter) because concurrent first-use can trigger multiple executions; the chosen bootstrap result is what the JVM caches, not rolled-back side effects.
 
-### 5.6 fieldVarHandle — handle cho instance field
+### 5.6 `fieldVarHandle` — Handle for an Instance Field
 
-`fieldVarHandle(lookup,"value",VarHandle.class,Holder.class,int.class)` trả VarHandle đến một instance field tên `value` kiểu `int` trong `Holder`. Khi dùng:
+`fieldVarHandle(lookup,"value",VarHandle.class,Holder.class,int.class)` returns a `VarHandle` to an instance field named `value` of type `int` in `Holder`. When used:
 
 ```java
 VarHandle handle = ConstantBootstraps.fieldVarHandle(
@@ -220,29 +220,29 @@ handle.set(holder, 42);
 int current = (int) handle.get(holder);
 ```
 
-Đây là **trích đoạn** có `lookup`, `holder` cần được tạo; field phải truy cập được và không `final` nếu muốn set. `VarHandle` là con đường truy cập field có kiểm tra kiểu/quyền; nếu handle đã resolve thành condy và cache, các lần `get` vẫn đọc **giá trị field hiện tại**, không phải giá trị field bị đóng băng.
+This is an **excerpt** requiring `lookup`, an instantiated `holder`, and an accessible field that is not `final` if setting is desired. `VarHandle` is a type- and access-checked field-access path; if the handle is resolved as condy and cached, subsequent `get` calls still read **the current field value**, not a frozen snapshot.
 
-### 5.7 staticFieldVarHandle — handle cho static field
+### 5.7 `staticFieldVarHandle` — Handle for a Static Field
 
-`staticFieldVarHandle(lookup,"counter",VarHandle.class,Holder.class,int.class)` trả handle đến static field. Khi gọi `set(18)` với field không `final`, field thay đổi. Với field `final`, tập phương thức truy cập có thể bị giới hạn, không lách mutability chỉ vì handle được tạo qua condy.
+`staticFieldVarHandle(lookup,"counter",VarHandle.class,Holder.class,int.class)` returns a handle to a static field. Calling `set(18)` on a non-`final` field modifies the field. For `final` fields, mutating access modes may be restricted; do not try to bypass immutability merely because the handle came through condy.
 
-Không bỏ qua concurrency/memory semantics: với shared field, chọn `getVolatile`, `setVolatile`, CAS hay operation phù hợp theo hợp đồng `VarHandle`; bản thân việc tạo handle **không tự khiến mọi truy cập là atomic read-modify-write**.
+Do not ignore concurrency/memory semantics: for shared fields, choose `getVolatile`, `setVolatile`, CAS, or the appropriate operation per the `VarHandle` contract; merely creating the handle **does not automatically make every access an atomic read-modify-write**.
 
-### 5.8 arrayVarHandle — handle đến phần tử mảng
+### 5.8 `arrayVarHandle` — Handle to Array Elements
 
-`arrayVarHandle(lookup,"ignored",VarHandle.class,int[].class)` trả VarHandle cho phần tử `int[]`. Tên symbolic constant của bootstrap này **không dùng**. Khi gọi `arrayHandle.get(array,index)` hoặc `set`, truyền tọa độ gồm array reference và vị trí phần tử. Bounds check và component type vẫn được áp dụng.
+`arrayVarHandle(lookup,"ignored",VarHandle.class,int[].class)` returns a `VarHandle` for `int[]` elements. This bootstrap **ignores** the symbolic constant's name. When calling `arrayHandle.get(array,index)` or `set`, pass coordinates consisting of the array reference and element index. Bounds checks and component-type checks still apply.
 
-### 5.9 Lưu ý đặc biệt về null, kiểu và quyền
+### 5.9 Special Notes on `null`, Types, and Permissions
 
-Javadoc quy định các bootstrap method trong `ConstantBootstraps` nhìn chung ném `NullPointerException` nếu reference argument không được phép null, trừ những tham số được ghi rõ là **unused** hoặc cho phép null. Không diễn giải `name="unused"` thành một “magic value”; chỉ là tên minh họa cho method không sử dụng giá trị đó.
+The Javadoc specifies that bootstrap methods in `ConstantBootstraps` generally throw `NullPointerException` if any non-nullable reference argument is `null`, except parameters explicitly documented as **unused** or nullable. Do not interpret `name="unused"` as a "magic value"; it is merely an illustrative name showing the method ignores it.
 
-Các bootstrap thao tác field/enum/VarHandle dùng **`Lookup` do JVM cấp** để thực thi access control. Không cấp `MethodHandles.Lookup.IMPL_LOOKUP` hoặc sử dụng reflection deep-access trái module system; các API nội bộ của JDK không cần thiết cho bài này.
+Bootstraps operating on fields/enums/`VarHandle` use **the `Lookup` supplied by the JVM** to enforce access control. Do not grant `MethodHandles.Lookup.IMPL_LOOKUP` or use deep reflection bypassing the module system; internal JDK APIs are unnecessary for this lesson.
 
-## 6. Demo chạy được 1 — gọi trực tiếp tất cả bootstrap Java 11
+## 6. Runnable Demo 1 — Calling All Java 11 Bootstraps Directly
 
-Ví dụ này minh họa cách dùng API thường trước khi đi vào format class file. Nó gọi trực tiếp **đầy đủ các chữ ký ConstantBootstraps chính trong Java 11**. Vì gọi như method Java bình thường, kết quả không tự trở thành `CONSTANT_Dynamic` và **không được JVM cache theo entry condy**; mục đích là học hành vi, tên, kiểu và lỗi.
+This example demonstrates regular API usage before moving to class-file formats. It calls directly **all the main `ConstantBootstraps` signatures in Java 11**. Because they are invoked as ordinary Java methods, results do not automatically become `CONSTANT_Dynamic` and **are not JVM-cached per condy entry**; the goal is learning behaviors, names, types, and errors.
 
-Lưu thành **`ConstantBootstrapsDirectDemo.java`**:
+Save as **`ConstantBootstrapsDirectDemo.java`**:
 
 ```java
 import java.lang.invoke.ConstantBootstraps;
@@ -335,14 +335,14 @@ public class ConstantBootstrapsDirectDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 11 -encoding UTF-8 ConstantBootstrapsDirectDemo.java
 java ConstantBootstrapsDirectDemo
 ```
 
-**Stdout đã biên dịch/chạy kiểm chứng:**
+**Verified compiled/run stdout:**
 
 ```text
 null-reference=true
@@ -359,46 +359,46 @@ invalid-enum-rejected=true
 nonfinal-rejected=true
 ```
 
-**Giải thích kết quả quan trọng:**
+**Explanation of key results:**
 
-1. `null-reference=true` cho thấy reference-typed null được hỗ trợ; `primitive-null-rejected=true` minh họa primitive không thể null.
-2. `primitive-I=true`: name `I` là primitive field descriptor cho `int.class`. Kiểu result của bootstrap là `Class.class`.
-3. `enum-seconds=true`: `"SECONDS"` chính xác là enum constant của `TimeUnit`.
-4. `static-final=stable` dùng overload có `declaringClass`; `wrapper-primitive-final=2147483647` dùng overload rút gọn để lấy `Integer.MAX_VALUE` qua `int.class`.
-5. `invoke=JAVA`: `MethodHandle` tìm phương thức `shout(String)` bằng `MethodHandles.lookup().findStatic` và bootstrap `invoke` gọi handle với một static-like argument.
-6. `instance-field`, `static-field` và `array-element` cho thấy cả ba VarHandle factories trả handle có thể truy cập/đổi những biến được phép ghi.
-7. `invalid-enum-rejected=true` và `nonfinal-rejected=true` cho thấy API không chấp nhận enum sai tên hoặc field static không phải final.
+1. `null-reference=true` shows reference-typed null is supported; `primitive-null-rejected=true` illustrates primitives cannot be null.
+2. `primitive-I=true`: name `I` is the primitive field descriptor for `int.class`. The bootstrap's result type is `Class.class`.
+3. `enum-seconds=true`: `"SECONDS"` matches the exact enum constant of `TimeUnit`.
+4. `static-final=stable` uses the overload with `declaringClass`; `wrapper-primitive-final=2147483647` uses the short overload to fetch `Integer.MAX_VALUE` via `int.class`.
+5. `invoke=JAVA`: `MethodHandle` finds `shout(String)` via `MethodHandles.lookup().findStatic`, and the `invoke` bootstrap calls the handle with a static-like argument.
+6. `instance-field`, `static-field`, and `array-element` show all three `VarHandle` factories return handles capable of accessing/updating writable targets.
+7. `invalid-enum-rejected=true` and `nonfinal-rejected=true` show the API rejects mismatched enum names or non-final static fields.
 
-**Không suy ra** ví dụ này đã kiểm thử lazy resolution. Để kiểm chứng lazy/caching phải tạo **thật** một `CONSTANT_Dynamic` trong classfile.
+**Do not infer** that this example tested lazy resolution. To verify laziness/caching, you must create **real** `CONSTANT_Dynamic` entries in a classfile.
 
-## 7. Demo chạy được 2 — tạo class file Java 11 chứa CONSTANT_Dynamic thật
+## 7. Runnable Demo 2 — Creating a Java 11 Class File Containing Real `CONSTANT_Dynamic`
 
-Thông thường người viết Java source không viết được một khai báo `static final` rồi tự chọn `CONSTANT_Dynamic`/bootstrap. Đây là **cơ chế classfile/JVM**. Bytecode generator có thể tạo entry tag 17 và attribute `BootstrapMethods`. Để ví dụ chạy độc lập, không phụ thuộc ASM hay API nội bộ JDK, chương trình dưới đây viết một classfile nhỏ bằng `DataOutputStream` và dùng API public `MethodHandles.lookup().defineClass(byte[])` có trên Java 11.
+Normally Java source authors cannot write a `static final` declaration and choose `CONSTANT_Dynamic`/bootstrap. This is a **classfile/JVM mechanism**. Bytecode generators can emit tag 17 entries and the `BootstrapMethods` attribute. To keep the example standalone with no dependency on ASM or JDK internal APIs, the program below writes a small classfile using `DataOutputStream` and uses the public `MethodHandles.lookup().defineClass(byte[])` API available in Java 11.
 
-### 7.1 Những gì chương trình tạo
+### 7.1 What the Program Generates
 
-Class `CondyGenerated263` được tạo trong bộ nhớ với classfile **major 55** (Java 11). Nó có bảy static methods:
+Class `CondyGenerated263` is generated in memory with classfile **major 55** (Java 11). It has seven static methods:
 
-| Method trên class được sinh | BSM đã gắn | Hành vi khi gọi |
+| Method on Generated Class | Attached BSM | Behavior When Called |
 |---|---|---|
-| `nullValue()` | `ConstantBootstraps.nullConstant` | Trả reference `null` |
-| `primitive()` | `ConstantBootstraps.primitiveClass` | Trả `int.class` từ name `"I"` |
-| `enumValue()` | `ConstantBootstraps.enumConstant` | Trả `TimeUnit.DAYS` |
-| `staticFinal()` | `ConstantBootstraps.getStaticFinal` | Trả `Settings.LABEL` qua Class static argument |
-| `invokedValue()` | `ConstantBootstraps.invoke` | Gọi MethodHandle `makeLabel`, nhận string |
-| `custom()` | `CondyClassFileDemo.customBootstrap` | Trả object mới và test **cached identity** |
-| `failure()` | `CondyClassFileDemo.failingBootstrap` | Ném exception, dẫn đến **BootstrapMethodError** và cached failure |
+| `nullValue()` | `ConstantBootstraps.nullConstant` | Returns reference `null` |
+| `primitive()` | `ConstantBootstraps.primitiveClass` | Returns `int.class` from name `"I"` |
+| `enumValue()` | `ConstantBootstraps.enumConstant` | Returns `TimeUnit.DAYS` |
+| `staticFinal()` | `ConstantBootstraps.getStaticFinal` | Returns `Settings.LABEL` via `Class` static argument |
+| `invokedValue()` | `ConstantBootstraps.invoke` | Calls `MethodHandle` `makeLabel`, receives string |
+| `custom()` | `CondyClassFileDemo.customBootstrap` | Returns a new object and tests **cached identity** |
+| `failure()` | `CondyClassFileDemo.failingBootstrap` | Throws exception, causing **`BootstrapMethodError`** and cached failure |
 
-Mỗi method trên được phát sinh bằng cùng mẫu bytecode:
+Each method above is emitted with the same bytecode pattern:
 
 ```text
 ldc_w #constant_pool_index   // opcode 0x13
 areturn                       // opcode 0xb0
 ```
 
-Đoạn `ldc_w` trỏ đến **entry tag 17**, không phải `CONSTANT_String`. Entry đó trỏ tiếp qua `BootstrapMethods` để chọn BSM và static arguments. Chương trình dùng `MethodHandles.lookup().defineClass` để định nghĩa class cùng package với lớp chủ, sau đó reflection gọi từng method. Không có Java field `static final` nào chứa các giá trị condy được sinh.
+`ldc_w` points to a **tag 17 entry**, not a `CONSTANT_String`. That entry points onward through `BootstrapMethods` to select the BSM and static arguments. The program uses `MethodHandles.lookup().defineClass` to define the class in the same package as the host class, then reflection calls each method. No Java `static final` field holds the generated condy values.
 
-Lưu thành **`CondyClassFileDemo.java`**:
+Save as **`CondyClassFileDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -688,14 +688,14 @@ public class CondyClassFileDemo {
 }
 ```
 
-Chạy (không cần `--add-exports` hoặc thư viện ngoài):
+Run (no `--add-exports` or external libraries needed):
 
 ```bash
 javac --release 11 -encoding UTF-8 CondyClassFileDemo.java
 java CondyClassFileDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 class-major=55
@@ -712,229 +712,229 @@ failed-resolution-2=BootstrapMethodError
 failure-bootstrap-calls=1
 ```
 
-**Đọc kết quả theo từng mốc:**
+**Reading the results step by step:**
 
-1. `class-major=55`: classfile dùng phiên bản Java 11, nơi `CONSTANT_Dynamic` bắt đầu được JVM chấp nhận.
-2. `custom-calls-before-first-use=0`: chỉ `defineClass` chưa chạy bootstrap tùy biến của entry `TOKEN`.
-3. Năm kết quả `null-condy` đến `invoke-condy` lần lượt chứng minh các BSM dựng sẵn thực sự được JVM dùng để resolve constant thông qua classfile.
-4. `custom-same-reference=true` chứng minh hai lần gọi method `custom()` cùng tham chiếu tới **một object được chọn và giữ trong runtime constant pool**. Đây không phải hai lần cấp phát object.
-5. `custom-bootstrap-calls=1` là kết quả của **test tuần tự**. Trong test đa luồng chạy đồng thời lần đầu, JDK/JVMS cho phép bootstrap có thể chạy nhiều hơn một lần trước khi chọn một kết quả; không coi 1 là contract của mọi lịch thread.
-6. `failed-resolution-1/2=BootstrapMethodError`: bootstrap ném `IllegalStateException`, resolution chuyển thành lỗi bootstrap ở nơi gọi. Sau thất bại, cùng entry không tự được thử lại.
-7. `failure-bootstrap-calls=1` chứng minh việc lặp lại hai lần **tuần tự** không gọi lại bootstrap thất bại. Đây là trạng thái đã được JVM ghi nhớ cho entry đó.
+1. `class-major=55`: the classfile uses Java 11 version, where `CONSTANT_Dynamic` begins to be accepted by the JVM.
+2. `custom-calls-before-first-use=0`: `defineClass` alone has not run the custom bootstrap of entry `TOKEN`.
+3. The five results `null-condy` through `invoke-condy` sequentially prove the built-in BSMs are genuinely used by the JVM to resolve constants via the classfile.
+4. `custom-same-reference=true` proves two calls to `custom()` return references to **the same object selected and retained in the runtime constant pool**. This is not two object allocations.
+5. `custom-bootstrap-calls=1` is the result of **sequential testing**. In a multithreaded test running first-use concurrently, the JDK/JVMS permits the bootstrap to run more than once before picking one result; do not treat 1 as a contract for all thread schedules.
+6. `failed-resolution-1/2=BootstrapMethodError`: the bootstrap threw `IllegalStateException`, and resolution turned it into a bootstrap error at the call site. After failure, the same entry is not automatically retried.
+7. `failure-bootstrap-calls=1` proves repeating the call twice **sequentially** does not re-invoke the failed bootstrap. This is the state remembered by the JVM for that entry.
 
-### 7.2 Phân tích cấu trúc class file trong demo
+### 7.2 Analyzing the Class File Structure in the Demo
 
-`ClassFile.entry(...)` thêm phần tử CP và trả index **bắt đầu từ 1**. `ClassFile.bootstrap(...)` thêm một mục trong `BootstrapMethods` và trả index **bắt đầu từ 0**. Đây là một chỗ dễ tạo lỗi lệch một đơn vị:
+`ClassFile.entry(...)` adds a CP item and returns a **1-based** index. `ClassFile.bootstrap(...)` adds an entry to `BootstrapMethods` and returns a **0-based** index. This is an easy spot for off-by-one errors:
 
 ```text
 constant_pool indexes:        1, 2, 3, ...
 BootstrapMethods array index: 0, 1, 2, ...
 ```
 
-`methodRef(owner,name,descriptor)` tạo `CONSTANT_Methodref`; `staticHandle` gắn MethodHandle kind **6 = REF_invokeStatic**; `dynamic` tạo tag **17** chứa index tới bootstrap và NameAndType; `method` sinh code ngắn `ldc_w + areturn`.
+`methodRef(owner,name,descriptor)` creates a `CONSTANT_Methodref`; `staticHandle` attaches `MethodHandle` kind **6 = REF_invokeStatic**; `dynamic` creates tag **17** holding the bootstrap index and `NameAndType`; `method` emits short `ldc_w + areturn` code.
 
-`BootstrapMethods` là attribute **cấp class**, không phải attribute riêng của mỗi method. Dữ liệu của attribute là `u2 num_bootstrap_methods` theo sau các record chứa `u2 bootstrap_method_ref`, `u2 num_bootstrap_arguments` và danh sách CP indices cho static arguments.
+`BootstrapMethods` is a **class-level** attribute, not a per-method attribute. Its payload is `u2 num_bootstrap_methods` followed by records holding `u2 bootstrap_method_ref`, `u2 num_bootstrap_arguments`, and the list of CP indices for static arguments.
 
-Với `getStaticFinal`, demo truyền `Settings.class` làm **một static argument** từ `CONSTANT_Class`. Với `invoke`, static argument là `CONSTANT_MethodHandle` trỏ tới `makeLabel()`. Đây là cách một bytecode generator lắp được những constant tùy biến mà không cần định nghĩa bootstrap Java riêng cho từng pattern.
+For `getStaticFinal`, the demo passes `Settings.class` as **a static argument** from `CONSTANT_Class`. For `invoke`, the static argument is a `CONSTANT_MethodHandle` pointing to `makeLabel()`. This is how a bytecode generator assembles custom constants without defining a separate Java bootstrap per pattern.
 
-**Lưu ý phạm vi của byte writer:** classfile assembler viết tay này chỉ dùng để **giải thích cơ chế và kiểm thử**: cố ý không hỗ trợ toàn bộ UTF-8 modified, exception table, stack map frames phức tạp, interface, annotation, module metadata hay trường hợp classfile sản phẩm. Không đưa nó thành bytecode framework production. Dùng bytecode library được duy trì, hiểu classfile level và có test verifier phù hợp; tránh `jdk.internal.org.objectweb.asm` vì không phải API công khai.
+**Scope note on the byte writer:** this hand-written classfile assembler is strictly for **explaining the mechanism and testing**: it intentionally omits full modified UTF-8, exception tables, complex stack map frames, interfaces, annotations, module metadata, or production classfile cases. Do not turn it into a production bytecode framework. Use a maintained bytecode library that understands the classfile level and has proper verifier tests; avoid `jdk.internal.org.objectweb.asm` as it is not a public API.
 
-### 7.3 Vì sao không thể thay demo bằng static final?
+### 7.3 Why Can't the Demo Be Replaced by `static final`?
 
-`static final String LABEL = "ready";` thường được Java compiler biểu diễn như compile-time constant và có thể được inline. Nó **không đồng nghĩa** ConstantDynamic. Demo tự tạo `CONSTANT_Dynamic` trong pool để JVM gọi bootstrap đúng lúc resolution. Vì vậy việc quan sát `CondyClassFileDemo` là kiểm thử trực tiếp tính năng **JEP 309**, không phải chỉ ví dụ method helper giả lập.
+`static final String LABEL = "ready";` is typically represented by the Java compiler as a compile-time constant and may be inlined. It is **not synonymous** with `ConstantDynamic`. The demo explicitly constructs `CONSTANT_Dynamic` in the pool so the JVM invokes the bootstrap at resolution time. Thus observing `CondyClassFileDemo` directly tests the **JEP 309** feature, not merely a simulated helper method.
 
-### 7.4 Liên hệ với class loader
+### 7.4 Relationship with Class Loaders
 
-`defineClass` gắn class được phát sinh với lookup/package/module context được phép. Hai class khác nhau hoặc hai class loader khác nhau có **runtime constant pool riêng**, nên “cache một constant” không phải “một singleton toàn bộ JVM”. Đừng dùng Condy làm nơi cất token/secret theo suy đoán vì value vẫn có thể tồn tại dài bằng vòng đời class loader.
+`defineClass` binds the generated class to the permitted lookup/package/module context. Two different classes or two different class loaders have **separate runtime constant pools**, so "caching a constant" is not "a JVM-wide singleton". Never use condy as a place to stash tokens/secrets assuming anything else, since the value can persist for the lifetime of the class loader.
 
-## 8. Những lỗi và ngoại lệ thường gặp
+## 8. Common Errors and Exceptions
 
-| Tình huống | Nguyên nhân gốc | Điều cần làm |
+| Situation | Root Cause | Action Required |
 |---|---|---|
-| `nullConstant` với `int.class` | Primitive không nhận null | Dùng reference descriptor hoặc kiểu khác |
-| `primitiveClass` với `"int"` | Sai field descriptor | Dùng `"I"`, `"J"`, ... theo JVMS |
-| `primitiveClass` yêu cầu result không phải `Class.class` | Type contract sai | Dùng descriptor `Ljava/lang/Class;` |
-| `enumConstant` với tên sai | Enum constant không tồn tại/case sai | Dùng tên constant chính xác |
-| `getStaticFinal` field không tồn tại | Tên/declaringClass/field type không khớp | Kiểm tra type descriptor và owner |
-| `getStaticFinal` field không `final` | BSM chỉ nhận field `static final` | Dùng VarHandle hoặc code đọc field theo nghiệp vụ |
-| `getStaticFinal` field không truy cập được | Lookup thiếu quyền | Tôn trọng module/package access, không phá encapsulation |
-| `invoke` với sai tham số | Handle không thích nghi kiểu/số đối số | Kiểm tra MethodType và static args |
-| `fieldVarHandle` dùng owner/type sai | Không tìm được field đúng | Kiểm tra declaring class và field descriptor |
-| `staticFieldVarHandle` dùng instance field | Sai hình thức truy cập | Dùng `fieldVarHandle` cho instance field |
-| `arrayVarHandle` không phải array class | Sai kind | Truyền array Class, ví dụ `int[].class` |
-| Condy trả object không tương thích descriptor | JVM type validation fail | BSM trả đúng kiểu yêu cầu |
-| BSM ném RuntimeException | Resolution failure, thường `BootstrapMethodError` | Sửa bootstrap; không mong retry tự động cùng CP entry |
-| Bootstrap recursion/self-reference | Chu trình resolution | Bỏ vòng phụ thuộc giữa dynamic constants |
-| Nạp classfile 55 trên JVM trước Java 11 | Version không được hỗ trợ | Chạy trên Java 11+ |
-| Coi mọi bootstrap chạy một lần tuyệt đối | Race first-use có thể gọi nhiều BSM | Thiết kế side effects idempotent/an toàn |
-| Giá trị condy là mutable object | Cached reference không đồng nghĩa immutable state | Trả immutable object hoặc kiểm soát ownership |
-| Lưu state theo singleton BSM | Reuse giữa nhiều classloader gây nhầm cache | Gắn ownership theo runtime context |
+| `nullConstant` with `int.class` | Primitives cannot take null | Use a reference descriptor or another type |
+| `primitiveClass` with `"int"` | Wrong field descriptor | Use `"I"`, `"J"`, ... per JVMS |
+| `primitiveClass` requests result other than `Class.class` | Type contract violation | Use descriptor `Ljava/lang/Class;` |
+| `enumConstant` with wrong name | Missing enum constant / wrong case | Use exact constant name |
+| `getStaticFinal` missing field | Name/`declaringClass`/field type mismatch | Check type descriptor and owner |
+| `getStaticFinal` non-`final` field | BSM only accepts `static final` fields | Use `VarHandle` or regular field-reading code |
+| `getStaticFinal` inaccessible field | Lookup lacks permission | Respect module/package access; do not break encapsulation |
+| `invoke` with wrong arguments | Handle cannot adapt argument types/count | Check `MethodType` and static args |
+| `fieldVarHandle` wrong owner/type | Target field not found | Check declaring class and field descriptor |
+| `staticFieldVarHandle` on instance field | Wrong access form | Use `fieldVarHandle` for instance fields |
+| `arrayVarHandle` with non-array class | Wrong kind | Pass an array `Class`, e.g., `int[].class` |
+| Condy returns object incompatible with descriptor | JVM type validation fails | BSM must return the requested type |
+| BSM throws `RuntimeException` | Resolution failure, typically `BootstrapMethodError` | Fix bootstrap; do not expect auto-retry on same CP entry |
+| Bootstrap recursion / self-reference | Resolution cycle | Remove circular dependencies among dynamic constants |
+| Loading classfile 55 on pre-Java 11 JVM | Unsupported version | Run on Java 11+ |
+| Assuming every bootstrap strictly runs once | Concurrent first-use can invoke multiple BSMs | Design idempotent/safe side effects |
+| Condy value is a mutable object | Cached reference does not mean immutable state | Return immutable objects or control ownership |
+| Storing state in a BSM singleton | Reuse across classloaders causes cache mix-up | Bind ownership to runtime context |
 
-### 8.1 Xử lý lỗi của JVM
+### 8.1 JVM Error Handling
 
-Nếu bootstrap ném một exception không phải `Error`, JVM có thể bọc nó thành `BootstrapMethodError` theo luật resolution. Nếu lỗi đã là subclass `Error`, nó có thể được ném theo loại lỗi đó. Các lỗi resolution ban đầu khác cũng tuân theo quy tắc JVMS; **không** viết catch chỉ dựa vào một loại exception Java duy nhất cho mọi lỗi classfile.
+If a bootstrap throws a non-`Error` exception, the JVM may wrap it into `BootstrapMethodError` per resolution rules. If the thrown error already subclasses `Error`, it may be thrown directly as that error kind. Other initial resolution errors also follow JVMS rules; do **not** write a catch block relying on a single Java exception class for every classfile error.
 
-Điều quan trọng hơn là tính **ổn định của lỗi đã resolve**: nếu bootstrap đầu tiên lỗi, các lần sử dụng cùng entry symbolic reference tiếp theo tiếp tục thất bại, không “tự chữa” vì biến môi trường hoặc file cấu hình vừa thay đổi. Đó là lý do các BSM nên được thiết kế ổn định và giảm phụ thuộc vào điều kiện tạm thời.
+Even more importantly, note the **persistence of a resolved error**: if the first bootstrap fails, subsequent uses of that same symbolic reference entry continue to fail, rather than "self-healing" simply because an environment variable or config file changed. That is why BSMs should be designed stably with minimal dependence on transient conditions.
 
-### 8.2 Security và access control
+### 8.2 Security and Access Control
 
-`MethodHandles.Lookup` mô tả context của class đang resolve, bao gồm quyền truy cập. Bootstrap không được tùy ý bypass private fields, module boundaries hoặc export policy. Mọi input từ bên ngoài tới bytecode generator phải được validate: class owner, descriptor, bootstrap method handle, args, recursion depth và tổng kích thước classfile.
+`MethodHandles.Lookup` describes the resolving class's context, including access privileges. A bootstrap must not arbitrarily bypass private fields, module boundaries, or export policies. All external inputs to a bytecode generator must be validated: class owner, descriptor, bootstrap method handle, args, recursion depth, and total classfile size.
 
-Đừng dùng `ConstantBootstraps.invoke` gọi method handle có tác dụng phụ quan trọng như remote I/O, tạo phiên đăng nhập hoặc ghi sổ kế toán. Lỗi resolution được cache; concurrent first-use có thể gọi dư; và việc chạy bootstrap xảy ra trong đường tải hằng số, có thể làm request latency khó dự đoán.
+Never use `ConstantBootstraps.invoke` to call a method handle with significant side effects like remote I/O, session creation, or ledger writes. Resolution errors are cached; concurrent first-use can make extra calls; and bootstrap execution happens on the constant-loading path, making request latency unpredictable.
 
-## 9. Chọn built-in bootstrap nào trong tình huống thực tế?
+## 9. Which Built-in Bootstrap Should You Choose in Practice?
 
-| Nhu cầu của tool/runtime | Bootstrap nên cân nhắc | Lý do |
+| Tool / Runtime Need | Bootstrap to Consider | Reason |
 |---|---|---|
-| Typed null constant trong CP | `nullConstant` | Trả null reference theo descriptor |
-| Primitive `Class` mirror khi name có descriptor | `primitiveClass` | Tránh tự xây dispatcher nhận chữ `I`/`J` |
-| Enum constant theo symbolic name | `enumConstant` | Kiểm tra type + tên enum |
-| Giá trị public/protected accessible `static final` | `getStaticFinal` | Resolution theo field, access check |
-| Kết quả factory MethodHandle | `invoke` | Tạo value một lần theo condy result |
-| Cached handle đến instance field | `fieldVarHandle` | Giữ handle, field value vẫn động |
-| Cached handle đến static field | `staticFieldVarHandle` | Tránh lặp lookup khi thực sự cần handle |
-| Cached handle đến phần tử mảng | `arrayVarHandle` | Dùng handle theo component type |
-| Constant phức tạp chưa được built-in hỗ trợ | Custom bootstrap (rất thận trọng) | Kiểm soát output type, caching, side effects |
+| Typed null constant in CP | `nullConstant` | Returns null reference per descriptor |
+| Primitive `Class` mirror when name has descriptor | `primitiveClass` | Avoids building a custom `"I"`/`"J"` dispatcher |
+| Enum constant by symbolic name | `enumConstant` | Checks enum type + name |
+| Public/protected accessible `static final` value | `getStaticFinal` | Field-based resolution, access checks |
+| Result of a factory `MethodHandle` | `invoke` | Produces value once per condy result |
+| Cached handle to an instance field | `fieldVarHandle` | Caches handle; field value stays live |
+| Cached handle to a static field | `staticFieldVarHandle` | Avoids repeated lookups when handle is genuinely needed |
+| Cached handle to array elements | `arrayVarHandle` | Uses handle by component type |
+| Complex constant unsupported by built-ins | Custom bootstrap (very carefully) | Control output type, caching, side effects |
 
-Với ứng dụng nghiệp vụ thông thường, viết `TimeUnit.SECONDS`, `Integer.MAX_VALUE`, `Class<?> cls = int.class` hoặc gọi method bình thường thường rõ ràng hơn. `CONSTANT_Dynamic` đáng học khi làm **bytecode weaving, compilers, code generation, dynamic-language runtime, ahead-of-time tooling** hoặc debug classfile hiện đại.
+In ordinary business applications, writing `TimeUnit.SECONDS`, `Integer.MAX_VALUE`, `Class<?> cls = int.class`, or calling ordinary methods is usually clearer. `CONSTANT_Dynamic` is worth learning for **bytecode weaving, compilers, code generation, dynamic-language runtimes, ahead-of-time tooling**, or debugging modern classfiles.
 
-Nếu codebase chỉ cần một `MethodHandle` hoặc `VarHandle` cho field thông thường, có thể gọi `MethodHandles.lookup().findVarHandle`/`findStaticVarHandle` ngay trong Java source mà không tạo condy.
+If a codebase simply needs a `MethodHandle` or `VarHandle` for an ordinary field, it can call `MethodHandles.lookup().findVarHandle`/`findStaticVarHandle` directly in Java source without creating condy.
 
-## 10. Hiệu năng, cache và side effects
+## 10. Performance, Caching, and Side Effects
 
-**Không có đảm bảo “condy luôn nhanh hơn static field”.** Có chi phí resolution lần đầu, bootstrap invocation và kiểm tra kiểu; sau đó JVM có thể sử dụng cached value. Lợi ích cần benchmark ở bối cảnh compiler/runtime thật.
+**There is no guarantee that "condy is always faster than a static field".** There is first-time resolution, bootstrap invocation, and type-checking overhead; afterward, the JVM can use the cached value. Any benefit must be benchmarked in the real compiler/runtime context.
 
-Phân biệt:
+Distinguish:
 
-- **Lazy linking**: bootstrap được gọi khi constant cần dùng, không phải eager init tất cả.
-- **Cache result**: cùng entry resolved có giá trị dùng lại.
-- **Cache error**: lỗi resolution cũng được duy trì theo luật JVM.
-- **Concurrency**: trước khi chọn result thắng, có thể có nhiều bootstrap calls. Không dùng BSM làm once-only business side effect.
-- **Mutability**: cached `VarHandle` hay mutable reference vẫn có thể quan sát/thay đổi state, không phải “deep immutable”.
-- **Class-loader scope**: mỗi class có runtime pool riêng; đừng nhầm cache theo caller hoặc theo class loader là toàn JVM.
+- **Lazy linking**: the bootstrap runs when the constant is needed, not eager init of everything.
+- **Result caching**: the same resolved entry reuses its value.
+- **Error caching**: resolution errors are also retained per JVM rules.
+- **Concurrency**: before a winning result is chosen, multiple bootstrap calls can happen. Never use a BSM for once-only business side effects.
+- **Mutability**: a cached `VarHandle` or mutable reference can still observe/mutate state; it is not "deeply immutable".
+- **Class-loader scope**: each class has its own runtime pool; do not mistake per-caller or per-classloader caching for JVM-wide caching.
 
-Nếu constant phụ thuộc thời gian, config live, network hoặc secret quay vòng, việc cache đến hết vòng đời class loader có thể tạo **stale state**. Trong trường hợp đó, field/service lookup thông thường với quản lý lifecycle rõ có thể phù hợp hơn condy.
+If a constant depends on time, live config, network, or rotating secrets, caching for the lifetime of the class loader can produce **stale state**. In such cases, an ordinary field/service lookup with explicit lifecycle management fits better than condy.
 
-### 10.1 Có thể ghép bootstrap lồng nhau?
+### 10.1 Can Bootstraps Be Nested?
 
-Có. `BootstrapMethods.bootstrap_arguments[]` có thể chứa entry loadable `CONSTANT_Dynamic` khác; JVM cần resolve các static arguments đó trước khi bootstrap bên ngoài được gọi. Điều này cho phép tạo graph hằng số có cấu trúc, nhưng phụ thuộc vòng/cycle gây lỗi resolution. Hạn chế nesting nếu không cần; thêm các test phát hiện recursion và thiếu type.
+Yes. `BootstrapMethods.bootstrap_arguments[]` can contain another loadable `CONSTANT_Dynamic` entry; the JVM must resolve those static arguments before invoking the outer bootstrap. This allows constructing structured constant graphs, though cyclic dependencies cause resolution failure. Avoid nesting when unnecessary; add tests to catch recursion and type mismatches.
 
-### 10.2 Debug cơ chế
+### 10.2 Debugging the Mechanism
 
-Khi có classfile thật trên disk, dùng `javap -v SomeClass.class` để xem `Constant pool`, tag `Dynamic`, `BootstrapMethods` và code `ldc`. Trong demo thứ hai, class được tạo **trong bộ nhớ**, nên không tự có file `CondyGenerated263.class` trên disk để chạy `javap -v`. Nếu muốn thử inspect, bạn có thể điều chỉnh demo ghi `classFile` ra file trong thư mục test trước `defineClass`; đừng nhầm file đó với class nguồn do `javac` sinh.
+When a real classfile exists on disk, use `javap -v SomeClass.class` to view `Constant pool`, `Dynamic` tags, `BootstrapMethods`, and `ldc` code. In the second demo, the class is generated **in memory**, so there is no `CondyGenerated263.class` file on disk automatically for `javap -v`. To inspect it, you can modify the demo to write `classFile` to a file in a test directory before `defineClass`; do not confuse that file with a source class emitted by `javac`.
 
-Không tự giả định code Java:
+Do not assume Java code:
 ```java
 static final String X = compute();
 ```
-sẽ tạo `CONSTANT_Dynamic`. Kiểm tra bằng `javap -v`; cơ chế khởi tạo field bình thường thường liên quan `<clinit>`, không phải tag17.
+creates `CONSTANT_Dynamic`. Verify with `javap -v`; ordinary field initialization typically involves `<clinit>`, not tag 17.
 
-## 11. Kiểm thử và QA
+## 11. Testing and QA
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 |---|---|
-| null của reference | `nullConstant` trả null |
-| null của primitive | Bị từ chối rõ |
-| primitive descriptor `I` | Trả `int.class` |
-| Enum name chính xác | Trả đúng enum constant |
-| Enum không tồn tại | `IllegalArgumentException` ở lời gọi trực tiếp |
-| Static final field | Trả đúng giá trị |
-| Field không final | Bị từ chối |
-| MethodHandle invocation | Trả result đúng kiểu |
-| Instance VarHandle | Lấy/set instance field |
-| Static VarHandle | Lấy/set static field |
-| Array VarHandle | Lấy/set array element |
-| Classfile major 55 | Loader hiểu tag17 |
-| Condy null/primitive/enum/staticFinal/invoke | Built-in bootstrap được gọi bởi JVM thật |
-| Lazy custom bootstrap | Counter chưa tăng trước first-use |
-| Cached result | Hai `ldc` cùng CP entry trả cùng reference |
-| Failure caching | Hai lần truy cập cùng entry báo lỗi, không gọi lại bootstrap trong test tuần tự |
-| Type mismatch | Bootstrap trả không phù hợp field descriptor thì resolution thất bại |
-| Missing BSM | Bytecode không có BootstrapMethods hợp lệ thì verifier/linkage lỗi |
-| Recursive static arguments | Có đường báo lỗi rõ, không treo vô hạn |
-| Multiple threads first-use | Không dựa vào exactly-once side effects |
-| Classloader isolation | Hai class/loader có runtime pools riêng |
+| `null` for reference | `nullConstant` returns `null` |
+| `null` for primitive | Explicitly rejected |
+| Primitive descriptor `I` | Returns `int.class` |
+| Exact enum name | Returns the right enum constant |
+| Nonexistent enum | `IllegalArgumentException` on direct call |
+| `static final` field | Returns the right value |
+| Non-`final` field | Rejected |
+| `MethodHandle` invocation | Returns properly typed result |
+| Instance `VarHandle` | Gets/sets instance field |
+| Static `VarHandle` | Gets/sets static field |
+| Array `VarHandle` | Gets/sets array element |
+| Classfile major 55 | Loader accepts tag 17 |
+| Condy null/primitive/enum/staticFinal/invoke | Built-in bootstraps invoked by real JVM |
+| Lazy custom bootstrap | Counter has not incremented before first-use |
+| Cached result | Two `ldc`s of same CP entry return same reference |
+| Failure caching | Two accesses to same entry fail without re-calling bootstrap in sequential test |
+| Type mismatch | Bootstrap returning type incompatible with field descriptor fails resolution |
+| Missing BSM | Bytecode lacking valid `BootstrapMethods` fails verifier/linkage |
+| Recursive static arguments | Clean error path, does not hang indefinitely |
+| Multiple threads first-use | Does not rely on exactly-once side effects |
+| Classloader isolation | Two classes/loaders have independent runtime pools |
 
-Trong demo, `BOOTSTRAP_CALLS == 1` ở đường tuần tự là một quan sát có chủ đích, không phải hợp đồng concurrency. Test sản phẩm nên chạy thêm case đồng thời với latch, nhưng **không** assert “BSM phải chạy đúng một lần” dưới race.
+In the demo, `BOOTSTRAP_CALLS == 1` on the sequential path is an intentional observation, not a concurrency contract. Production tests should also run concurrent cases with a latch, yet must **not** assert "the BSM must run strictly once" under a race.
 
-## 12. Những hiểu nhầm hay gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| `ConstantBootstraps` là cú pháp mới cho `const` | Không; nó là utility bootstrap method công khai cho classfile condy |
-| `CONSTANT_Dynamic` giống `invokedynamic` | Condy tạo giá trị; indy tạo CallSite |
-| Gọi `nullConstant` trực tiếp đã tạo condy | Không; phải có entry tag17/BootstrapMethods để JVM resolve/cache |
-| Condy nghĩa tính lại mỗi `ldc` | Không; result đã resolve được cache |
-| BSM luôn chạy đúng một lần | Có thể bị gọi nhiều lần dưới concurrent resolution |
-| BSM thất bại sẽ retry lần sau | Resolution error được ghi nhớ |
-| `name` luôn không quan trọng | enum/field BSM phụ thuộc name; một số BSM mới bỏ qua |
-| `type` của condy là `MethodType` | Đây là `Class<?>` theo field descriptor |
-| `getStaticFinal` đọc mọi field static | Yêu cầu `static final` |
-| VarHandle constant làm field bất biến | Cache handle, **không** freeze field value |
-| Có thể dùng `Class<?>` tùy ý thay primitive descriptor | `primitiveClass` cần name dạng `I`, `J`... |
-| `getStaticFinal` có thể bypass private access | Lookup vẫn chịu kiểm tra quyền |
-| Field descriptor và bootstrap method descriptor là một | Chúng là hai mô tả khác nhau |
-| Dùng `jdk.internal.org.objectweb.asm` là giải pháp ổn định | Đây là API nội bộ, không được cam kết tương thích |
-| Runtime Java 10 dùng được classfile 55 | Không, yêu cầu Java 11+ |
-| Classfile byte writer minh họa nên dùng ngay ở production | Không, cần parser/writer chuẩn, validation, tooling duy trì |
-| Dùng cache condy để giữ config động an toàn | Có thể stale, khó reload; cần lifecycle đúng |
-| Mọi method ConstantBootstraps trong JDK mới đều có ở Java 11 | Phải kiểm tra chính xác Javadoc/`--release 11` |
+| `ConstantBootstraps` is new syntax for `const` | No; it is a public bootstrap-method utility class for condy classfiles |
+| `CONSTANT_Dynamic` is identical to `invokedynamic` | Condy produces a value; indy produces a `CallSite` |
+| Calling `nullConstant` directly already creates condy | No; a tag 17 / `BootstrapMethods` entry is needed for JVM resolution/caching |
+| Condy means recomputing on every `ldc` | No; the resolved result is cached |
+| A BSM always runs strictly once | It can be invoked multiple times under concurrent resolution |
+| A failing BSM retries next time | Resolution errors are recorded |
+| `name` never matters | Enum/field BSMs depend on `name`; some other BSMs ignore it |
+| Condy's `type` is `MethodType` | It is `Class<?>` from the field descriptor |
+| `getStaticFinal` reads any static field | Requires `static final` |
+| A `VarHandle` constant makes the field immutable | Caches the handle, **does not** freeze the field value |
+| Any `Class<?>` can replace primitive descriptors | `primitiveClass` requires names like `"I"`, `"J"`, ... |
+| `getStaticFinal` can bypass private access | `Lookup` still undergoes access checks |
+| Field descriptor and bootstrap method descriptor are the same | They are two distinct descriptors |
+| Using `jdk.internal.org.objectweb.asm` is a stable solution | It is an internal API with no compatibility guarantee |
+| A Java 10 runtime can use classfile 55 | No; Java 11+ is required |
+| The illustrative classfile byte writer is production-ready | No; a standard parser/writer, validation, and maintained tooling are required |
+| Using condy cache is safe for dynamic config | Can become stale, hard to reload; proper lifecycle management is needed |
+| Every `ConstantBootstraps` method in newer JDKs exists in Java 11 | Always verify against exact Javadoc / `--release 11` |
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Self-Practice Exercises with Answers
 
-**Bài 1.** `CONSTANT_Dynamic` có constant pool tag nào, class file major nào lần đầu hỗ trợ?  
-**Đáp án:** tag `17` và classfile major `55` (Java 11).
+**Exercise 1.** What constant pool tag does `CONSTANT_Dynamic` have, and which class-file major version first supports it?  
+**Answer:** tag `17` and classfile major `55` (Java 11).
 
-**Bài 2.** JVM truyền ba tham số nào cho bootstrap của condy?  
-**Đáp án:** `MethodHandles.Lookup` của caller, `String name` của NameAndType, `Class<?> type` từ field descriptor; sau đó là static arguments nếu có.
+**Exercise 2.** What three parameters does the JVM pass to a condy bootstrap?  
+**Answer:** caller's `MethodHandles.Lookup`, `String name` from `NameAndType`, `Class<?> type` from the field descriptor; followed by static arguments if any.
 
-**Bài 3.** Dùng `primitiveClass(lookup,"I",Class.class)` nhận kết quả gì?  
-**Đáp án:** `int.class`. Tên `"int"` không phải primitive field descriptor hợp lệ cho bootstrap này.
+**Exercise 3.** What result is returned by `primitiveClass(lookup,"I",Class.class)`?  
+**Answer:** `int.class`. The name `"int"` is not a valid primitive field descriptor for this bootstrap.
 
-**Bài 4.** Có thể dùng `nullConstant` để tạo hằng `int` bằng 0 không?  
-**Đáp án:** không. `nullConstant` trả null cho reference type; với primitive type sẽ bị từ chối.
+**Exercise 4.** Can `nullConstant` be used to create an `int` constant equal to `0`?  
+**Answer:** no. `nullConstant` returns `null` for reference types; primitive types are rejected.
 
-**Bài 5.** `enumConstant(lookup,"SECONDS",TimeUnit.class)` khác gì `TimeUnit.valueOf("SECONDS")`?  
-**Đáp án:** đều định danh enum constant, nhưng `enumConstant` có chữ ký bootstrap phục vụ condy; dùng trực tiếp trong Java không tự tạo dynamic constant.
+**Exercise 5.** How does `enumConstant(lookup,"SECONDS",TimeUnit.class)` differ from `TimeUnit.valueOf("SECONDS")`?  
+**Answer:** both identify the enum constant, yet `enumConstant` has the bootstrap signature serving condy; calling it directly in Java does not create a dynamic constant.
 
-**Bài 6.** Trong `getStaticFinal` dạng đầy đủ, tham số `declaringClass` dùng để làm gì?  
-**Đáp án:** chỉ định class khai báo field `static final` được tìm theo tên và type. Nếu field không tồn tại/không final/không được truy cập, có lỗi thích hợp.
+**Exercise 6.** In the full form of `getStaticFinal`, what is the `declaringClass` parameter for?  
+**Answer:** specifies the class declaring the `static final` field to look up by name and type. If the field is missing, non-final, or inaccessible, the appropriate error occurs.
 
-**Bài 7.** `fieldVarHandle` resolve thành condy một lần, field được set từ 7 sang 13. `VarHandle.get` lần sau đọc gì?  
-**Đáp án:** đọc giá trị field hiện tại `13`; cache giữ **handle reference**, không phải snapshot số 7.
+**Exercise 7.** `fieldVarHandle` resolves as condy once, and the field is set from `7` to `13`. What does a subsequent `VarHandle.get` read?  
+**Answer:** it reads the current field value `13`; the cache retains the **handle reference**, not a snapshot of `7`.
 
-**Bài 8.** Bootstrap custom trả object mới mỗi lần được gọi. Hai `ldc` của cùng resolved CP entry cho hai object khác nhau không?  
-**Đáp án:** sau resolution thành công, chúng dùng cùng giá trị đã được JVM chọn/cache. Dưới race có thể có nhiều bootstrap executions ban đầu, nhưng JVM chọn một kết quả.
+**Exercise 8.** A custom bootstrap returns a new object on each call. Do two `ldc`s of the same resolved CP entry yield two different objects?  
+**Answer:** after successful resolution, they use the exact same value selected/cached by the JVM. Under a race there can be multiple initial bootstrap executions, yet the JVM picks one result.
 
-**Bài 9.** Bootstrap ném `IllegalStateException` trong lần resolve đầu, caller sẽ thấy điều gì?  
-**Đáp án:** resolution thường tạo `BootstrapMethodError` bọc exception; các lần dùng tiếp entry đó tiếp tục lỗi, không gọi lại bootstrap ở đường tuần tự.
+**Exercise 9.** The bootstrap throws `IllegalStateException` on first resolution; what will callers observe?  
+**Answer:** resolution typically produces `BootstrapMethodError` wrapping the exception; subsequent uses of that entry continue failing without re-invoking the bootstrap sequentially.
 
-**Bài 10.** Muốn đặt Long value kiểu `J` vào stack bằng condy thì nên dùng `ldc_w` hay `ldc2_w`?  
-**Đáp án:** `ldc2_w` cho hai-slot `long/double` dynamic constant.
+**Exercise 10.** To push a `Long` value of type `J` onto the stack via condy, should you use `ldc_w` or `ldc2_w`?  
+**Answer:** `ldc2_w` for two-slot `long`/`double` dynamic constants.
 
-**Bài 11.** Có thể dùng static argument là một condy khác không?  
-**Đáp án:** có. JVM resolve nested dynamic constant trước khi gọi bootstrap chứa argument đó; phải tránh chu trình resolution.
+**Exercise 11.** Can a static argument be another condy?  
+**Answer:** yes. The JVM resolves nested dynamic constants before invoking the bootstrap containing that argument; resolution cycles must be avoided.
 
-**Bài 12.** `ConstantBootstraps.invoke` có thể gọi một method handle tạo secret token khi bootstrap không?  
-**Đáp án:** về mặt kỹ thuật có thể gọi method handle phù hợp, nhưng **không nên** coi condy là nơi giữ secret hoặc chạy side effect quan trọng; resolution có thể cạnh tranh và giá trị cache dài theo classloader.
+**Exercise 12.** Can `ConstantBootstraps.invoke` invoke a method handle that creates a secret token during bootstrap?  
+**Answer:** technically it can invoke a suitable method handle, yet you **should not** treat condy as a place to store secrets or run important side effects; resolution can race and the value remains cached for the classloader's lifetime.
 
-**Bài 13.** Vì sao ứng dụng Java bình thường thường không nên dùng condy để thay enum literal?  
-**Đáp án:** compiler/runtime tầng thấp mới cần tính năng phát sinh bytecode; `TimeUnit.SECONDS` trực tiếp rõ, dễ bảo trì và không có chi phí/linkage phức tạp.
+**Exercise 13.** Why should ordinary Java applications typically not use condy to replace enum literals?  
+**Answer:** low-level compilers/runtimes need bytecode emission features; writing `TimeUnit.SECONDS` directly is clear, maintainable, and avoids complex linkage overhead.
 
-**Bài 14.** Bạn viết `static final String LABEL = "ready";` rồi chạy `javap -v` nhưng không có tag17. Có bất thường không?  
-**Đáp án:** không. Java source field constant bình thường không buộc compiler phát sinh `CONSTANT_Dynamic`.
+**Exercise 14.** You write `static final String LABEL = "ready";`, run `javap -v`, and see no tag 17. Is that abnormal?  
+**Answer:** no. Ordinary Java source field constants do not require the compiler to emit `CONSTANT_Dynamic`.
 
-## 14. Tài liệu chuẩn
+## 14. Official References
 
-- [Java SE 11 — ConstantBootstraps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/ConstantBootstraps.html): bảng phương thức có sẵn, chữ ký, kiểu và lỗi.
-- [Java SE 11 — java.lang.invoke package](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/package-summary.html): resolution và bootstrap invocation, concurrency/cache/error.
-- [Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access control, `defineClass`, method/VarHandle lookup.
-- [Java SE 11 — MethodHandle](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandle.html): adaptation và invocation.
-- [Java SE 11 — VarHandle](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/VarHandle.html): get/set, atomic access modes và memory semantics.
-- [JVMS SE 11 — `4.4.10`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.4.10): cấu trúc `CONSTANT_Dynamic_info`.
+- [Java SE 11 — ConstantBootstraps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/ConstantBootstraps.html): table of built-in methods, signatures, types, and errors.
+- [Java SE 11 — java.lang.invoke package](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/package-summary.html): resolution and bootstrap invocation, concurrency/caching/errors.
+- [Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access control, `defineClass`, method/`VarHandle` lookup.
+- [Java SE 11 — MethodHandle](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandle.html): adaptation and invocation.
+- [Java SE 11 — VarHandle](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/VarHandle.html): get/set, atomic access modes, and memory semantics.
+- [JVMS SE 11 — `4.4.10`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.4.10): structure of `CONSTANT_Dynamic_info`.
 - [JVMS SE 11 — `4.7.23`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.23): `BootstrapMethods` attribute.
-- [JVMS SE 11 — `5.4.3.6`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3.6): dynamic constant/call-site resolution, failure và caching.
-- [JVMS SE 11 — `6.5 ldc family`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-6.html#jvms-6.5.ldc): cách load constant.
-- [JEP 309 — Dynamic Class-File Constants](https://openjdk.org/jeps/309): bối cảnh và mục tiêu bổ sung condy cho Java 11.
+- [JVMS SE 11 — `5.4.3.6`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3.6): dynamic constant/call-site resolution, failures, and caching.
+- [JVMS SE 11 — `6.5 ldc family`](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-6.html#jvms-6.5.ldc): how constants are loaded.
+- [JEP 309 — Dynamic Class-File Constants](https://openjdk.org/jeps/309): background and motivation for adding condy to Java 11.
 
-**Kết luận:** `ConstantBootstraps` là tập bootstrap dựng sẵn **thực sự có trên Java 11** để JVM có thể resolve `CONSTANT_Dynamic` thành null, primitive `Class` mirror, enum, field constant, factory result hoặc VarHandle. Giá trị được JVM chọn sẽ được cache theo constant-pool entry; lỗi resolve cũng có tính ổn định. Với code ứng dụng, ưu tiên cú pháp Java rõ ràng; với compiler/bytecode tooling, hãy chọn đúng built-in method, descriptor, bootstrap arguments, quyền lookup và xử lý first-use/concurrency để tạo dynamic constant an toàn, có thể kiểm thử, còn phù hợp trên Java hiện đại.
+**Conclusion:** `ConstantBootstraps` is the set of built-in bootstraps **genuinely available on Java 11** enabling the JVM to resolve `CONSTANT_Dynamic` to `null`, primitive `Class` mirrors, enums, field constants, factory results, or `VarHandle`s. The value selected by the JVM is cached per constant-pool entry; resolution errors are similarly persistent. In application code, prefer clear Java syntax; in compilers and bytecode tooling, choose the right built-in method, descriptor, bootstrap arguments, lookup permissions, and first-use/concurrency handling to produce safe, testable dynamic constants that remain appropriate on modern Java.

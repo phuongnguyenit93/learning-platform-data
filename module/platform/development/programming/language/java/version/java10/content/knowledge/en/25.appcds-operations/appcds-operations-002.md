@@ -1,60 +1,60 @@
-# Tạo kho AppCDS tĩnh bằng `-Xshare:dump` (Java 10+)
+# Creating a Static AppCDS Archive with `-Xshare:dump` (Java 10+)
 
-## 1. Vấn đề và mục tiêu bài học
+## 1. Problem and Lesson Objective
 
-Khi khởi động một ứng dụng Java, JVM phải tìm các lớp, đọc bytecode từ JAR/module, xác minh và tạo các cấu trúc nội bộ cần thiết trước khi những lớp đó được sử dụng. Với các ứng dụng có nhiều lớp hoặc với workload cần khởi động nhiều lần, một phần công việc này có thể được thực hiện **trước** và lưu vào một **CDS archive**.
+When starting a Java application, the JVM must locate classes, read bytecode from JARs/modules, verify them, and build internal structures before those classes can be used. For applications with many classes or workloads that start repeatedly, part of this work can be done **ahead of time** and stored in a **CDS archive**.
 
-**Application Class-Data Sharing (AppCDS)** mở rộng cơ chế Class Data Sharing (CDS) để lưu cả metadata lớp của ứng dụng và thư viện, không chỉ một tập lớp nền tảng của JDK. AppCDS xuất hiện trong **Java 10 qua JEP 310**, và quy trình tạo **kho tĩnh (static CDS archive)** bằng tùy chọn **`-Xshare:dump`** vẫn được tài liệu Java hiện hành mô tả.
+**Application Class-Data Sharing (AppCDS)** extends the Class Data Sharing (CDS) mechanism to store class metadata for application and library classes, not just a core set of JDK classes. AppCDS appeared in **Java 10 via JEP 310**, and the workflow for creating a **static CDS archive** using the **`-Xshare:dump`** option is still described in current Java documentation.
 
-Điều quan trọng: `-Xshare:dump` là **lệnh tạo archive**, không phải lệnh khởi chạy ứng dụng bằng archive. Để tạo một archive có chứa các lớp ứng dụng, ta thường phải:
+Crucially: `-Xshare:dump` is an **archive creation command**, not a command to launch the application using an archive. To create an archive containing application classes, you typically need to:
 
-1. **Biên dịch/đóng gói** chương trình thành JAR.
-2. **Chạy thử** ứng dụng để ghi lại danh sách lớp đã nạp (`classlist`).
-3. **Dump** các lớp trong danh sách vào một file archive tĩnh (`.jsa`) bằng `-Xshare:dump`.
-4. **Khởi chạy** ứng dụng với `-XX:SharedArchiveFile=...`.
-5. **Kiểm tra log lớp** để chứng minh lớp ứng dụng thật sự được nạp từ archive, không chỉ dựa vào việc file có tồn tại.
+1. **Compile/package** the program into a JAR.
+2. **Test-run** the application to record the loaded class list (`classlist`).
+3. **Dump** the classes in that list into a static archive file (`.jsa`) using `-Xshare:dump`.
+4. **Launch** the application with `-XX:SharedArchiveFile=...`.
+5. **Inspect class loading logs** to prove application classes are genuinely loaded from the archive, rather than relying merely on the file's existence.
 
-Mục tiêu là hiểu đúng cơ chế, biết tạo và xác minh archive, phát hiện khi nó không được dùng, xử lý các ràng buộc classpath/JDK, và biết khi nào quy trình tĩnh này nên được cân nhắc so với giải pháp AOT/cache hiện đại hơn.
+The goal is to understand the mechanism accurately, know how to create and verify an archive, detect when it is not being used, handle classpath/JDK constraints, and know when this static workflow should be weighed against more modern AOT/cache solutions.
 
-**Lưu ý phiên bản:** Java 10 là mốc AppCDS quan trọng, nhưng bài sử dụng cách viết phù hợp JDK 17+ để có một ví dụ có thể chạy. Trong JDK 24+ đã có **AOT cache**, nên `-Xshare:dump` không phải lựa chọn duy nhất, cũng không nhất thiết là lựa chọn tốt nhất cho mọi ứng dụng mới. Không có lý do bắt buộc phải chạy một JDK 10 cũ đã hết hỗ trợ chỉ để sử dụng các cơ chế AppCDS vẫn tồn tại trên JDK mới.
+**Version note:** Java 10 is the landmark AppCDS milestone, but this lesson uses syntax compatible with JDK 17+ to provide a runnable example. Since **JDK 24+** introduces **AOT cache**, `-Xshare:dump` is neither the only option nor necessarily the best choice for every new application. There is no compelling reason to run an old unsupported JDK 10 solely to use AppCDS mechanisms that still exist in modern JDKs.
 
-## 2. CDS, AppCDS và file `.jsa` là gì?
+## 2. What Are CDS, AppCDS, and `.jsa` Files?
 
-### 2.1. Trước khi dùng CDS
+### 2.1. Without CDS
 
-Trong một lần chạy không tận dụng archive, JVM cần xử lý các bước liên quan tới lớp như đọc bytecode, xác minh và xây dựng cấu trúc runtime. Những bước này lặp lại giữa các lần khởi chạy của cùng một ứng dụng.
+In a run that does not leverage an archive, the JVM must perform class-related steps such as reading bytecode, verification, and building runtime structures. These steps repeat across launches of the same application.
 
-CDS giúp **lưu trước một số dữ liệu lớp đã qua xử lý** để JVM có thể ánh xạ hoặc nạp nhanh hơn ở những lần sau. Nó có thể hỗ trợ giảm thời gian startup, và tùy môi trường có thể có lợi về footprint/bộ nhớ chia sẻ.
+CDS **pre-stores some processed class data** so the JVM can map or load it faster on subsequent runs. It can help reduce startup time and, depending on the environment, benefit footprint/shared memory.
 
-**CDS không phải**:
+**CDS is not**:
 
-- một cơ chế lưu database hoặc trạng thái nghiệp vụ giữa các lần chạy;
-- một bản dump của Java heap ứng dụng đang sống;
-- một file JAR mới chứa toàn bộ source/bytecode để phát hành thay JAR gốc;
-- một bản biên dịch native hoàn chỉnh như executable của GraalVM Native Image;
-- một bảo đảm tốc độ được tăng một tỷ lệ cố định trên mọi workload.
+- a mechanism for persisting a database or business state across runs;
+- a dump of a live application's Java heap;
+- a new JAR file containing all source/bytecode to distribute in place of the original JAR;
+- full native compilation like a GraalVM Native Image executable;
+- a guarantee of a fixed percentage speedup across every workload.
 
-### 2.2. CDS mặc định và AppCDS của ứng dụng
+### 2.2. Default CDS and Application AppCDS
 
-Nhiều bản phân phối HotSpot hiện đại đã đi kèm một **default CDS archive**, thường có tên `classes.jsa`, chứa các lớp JDK phổ biến. Bật CDS mặc định **không tự động bảo đảm các lớp nghiệp vụ trong `hello.jar` đã nằm trong archive**.
+Many modern HotSpot distributions ship with a **default CDS archive**, commonly named `classes.jsa`, containing common JDK classes. Enabling default CDS **does not automatically ensure that business classes in `hello.jar` are in the archive**.
 
-AppCDS hướng tới một tập lớp của ứng dụng. Để archive thực sự chứa `demo.Hello`, cần danh sách lớp phù hợp và archive tương ứng; sau đó xác minh `demo.Hello` được load từ `shared objects file`.
+AppCDS targets an application's set of classes. For the archive to actually include `demo.Hello`, an appropriate class list and corresponding archive are required; afterward, verify that `demo.Hello` loads from `shared objects file`.
 
-### 2.3. Static archive khác dynamic archive
+### 2.3. Static Archive vs. Dynamic Archive
 
-| Tiêu chí | Static archive bằng `-Xshare:dump` | Dynamic archive bằng `-XX:ArchiveClassesAtExit` |
+| Criterion | Static Archive with `-Xshare:dump` | Dynamic Archive with `-XX:ArchiveClassesAtExit` |
 | --- | --- | --- |
-| Cách tạo | Có bước thu classlist rồi JVM dump tĩnh | JVM ghi thêm dữ liệu lớp khi ứng dụng kết thúc |
-| Danh sách lớp | Truyền qua `-XX:SharedClassListFile` | Không cần classlist thủ công |
-| Quan hệ với base archive | Static archive có thể dùng độc lập theo cấu hình phù hợp | Dynamic archive sử dụng một base static archive |
-| Hỗ trợ trong JDK hiện đại | Vẫn được tài liệu Java 27 mô tả | Vẫn được hỗ trợ |
-| Mức công sức vận hành | Chủ động kiểm soát danh sách lớp và giai đoạn dump | Thường đơn giản hơn khi không cần kiểm soát sâu |
+| Creation method | Collects a classlist, then the JVM performs a static dump | JVM writes additional class data when the application exits |
+| Class list | Passed via `-XX:SharedClassListFile` | No manual classlist required |
+| Relationship to base archive | Static archive can be used standalone with proper config | Dynamic archive builds on top of a base static archive |
+| Support in modern JDKs | Still documented in Java 27 | Still supported |
+| Operational effort | Explicit control over class list and dump phase | Usually simpler when fine-grained control is unnecessary |
 
-**JDK 13** bổ sung cơ chế tạo dynamic CDS archives; **JDK 19** bổ sung `-XX:+AutoCreateSharedArchive` giúp tự động tạo/tái tạo archive trong một số điều kiện. Từ **JDK 24**, AOT cache có mô hình training/assembly/runtime riêng, và các JDK mới có thêm các tối ưu AOT. Vì thế, khi triển khai hệ thống mới trên JDK 25+, cần **đánh giá AOT cache** thay vì mặc nhiên áp dụng một bài hướng dẫn AppCDS cũ cho mọi trường hợp.
+**JDK 13** added dynamic CDS archive creation; **JDK 19** added `-XX:+AutoCreateSharedArchive` to automatically create/recreate archives under certain conditions. Starting with **JDK 24**, the AOT cache has its own training/assembly/runtime model, and newer JDKs add further AOT optimizations. Therefore, when deploying new systems on JDK 25+, **evaluate AOT cache** rather than applying an older AppCDS tutorial by default to every case.
 
-Tuy vậy, **static CDS dump bằng `-Xshare:dump` vẫn là cơ chế thực tế và còn áp dụng** khi bạn cần tạo một static archive có kiểm soát. Đó là phạm vi của bài học này.
+Even so, **static CDS dumping with `-Xshare:dump` remains practical and applicable** when you need controlled static archive creation. That is the scope of this lesson.
 
-## 3. Những tùy chọn JVM tham gia quy trình
+## 3. JVM Options Involved in the Workflow
 
 ### 3.1. `-Xshare:off`
 
@@ -62,9 +62,9 @@ Tuy vậy, **static CDS dump bằng `-Xshare:dump` vẫn là cơ chế thực t�
 java -Xshare:off -cp hello.jar demo.Hello
 ```
 
-Tắt việc dùng CDS trong lần chạy này. Khi **ghi danh sách lớp đã nạp**, tài liệu JDK khuyên kết hợp `-Xshare:off` để quan sát các lớp thực sự được nạp trong workload.
+Disables CDS usage for this run. When **recording the loaded class list**, JDK documentation recommends combining `-Xshare:off` to observe the classes actually loaded during the workload.
 
-Không dùng `-Xshare:off` cho production chỉ vì “đã có file archive”. Nếu tắt CDS thì mục tiêu tận dụng archive không được thực hiện.
+Do not use `-Xshare:off` in production just because "the archive file already exists." Disabling CDS defeats the purpose of utilizing the archive.
 
 ### 3.2. `-XX:DumpLoadedClassList=hello.classlist`
 
@@ -73,21 +73,21 @@ java -Xshare:off -XX:DumpLoadedClassList=hello.classlist \
      -cp hello.jar demo.Hello
 ```
 
-Đây là lệnh **chạy ứng dụng thật** và ghi vào file `hello.classlist` danh sách các lớp JVM đã nạp. Danh sách này thường chứa cả lớp nền tảng và lớp của ứng dụng.
+This command **runs the actual application** and writes the list of classes loaded by the JVM to `hello.classlist`. This list typically contains both platform classes and application classes.
 
-**Lưu ý:** dấu `\` cuối dòng ở ví dụ là cú pháp nối dòng của shell POSIX. Trong PowerShell hoặc Windows CMD, hãy dùng một dòng:
+**Note:** the trailing `\` in the examples is POSIX shell line-continuation syntax. In PowerShell or Windows CMD, put it on a single line:
 
 ```powershell
 java -Xshare:off -XX:DumpLoadedClassList=hello.classlist -cp hello.jar demo.Hello
 ```
 
-Chỉ những lớp được nạp trong **workload thu thập** mới có cơ hội nằm trong classlist. Nếu một nhánh code chỉ chạy khi có request/điều kiện đặc biệt, thử nghiệm khởi động đơn giản có thể bỏ sót các lớp của nhánh đó.
+Only classes loaded during the **collection workload** have a chance to enter the classlist. If a code branch only executes on a specific request or condition, a trivial startup test may omit those branch classes.
 
 ### 3.3. `-XX:SharedClassListFile=hello.classlist`
 
-Tùy chọn này chỉ định **classlist đầu vào cho giai đoạn dump**. Trong trường hợp thông thường bạn không phải tự gõ tất cả tên lớp bằng tay: hãy dùng file mà `DumpLoadedClassList` vừa tạo, hoặc quy trình profiling đáng tin cậy có cùng định dạng.
+This option specifies the **input classlist for the dump phase**. Normally you do not type all class names by hand: use the file generated by `DumpLoadedClassList` or a reliable profiling workflow with the same format.
 
-Classlist không phải script để JVM thực thi. Nó mô tả những lớp có thể đưa vào archive, gồm tên nội bộ như `demo/Hello` và các thông tin bổ sung do JVM sinh ra khi cần.
+A classlist is not a script for the JVM to execute. It describes classes eligible for inclusion in the archive, containing internal names like `demo/Hello` and additional JVM-generated information when needed.
 
 ### 3.4. `-Xshare:dump`
 
@@ -98,9 +98,9 @@ java -Xshare:dump \
      -cp hello.jar
 ```
 
-Đây là **giai đoạn tạo kho tĩnh**. JVM đọc classlist và các nguồn lớp phù hợp rồi ghi archive `hello.jsa`. Lệnh không chứa `demo.Hello` ở cuối bởi vì nó **không phải một lần gọi `main` của ứng dụng**.
+This is the **static archive creation phase**. The JVM reads the classlist and suitable class sources and writes `hello.jsa`. The command has no `demo.Hello` at the end because it is **not an invocation of the application's `main`**.
 
-Trong JDK hiện hành, `-Xshare:dump` mặc định chạy theo chế độ interpreter-only trong quá trình dump để hỗ trợ tính xác định của nội dung archive. Tài liệu `java` còn đề cập việc tùy chọn `-Xmixed` có thể rút ngắn thời gian dump classlist lớn nếu không cần cùng mức tính xác định. Đây là **tùy chọn tối ưu quá trình tạo**, không có nghĩa archive biến thành mã native JIT đã biên dịch.
+In current JDKs, `-Xshare:dump` defaults to interpreter-only mode during dumping to support archive content determinism. The `java` documentation also notes that `-Xmixed` can shorten dump time for large classlists if the same level of determinism is not needed. That is a **creation-time optimization option**; it does not mean the archive becomes JIT-compiled native code.
 
 ### 3.5. `-XX:SharedArchiveFile=hello.jsa`
 
@@ -109,30 +109,30 @@ java -XX:SharedArchiveFile=hello.jsa \
      -cp hello.jar demo.Hello
 ```
 
-Đây là lần chạy ứng dụng **có yêu cầu dùng archive**. JVM tìm và dùng các lớp phù hợp trong file `hello.jsa` theo quy tắc CDS.
+This is an application run **requesting to use the archive**. The JVM locates and uses eligible classes from `hello.jsa` according to CDS rules.
 
-**Hai vai trò khác nhau của cùng tùy chọn:**
+**Two different roles of the same option:**
 
-- Trong **dump**, `-XX:SharedArchiveFile` là **đường dẫn file đầu ra**.
-- Trong **runtime**, `-XX:SharedArchiveFile` là **đường dẫn archive cần nạp**.
+- During **dump**, `-XX:SharedArchiveFile` is the **output file path**.
+- At **runtime**, `-XX:SharedArchiveFile` is the **archive path to load**.
 
-Không lẫn ý nghĩa chỉ vì tên tùy chọn giống nhau.
+Do not confuse their meanings just because the option name is identical.
 
-### 3.6. `-Xshare:auto` và `-Xshare:on`
+### 3.6. `-Xshare:auto` and `-Xshare:on`
 
-`-Xshare:auto` sử dụng CDS khi có thể; nếu archive không dùng được, JVM có thể chạy theo con đường bình thường. Đây là chế độ mặc định trên phần lớn HotSpot JDK hiện nay.
+`-Xshare:auto` uses CDS when possible; if the archive cannot be used, the JVM falls back to the normal path. This is the default mode on most modern HotSpot JDKs.
 
-`-Xshare:on` yêu cầu CDS phải dùng được; nếu không, JVM **thoát với lỗi**. Tài liệu JDK khuyến cáo `-Xshare:on` chỉ phục vụ kiểm thử/chẩn đoán, **không dùng như tùy chọn production** vì archive bị lỗi hoặc không tương thích có thể khiến ứng dụng không khởi động.
+`-Xshare:on` requires CDS to be usable; otherwise, the JVM **exits with an error**. JDK documentation advises using `-Xshare:on` only for testing/diagnostics and **not as a production option**, because a corrupted or incompatible archive can prevent the application from starting.
 
 ```bash
-# Tùy chọn chỉ dùng khi kiểm tra archive:
+# Option used only when testing the archive:
 java -Xshare:on -XX:SharedArchiveFile=hello.jsa \
      -cp hello.jar demo.Hello
 ```
 
-Với production, lựa chọn an toàn hơn là chế độ mặc định/`auto` cùng giám sát hiệu năng và log phù hợp. Việc **yêu cầu** archive bằng `on` khác với **xác minh archive được sử dụng** qua log: ưu tiên xác minh độc lập thay vì biến tối ưu thành điều kiện sống còn của service.
+For production, the safer choice is default/`auto` mode paired with appropriate performance monitoring and logging. **Requiring** the archive with `on` differs from **verifying archive usage** via logs: prefer independent verification over turning an optimization into a hard survival condition for the service.
 
-## 4. Sơ đồ thao tác đầy đủ
+## 4. Complete Operation Diagram
 
 ```text
 src/demo/Hello.java
@@ -158,15 +158,15 @@ src/demo/Hello.java
 demo.Hello loaded from shared objects file
 ```
 
-Ba điểm dễ sai:
+Three common pitfalls:
 
-1. Phải có **JAR để JVM nạp được lớp ứng dụng** cả ở bước thu classlist và bước dump. Việc tự chạy một file `.java` đơn lẻ không phải cách minh họa tốt cho static AppCDS.
-2. Cần giữ **classpath và nguồn JAR tương thích** giữa giai đoạn tạo và giai đoạn sử dụng archive.
-3. Archive chỉ là **tài nguyên tối ưu**. Đừng xóa JAR gốc sau khi tạo `.jsa`; JVM vẫn cần classpath ứng dụng và có thể phải nạp thêm lớp không nằm trong archive.
+1. You must have a **JAR for the JVM to load application classes** in both the classlist collection and dump steps. Directly running a single `.java` file is not a good way to demonstrate static AppCDS.
+2. Keep the **classpath and JAR sources compatible** between archive creation and archive usage.
+3. The archive is only an **optimization resource**. Do not delete the original JAR after creating `.jsa`; the JVM still needs the application classpath and may need to load additional classes not in the archive.
 
-## 5. Ví dụ Java 17+ độc lập: biên dịch, đóng JAR, dump và nạp archive
+## 5. Standalone Java 17+ Example: Compile, JAR, Dump, and Load Archive
 
-Ví dụ này chỉ dùng Java SE và công cụ JDK. Tạo cấu trúc thư mục:
+This example uses only Java SE and JDK tools. Create the directory structure:
 
 ```text
 appcds-demo/
@@ -175,7 +175,7 @@ appcds-demo/
         └── Hello.java
 ```
 
-Lưu mã vào file **`src/demo/Hello.java`**:
+Save the code into **`src/demo/Hello.java`**:
 
 ```java
 package demo;
@@ -187,9 +187,9 @@ public final class Hello {
 }
 ```
 
-### 5.1. Bước A: Tạo `hello.jar`
+### 5.1. Step A: Create `hello.jar`
 
-Tại thư mục `appcds-demo`, chạy:
+From the `appcds-demo` directory, run:
 
 ```bash
 mkdir -p classes
@@ -197,7 +197,7 @@ javac --release 17 -encoding UTF-8 -d classes src/demo/Hello.java
 jar --create --file hello.jar -C classes .
 ```
 
-Lệnh `mkdir -p` dành cho POSIX shell. Nếu dùng PowerShell:
+The `mkdir -p` command is for POSIX shells. If using PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Path classes -Force
@@ -205,32 +205,32 @@ javac --release 17 -encoding UTF-8 -d classes src/demo/Hello.java
 jar --create --file hello.jar -C classes .
 ```
 
-Kiểm tra JAR có lớp:
+Check that the JAR contains the class:
 
 ```bash
 jar --list --file hello.jar
 ```
 
-Danh sách có `demo/Hello.class`. Vì chúng ta chạy bằng `-cp hello.jar demo.Hello` nên **không cần** thuộc tính `Main-Class` trong JAR manifest. Nếu thay sang `java -jar hello.jar`, bạn phải có manifest phù hợp và kiểm soát đúng classpath của ứng dụng; đừng đổi kiểu launch tùy tiện giữa các giai đoạn.
+The listing includes `demo/Hello.class`. Since we run with `-cp hello.jar demo.Hello`, a `Main-Class` attribute in the JAR manifest is **not needed**. If switching to `java -jar hello.jar`, you must have an appropriate manifest and control the application's classpath properly; do not switch launch modes arbitrarily between phases.
 
-### 5.2. Bước B: Thu classlist
+### 5.2. Step B: Collect the Classlist
 
 ```bash
 java -Xshare:off -XX:DumpLoadedClassList=hello.classlist \
      -cp hello.jar demo.Hello
 ```
 
-Kết quả stdout của ứng dụng:
+Application stdout:
 
 ```text
 AppCDS OK
 ```
 
-File `hello.classlist` được tạo. Nó chứa thông tin lớp của JVM và dòng liên quan tới `demo/Hello`. Bạn có thể kiểm tra bằng công cụ tìm kiếm text của hệ điều hành (ví dụ `grep` trên POSIX hoặc `Select-String` trên PowerShell).
+The file `hello.classlist` is created. It contains JVM class information and a line referencing `demo/Hello`. You can inspect it using your OS text search tool (e.g., `grep` on POSIX or `Select-String` in PowerShell).
 
-**Vì sao chạy thử ứng dụng trước khi dump?** JVM cần biết **những lớp nào ứng dụng thực sự dùng**. Với ứng dụng thật, phải thu classlist trên một workload đại diện cho startup và các đường đi quan trọng; classlist được tạo từ một đường đi quá nhỏ sẽ không bao phủ mọi lớp cần tối ưu.
+**Why run the application before dumping?** The JVM needs to know **which classes the application actually uses**. For real applications, collect the classlist over a workload representative of startup and critical paths; a classlist generated from too narrow a path will miss classes needing optimization.
 
-### 5.3. Bước C: Tạo kho tĩnh bằng `-Xshare:dump`
+### 5.3. Step C: Create the Static Archive with `-Xshare:dump`
 
 ```bash
 java -Xshare:dump \
@@ -239,17 +239,17 @@ java -Xshare:dump \
      -cp hello.jar
 ```
 
-Hoặc một dòng chạy được trên PowerShell/CMD/POSIX:
+Or on a single line usable in PowerShell/CMD/POSIX:
 
 ```text
 java -Xshare:dump -XX:SharedClassListFile=hello.classlist -XX:SharedArchiveFile=hello.jsa -cp hello.jar
 ```
 
-**Kết quả thành công:** file `hello.jsa` được tạo, có kích thước lớn hơn 0. **Lệnh dump không in `AppCDS OK`**, vì nó không chạy `main` của `demo.Hello`. Dung lượng và dòng thông báo JVM không phải hằng số có thể dự đoán qua các bản JDK.
+**Success indicators:** `hello.jsa` is created with a size greater than 0. **The dump command does not print `AppCDS OK`**, because it does not run `demo.Hello`'s `main`. Exact size and JVM status messages are not constants predictable across JDK versions.
 
-**Quan sát thực tế đã kiểm thử với OpenJDK 24.0.2:** kho tĩnh được tạo thành công, có dung lượng khoảng 10 MB trong môi trường thử nghiệm. Đây chỉ là kích thước của **ví dụ và JDK đó**, không phải size yêu cầu của AppCDS.
+**Actual observation tested on OpenJDK 24.0.2:** the static archive was created successfully with a size of around 10 MB in the test environment. This is only the size for **that example and JDK**, not a required size for AppCDS.
 
-### 5.4. Bước D: Khởi chạy với archive
+### 5.4. Step D: Launch with the Archive
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
@@ -262,9 +262,9 @@ Stdout:
 AppCDS OK
 ```
 
-Điều này xác nhận **chương trình vẫn chạy đúng**, nhưng **chưa đủ chứng minh lớp `demo.Hello` được lấy từ archive**. Một JVM không dùng CDS vẫn có thể in chính xác dòng đó.
+This confirms **the program still runs correctly**, but it is **not enough to prove `demo.Hello` was loaded from the archive**. A JVM without CDS enabled can still print that exact same line.
 
-### 5.5. Bước E: Kiểm tra lớp thật sự được nạp từ archive
+### 5.5. Step E: Verify Classes Actually Load from the Archive
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
@@ -272,22 +272,22 @@ java -XX:SharedArchiveFile=hello.jsa \
      -cp hello.jar demo.Hello
 ```
 
-Lệnh trên tạo **nhiều dòng log** nên không nên so toàn bộ stdout từng ký tự. Tìm dòng chứa `demo.Hello` và `source: shared objects file`.
+This command produces **many log lines**, so do not compare stdout character-by-character. Search for lines containing `demo.Hello` and `source: shared objects file`.
 
-**Đoạn log/kết quả quan trọng đã được xác minh:**
+**Key verified log/output excerpt:**
 
 ```text
 [info][class,load] demo.Hello source: shared objects file
 AppCDS OK
 ```
 
-Trong log thực tế có thể có prefix thời gian như `[0.036s]`. Không khóa thời gian hoặc thứ tự các log nền tảng trong test. Chỉ kiểm tra **lớp mục tiêu**:
+Actual logs may have a time prefix such as `[0.036s]`. Do not pin timestamps or the order of platform logs in tests. Check only the **target class**:
 
-- tên class: `demo.Hello`;
+- class name: `demo.Hello`;
 - source: `shared objects file`;
-- ứng dụng: `AppCDS OK`.
+- application: `AppCDS OK`.
 
-Trên POSIX shell, có thể lọc:
+On a POSIX shell, you can filter:
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
@@ -295,153 +295,153 @@ java -XX:SharedArchiveFile=hello.jsa \
      | grep -E 'demo.Hello|AppCDS OK'
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 java -XX:SharedArchiveFile=hello.jsa -Xlog:class+load=info -cp hello.jar demo.Hello |
     Select-String -Pattern 'demo.Hello','AppCDS OK'
 ```
 
-Bài kiểm thử trong môi trường OpenJDK 24.0.2 đã xác nhận cả `hello.classlist` và `hello.jsa` được tạo, và dòng `demo.Hello source: shared objects file` xuất hiện. Nếu log chỉ nói lớp đến từ `file:/.../hello.jar`, cần điều tra vì **lớp đó chưa thực sự được load từ archive** trong lần chạy này.
+Testing in the OpenJDK 24.0.2 environment confirmed both `hello.classlist` and `hello.jsa` were created, and the line `demo.Hello source: shared objects file` appeared. If the log only says the class came from `file:/.../hello.jar`, investigate because **the class was not actually loaded from the archive** in that run.
 
-## 6. Ràng buộc classpath và file JAR
+## 6. Classpath and JAR File Restrictions
 
-### 6.1. Static AppCDS cần nguồn lớp phù hợp
+### 6.1. Static AppCDS Requires Proper Class Sources
 
-Với quy trình static archive có lớp ứng dụng, tài liệu `java` mới nhất nêu rõ **classpath dùng khi thu/dump phải chứa các JAR**, không dựa vào các thư mục `classes/` không rỗng.
+For the static archive workflow containing application classes, the latest `java` documentation specifies that **the classpath used during collection/dump must contain JARs**, not rely on non-empty `classes/` directories.
 
-**Phù hợp:**
+**Valid:**
 
 ```bash
 java -Xshare:dump -XX:SharedClassListFile=hello.classlist \
      -XX:SharedArchiveFile=hello.jsa -cp hello.jar
 ```
 
-**Không chọn cho bài thực hành static AppCDS:**
+**Not suitable for the static AppCDS exercise:**
 
 ```bash
-# Một thư mục classes/ không rỗng không phải nguồn JAR.
+# A non-empty classes/ directory is not a JAR source.
 java -Xshare:dump -XX:SharedClassListFile=hello.classlist \
      -XX:SharedArchiveFile=hello.jsa -cp classes/
 ```
 
-Vì lý do đó, ví dụ **biên dịch rồi đóng JAR trước khi thu classlist**, không dừng ở việc chạy `java -cp classes demo.Hello`.
+For this reason, the example **compiles and packages into a JAR before collecting the classlist**, rather than stopping at `java -cp classes demo.Hello`.
 
-Với ứng dụng dùng nhiều JAR, classpath có thể có dạng:
+For applications using multiple JARs, the classpath may look like:
 
 ```text
 app.jar:lib/a.jar:lib/b.jar        (POSIX)
 app.jar;lib\a.jar;lib\b.jar        (Windows)
 ```
 
-Ký tự phân cách tùy hệ điều hành; một phần classpath là đường dẫn đến JAR. Nên dùng công cụ build hoặc script triển khai tạo classpath **ổn định** thay vì dựa vào expansion không có thứ tự rõ ràng.
+The separator depends on the OS; each classpath entry is a path to a JAR. Use a build tool or deployment script to generate a **stable** classpath instead of relying on expansion with unclear ordering.
 
-### 6.2. Classpath tại dump và runtime
+### 6.2. Classpath at Dump vs. Runtime
 
-Theo tài liệu Oracle/OpenJDK:
+According to Oracle/OpenJDK documentation:
 
-- Classpath dùng ở bước tạo archive phải **giống hoặc là tiền tố** của classpath dùng khi chạy.
-- Các JAR đã tham gia archive **không được tự thay đổi nội dung** sau khi dump.
-- Nếu archive và runtime không tương thích, JVM có thể bỏ qua archive hoặc không khởi động với chế độ kiểm thử bắt buộc; hãy đọc log cụ thể.
+- The classpath used during archive creation must be **identical to or a prefix of** the classpath used at runtime.
+- JARs included in the archive **must not have their contents modified** after dumping.
+- If the archive and runtime are incompatible, the JVM may ignore the archive or fail to start in strict test mode; check the specific logs.
 
-Ví dụ:
+Example:
 
 ```text
 DUMP: app.jar:lib/a.jar
 RUN : app.jar:lib/a.jar:lib/b.jar
 ```
 
-Một classpath runtime mở rộng bằng phần tử ở cuối có thể phù hợp với nguyên tắc **prefix**; điều này không cho phép tự đổi thứ tự hoặc đổi JAR đã có trong đoạn prefix.
+A runtime classpath extended with elements at the end can satisfy the **prefix** rule; this does not allow reordering or replacing JARs already present in the prefix segment.
 
-**Không dùng** một archive tạo với `app.jar` rồi khởi chạy mặc định trên một `app.jar` mới đã sửa mà cho rằng JVM vẫn dùng các metadata cũ. Trong build/deploy, giữ archive gắn với **cùng bộ artifact đã dump**.
+**Do not** use an archive created with `app.jar` and launch by default against a modified `app.jar` assuming the JVM still uses old metadata. In build/deploy pipelines, keep the archive bound to the **exact same artifact set that was dumped**.
 
-### 6.3. Đối với module path
+### 6.3. Regarding the Module Path
 
-Các bản Java mới hơn có hỗ trợ CDS đối với **modular JARs** trên module path; JDK 11 mở rộng một số khả năng so với AppCDS đầu tiên. Nhưng **exploded modules** và các tùy chọn module có thể có những giới hạn riêng.
+Newer Java versions support CDS for **modular JARs** on the module path; JDK 11 expanded some capabilities beyond the initial AppCDS release. However, **exploded modules** and module options may carry specific restrictions.
 
-Nếu dự án chạy theo `--module-path`/`-m`, hãy đối chiếu **phần Restrictions on Class Path and Module Path** của tài liệu `java` thuộc JDK đang sử dụng; đừng áp dụng máy móc bộ lệnh `-cp hello.jar demo.Hello` cho một ứng dụng module phức tạp.
+If your project runs with `--module-path`/`-m`, consult the **Restrictions on Class Path and Module Path** section of the `java` documentation for the JDK in use; do not mechanically apply `-cp hello.jar demo.Hello` commands to a complex modular application.
 
-## 7. Tính tương thích của archive với JDK và môi trường
+## 7. Archive Compatibility with JDK and Environment
 
-### 7.1. Một file `.jsa` không phải artifact độc lập với JDK
+### 7.1. A `.jsa` File Is Not a JDK-Independent Artifact
 
-CDS archive gắn với một **JDK build cụ thể** và có các ràng buộc về kiến trúc/hệ điều hành và cấu hình khi tạo. Vì vậy, không nên:
+A CDS archive is tied to a **specific JDK build** and carries architecture/OS and creation-time configuration constraints. Therefore, do not:
 
-- tạo `hello.jsa` trên một JDK rồi đưa qua JDK khác tùy ý;
-- nâng JDK từ bản update cũ sang mới mà mặc định archive vẫn phù hợp;
-- dùng một archive duy nhất cho Windows, Linux, x64 và ARM64 mà không kiểm tra;
-- chỉ dựa vào `java -version` chứa cùng số feature (ví dụ đều là 25) để kết luận tương thích.
+- create `hello.jsa` on one JDK and move it freely to another JDK;
+- upgrade a JDK from an older update to a newer one assuming the archive still fits;
+- share a single archive across Windows, Linux, x64, and ARM64 without verification;
+- rely solely on `java -version` sharing the same feature number (e.g., both being 25) to conclude compatibility.
 
-**Quy tắc vận hành:** tạo archive trong môi trường gần tương đương nơi chạy, với **cùng bản build JDK và các application JARs**, rồi kiểm tra archive trong pipeline/deployment thật. Khi thay binary JDK, patch release, classpath hoặc JAR nội dung, nên **tái tạo và kiểm thử lại archive**.
+**Operational rule:** build the archive in an environment matching where it will run, using the **exact same JDK build and application JARs**, then verify the archive in the real pipeline/deployment. Whenever the JDK binary, patch release, classpath, or JAR contents change, **regenerate and retest the archive**.
 
-### 7.2. Container và image
+### 7.2. Containers and Images
 
-Với container:
+For containers:
 
-1. Pin base image có nguồn rõ ràng và phù hợp security policy.
-2. Build JAR và CDS archive trong môi trường dùng cùng JDK build.
-3. Đảm bảo file archive và JAR được copy vào image với đường dẫn phù hợp.
-4. Dùng classpath thống nhất ở bước dump và run.
-5. Sau khi thay base image/JDK updates, **rebuild archive** và chạy smoke test xác minh lớp được load từ shared archive.
-6. Đánh giá startup, memory và chi phí lưu archive so với image chưa dùng AppCDS.
+1. Pin a base image from a clear source that meets security policy.
+2. Build the JAR and CDS archive in an environment using the exact same JDK build.
+3. Ensure the archive and JAR are copied into the image at appropriate paths.
+4. Use a consistent classpath for both dump and run steps.
+5. After updating the base image or JDK, **rebuild the archive** and run a smoke test verifying classes load from the shared archive.
+6. Evaluate startup, memory, and archive storage cost compared to an image without AppCDS.
 
-Không đưa archive chưa được kiểm chứng vào một image cố định rồi quên cập nhật sau các bản vá JDK.
+Do not bake an unverified archive into a fixed image and forget to update it after JDK patches.
 
-### 7.3. Quyền truy cập và tính toàn vẹn
+### 7.3. Access Permissions and Integrity
 
-CDS archive chứa dữ liệu JVM sẽ dùng để tăng tốc việc nạp lớp. Nó là **artifact cần được bảo vệ**, không phải file để user tùy ý sửa.
+A CDS archive contains data the JVM uses to speed up class loading. It is an **artifact that needs protection**, not a file for users to edit freely.
 
-- Đặt file trong thư mục có quyền phù hợp.
-- Không tải các file `.jsa` không đáng tin từ bên ngoài để đưa trực tiếp vào production.
-- Chỉ publish archive theo cùng pipeline phát hành có xác minh nguồn JAR/JDK.
-- Có thể dùng tùy chọn `-XX:+VerifySharedSpaces` khi cần kiểm tra CRC32 để phát hiện **hư hỏng vô ý** của file archive; CRC32 **không phải chữ ký mật mã** và không thay thế kiểm tra integrity/provenance.
+- Place the file in a directory with appropriate permissions.
+- Do not download untrusted `.jsa` files externally and feed them directly into production.
+- Publish archives only through the same release pipeline that verifies JAR/JDK provenance.
+- You can use `-XX:+VerifySharedSpaces` when CRC32 checking is needed to detect **accidental corruption** of the archive file; CRC32 is **not a cryptographic signature** and does not replace integrity/provenance verification.
 
-Javadoc/launcher guide hiện hành nhấn mạnh người dùng phải kiểm soát khả năng bên không có thẩm quyền sửa archive.
+Current Javadoc/launcher guides emphasize that users must prevent unauthorized modification of the archive.
 
-## 8. Các tình huống lỗi và cách tìm nguyên nhân
+## 8. Failure Scenarios and Root-Cause Analysis
 
-### 8.1. Không có file `hello.classlist`
+### 8.1. Missing `hello.classlist` File
 
-Kiểm tra:
+Check:
 
-- lần chạy thu classlist có thực sự khởi động JVM và kết thúc bình thường không;
-- tùy chọn `-XX:DumpLoadedClassList=...` có đứng trước tên main class không;
-- thư mục đích có quyền ghi không;
-- classpath có đúng JAR và main class không.
+- Did the classlist collection run actually start the JVM and exit normally?
+- Did the `-XX:DumpLoadedClassList=...` option appear before the main class name?
+- Is the destination directory writable?
+- Does the classpath have the right JAR and main class?
 
-Lưu ý về vị trí option:
+Note on option placement:
 
 ```bash
-# Đúng: tùy chọn JVM đứng trước main class.
+# Correct: JVM option precedes main class.
 java -XX:DumpLoadedClassList=hello.classlist -cp hello.jar demo.Hello
 ```
 
-Nếu đặt `-XX:DumpLoadedClassList=...` **sau** `demo.Hello`, nó sẽ là **đối số của `main(String[] args)`**, không còn là tùy chọn của JVM.
+If `-XX:DumpLoadedClassList=...` is placed **after** `demo.Hello`, it becomes an **argument to `main(String[] args)`**, no longer a JVM option.
 
-### 8.2. Có classlist nhưng thiếu lớp ứng dụng
+### 8.2. Classlist Exists but Misses Application Classes
 
-Kiểm tra classlist chứa `demo/Hello` hay không. Nếu không, lần chạy profiling có thể chưa nạp lớp cần tối ưu, hoặc chương trình dùng một launcher/classloader với hành vi khác.
+Check whether the classlist contains `demo/Hello`. If not, the profiling run may not have loaded the classes needing optimization, or the program uses a launcher/classloader with different behavior.
 
-Với ứng dụng thật, thu classlist trong **workload đại diện**, không chỉ chạy `--help` hoặc màn hình chào. Những class load muộn chỉ xuất hiện sau khi tính năng đó thực sự được kích hoạt.
+For real applications, collect the classlist under a **representative workload**, not merely running `--help` or a splash screen. Lazily loaded classes only appear after that feature is actually triggered.
 
-### 8.3. Dump thất bại vì classpath, classlist hoặc artifact
+### 8.3. Dump Fails Due to Classpath, Classlist, or Artifacts
 
-Kiểm tra:
+Check:
 
-- classpath ở bước dump có chỉ chứa các JAR phù hợp không;
-- `hello.classlist` đúng định dạng và được sinh từ đúng môi trường không;
-- source JAR có bị thay đổi kể từ khi tạo classlist không;
-- tên và đường dẫn lớp có khớp không;
-- JVM có báo lỗi không hỗ trợ/cấm một classpath hoặc module option nào không;
-- file `hello.jsa` có nằm trong thư mục có quyền ghi không.
+- Does the dump classpath contain only valid JARs?
+- Is `hello.classlist` properly formatted and generated in the right environment?
+- Was the source JAR modified since the classlist was created?
+- Do class names and paths match?
+- Is the JVM reporting an unsupported/prohibited classpath or module option?
+- Is `hello.jsa` located in a writable directory?
 
-**Không tự sửa classlist không rõ định dạng bằng cách xóa bừa các dòng metadata** nếu chưa hiểu nguyên nhân. Với dự án bình thường, cách an toàn hơn là **thu lại classlist từ artifact đúng** và dump lại.
+**Do not manually edit an unfamiliar classlist format by blindly deleting metadata lines** without understanding the cause. For normal projects, the safer path is to **re-collect the classlist from the right artifact** and re-dump.
 
-### 8.4. File archive có tồn tại nhưng runtime không sử dụng
+### 8.4. Archive File Exists but Runtime Does Not Use It
 
-Đây là lỗi quan trọng nhất vì **stdout ứng dụng vẫn có thể đúng**.
+This is the most critical failure because **application stdout can still look right**.
 
-Chạy:
+Run:
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
@@ -449,193 +449,193 @@ java -XX:SharedArchiveFile=hello.jsa \
      -cp hello.jar demo.Hello
 ```
 
-Tìm `demo.Hello source: shared objects file`. Nếu lớp được nạp từ JAR, xem log CDS và kiểm tra:
+Look for `demo.Hello source: shared objects file`. If the class loads from the JAR, inspect CDS logs and check:
 
-- JDK build đang chạy có giống lúc dump không;
-- file JAR có bị sửa hoặc đổi tên/vị trí không;
-- classpath có còn cùng thứ tự/prefix không;
-- một tùy chọn JVM khác có vô hiệu hóa hoặc hạn chế CDS không;
-- archive có bị hỏng hoặc thiếu quyền đọc không.
+- Is the running JDK build identical to the dump build?
+- Was the JAR modified, renamed, or moved?
+- Does the classpath still have the same order/prefix?
+- Did another JVM option disable or restrict CDS?
+- Is the archive corrupted or missing read permissions?
 
-Có thể bật thêm `-Xlog:cds=info` hoặc mức log cao hơn khi điều tra. Đừng bật log class loading chi tiết mặc định trên production nếu nó gây quá nhiều log/noise.
+You can add `-Xlog:cds=info` or a higher log level while investigating. Do not enable verbose class loading logs by default in production if they generate excessive log volume/noise.
 
-### 8.5. `-Xshare:on` làm JVM không khởi động
+### 8.5. `-Xshare:on` Prevents the JVM from Starting
 
-Điều đó đúng với **chế độ bắt buộc**: archive không dùng được thì quá trình khởi động thất bại. Không “khắc phục” bằng cách bắt production dùng `on` để chắc chắn có AppCDS. Dùng `on` cho thử nghiệm fail-fast có chủ đích; production nên chọn cơ chế fallback hợp lý và theo dõi kết quả tối ưu.
+That is expected for **strict mode**: when the archive cannot be used, startup fails. Do not "fix" this by forcing production to use `on` just to guarantee AppCDS. Use `on` for deliberate fail-fast tests; production should choose a sensible fallback policy and monitor optimization outcomes.
 
-### 8.6. Startup không nhanh hơn đáng kể
+### 8.6. Startup Is Not Significantly Faster
 
-Có thể vì:
+Possible reasons:
 
-- lớp được archive chỉ là một phần nhỏ so với tổng startup cost;
-- workload bị chi phối bởi I/O, mạng, khởi tạo framework, kết nối DB, TLS, JIT, DI hoặc business initialization;
-- classlist quá ít, ứng dụng chưa load các lớp quan trọng trong profile run;
-- archive không thật sự được dùng;
-- nền tảng đo không ổn định hoặc kết quả bị nhiễu bởi OS file cache/JIT warmup.
+- Archived classes represent only a small fraction of total startup cost;
+- Workload is dominated by I/O, network, framework initialization, DB connections, TLS, JIT, DI, or business initialization;
+- Classlist is too small because the app did not load key classes during the profile run;
+- The archive is not actually being used;
+- The measurement platform is unstable or results are skewed by OS file cache/JIT warmup.
 
-**Không khẳng định** việc tạo archive tự động giảm startup 30% hoặc một tỷ lệ cố định. Đo theo đúng kịch bản **cold startup**, **warm startup**, memory và số process; chọn số lần lặp đủ lớn để so sánh có ý nghĩa.
+**Do not claim** that creating an archive automatically reduces startup by 30% or any fixed percentage. Measure under proper **cold startup**, **warm startup**, memory, and process-count scenarios; choose enough iterations for a meaningful comparison.
 
-## 9. So sánh cách vận hành trong các JDK hiện đại
+## 9. Comparing Operational Approaches in Modern JDKs
 
-| Cách làm | Tùy chọn tiêu biểu | Khi cân nhắc |
+| Approach | Typical Options | When to Consider |
 | --- | --- | --- |
-| **Static CDS/AppCDS** | `-Xshare:dump`, `-XX:SharedClassListFile` | Chủ động tạo archive tĩnh từ classlist; cần kiểm soát rõ dump |
-| **Dynamic CDS** | `-XX:ArchiveClassesAtExit` | Muốn tạo archive bổ sung khi ứng dụng kết thúc mà không duy trì classlist thủ công |
-| **Auto-create CDS** | `-XX:+AutoCreateSharedArchive` | Muốn JVM tự xử lý tạo/tái tạo dynamic archive theo điều kiện được hỗ trợ |
-| **JDK AOT cache (JDK 24+)** | `-XX:AOTCacheOutput` và `-XX:AOTCache` | Khi cần các tối ưu AOT mới hơn, nên xem tài liệu và công cụ build/framework mục tiêu |
-| **CDS mặc định** | Không cần tự tạo AppCDS archive ở nhiều JDK | Tận dụng các lớp core JDK đã có trong default CDS archive |
+| **Static CDS/AppCDS** | `-Xshare:dump`, `-XX:SharedClassListFile` | Explicitly building a static archive from a classlist; need clear dump control |
+| **Dynamic CDS** | `-XX:ArchiveClassesAtExit` | Want to create a supplementary archive at app exit without maintaining a manual classlist |
+| **Auto-create CDS** | `-XX:+AutoCreateSharedArchive` | Want the JVM to manage creating/recreating a dynamic archive under supported conditions |
+| **JDK AOT cache (JDK 24+)** | `-XX:AOTCacheOutput` and `-XX:AOTCache` | When newer AOT optimizations are needed; review target JDK and build/framework docs |
+| **Default CDS** | No custom AppCDS archive needed on many JDKs | Leveraging core JDK classes already in the default CDS archive |
 
-**Tương thích với Special Note:** những tùy chọn liệt kê đều có cơ chế còn được tài liệu Java hiện hành mô tả, nhưng **mức hỗ trợ và lựa chọn nên dùng phụ thuộc JDK cụ thể**. Static dump là **một lựa chọn còn có giá trị**, không phải phương án mặc định tối ưu của mọi dự án.
+**Compatibility note:** the listed options reflect mechanisms still documented in current Java releases, though **support level and best choice depend on the specific JDK**. Static dump remains a **valid option**, not the default optimal choice for every project.
 
-### 9.1. Vì sao AOT cache cần được xem xét?
+### 9.1. Why Should AOT Cache Be Considered?
 
-Tài liệu `java` của JDK 27 nói rằng AOT cache (giới thiệu từ JDK 24) có thể chứa nhiều loại dữ liệu tối ưu hơn CDS truyền thống, ví dụ lớp và heap objects được chuẩn bị trước. Những bản JDK mới tiếp tục mở rộng kiểu dữ liệu/tối ưu của AOT cache.
+The JDK 27 `java` documentation notes that the AOT cache (introduced in JDK 24) can contain more types of optimization data than traditional CDS, such as pre-prepared classes and heap objects. Newer JDKs continue expanding AOT cache data types and optimizations.
 
-Với một ứng dụng mới trên JDK 25+, AOT cache có thể cho startup/warm-up tốt hơn. Nên đánh giá qua benchmark, yêu cầu của framework, tính tương thích GC/agents và quy trình training. Nhưng đây **không phải** lý do để gọi `-Xshare:dump` “đã bị gỡ” hoặc không còn chức năng trên JDK mới.
+For a new application on JDK 25+, AOT cache may deliver better startup/warm-up. Evaluate it through benchmarks, framework requirements, GC/agent compatibility, and training workflows. However, this is **not** a reason to call `-Xshare:dump` "removed" or non-functional in modern JDKs.
 
-### 9.2. Không bê nguyên cấu hình runtime mới sang Java 10
+### 9.2. Do Not Transplant New Runtime Configurations Straight Back to Java 10
 
-`-XX:ArchiveClassesAtExit`, `-XX:+AutoCreateSharedArchive` và AOT cache được bổ sung **sau Java 10**. Nếu bài thực hành cần tương thích đúng **JDK 10**, hãy tập trung quy trình **classlist → `-Xshare:dump` → `SharedArchiveFile`** được JEP 310 giới thiệu. Nếu dùng JDK 17+ hoặc 24+, bạn có thể cân nhắc các cách tiện hơn tùy điều kiện.
+`-XX:ArchiveClassesAtExit`, `-XX:+AutoCreateSharedArchive`, and AOT cache were added **after Java 10**. If an exercise specifically requires **JDK 10** compatibility, focus on the **classlist → `-Xshare:dump` → `SharedArchiveFile`** flow introduced in JEP 310. On JDK 17+ or 24+, you can consider more convenient options where applicable.
 
-Java 10 không được khuyến nghị làm runtime production mới trong năm 2026 khi không có kênh bảo trì hiện hành rõ ràng. Học cơ chế Java 10 trên JDK được duy trì vẫn phù hợp vì các API/flag chính còn tồn tại.
+Java 10 is not recommended as a new production runtime in 2026 without a clear active maintenance channel. Studying Java 10 mechanisms on a maintained JDK remains appropriate because the core APIs/flags still exist.
 
-## 10. QA vận hành: kiểm tra đúng những gì
+## 10. Operational QA: Exactly What to Check
 
-Một bộ QA tốt không chỉ kiểm tra `hello.jsa` tồn tại.
+A solid QA suite does not just check whether `hello.jsa` exists.
 
-| Kiểm tra | Ý nghĩa |
+| Check | Meaning |
 | --- | --- |
-| `java --version` / build metadata | Xác định đúng bản JDK đang dùng |
-| `jar --list --file hello.jar` | JAR có các class được kỳ vọng |
-| `hello.classlist` chứa `demo/Hello` | Giai đoạn profiling thực sự nạp lớp ứng dụng |
-| Lệnh `-Xshare:dump` exit code 0 | Quá trình tạo archive hoàn tất |
-| `hello.jsa` có kích thước lớn hơn 0 | Artifact đã được tạo |
-| Chạy app với `SharedArchiveFile` in `AppCDS OK` | Không làm hỏng chức năng ví dụ |
-| Log `demo.Hello source: shared objects file` | **Chứng minh lớp mục tiêu lấy từ archive** |
-| So startup có/không archive với cùng workload | Ước lượng lợi ích hiệu năng thực tế |
-| Thay JDK/JAR rồi test tái tạo | Tránh sử dụng archive lỗi thời |
+| `java --version` / build metadata | Confirms the exact JDK in use |
+| `jar --list --file hello.jar` | JAR contains expected classes |
+| `hello.classlist` contains `demo/Hello` | Profiling phase actually loaded the application class |
+| `-Xshare:dump` exits with code 0 | Archive creation completed |
+| `hello.jsa` size is greater than 0 | Artifact was generated |
+| Running app with `SharedArchiveFile` prints `AppCDS OK` | Example functionality is intact |
+| Log shows `demo.Hello source: shared objects file` | **Proves target class loaded from the archive** |
+| Compare startup with/without archive on same workload | Estimates real performance gain |
+| Change JDK/JAR and test regeneration | Prevents using stale archives |
 
-### 10.1. Gợi ý kiểm thử tự động
+### 10.1. Automated Testing Suggestions
 
-Trong CI:
+In CI:
 
-1. Build ứng dụng và ghi version đầy đủ của JDK.
-2. Chạy workload đại diện để tạo classlist.
-3. Dump archive, kiểm tra exit code/file size.
-4. Chạy smoke test với archive, lấy log class loading.
-5. Assertion chỉ kiểm tra **các class mục tiêu** thực sự được nạp từ `shared objects file`.
-6. Nếu archive không hợp lệ, **đánh dấu job tối ưu thất bại** thay vì xuất bản nó.
-7. Publish JAR, archive và metadata về JDK build/image cùng một artifact set.
-8. Tái tạo archive khi pipeline đổi base image/JDK hoặc JAR.
+1. Build the application and record the full JDK version.
+2. Run a representative workload to generate the classlist.
+3. Dump the archive and check exit code/file size.
+4. Run a smoke test with the archive and capture class loading logs.
+5. Assert only that **target classes** actually load from `shared objects file`.
+6. If the archive is invalid, **mark the optimization job failed** instead of publishing it.
+7. Publish the JAR, archive, and JDK build/image metadata as a single artifact set.
+8. Regenerate the archive when the pipeline updates the base image/JDK or JAR.
 
-Không bắt CI so đúng toàn bộ output `-Xlog:class+load`: log còn chứa rất nhiều lớp hệ thống với thứ tự/thời điểm khác nhau giữa các JDK.
+Do not force CI to match the entire `-Xlog:class+load` output verbatim: the log includes many system classes with varying order/timing across JDKs.
 
-### 10.2. Hiệu năng phải đo đúng mục đích
+### 10.2. Performance Must Be Measured Purposefully
 
-Một kết luận có ý nghĩa nên gồm:
+A meaningful conclusion should include:
 
-- trung vị và phân vị startup của nhiều lần chạy;
-- phân biệt cache nóng/lạnh nếu có;
-- trạng thái tải CPU, I/O, container memory;
-- cùng JDK/JAR, same arguments và workload;
-- bộ nhớ RSS hoặc metric phù hợp nếu mục tiêu là footprint.
+- median and percentile startup across multiple runs;
+- warm vs. cold cache separation where applicable;
+- CPU load, I/O, and container memory state;
+- identical JDK/JAR, arguments, and workload;
+- RSS memory or appropriate footprint metrics if footprint is the goal.
 
-Cũng cần tính **chi phí build, kích thước archive, thời gian tạo và công sức quản lý**. Với ứng dụng chỉ khởi động hiếm khi và workload runtime rất dài, lợi ích startup có thể không đáng đổi lấy sự phức tạp vận hành.
+Also account for **build cost, archive size, generation time, and management overhead**. For applications that rarely restart and run long workloads, startup gains may not justify added operational complexity.
 
-## 11. Những ngộ nhận phổ biến
+## 11. Common Misconceptions
 
-**Ngộ nhận 1 — “Gọi `java -Xshare:dump` là đã chạy app với AppCDS.”**  
-Sai. `dump` tạo archive; ứng dụng được chạy bằng archive ở lệnh khác với `-XX:SharedArchiveFile`.
+**Misconception 1 — "Calling `java -Xshare:dump` runs the app with AppCDS."**  
+False. `dump` creates the archive; the application runs using the archive in a separate command with `-XX:SharedArchiveFile`.
 
-**Ngộ nhận 2 — “Chỉ cần có một `hello.jar`, không cần classlist.”**  
-Với quy trình **static AppCDS có chọn lớp ứng dụng**, cần classlist phù hợp để JVM biết những lớp đã nạp. Nếu bỏ classlist, có thể chỉ tạo archive mặc định cho lớp nền tảng mà không có những class nghiệp vụ mong muốn.
+**Misconception 2 — "You only need `hello.jar`, no classlist needed."**  
+For the **static AppCDS workflow selecting application classes**, a proper classlist is needed so the JVM knows which classes were loaded. Omitting the classlist may only build a default archive for platform classes without your target business classes.
 
-**Ngộ nhận 3 — “Đã thấy `AppCDS OK` là chắc chắn archive được dùng.”**  
-Sai. Ứng dụng không dùng archive cũng in dòng đó. Cần log lớp `source: shared objects file`.
+**Misconception 3 — "Seeing `AppCDS OK` guarantees the archive was used."**  
+False. An application running without an archive prints the exact same line. Check class logs for `source: shared objects file`.
 
-**Ngộ nhận 4 — “File `.jsa` thay thế được JAR.”**  
-Sai. CDS archive chứa dữ liệu lớp tối ưu; JVM vẫn cần nguồn lớp/classpath đúng và có thể nạp lớp không nằm trong archive.
+**Misconception 4 — "A `.jsa` file can replace the JAR."**  
+False. A CDS archive contains optimized class data; the JVM still needs the proper class sources/classpath and may load classes not in the archive.
 
-**Ngộ nhận 5 — “Archive sinh bằng JDK 24 dùng được với mọi JDK 25/27.”**  
-Sai. Archive phụ thuộc JDK build và môi trường. Phải tạo lại, kiểm thử lại sau những thay đổi liên quan.
+**Misconception 5 — "An archive built with JDK 24 works with any JDK 25/27."**  
+False. Archives depend on the JDK build and environment. Regenerate and retest after relevant changes.
 
-**Ngộ nhận 6 — “Classpath chứa directory `classes/` là tương đương JAR trong static dump.”**  
-Sai trong quy trình nêu tại tài liệu launcher hiện hành: nonempty directories có giới hạn; dùng JAR thích hợp cho ứng dụng.
+**Misconception 6 — "A classpath with a `classes/` directory is equivalent to a JAR during static dump."**  
+False in the workflow described in current launcher docs: non-empty directories have restrictions; use an appropriate JAR for the application.
 
-**Ngộ nhận 7 — “`-Xshare:on` là cài đặt production an toàn nhất.”**  
-Sai. Nó biến khả năng dùng CDS thành điều kiện khởi động. Tài liệu khuyến cáo chỉ dùng để kiểm thử.
+**Misconception 7 — "`-Xshare:on` is the safest production setting."**  
+False. It makes CDS availability a hard startup condition. Documentation recommends using it only for testing.
 
-**Ngộ nhận 8 — “CDS là AOT native compiler.”**  
-Sai. CDS giảm công đoạn xử lý metadata lớp, không tự biến toàn bộ ứng dụng thành executable native hoặc lưu mọi mã đã được JIT tối ưu.
+**Misconception 8 — "CDS is an AOT native compiler."**  
+False. CDS reduces class metadata processing work; it does not turn the whole application into a native executable or store all JIT-optimized machine code.
 
-**Ngộ nhận 9 — “AppCDS luôn cải thiện startup với phần trăm cố định.”**  
-Sai. Lợi ích phụ thuộc workload, số lớp được archive, dữ liệu đã được map, hiệu năng I/O và nhiều yếu tố runtime.
+**Misconception 9 — "AppCDS always speeds up startup by a fixed percentage."**  
+False. Benefits depend on workload, number of archived classes, mapped data, I/O performance, and many runtime factors.
 
-**Ngộ nhận 10 — “Static archive đã bị xóa ở JDK 27.”**  
-Sai. JDK 27 vẫn mô tả `-Xshare:dump`. Tuy nhiên, các tùy chọn AOT mới nên được đánh giá nếu phù hợp.
+**Misconception 10 — "Static archives were removed in JDK 27."**  
+False. JDK 27 still documents `-Xshare:dump`. However, newer AOT options should be evaluated where appropriate.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Để tạo static archive từ `hello.jar`, hai file đầu vào chính trong bước dump là gì?  
-**Đáp án:** JAR ứng dụng chứa các lớp và `hello.classlist` được thu từ một lần chạy phù hợp. Lệnh `-Xshare:dump` dùng `-XX:SharedClassListFile` và `-cp` để tham chiếu chúng, ghi ra `hello.jsa`.
+**Question 1.** To create a static archive from `hello.jar`, what are the two primary input files in the dump step?  
+**Answer:** The application JAR containing the classes and `hello.classlist` collected from an appropriate run. `-Xshare:dump` uses `-XX:SharedClassListFile` and `-cp` to reference them and writes `hello.jsa`.
 
-**Câu 2.** Tại sao ở bước thu classlist lại có `-Xshare:off`?  
-**Đáp án:** Tắt CDS trong lần thu dữ liệu để lớp thực sự được nạp trong workload, cho phép tạo classlist phù hợp với chương trình.
+**Question 2.** Why does the classlist collection step include `-Xshare:off`?  
+**Answer:** Disables CDS during data collection so classes are genuinely loaded in the workload, allowing a proper classlist to be created for the program.
 
-**Câu 3.** Có cần thêm tên main class `demo.Hello` ở cuối lệnh `-Xshare:dump` không?  
-**Đáp án:** Không. Dump là chế độ tạo archive của JVM, không gọi `main()`.
+**Question 3.** Should the main class name `demo.Hello` be added at the end of the `-Xshare:dump` command?  
+**Answer:** No. Dump is a JVM archive creation mode; it does not invoke `main()`.
 
-**Câu 4.** File `hello.jsa` đã xuất hiện, nhưng chạy app vẫn in `AppCDS OK`. Đã đủ bằng chứng AppCDS hoạt động chưa?  
-**Đáp án:** Chưa. Phải xác minh log tải lớp `demo.Hello source: shared objects file` hoặc tín hiệu CDS tương đương.
+**Question 4.** `hello.jsa` exists and running the app prints `AppCDS OK`. Is that sufficient proof that AppCDS is active?  
+**Answer:** Not yet. You must verify the class loading log shows `demo.Hello source: shared objects file` or equivalent CDS signals.
 
-**Câu 5.** `-Xshare:on` có nên bật trên mọi production JVM?  
-**Đáp án:** Không. Nếu archive không dùng được, nó có thể làm JVM thoát. Dùng `on` cho kiểm tra có chủ đích, còn production nên có chính sách fallback phù hợp.
+**Question 5.** Should `-Xshare:on` be enabled on every production JVM?  
+**Answer:** No. If the archive cannot be used, it can cause the JVM to exit. Use `on` for deliberate testing, while production should have an appropriate fallback policy.
 
-**Câu 6.** Khi cập nhật `hello.jar` hoặc JDK build, archive cũ có chắc dùng được không?  
-**Đáp án:** Không. Phải tái tạo và kiểm thử archive với cùng JDK/JAR phù hợp.
+**Question 6.** After updating `hello.jar` or the JDK build, is the old archive guaranteed to work?  
+**Answer:** No. You must regenerate and test the archive with the matching JDK/JAR.
 
-**Câu 7.** Vì sao nên đóng JAR trước khi chạy `-Xshare:dump`?  
-**Đáp án:** Static AppCDS có giới hạn với thư mục classpath không rỗng và yêu cầu nguồn JAR phù hợp cho lớp ứng dụng.
+**Question 7.** Why package into a JAR before running `-Xshare:dump`?  
+**Answer:** Static AppCDS has restrictions on non-empty classpath directories and requires an appropriate JAR source for application classes.
 
-**Câu 8.** Sự khác nhau giữa `SharedClassListFile` và `SharedArchiveFile`?  
-**Đáp án:** `SharedClassListFile` là danh sách lớp **đầu vào của dump**; `SharedArchiveFile` là đường dẫn archive được **ghi ở dump** và **đọc ở runtime**.
+**Question 8.** What is the difference between `SharedClassListFile` and `SharedArchiveFile`?  
+**Answer:** `SharedClassListFile` is the **input class list for dumping**; `SharedArchiveFile` is the archive path **written during dump** and **read at runtime**.
 
-**Câu 9.** Có phải AppCDS lưu lại mọi đối tượng Java tồn tại khi profiling không?  
-**Đáp án:** Không. Static AppCDS tập trung dữ liệu lớp; đừng xem nó là snapshot toàn bộ heap hoặc application state.
+**Question 9.** Does AppCDS save every Java object alive during profiling?  
+**Answer:** No. Static AppCDS focuses on class data; do not treat it as a snapshot of the entire heap or application state.
 
-**Câu 10.** Vì sao ứng dụng JDK 25+ nên xem thêm AOT cache?  
-**Đáp án:** AOT cache mới có thể lưu nhiều loại dữ liệu tối ưu hơn CDS truyền thống và phù hợp với công cụ/framework hiện đại, nhưng vẫn phải benchmark và kiểm tra tính tương thích.
+**Question 10.** Why should JDK 25+ applications also consider AOT cache?  
+**Answer:** The newer AOT cache can store more kinds of optimization data than traditional CDS and aligns with modern tools/frameworks, though it still requires benchmarking and compatibility checks.
 
-## 13. Checklist ngắn để triển khai
+## 13. Short Deployment Checklist
 
-- **Build:** `hello.jar` có đúng lớp cần chạy không?
-- **Profile:** `hello.classlist` được thu bằng workload đại diện và chứa lớp mục tiêu không?
-- **Dump:** `-Xshare:dump` có tạo `hello.jsa` thành công không?
-- **Run:** `-XX:SharedArchiveFile` có trỏ đúng archive với đúng classpath không?
-- **Verify:** log class load có `source: shared objects file` cho lớp ứng dụng không?
-- **Compatibility:** bản JDK, OS/CPU, JAR và các JVM options có phù hợp khi dump/run không?
-- **Security:** archive có quyền truy cập và provenance phù hợp không?
-- **Performance:** số liệu startup/footprint có chứng minh lợi ích với workload thật không?
-- **Lifecycle:** có rebuild archive sau khi nâng JDK hoặc dependency không?
-- **Alternatives:** đã cân nhắc dynamic CDS hoặc AOT cache nếu đang dùng JDK mới chưa?
+- **Build:** Does `hello.jar` contain the right runnable classes?
+- **Profile:** Was `hello.classlist` collected with a representative workload and does it include target classes?
+- **Dump:** Did `-Xshare:dump` create `hello.jsa` successfully?
+- **Run:** Does `-XX:SharedArchiveFile` point to the right archive with the right classpath?
+- **Verify:** Does the class load log show `source: shared objects file` for application classes?
+- **Compatibility:** Do the JDK build, OS/CPU, JAR, and JVM options align between dump and run?
+- **Security:** Does the archive have appropriate access permissions and provenance?
+- **Performance:** Do startup/footprint metrics prove a benefit on the real workload?
+- **Lifecycle:** Is the archive rebuilt after upgrading the JDK or dependencies?
+- **Alternatives:** Have dynamic CDS or AOT cache been considered if running on a newer JDK?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-1. **AppCDS có từ Java 10 (JEP 310)**; quy trình **static archive với `-Xshare:dump` vẫn còn trong tài liệu JDK hiện hành**.
-2. Tạo archive cho ứng dụng theo luồng **JAR → chạy thu `classlist` → `-Xshare:dump` ghi `.jsa` → chạy với `SharedArchiveFile`**.
-3. `-XX:DumpLoadedClassList` ghi danh sách lớp đã nạp; `-XX:SharedClassListFile` đọc danh sách ở dump; `-XX:SharedArchiveFile` chỉ định file archive ở dump/runtime.
-4. **Không đồng nhất “archive tồn tại” với “archive được dùng”.** Kiểm tra `-Xlog:class+load=info` và nguồn `shared objects file` của lớp ứng dụng.
-5. Static AppCDS phụ thuộc JDK build, JAR/classpath, OS/architecture và các JVM options liên quan; **thay những thứ đó thì rebuild và kiểm thử**.
-6. `-Xshare:on` dành cho test bắt buộc; production nên tránh điều kiện khởi động cứng phụ thuộc archive.
-7. Lợi ích AppCDS là **tùy workload**, không cam kết một mức tăng tốc cố định.
-8. Trên JDK 24+ đã có **AOT cache**; AppCDS static vẫn được hỗ trợ nhưng là một lựa chọn trong nhiều cơ chế tối ưu startup hiện hành.
+1. **AppCDS debuted in Java 10 (JEP 310)**; the **static archive workflow with `-Xshare:dump` remains in current JDK documentation**.
+2. Create an application archive via **JAR → run to collect `classlist` → `-Xshare:dump` writes `.jsa` → run with `SharedArchiveFile`**.
+3. `-XX:DumpLoadedClassList` writes loaded classes; `-XX:SharedClassListFile` reads the list at dump time; `-XX:SharedArchiveFile` specifies the archive file at dump/runtime.
+4. **Do not equate "archive exists" with "archive is used".** Inspect `-Xlog:class+load=info` and `source: shared objects file` for application classes.
+5. Static AppCDS depends on JDK build, JAR/classpath, OS/architecture, and relevant JVM options; **if any change, rebuild and retest**.
+6. `-Xshare:on` is for mandatory test verification; production should avoid hard startup dependencies on the archive.
+7. AppCDS benefits are **workload-dependent**, with no guarantee of a fixed speedup percentage.
+8. JDK 24+ offers **AOT cache**; static AppCDS remains supported as one option among several modern startup optimization mechanisms.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Official Applicable References
 
-- **OpenJDK JEP 310 — Application Class-Data Sharing**, được triển khai trong JDK 10: https://openjdk.org/jeps/310
-- **Java SE 27 — The `java` Command, Application Class Data Sharing**, quy trình static archive bằng `-Xshare:dump`, dynamic archive, classpath restrictions, log: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- **OpenJDK JDK source — `java.md`**, tài liệu launcher được duy trì cùng mã nguồn OpenJDK: https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md
-- **Dev.java — CDS and AppCDS in HotSpot**, hướng dẫn phân biệt static/dynamic CDS: https://dev.java/learn/jvm/cps-appcds/
-- **Java SE 27 — Ahead-of-Time Cache**, xem phần AOT cache trong tài liệu `java`: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- **OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking**, những tối ưu hiện đại hơn: https://openjdk.org/jeps/483
-- **Oracle Java SE 27 — `-XX:+VerifySharedSpaces`**, kiểm tra integrity của archive: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- **OpenJDK JEP 310 — Application Class-Data Sharing**, implemented in JDK 10: https://openjdk.org/jeps/310
+- **Java SE 27 — The `java` Command, Application Class Data Sharing**, static archive workflow with `-Xshare:dump`, dynamic archive, classpath restrictions, logging: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- **OpenJDK JDK source — `java.md`**, launcher documentation maintained alongside OpenJDK source: https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md
+- **Dev.java — CDS and AppCDS in HotSpot**, guide distinguishing static/dynamic CDS: https://dev.java/learn/jvm/cps-appcds/
+- **Java SE 27 — Ahead-of-Time Cache**, see the AOT cache section in the `java` manual: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- **OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking**, newer optimizations: https://openjdk.org/jeps/483
+- **Oracle Java SE 27 — `-XX:+VerifySharedSpaces`**, archive integrity check: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html

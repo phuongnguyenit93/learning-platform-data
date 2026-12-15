@@ -1,62 +1,62 @@
-# Bổ sung timeout, cancellation, semaphore và context cho từng request
+# Adding Timeout, Cancellation, Semaphore, and Per-Request Context
 
-Trong bài thực hành này, xây dựng một request handler tổng hợp dữ liệu từ nhiều dịch vụ đối tác. Mỗi request có deadline chung; các lời gọi chạy đồng thời bằng virtual thread; một `Semaphore` dùng chung giới hạn số lời gọi đang hoạt động; context như trace ID và tenant reference được truyền tường minh tới từng task; các task còn lại bị hủy khi hết deadline hoặc request bên ngoài bị interrupt.
+In this lab, you build a request handler that aggregates data from multiple partner services. Each request has a shared deadline; calls execute concurrently on virtual threads; a shared `Semaphore` bounds active downstream calls; context such as trace ID and tenant reference is passed explicitly to each task; and remaining tasks are cancelled when the deadline expires or the external request is interrupted.
 
-Bài lab kết hợp các API ổn định có trong Java 21: `ExecutorService`, `Executors.newVirtualThreadPerTaskExecutor()`, `Future`, `ExecutorCompletionService`, `Semaphore`, `ThreadLocal`, `Duration` và `System.nanoTime()`. Không cần bật preview feature.
+The lab combines finalized APIs in Java 21: `ExecutorService`, `Executors.newVirtualThreadPerTaskExecutor()`, `Future`, `ExecutorCompletionService`, `Semaphore`, `ThreadLocal`, `Duration`, and `System.nanoTime()`. No preview features need to be enabled.
 
-## 1. Bài toán và yêu cầu
+## 1. Problem Statement and Requirements
 
-Giả sử endpoint `GET /dashboard` cần lấy dữ liệu từ ba dịch vụ: catalog, pricing và inventory. Các dịch vụ có độ trễ khác nhau; nếu một dịch vụ chậm, endpoint vẫn cần trả kết quả từng phần trong ngân sách thời gian cho phép.
+Suppose endpoint `GET /dashboard` needs data from three services: catalog, pricing, and inventory. The services have different latencies; if one service is slow, the endpoint must still return partial results within its allowed time budget.
 
-Yêu cầu của bài lab:
+Lab requirements:
 
-| Yêu cầu | Quy tắc |
+| Requirement | Rule |
 |---|---|
-| Deadline request | Ngân sách chờ kết quả là 700 ms trong ví dụ |
-| Concurrent I/O | Mỗi lời gọi đối tác chạy trên virtual thread |
-| Giới hạn tải downstream | Tối đa 2 lời gọi đối tác đồng thời trên mỗi JVM instance |
-| Kết quả | Thu thập kết quả theo thứ tự hoàn thành, không chờ theo thứ tự gửi |
-| Timeout | Mỗi bước dùng phần thời gian còn lại của cùng deadline |
-| Cancellation | Hủy các task chưa hoàn tất khi deadline hết hoặc handler bị interrupt |
-| Context | Truyền trace ID và tenant reference; không truyền password/token trong context chung |
-| Cleanup | Luôn trả semaphore permit và khôi phục/xóa ThreadLocal trong `finally` |
+| Request deadline | Budget for awaiting results is 700 ms in the example |
+| Concurrent I/O | Each partner call runs on a virtual thread |
+| Downstream load limit | At most 2 concurrent partner calls per JVM instance |
+| Results | Collect results in completion order, not submission order |
+| Timeout | Each step uses the remaining time of the same deadline |
+| Cancellation | Cancel incomplete tasks when the deadline expires or the handler is interrupted |
+| Context | Propagate trace ID and tenant reference; never store passwords/tokens in shared context |
+| Cleanup | Always release the semaphore permit and restore/remove ThreadLocal in `finally` |
 
-`Semaphore` phải được chia sẻ giữa các request trong cùng JVM. Nếu tạo một semaphore mới bên trong mỗi request, giới hạn concurrency sẽ áp dụng riêng từng request và không bảo vệ được dịch vụ downstream khỏi tổng tải của process. `Semaphore` không phải distributed limiter: nếu chạy 5 JVM instance, mỗi instance có 2 permit thì tổng số lời gọi có thể lên tới 10. Nếu quota cần áp dụng trên toàn cluster, dùng gateway hoặc cơ chế distributed rate/concurrency limiting phù hợp.
+`Semaphore` must be shared across requests within the same JVM. Creating a new semaphore inside each request applies the concurrency limit per request only and fails to protect downstream services from total process load. `Semaphore` is not a distributed limiter: running 5 JVM instances with 2 permits each allows up to 10 concurrent calls total. If a quota must apply cluster-wide, use a gateway or an appropriate distributed rate/concurrency limiting mechanism.
 
-## 2. Thiết kế luồng xử lý
+## 2. Designing the Processing Flow
 
 ```text
-Request đến
+Request arrives
     |
     v
-Tạo deadline bằng System.nanoTime()
+Create deadline via System.nanoTime()
     |
-Cài RequestContext trên thread xử lý request
+Set RequestContext on request-handling thread
     |
-Submit các task vào virtual-thread executor dùng chung
+Submit tasks to shared virtual-thread executor
     |
-Mỗi task capture context và chạy độc lập
+Each task captures context and runs independently
     |
-Thử lấy Semaphore permit với thời gian còn lại
+Attempt to acquire Semaphore permit with remaining time
     |
-Gọi dịch vụ đối tác với timeout còn lại
+Call partner service with remaining timeout
     |
-CompletionService nhận task hoàn thành trước
+CompletionService receives fastest-completing task first
     |
-    +---- Đủ kết quả ------------------> Trả response tổng hợp
+    +---- Enough results ------------------> Return aggregated response
     |
-    +---- Hết deadline ----------------> cancel(true) task còn lại
+    +---- Deadline exceeded ---------------> cancel(true) remaining tasks
     |
-    +---- Request bị interrupt --------> cancel(true), truyền interrupt lên
+    +---- Request interrupted -------------> cancel(true), propagate interrupt
     |
-Mỗi task finally: release permit + restore context
+Each task finally: release permit + restore context
 ```
 
-Deadline được tính bằng `System.nanoTime()` vì đây là đồng hồ đơn điệu phù hợp để đo khoảng thời gian. Không dùng `LocalDateTime.now()` hoặc `System.currentTimeMillis()` để trừ thời gian timeout vì đồng hồ hệ thống có thể được điều chỉnh.
+The deadline is calculated using `System.nanoTime()` because it is a monotonic clock suitable for measuring elapsed durations. Do not use `LocalDateTime.now()` or `System.currentTimeMillis()` to subtract timeout durations, because the system wall clock can jump or be adjusted.
 
-## 3. Tạo context tối thiểu cho request
+## 3. Creating Minimal Request Context
 
-Context chỉ chứa thông tin cần cho correlation và định tuyến. Không lưu bearer token, password, cookie hoặc secret vào `ThreadLocal` dùng chung. `tenantRef` là dữ liệu định tuyến trong ví dụ, không phải bằng chứng caller được phép truy cập tenant; kiểm tra authorization tại service/data boundary.
+Context contains only the information needed for correlation and routing. Do not store bearer tokens, passwords, cookies, or secrets in shared `ThreadLocal`. `tenantRef` is routing metadata in this example, not proof that the caller is authorized to access the tenant; check authorization at service/data boundaries.
 
 ```java
 record RequestContext(String traceId, String tenantRef) {
@@ -70,18 +70,18 @@ record RequestContext(String traceId, String tenantRef) {
 }
 ```
 
-Khai báo context hiện tại:
+Declare the current context holder:
 
 ```java
 private static final ThreadLocal<RequestContext> CURRENT_CONTEXT =
         new ThreadLocal<>();
 ```
 
-ThreadLocal không tự truyền context từ request thread sang task được submit vào executor. Vì vậy, cần capture snapshot ở thời điểm submit và cài đặt nó trong phạm vi task. Sau khi task kết thúc, khôi phục context trước đó hoặc gọi `remove()`.
+ThreadLocal does not automatically propagate context from the request thread to tasks submitted to an executor. Therefore, capture a snapshot at submission time and install it within the task's scope. Once the task finishes, restore the previous context or call `remove()`.
 
-## 4. Dùng một deadline chung cho toàn bộ request
+## 4. Using a Shared Deadline for the Entire Request
 
-Không cấp cho mỗi dịch vụ một timeout độc lập bằng toàn bộ request timeout. Nếu ba dịch vụ đều được chờ tối đa 700 ms tuần tự hoặc theo từng bước, tổng thời gian có thể vượt xa ngân sách 700 ms.
+Do not grant each service an independent timeout equal to the full request timeout. If three services are each awaited for up to 700 ms sequentially or across steps, total elapsed time can far exceed the 700 ms budget.
 
 ```java
 private static long deadlineAfter(Duration timeout) {
@@ -98,37 +98,37 @@ private static long remainingNanos(long deadlineNanos) {
 }
 ```
 
-Tạo deadline một lần khi bắt đầu request. Mỗi lần chờ semaphore, chờ Future hoặc gọi I/O, tính lại thời gian còn lại. Nhờ vậy, thời gian xếp hàng và thời gian thực thi cùng tiêu thụ một ngân sách chung.
+Create the deadline once when the request starts. Before waiting on the semaphore, waiting on a Future, or making an I/O call, recompute remaining time. Thus, queue wait time and execution time draw from the same shared budget.
 
-Với request timeout là 700 ms:
+With a 700 ms request timeout:
 
-| Thời điểm | Thời gian đã dùng | Ngân sách còn lại |
+| Stage | Time Elapsed | Remaining Budget |
 |---|---:|---:|
-| Bắt đầu request | 0 ms | 700 ms |
-| Chờ permit | 100 ms | 600 ms |
-| Gọi downstream | 250 ms | 350 ms |
-| Tổng thời gian gần deadline | 650 ms | 50 ms |
+| Request start | 0 ms | 700 ms |
+| Waiting for permit | 100 ms | 600 ms |
+| Downstream call | 250 ms | 350 ms |
+| Total time near deadline | 650 ms | 50 ms |
 
-Các con số trong bảng chỉ minh họa cách trừ deadline. Trong code, dùng nanosecond để tránh làm tròn từng bước sang millisecond.
+The numbers in the table only illustrate how deadline subtraction works. In code, use nanoseconds to avoid per-step rounding to milliseconds.
 
-Deadline giới hạn thời gian các thao tác chờ trong logic ứng dụng; nó không phải bảo đảm hard real-time rằng method luôn trả về đúng tại millisecond thứ 700. Scheduler, xử lý interrupt và cleanup có thể khiến thời điểm trả về thực tế trễ hơn một chút. Vì vậy, vẫn cần đo latency quan sát được và đặt ngân sách phù hợp cho tầng gọi.
+The deadline bounds wait operations in application logic; it is not a hard real-time guarantee that the method always returns at exactly millisecond 700. Scheduler behavior, interrupt handling, and cleanup can shift actual return time slightly later. Always measure observed latency and set appropriate budgets for callers.
 
-## 5. Giới hạn concurrency bằng Semaphore dùng chung
+## 5. Limiting Concurrency with a Shared Semaphore
 
-Khai báo semaphore tại phạm vi ứng dụng hoặc phạm vi client downstream, không tạo lại cho từng request:
+Declare the semaphore at application or downstream-client scope, not per request:
 
 ```java
 private static final Semaphore PARTNER_LIMIT = new Semaphore(2, true);
 ```
 
-Hai tham số có ý nghĩa:
+The two arguments mean:
 
-- `2`: tối đa hai task cùng giữ permit để gọi các dịch vụ đối tác.
-- `true`: yêu cầu fairness tại điểm cấp permit cho các task đang chờ; fairness có thể giảm throughput trong một số workload nhưng hạn chế việc task mới vượt qua task đã chờ lâu.
+- `2`: at most two tasks can hold permits concurrently to call partner services.
+- `true`: enables fairness when granting permits to waiting tasks; fairness may reduce throughput in some workloads but prevents newer tasks from starving older waiting tasks.
 
-Semaphore giới hạn số lời gọi đang in-flight, không giới hạn số request mỗi giây. Nếu downstream áp dụng quota theo tốc độ, cần thêm rate limiter/token bucket hoặc cơ chế quota riêng.
+A semaphore limits in-flight concurrent calls, not requests per second. If a downstream applies a rate quota, add a rate limiter, token bucket, or dedicated quota mechanism.
 
-Task lấy permit bằng `tryAcquire(remaining, NANOSECONDS)`. Đây là thao tác có timeout và có thể bị interrupt. Không dùng `acquire()` vô thời hạn trong request có deadline.
+Tasks acquire permits using `tryAcquire(remaining, NANOSECONDS)`. This operation respects timeouts and responds to interrupts. Never use unbounded `acquire()` inside a request with a deadline.
 
 ```java
 long remaining = remainingNanos(deadlineNanos);
@@ -138,17 +138,17 @@ if (remaining == 0
 }
 
 try {
-    // Gọi dịch vụ đối tác.
+    // Call partner service.
 } finally {
     PARTNER_LIMIT.release();
 }
 ```
 
-Chỉ release sau khi đã acquire thành công. Đặt `release()` trong `finally` để bảo đảm permit được trả khi I/O thành công, ném exception, timeout hoặc task bị interrupt.
+Release only after a successful acquire. Place `release()` inside `finally` so the permit is returned whether I/O succeeds, throws an exception, times out, or the task is interrupted.
 
-## 6. Capture và khôi phục context cho từng task
+## 6. Capturing and Restoring Context per Task
 
-Wrapper sau đây capture context tại thời điểm submit:
+The following wrapper captures context at submission time:
 
 ```java
 private static <T> Callable<T> withContext(Callable<T> task) {
@@ -176,13 +176,13 @@ private static <T> Callable<T> withContext(Callable<T> task) {
 }
 ```
 
-Wrapper xử lý cả trường hợp context được capture là `null`: nó xóa context có thể còn sót trên worker trong lúc chạy task. Sau khi task hoàn tất, context cũ của worker được khôi phục.
+The wrapper also handles the case where the captured context is `null`: it clears any leftover context on the worker while the task runs. Once the task finishes, the worker's previous context is restored.
 
-Virtual-thread-per-task executor tạo thread riêng cho từng task, nhưng truyền context tường minh vẫn giúp code có hợp đồng rõ ràng và có thể tái sử dụng nếu executor thay đổi. Không dùng `InheritableThreadLocal` để ngầm truyền mọi dữ liệu request.
+A virtual-thread-per-task executor creates a dedicated thread per task, yet explicit context propagation keeps the contract clear and makes the code reusable if the executor changes. Do not use `InheritableThreadLocal` to implicitly pass arbitrary request state.
 
-## 7. Định nghĩa client và kết quả
+## 7. Defining the Client and Result Types
 
-Để lab chạy được mà không cần dịch vụ mạng, tạo một interface client có timeout và một implementation giả lập độ trễ:
+So the lab runs without external network services, define a timeout-aware client interface and a latency-simulating implementation:
 
 ```java
 @FunctionalInterface
@@ -208,7 +208,7 @@ record AggregateResponse(
 }
 ```
 
-Implementation giả lập tôn trọng timeout và dùng `sleep` có thể interrupt để mô phỏng một thao tác I/O đang chờ:
+The simulated implementation honors timeouts and uses interruptible `sleep` to emulate waiting I/O:
 
 ```java
 static final class SimulatedPartnerClient implements PartnerClient {
@@ -257,11 +257,11 @@ static final class SimulatedPartnerClient implements PartnerClient {
 }
 ```
 
-`SimulatedPartnerClient` chỉ phục vụ thực hành. Nó không mô phỏng đầy đủ network stack, connection pool, retry hoặc timeout của một HTTP client thật. Điểm quan trọng là `sleep` phản ứng với interrupt và `finally` giảm bộ đếm active call trong mọi đường thoát.
+`SimulatedPartnerClient` is strictly for practice. It does not simulate a full network stack, connection pool, retries, or real HTTP client timeouts. The key property is that `sleep` responds to interrupts and `finally` decrements the active-call counter on all exit paths.
 
-## 8. Gọi một đối tác với deadline và permit
+## 8. Calling a Partner with Deadline and Permit
 
-Mỗi task lấy context đã được wrapper cài đặt, chờ permit trong phần thời gian còn lại, rồi gọi client với timeout được tính lại sau khi lấy permit:
+Each task retrieves the context installed by the wrapper, waits for a permit within the remaining budget, and then calls the client with a timeout recalculated after acquiring the permit:
 
 ```java
 private static PartnerResult callPartner(
@@ -307,11 +307,11 @@ private static PartnerResult callPartner(
 }
 ```
 
-Elapsed time bắt đầu trước khi chờ semaphore, vì vậy nó phản ánh cả thời gian chờ permit và thời gian gọi downstream. Nếu chỉ muốn đo thời gian I/O, hãy ghi thêm một mốc thời gian ngay sau khi acquire permit.
+Elapsed time starts before waiting on the semaphore, so it captures both permit wait time and downstream call time. If you want to measure I/O duration alone, record another timestamp right after acquiring the permit.
 
-## 9. Fan-out và fan-in theo thứ tự hoàn thành
+## 9. Fan-Out and Fan-In by Completion Order
 
-`ExecutorCompletionService` đưa Future đã hoàn tất vào completion queue. Handler có thể nhận task xong trước mà không bị chặn bởi một task chậm đứng đầu danh sách submit.
+`ExecutorCompletionService` places completed Futures onto a completion queue. The handler can collect whichever task finishes first instead of blocking behind a slow task at the front of the submission list.
 
 ```java
 private static AggregateResponse fanOut(
@@ -390,19 +390,19 @@ private static AggregateResponse fanOut(
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `poll(remaining, NANOSECONDS)` chờ tối đa phần deadline còn lại.
-- `future.get()` được gọi sau khi Future đã xuất hiện trong completion queue nên không phải chờ một task chưa hoàn tất.
-- `ExecutionException` biểu thị task thất bại; lưu loại exception thay vì đưa nguyên message có thể chứa dữ liệu nhạy cảm vào response.
-- Khi deadline hết, `cancel(true)` gửi interrupt tới task chưa hoàn tất.
-- Khi thread điều phối bị interrupt, hủy các task còn lại rồi truyền `InterruptedException` lên caller.
+- `poll(remaining, NANOSECONDS)` waits at most for the remaining deadline.
+- `future.get()` is called only after the Future appears on the completion queue, so it does not block on an incomplete task.
+- `ExecutionException` indicates task failure; record the exception type rather than exposing raw messages that might contain sensitive data in the response.
+- When the deadline expires, `cancel(true)` sends an interrupt to incomplete tasks.
+- When the coordinating thread is interrupted, cancel remaining tasks and propagate `InterruptedException` to the caller.
 
-Trong hệ thống thực tế, nên giới hạn số partner đầu vào và xác thực danh sách trước khi submit. Semaphore giới hạn số task giữ permit gọi downstream, nhưng bản thân nó không giới hạn số Future được tạo hoặc kích thước danh sách chờ.
+In production systems, bound the number of input partners and validate the list before submitting. A semaphore bounds tasks holding permits to call downstream services, but it does not by itself limit the number of Futures created or the waiting backlog size.
 
-## 10. Đặt context cho request và khôi phục sau khi xử lý
+## 10. Setting Request Context and Restoring After Processing
 
-Handler đặt context trên thread đang xử lý request, gọi fan-out rồi khôi phục giá trị trước đó trong `finally`:
+The handler installs context on the request-handling thread, invokes fan-out, and restores the previous value in `finally`:
 
 ```java
 private static AggregateResponse handleRequest(
@@ -436,11 +436,11 @@ private static AggregateResponse handleRequest(
 }
 ```
 
-Không xóa ThreadLocal của worker từ thread điều phối. `ThreadLocal.remove()` chỉ tác động tới thread đang gọi nó. Mỗi task phải tự restore hoặc remove context trong wrapper của task.
+Never clear a worker's ThreadLocal from the coordinating thread. `ThreadLocal.remove()` affects only the calling thread. Each task must restore or remove its own context inside the task wrapper.
 
-## 11. Ghép các phần thành chương trình chạy được
+## 11. Assembling a Runnable Program
 
-Đặt các import và định nghĩa ở các mục trước trong cùng file `RequestOrchestratorLab.java`, cùng với class chứa `main`:
+Place the imports and definitions from previous sections inside `RequestOrchestratorLab.java`, together with the class containing `main`:
 
 ```java
 import java.time.Duration;
@@ -463,7 +463,7 @@ public final class RequestOrchestratorLab {
         List<String> partners = List.of("catalog", "pricing", "inventory");
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            // Hai request chạy đồng thời nhưng chia sẻ cùng một semaphore.
+            // Two requests run concurrently while sharing the same semaphore.
             Future<AggregateResponse> requestA = executor.submit(() -> handleRequestAndCheckContext(
                     executor,
                     partnerLimit,
@@ -495,7 +495,7 @@ public final class RequestOrchestratorLab {
             System.out.println("Max concurrent downstream calls: "
                     + client.maxConcurrentCalls());
 
-            // Mô phỏng request bên ngoài bị hủy trong khi task con còn chạy.
+            // Simulate an external request being cancelled while child tasks are still running.
             Future<AggregateResponse> request = executor.submit(() -> handleRequest(
                     executor,
                     partnerLimit,
@@ -509,7 +509,7 @@ public final class RequestOrchestratorLab {
             System.out.println("Cancellation requested: " + request.cancel(true));
         }
 
-        // Executor đã đóng và chờ task kết thúc; mọi permit phải được trả.
+        // Executor is closed and awaited; every permit must be released.
         if (partnerLimit.availablePermits() != 2) {
             throw new IllegalStateException("A downstream permit was not released");
         }
@@ -545,27 +545,27 @@ public final class RequestOrchestratorLab {
         }
     }
 
-    // Đặt các record, interface và method của những mục trước vào đây:
+    // Place the records, interfaces, and methods from earlier sections here:
     // RequestContext, PartnerResult, AggregateResponse, PartnerClient,
     // SimulatedPartnerClient, deadlineAfter, remainingNanos, withContext,
-    // callPartner, fanOut, handleRequest và handleRequestAndCheckContext.
+    // callPartner, fanOut, handleRequest, and handleRequestAndCheckContext.
 }
 ```
 
-Để chạy, đặt các định nghĩa `record`, interface và method ở các mục trước vào class `RequestOrchestratorLab` như nested type/method, rồi biên dịch bằng JDK 21:
+To run, place the `record`, interface, and method definitions from the earlier sections inside `RequestOrchestratorLab` as nested types and methods, then compile with JDK 21:
 
 ```bash
 javac --release 21 RequestOrchestratorLab.java
 java RequestOrchestratorLab
 ```
 
-Các imports của mục HttpClient ở phần sau cần được chuyển lên đầu file nếu bạn thay implementation giả lập bằng HTTP thật.
+The imports for the `HttpClient` section below should be moved to the top of the file if you replace the stub implementation with real HTTP.
 
-Output cụ thể thay đổi theo lịch chạy thread và môi trường. Các đối tác có latency ngắn thường hoàn tất trước; inventory có latency dài có thể timeout hoặc bị hủy khi deadline hết. Số lời gọi downstream đồng thời trên JVM không vượt quá 2. Sau khi executor đóng, số permit phải trở về 2 và context trên từng handler thread được khôi phục.
+Exact output varies with thread scheduling and environment. Partners with low latency typically finish first; `inventory` with high latency may time out or be cancelled when the deadline expires. Concurrent downstream calls in the JVM never exceed 2. After the executor closes, available permits return to 2 and context on every handler thread is restored.
 
-## 12. Thay client giả lập bằng HttpClient
+## 12. Replacing the Stub Client with HttpClient
 
-Khi chuyển sang HTTP thật, dùng một `HttpClient` dùng chung và đặt timeout cho từng request bằng phần thời gian còn lại:
+When moving to real HTTP, use a shared `HttpClient` and set each request's timeout to the remaining time:
 
 ```java
 import java.io.IOException;
@@ -601,7 +601,7 @@ static String fetchHttp(
 }
 ```
 
-Khởi tạo client dùng chung:
+Initialize the shared client:
 
 ```java
 HttpClient httpClient = HttpClient.newBuilder()
@@ -609,55 +609,55 @@ HttpClient httpClient = HttpClient.newBuilder()
         .build();
 ```
 
-`HttpRequest.timeout` giới hạn thời gian cho request HTTP; `connectTimeout` giới hạn thời gian thiết lập kết nối. Deadline ở tầng orchestrator vẫn cần thiết vì nó còn bao gồm thời gian chờ semaphore và thời gian chờ các task khác. Không đặt lại timeout đầy đủ cho từng downstream sau khi đã tiêu thụ một phần ngân sách request.
+`HttpRequest.timeout` bounds the HTTP request duration; `connectTimeout` bounds establishing a connection. The orchestrator-level deadline is still required because it also accounts for semaphore wait time and waiting on other tasks. Do not reset the timeout to the full request budget for each downstream call after part of the request budget has already been spent.
 
-Trong code thực tế, map partner name sang URI từ cấu hình tin cậy, giới hạn response body, xác thực TLS, xử lý status/retry theo chính sách và không đưa token vào `RequestContext`. Nếu cần credential, lấy từ credential provider tại thời điểm gọi và chỉ truyền vào client trong phạm vi cần thiết.
+In production code, map partner names to URIs from trusted configuration, bound response body size, verify TLS, apply status/retry policies, and omit tokens from `RequestContext`. If credentials are needed, retrieve them from a credential provider at call time and pass them to the client only within the required scope.
 
-## 13. Kiểm thử các tình huống quan trọng
+## 13. Testing Critical Scenarios
 
-| Tình huống | Cách tạo | Kết quả cần xác minh |
+| Scenario | How to Reproduce | What to Verify |
 |---|---|---|
-| Tất cả đối tác phản hồi nhanh | Mọi latency thấp hơn deadline | Có đủ kết quả, `deadlineExceeded` là false |
-| Một đối tác chậm | Một latency lớn hơn ngân sách còn lại | Kết quả nhanh vẫn được giữ; task chậm timeout/cancel |
-| Semaphore hết permit | Nhiều request cùng gọi với giới hạn nhỏ | Task chờ permit chỉ chờ đến deadline; không có acquire vô hạn |
-| Request bị interrupt | Hủy Future của handler bằng `cancel(true)` | Handler hủy task con và truyền `InterruptedException` |
-| Downstream ném exception | Client giả lập ném `IOException` | Failure được ghi nhận; permit vẫn được trả |
-| Task bị interrupt khi đang I/O | Client dùng thao tác chờ có thể interrupt | Task thoát qua `finally`; permit và context được cleanup |
-| Hai request liên tiếp | Dùng cùng executor và semaphore | Context request trước không xuất hiện trong task request sau |
-| Nhiều request đồng thời | Gửi nhiều handler cùng lúc | Tổng downstream call đang hoạt động vẫn không vượt giới hạn semaphore |
+| All partners respond quickly | All latencies below deadline | All results present, `deadlineExceeded` is false |
+| One partner is slow | One latency exceeds remaining budget | Fast results preserved; slow task times out/cancels |
+| Semaphore permits exhausted | Multiple concurrent calls with small limit | Tasks waiting for permits wait only until deadline; no unbounded acquire |
+| Request is interrupted | Cancel handler Future via `cancel(true)` | Handler cancels child tasks and propagates `InterruptedException` |
+| Downstream throws exception | Stub client throws `IOException` | Failure recorded; permit still released |
+| Task interrupted during I/O | Client uses interruptible wait | Task exits through `finally`; permit and context cleaned up |
+| Two sequential requests | Reuse same executor and semaphore | Context from earlier request never leaks into subsequent request tasks |
+| Multiple concurrent requests | Submit multiple handlers simultaneously | Total active downstream calls never exceed semaphore limit |
 
-Đối với test cancellation, không chỉ kiểm tra `Future.cancel(true)` trả về `true`. Giá trị đó cho biết yêu cầu hủy được chấp nhận, không chứng minh task con đã kết thúc ngay. Hãy chờ tín hiệu cleanup hoặc đợi executor kết thúc rồi kiểm tra permit và active-call counter.
+For cancellation tests, do not merely check that `Future.cancel(true)` returns `true`. That return value only indicates the cancellation request was accepted, not that child tasks have immediately terminated. Wait for cleanup signals or wait for the executor to terminate, then verify permits and active-call counters.
 
-Trong server framework, client disconnect không phải lúc nào cũng tự động interrupt thread đang xử lý request. Cần nối callback/cancellation signal của framework với cơ chế hủy task con; ví dụ này mô phỏng trường hợp handler bị interrupt. Không tự suy luận rằng mọi HTTP server đều interrupt request thread khi socket phía client đóng.
+In server frameworks, a client disconnect does not always interrupt the request-handling thread automatically. You must wire the framework's cancellation callback or signal to child-task cancellation; this example simulates the case where the handler is interrupted. Do not assume every HTTP server interrupts request threads when the client socket closes.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo một semaphore mới cho từng request | Tổng tải downstream vẫn không bị giới hạn | Dùng semaphore dùng chung theo service/client |
-| Dùng `Semaphore.acquire()` vô hạn | Request có thể chờ quá deadline | Dùng `tryAcquire(remaining, NANOSECONDS)` |
-| Đặt timeout đầy đủ cho từng lời gọi | Tổng request có thể vượt ngân sách | Tính một deadline và truyền remaining time |
-| Dùng `currentTimeMillis()` để đo elapsed time | Đồng hồ hệ thống có thể nhảy | Dùng `System.nanoTime()` |
-| Thu Future theo thứ tự submit | Task chậm đầu danh sách chặn việc lấy kết quả nhanh | Dùng `ExecutorCompletionService` |
-| Không gọi `cancel(true)` khi deadline hết | Task không cần thiết vẫn tiếp tục giữ tài nguyên | Hủy Future còn pending |
-| Cho rằng cancel đồng nghĩa task đã dừng | I/O không phản ứng với interrupt có thể vẫn chạy | Dùng API có timeout/cancellation và kiểm tra cleanup |
-| Không release permit trong `finally` | Semaphore dần cạn permit | Release đúng một lần sau khi acquire thành công |
-| Truyền toàn bộ ThreadLocal hoặc token | Context có thể rò rỉ dữ liệu nhạy cảm | Capture allowlist context bất biến |
-| Xóa ThreadLocal worker từ request thread | Không xóa được giá trị gắn với worker | Mỗi task tự restore/remove trong `finally` |
-| Tạo quá nhiều Future mà không giới hạn input | Semaphore giới hạn I/O nhưng backlog vẫn tăng | Giới hạn số partner/request hoặc thêm admission control |
+| Creating a new semaphore per request | Total downstream load remains unbounded | Share a semaphore per service/client |
+| Using unbounded `Semaphore.acquire()` | Requests can wait past their deadline | Use `tryAcquire(remaining, NANOSECONDS)` |
+| Setting full timeout on every downstream call | Total request duration can exceed budget | Compute one deadline and pass remaining time |
+| Using `currentTimeMillis()` for elapsed time | System clock can jump | Use `System.nanoTime()` |
+| Collecting Futures in submission order | A slow task at the front blocks reading fast results | Use `ExecutorCompletionService` |
+| Not calling `cancel(true)` when deadline expires | Unneeded tasks keep holding resources | Cancel pending Futures |
+| Assuming cancel guarantees immediate stop | Non-interruptible I/O may keep running | Use timeout/cancellation-aware APIs and verify cleanup |
+| Not releasing permits in `finally` | Semaphore gradually leaks permits | Release exactly once after successful acquire |
+| Propagating entire ThreadLocal or tokens | Context can leak sensitive data | Capture an immutable allowlisted context |
+| Clearing worker ThreadLocal from request thread | Fails to clear state bound to worker threads | Each task restores/removes its own context in `finally` |
+| Creating many Futures without bounding input | Semaphore limits I/O while backlog still grows | Bound partner count/requests or add admission control |
 
-## 15. Nguyên tắc áp dụng vào service thật
+## 15. Principles for Production Services
 
-- Một deadline monotonic cho toàn bộ request; mỗi lần chờ hoặc gọi I/O dùng thời gian còn lại.
-- Semaphore dùng chung để bảo vệ tài nguyên downstream; chọn permit count theo quota và capacity đã đo.
-- Virtual thread phù hợp với nhiều task chờ I/O; semaphore và deadline mới là cơ chế giới hạn tải.
-- `CompletionService` hỗ trợ fan-in theo thứ tự hoàn thành và xử lý kết quả từng phần.
-- Cancellation phải đi đến task con; task và API I/O cần phản ứng với interrupt hoặc timeout.
-- Context chỉ chứa thông tin cần thiết, không chứa credential; truyền snapshot tường minh và cleanup trong `finally`.
-- `ExecutorService` nên được quản lý ở vòng đời ứng dụng; không tạo/đóng executor toàn cục trong mỗi request.
-- Theo dõi timeout, cancellation, thời gian chờ permit, số permit đang dùng, downstream latency và số task còn hoạt động.
+- Use one monotonic deadline for the entire request; every wait or I/O call uses the remaining time.
+- Use a shared semaphore to protect downstream resources; choose permit counts based on measured quotas and capacity.
+- Virtual threads fit many I/O-waiting tasks; semaphores and deadlines are what bound load.
+- `CompletionService` enables completion-order fan-in and partial-result handling.
+- Cancellation must reach child tasks; both tasks and I/O APIs must respond to interrupts or timeouts.
+- Context should hold only necessary metadata, never credentials; pass an explicit snapshot and clean up in `finally`.
+- `ExecutorService` should be managed at the application lifecycle level; never create/close a global executor per request.
+- Monitor timeouts, cancellations, permit wait times, permits in use, downstream latency, and active task counts.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)
 - [Java SE 21 API — ExecutorCompletionService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html)

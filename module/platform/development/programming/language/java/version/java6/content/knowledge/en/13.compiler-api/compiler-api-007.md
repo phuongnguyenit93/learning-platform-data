@@ -1,84 +1,84 @@
-# Giới hạn phiên bản ngôn ngữ theo compiler đang sử dụng: JavaCompiler API và --release
+# Language Version Constraints of the Active Compiler: JavaCompiler API and `--release`
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong một dự án Java hiện đại, **JDK dùng để biên dịch** có thể mới hơn **phiên bản Java mà ứng dụng cần hỗ trợ khi chạy**. Ví dụ, công cụ build chạy với JDK 21 nhưng sản phẩm phải chạy trên Java 17. Nếu không khóa phiên bản tương thích, mã nguồn có thể vô tình sử dụng cú pháp hoặc API chỉ có ở JDK mới, khiến hệ thống triển khai không chạy được.
+In a modern Java project, the **JDK used to compile** may be newer than **the Java version the application must support at runtime**. For instance, the build tool runs on JDK 21 while the product must run on Java 17. Without locking compatibility versions, source code can accidentally use syntax or APIs available only in newer JDKs, causing deployment failures.
 
-Java có hai cách gọi trình biên dịch thường gặp:
+Java has two common ways to invoke the compiler:
 
-- Dòng lệnh `javac`.
-- **Java Compiler API** trong `javax.tools`, gồm `ToolProvider.getSystemJavaCompiler()`, `JavaCompiler.getTask(...)`, `DiagnosticCollector` và `StandardJavaFileManager`.
+- The `javac` command line.
+- **The Java Compiler API** in `javax.tools`, including `ToolProvider.getSystemJavaCompiler()`, `JavaCompiler.getTask(...)`, `DiagnosticCollector`, and `StandardJavaFileManager`.
 
-Cả hai cách đều chịu một giới hạn căn bản: **trình biên dịch cụ thể chỉ hiểu những phiên bản ngôn ngữ và target mà chính nó hỗ trợ**. Compiler chạy trên JDK 17 không thể biên dịch cú pháp chỉ xuất hiện trong Java 21. Compiler JDK 21 thường có thể biên dịch mã tương thích Java 17 nếu sử dụng lựa chọn `--release 17`. Tuy nhiên, một compiler mới **không bắt buộc hỗ trợ mọi phiên bản Java cũ**; phải xem danh sách `--release` mà compiler đó công bố.
+Both approaches share a fundamental constraint: **a specific compiler only understands the language versions and targets that it supports itself**. A compiler running on JDK 17 cannot compile syntax introduced in Java 21. A JDK 21 compiler can generally compile Java 17-compatible code when given `--release 17`. However, a newer compiler **is not guaranteed to support every older Java version**; you must check the `--release` list published by that compiler.
 
-Mục tiêu bài học:
-1. Phân biệt phiên bản **compiler/JDK đang chạy**, cú pháp **source**, **bytecode target** và **Java SE API**.
-2. Chọn `--release` để giới hạn đồng thời ngôn ngữ, bytecode và API nền tảng.
-3. Truyền cấu hình phiên bản qua `JavaCompiler.getTask(...)`; quan sát lỗi bằng diagnostics.
-4. Dùng `SourceVersion` đúng mục đích mà không suy đoán sai về các release hỗ trợ.
-5. Đưa cấu hình vào Gradle/Maven và kiểm tra artifact chạy trên runtime đích.
+Lesson objectives:
+1. Distinguish the **running compiler/JDK** version, **source** syntax level, **bytecode target**, and **Java SE API** level.
+2. Choose `--release` to simultaneously constrain language syntax, bytecode, and platform APIs.
+3. Pass version configuration via `JavaCompiler.getTask(...)`; observe errors through diagnostics.
+4. Use `SourceVersion` appropriately without making false assumptions about supported releases.
+5. Apply the configuration in Gradle/Maven and verify artifacts on the target runtime.
 
-Nội dung sử dụng các API và tùy chọn **vẫn được hỗ trợ trên Java hiện đại**; ví dụ thao tác trực tiếp trên JDK 17 trở lên.
+The content uses APIs and options **still supported on modern Java**; examples run directly on JDK 17 and above.
 
-## 2. Bốn lớp phiên bản khác nhau
+## 2. Four Distinct Version Layers
 
-| Lớp phiên bản | Ví dụ | Ý nghĩa |
+| Version layer | Example | Meaning |
 | --- | --- | --- |
-| **JDK/compiler thực tế** | `javac 21`, `javac 25` | Trình biên dịch được gọi, quyết định cú pháp và release mà công cụ *có khả năng* xử lý. |
-| **Source language level** | `--source 17` | Bộ quy tắc cú pháp/ngữ nghĩa ngôn ngữ Java áp dụng cho source. |
-| **Target class-file level** | `--target 17` | Phiên bản định dạng `.class` mà compiler phát ra; không tự khóa API thư viện được gọi. |
-| **Nền tảng Java API** | `--release 17` | Giới hạn API Java SE/JDK công khai và hai lớp source/target theo Java 17. |
+| **Actual JDK/compiler** | `javac 21`, `javac 25` | The invoked compiler, determining which syntax and releases the tool *is capable* of handling. |
+| **Source language level** | `--source 17` | The set of Java syntax/semantic rules applied to source code. |
+| **Target class-file level** | `--target 17` | The `.class` format version emitted by the compiler; does not restrict which library APIs are called. |
+| **Java platform API** | `--release 17` | Constrains public Java SE/JDK APIs as well as both source and target layers to Java 17. |
 
-Ví dụ, JDK 21 có `Stream.toList()` và hỗ trợ record, nhưng JDK 11 không có hai tính năng đó. Khi cần phát hành ứng dụng chạy trên Java 11, chỉ tạo file class có phiên bản bytecode Java 11 là **chưa đủ**. Mã còn phải tránh gọi API Java được bổ sung sau Java 11.
+For example, JDK 21 has `Stream.toList()` and supports `record`, whereas JDK 11 lacks both features. When releasing an application to run on Java 11, merely generating class files with Java 11 bytecode version is **not enough**. The code must also avoid calling Java APIs added after Java 11.
 
-Các câu hỏi khác nhau cần câu trả lời khác nhau:
+Different questions require different answers:
 
-- **Máy đang dùng compiler nào?** Chạy `javac -version`, kiểm tra Java toolchain trong build hoặc lấy compiler thật được cung cấp cho process.
-- **Compiler này hỗ trợ source phiên bản nào?** Đọc các lựa chọn của `javac --help` và thông tin `JavaCompiler.getSourceVersions()`.
-- **Compiler này còn hỗ trợ `--release 11` không?** Xem danh sách target `--release` ở `javac --help` hoặc thử cấu hình trên compiler đó.
-- **JAR sau biên dịch chạy được trên Java 17 không?** Kiểm tra source/API/bytecode và cả dependencies, rồi chạy integration/smoke test với đúng JRE/JDK 17.
+- **Which compiler is the machine using?** Run `javac -version`, check the Java toolchain in the build, or inspect the actual compiler provided to the process.
+- **Which source versions does this compiler support?** Read `javac --help` options and `JavaCompiler.getSourceVersions()`.
+- **Does this compiler still support `--release 11`?** Check the `--release` target list in `javac --help` or test the configuration on that compiler.
+- **Can the compiled JAR run on Java 17?** Check source/API/bytecode as well as dependencies, then run integration/smoke tests on an actual JRE/JDK 17.
 
-`java -version` cho biết JVM mà lệnh `java` đang gọi. Nó **không bảo đảm** `javac` trong `PATH`, Gradle toolchain hoặc compiler nhúng trong IDE là cùng phiên bản; hãy xác minh đúng compiler thực thi tác vụ.
+`java -version` shows the JVM invoked by `java`. It **does not guarantee** that `javac` on `PATH`, a Gradle toolchain, or an embedded IDE compiler is the same version; verify the exact compiler executing the task.
 
-## 3. Vì sao ưu tiên --release
+## 3. Why Prefer `--release`
 
-Khi biên dịch cho Java 17 bằng một compiler mới hơn, cấu hình được khuyến nghị là:
+When compiling for Java 17 with a newer compiler, the recommended configuration is:
 
 ```bash
 javac --release 17 -d out src/demo/App.java
 ```
 
-Ở đây, `out` là thư mục chứa class output, và `src/demo/App.java` là ví dụ đường dẫn source trong dự án. Tùy chọn `--release 17` buộc compiler:
+Here, `out` is the directory for class output, and `src/demo/App.java` is an example source path in a project. The `--release 17` option forces the compiler to:
 
-1. Kiểm tra **cú pháp và ngôn ngữ** theo Java 17.
-2. Tạo **class file phù hợp Java 17**.
-3. Chỉ cho phép dùng **API nền tảng Java SE/JDK được công bố cho Java 17**, không vô tình tham chiếu API JDK mới hơn.
+1. Check **syntax and language rules** according to Java 17.
+2. Emit **Java 17-compatible class files**.
+3. Allow only **public Java SE/JDK platform APIs published for Java 17**, preventing accidental references to newer JDK APIs.
 
-Trong khi đó, chỉ đặt:
+Meanwhile, setting only:
 
 ```bash
 javac -source 17 -target 17 -d out src/demo/App.java
 ```
 
-không phải cách bảo đảm đầy đủ mức API. `-source` điều khiển cú pháp, còn `-target` điều khiển class-file version. Nếu thiếu cấu hình platform API tương ứng, javac chạy trên JDK mới có thể chấp nhận các API nền tảng mới rồi tạo bytecode cũ. Khi chuyển sang runtime cũ, ứng dụng có nguy cơ lỗi như `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+does not provide full API-level assurance. `-source` controls syntax, while `-target` controls class-file version. Without matching platform API configuration, `javac` running on a newer JDK can accept newer platform APIs and emit older bytecode. When deployed to the older runtime, the application risks errors such as `NoSuchMethodError` or `NoClassDefFoundError`.
 
-**Quy tắc:** Khi hỗ trợ một Java release cụ thể trên compiler có hỗ trợ release đó, ưu tiên **`--release N`**. Không kết hợp `--release` với `--source` hoặc `--target` trong cùng lần biên dịch; javac không cho phép kết hợp này.
+**Rule:** When targeting a specific Java release on a compiler that supports it, prefer **`--release N`**. Do not combine `--release` with `--source` or `--target` in the same compilation; `javac` forbids this combination.
 
-Bảng quyết định:
+Decision table:
 
-| Mục tiêu | Cấu hình |
+| Goal | Configuration |
 | --- | --- |
-| Biên dịch với JDK 21 nhưng hỗ trợ chạy trên Java 17 | `--release 17` |
-| Biên dịch với JDK 17 cho chính Java 17, cần khóa target rõ ràng | `--release 17` |
-| Kiểm tra cú pháp Java 11 trên JDK hỗ trợ Java 11 | `--release 11` (khóa cả API và bytecode) |
-| Kiểm tra tính năng chỉ có ở Java 21 nhưng compiler là JDK 17 | **Không làm được trên compiler này**; cần compiler có hỗ trợ source Java 21. |
-| Nhắm đến một release cũ bị compiler hiện tại ngừng hỗ trợ | Dùng toolchain/compiler khác còn hỗ trợ release mục tiêu; không ép `--release` với giá trị không hợp lệ. |
+| Compile with JDK 21 while supporting execution on Java 17 | `--release 17` |
+| Compile with JDK 17 for Java 17 itself, needing an explicit target lock | `--release 17` |
+| Check Java 11 syntax on a JDK supporting Java 11 | `--release 11` (locks both APIs and bytecode) |
+| Test a Java 21-only feature when the compiler is JDK 17 | **Cannot be done on this compiler**; requires a compiler supporting Java 21 source. |
+| Target an old release no longer supported by the current compiler | Use a different toolchain/compiler that still supports the target release; do not force `--release` with an invalid value. |
 
-**Không có "biên dịch tương lai":** một JDK không thể hiểu và hỗ trợ đầy đủ cú pháp của release tương lai mà nó chưa triển khai. Ví dụ, đặt `--release 25` trên JDK 17 không tạo ra compiler Java 25.
+**No "future compilation":** a JDK cannot understand and fully support syntax from a future release it has not implemented. For example, passing `--release 25` on JDK 17 does not conjure a Java 25 compiler.
 
-## 4. Compiler API nhận giới hạn phiên bản ở đâu?
+## 4. Where Does the Compiler API Receive Version Constraints?
 
-Java Compiler API tiêu chuẩn:
+Standard Java Compiler API:
 
 ```java
 import javax.tools.JavaCompiler;
@@ -87,37 +87,37 @@ import javax.tools.ToolProvider;
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
 ```
 
-Snippet trên nằm trong phương thức Java; biến `compiler` có thể là `null` nếu môi trường chạy không có compiler, chẳng hạn runtime image không chứa module `jdk.compiler`. Hãy phát hiện trường hợp này và thông báo rõ ràng; không mặc định mọi Java runtime đều có javac.
+The snippet above sits inside a Java method; `compiler` may be `null` if the runtime environment lacks a compiler, such as a runtime image without the `jdk.compiler` module. Detect this case and report clearly; do not assume every Java runtime has `javac`.
 
-Sau khi có compiler, `getTask` tạo một tác vụ biên dịch:
+Once you have the compiler, `getTask` creates a compilation task:
 
 ```java
 JavaCompiler.CompilationTask task = compiler.getTask(
-        null,          // Writer cho thông tin khác nếu cần
+        null,          // Writer for other output if needed
         fileManager,   // JavaFileManager
         diagnostics,   // DiagnosticListener
         List.of("--release", "17", "-d", outputDir.toString()),
-        null,          // classes dùng cho annotation processing riêng, nếu có
-        sources        // Các JavaFileObject của source
+        null,          // classes for dedicated annotation processing, if any
+        sources        // JavaFileObjects of sources
 );
 
 boolean ok = Boolean.TRUE.equals(task.call());
 ```
 
-Đây là snippet giải thích API: `fileManager`, `diagnostics`, `outputDir` và `sources` cần tồn tại trước khi gọi. Trong `getTask`, tham số `options` nhận **từng token đúng như option của javac**, ví dụ `"--release", "17"`. Gọi `task.call()` thực hiện biên dịch và trả về `Boolean` báo thành công/thất bại; lỗi cú pháp/API thường xuất hiện qua `DiagnosticCollector` khi được cung cấp.
+This snippet explains the API: `fileManager`, `diagnostics`, `outputDir`, and `sources` must exist before calling. In `getTask`, the `options` parameter receives **individual tokens exactly like `javac` options**, e.g., `"--release", "17"`. Calling `task.call()` runs compilation and returns a `Boolean` indicating success/failure; syntax/API errors normally appear via `DiagnosticCollector` when provided.
 
-`JavaCompiler` là API yêu cầu compiler trên JVM; nó **không tự tải thêm một JDK** để biên dịch release không hỗ trợ. Nếu chọn source release không hợp lệ, compiler có thể báo option invalid hoặc ném ngoại lệ về cấu hình; trường hợp này cần xử lý riêng với lỗi source Java thông thường.
+`JavaCompiler` is an API requesting the JVM's compiler; it **does not automatically download another JDK** to compile unsupported releases. If an invalid release is selected, the compiler may report an invalid option or throw a configuration exception; handle this separately from ordinary Java source errors.
 
-## 5. Ví dụ Java 17+ chạy được: một compiler, hai target release
+## 5. Runnable Java 17+ Example: One Compiler, Two Target Releases
 
-Ví dụ dưới đây dùng **Compiler API thật** để biên dịch Java source từ chuỗi trong bộ nhớ, sau đó kiểm tra hai trường hợp:
+The example below uses the **real Compiler API** to compile Java source from in-memory strings and then tests two cases:
 
-- **Cú pháp:** `record` được hỗ trợ từ Java 16; chạy với `--release 17` sẽ thành công, còn `--release 11` thất bại.
-- **API nền tảng:** `Stream.toList()` được bổ sung ở Java 16; chạy với `--release 17` thành công, còn `--release 11` thất bại, dù cú pháp nguồn không có cấu trúc quá mới.
+- **Syntax:** `record` has been supported since Java 16; running with `--release 17` succeeds, while `--release 11` fails.
+- **Platform API:** `Stream.toList()` was added in Java 16; running with `--release 17` succeeds, while `--release 11` fails, even though the source uses no modern syntax constructs.
 
-Ví dụ yêu cầu **JDK có compiler hỗ trợ cả `--release 11` lẫn `--release 17`** (đã kiểm tra hành vi trên JDK 24). Nếu chạy trên JDK khác, xác minh hai release này trong `javac --help` trước. Không cần thiết phải cài riêng Java 11.
+The example requires **a JDK whose compiler supports both `--release 11` and `--release 17`** (behavior verified on JDK 24). When running on another JDK, verify both releases in `javac --help` first. You do not need to install Java 11 separately.
 
-Tạo một file tên **`CompilerVersionDemo.java`**:
+Create a file named **`CompilerVersionDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -137,7 +137,7 @@ import javax.tools.ToolProvider;
 
 public class CompilerVersionDemo {
 
-    // Một source file "ảo" để đưa nội dung Java từ String vào compiler.
+    // A "virtual" source file to feed Java content from a String into the compiler.
     static final class Source extends SimpleJavaFileObject {
         private final String text;
 
@@ -181,10 +181,10 @@ public class CompilerVersionDemo {
                     List.of(source)
             );
 
-            // false khi source không đạt yêu cầu của release.
+            // false when source fails to satisfy the release requirements.
             return Boolean.TRUE.equals(task.call());
         } finally {
-            // Xóa class files và thư mục tạm sau phép thử.
+            // Delete class files and temporary directory after the check.
             try (var paths = Files.walk(dir)) {
                 for (Path path :
                         paths.sorted(Comparator.reverseOrder()).toList()) {
@@ -226,16 +226,16 @@ public class CompilerVersionDemo {
 }
 ```
 
-**Chú ý:** chương trình có `throws IOException` ở `main` và `compile`. Các option minh họa đã được kiểm tra trước; để đơn giản, ví dụ không xử lý mọi lỗi cấu hình compiler ngoài `IOException`. Khi dùng trong dịch vụ thật, nên phân biệt lỗi option và lỗi source.
+**Note:** the program declares `throws IOException` on `main` and `compile`. The illustrative options were pre-verified; for simplicity, the example does not handle every compiler configuration error beyond `IOException`. In a real service, distinguish option errors from source errors.
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompilerVersionDemo.java
 java CompilerVersionDemo
 ```
 
-**Stdout chính xác**, khi compiler hỗ trợ hai release đích:
+**Exact stdout**, when the compiler supports both target releases:
 
 ```text
 record@17=true
@@ -244,16 +244,16 @@ streamApi@17=true
 streamApi@11=false
 ```
 
-Giải thích chi tiết:
-1. `recordSource` sử dụng `record`, cú pháp Java 16+. Compiler dưới `--release 17` chấp nhận; dưới `--release 11` từ chối.
-2. `apiSource` chỉ dùng cú pháp thông thường, nhưng gọi `Stream.toList()`. Java 11 chưa có phương thức này; `--release 11` kiểm tra API nền tảng và từ chối dù source không có `record`.
-3. `DiagnosticCollector` nhận lỗi biên dịch; ở đây program chỉ in trạng thái thành công/thất bại để output ổn định giữa hệ điều hành và locale. Trong ứng dụng thật, dùng `diagnostics.getDiagnostics()` để hiển thị mã, vị trí và thông điệp lỗi.
-4. Mỗi phép thử ghi class (khi thành công) vào thư mục tạm khác nhau dưới hệ thống; `finally` dọn thư mục sau từng task. `-proc:none` tắt annotation processing nhằm giữ thử nghiệm tập trung vào source/API.
-5. Java code của chương trình kiểm tra chạy trên JDK 17+; **source được kiểm tra** lại tuân theo release tương ứng qua option, nên không có mâu thuẫn giữa `toList()` trong tool và `toList()` của target.
+Detailed explanation:
+1. `recordSource` uses `record`, Java 16+ syntax. The compiler under `--release 17` accepts it; under `--release 11` it rejects it.
+2. `apiSource` uses only conventional syntax, yet calls `Stream.toList()`. Java 11 lacks this method; `--release 11` checks platform APIs and rejects it even though the source contains no `record`.
+3. `DiagnosticCollector` captures compilation errors; here the program prints only success/failure status so output stays consistent across operating systems and locales. In a real application, use `diagnostics.getDiagnostics()` to show codes, positions, and error messages.
+4. Each test writes class files (when successful) into a distinct temporary directory; `finally` cleans up the directory after each task. `-proc:none` disables annotation processing to keep the experiment focused on source/API checks.
+5. The Java code of the test driver itself runs on JDK 17+; **the checked sources** adhere to their respective releases via options, so there is no conflict between `toList()` in the driver and `toList()` in the target.
 
-### 5.1. Nếu muốn xem lỗi thay vì chỉ in true/false
+### 5.1. If You Want to Inspect Errors Instead of Printing Only true/false
 
-Thay nội dung xử lý lỗi của `compile` bằng đoạn sau **bên trong block đang có biến `diagnostics`**:
+Replace the error-handling logic of `compile` with the following snippet **inside the block where `diagnostics` is in scope**:
 
 ```java
 boolean success = Boolean.TRUE.equals(task.call());
@@ -270,11 +270,11 @@ if (!success) {
 return success;
 ```
 
-Đây **không phải chương trình độc lập** và nếu áp dụng sẽ có thêm stdout so với kết quả bốn dòng ở trên. Mã lỗi/line number cụ thể có thể khác theo compiler, source và JDK; không hard-code nội dung message của javac vào kiểm thử có tính di động.
+This is **not a standalone program** and if applied will produce additional stdout compared to the four lines above. Exact error codes and line numbers may vary by compiler, source, and JDK; do not hardcode `javac` message wording into portable tests.
 
-## 6. SourceVersion cho biết điều gì, và không cho biết điều gì?
+## 6. What Does `SourceVersion` Tell You, and What Does It Not?
 
-Các API liên quan:
+Related APIs:
 
 ```java
 import javax.lang.model.SourceVersion;
@@ -289,27 +289,27 @@ if (compiler != null) {
 System.out.println(SourceVersion.latestSupported());
 ```
 
-Đây là snippet đặt trong phương thức Java. Kết quả phụ thuộc JDK/compiler đang chạy, vì vậy không có một stdout cố định cho mọi môi trường.
+This is a snippet placed inside a Java method. Output depends on the running JDK/compiler, so there is no fixed stdout across all environments.
 
-Phân biệt:
+Distinguishing the APIs:
 
-| API | Kết quả | Cách dùng phù hợp |
+| API | Result | Appropriate usage |
 | --- | --- | --- |
-| `JavaCompiler.getSourceVersions()` | Tập `SourceVersion` mà implementation compiler tuyên bố hỗ trợ. | Tìm hiểu giới hạn **ngôn ngữ nguồn** của compiler đang dùng. |
-| `SourceVersion.latestSupported()` | Source version mới nhất được hỗ trợ đầy đủ bởi **môi trường thực thi hiện tại**. | Tham khảo khả năng xử lý ngôn ngữ của môi trường/tool đang chạy. |
-| `SourceVersion.latest()` | Source version mới nhất mà API có thể **mô hình hóa**. | Không đồng nhất với release javac có thể tạo class cho runtime đích. |
-| `javac --help` | Các option/giá trị release mà **javac cụ thể** công bố. | Xác minh `--release N`, `--source N`, `--target N` được hỗ trợ. |
+| `JavaCompiler.getSourceVersions()` | Set of `SourceVersion` values the compiler implementation declares it supports. | Inspect **source language** limits of the active compiler. |
+| `SourceVersion.latestSupported()` | Latest source version fully supported by **the current execution environment**. | Reference language-handling capability of the running environment/tool. |
+| `SourceVersion.latest()` | Latest source version the API can **model**. | Not equivalent to the release `javac` can emit classes for on a target runtime. |
+| `javac --help` | Options/release values published by **a specific `javac`**. | Verify supported `--release N`, `--source N`, `--target N`. |
 
-**Điểm tinh tế:** `getSourceVersions()` và `SourceVersion.latestSupported()` **không phải danh sách bảo đảm** mọi giá trị `--release N` có thể tạo output. `--release` còn phụ thuộc compiler có chứa thông tin API/target thích hợp của từng bản Java. Một compiler có thể hiểu cú pháp của release nhưng không duy trì dữ liệu cross-compilation cho tất cả bản cũ. Khi thiết kế UI cho người dùng chọn Java target, cần lấy phạm vi giá trị được compiler/build tool hỗ trợ thật và xử lý lỗi cấu hình.
+**Subtle point:** `getSourceVersions()` and `SourceVersion.latestSupported()` are **not a guaranteed list** of every `--release N` value that can produce output. `--release` also depends on the compiler bundling appropriate API/target metadata for each Java version. A compiler may understand a release's syntax while not retaining cross-compilation data for every older release. When designing a UI for users to select a Java target, retrieve the range actually supported by the compiler/build tool and handle configuration errors.
 
-Ngoài ra:
-- Không hard-code enum như `SourceVersion.RELEASE_25` trong code phải **biên dịch bằng JDK 17**, vì enum hằng này chưa tồn tại ở JDK 17.
-- `SourceVersion.RELEASE_17` là hằng thích hợp khi compiler/API ở mức Java 17+, nhưng điều đó không thay thế bước xác minh `--release 17`.
-- Muốn kiểm tra class file phát ra, dùng `javap -verbose` trên artifact; không suy đoán chỉ từ cấu hình IDE.
+Additionally:
+- Do not hardcode enum constants like `SourceVersion.RELEASE_25` in code that must **compile with JDK 17**, because that enum constant does not exist on JDK 17.
+- `SourceVersion.RELEASE_17` is an appropriate constant when the compiler/API is at Java 17+, yet that does not replace verifying `--release 17`.
+- To inspect emitted class files, run `javap -verbose` on the artifact; do not guess solely from IDE settings.
 
-## 7. Thấy rõ khác biệt giữa giới hạn cú pháp và giới hạn API
+## 7. Clearly Seeing the Difference Between Syntax Limits and API Limits
 
-Đây là file `ModernApi.java` dùng ngôn ngữ khá đơn giản nhưng gọi phương thức chỉ có từ Java 16:
+Here is `ModernApi.java`, using fairly simple language syntax yet calling a method introduced in Java 16:
 
 ```java
 import java.util.stream.Stream;
@@ -321,29 +321,29 @@ public class ModernApi {
 }
 ```
 
-Trên một JDK hỗ trợ cả Java 11 và Java 17, chạy:
+On a JDK supporting both Java 11 and Java 17, running:
 
 ```bash
 javac --release 17 ModernApi.java
 ```
 
-sẽ thành công. Nhưng:
+succeeds. However:
 
 ```bash
 javac --release 11 ModernApi.java
 ```
 
-sẽ **thất bại khi biên dịch**, do `Stream.toList()` chưa thuộc API của Java 11. Thông điệp lỗi chính xác phụ thuộc phiên bản compiler.
+will **fail to compile**, because `Stream.toList()` is not part of Java 11's API. The exact error message depends on the compiler version.
 
-Nếu thay bằng `-source 11 -target 11` trên compiler JDK mới mà không cung cấp API nền tảng Java 11 thích hợp, có thể compiler vẫn cho biên dịch `Stream.toList()` thành class-file Java 11. Khi chạy bằng Java 11, bytecode gọi một phương thức không tồn tại trong Java 11, có thể gây `NoSuchMethodError`. Đây là lý do **bytecode version tương thích không đồng nghĩa với tương thích API**.
+If replaced with `-source 11 -target 11` on a newer JDK compiler without supplying Java 11 platform APIs, the compiler may still allow `Stream.toList()` to compile into a Java 11 class file. When run on Java 11, the bytecode calls a method that does not exist in Java 11, risking `NoSuchMethodError`. This is why **bytecode version compatibility does not equal API compatibility**.
 
-Trong ví dụ này, nếu compiler JDK đã báo error, không tiếp tục chạy file `ModernApi.class` cũ còn tồn tại trên đĩa từ lần biên dịch trước. Nên dùng thư mục build sạch hoặc output directory tách biệt để không kiểm tra nhầm artifact cũ.
+In this scenario, if the JDK compiler reports an error, do not proceed to run an old `ModernApi.class` remaining on disk from an earlier compilation. Use a clean build directory or separate output directories so stale artifacts are never tested by mistake.
 
-## 8. Tích hợp mức Java trong Gradle và Maven
+## 8. Integrating Java Levels in Gradle and Maven
 
-### 8.1. Gradle Java toolchain và release
+### 8.1. Gradle Java Toolchain and Release
 
-Trong Gradle Groovy DSL, ví dụ build bằng **JDK 21 compiler** nhưng phát hành class tương thích **Java 17**:
+In Gradle Groovy DSL, an example building with a **JDK 21 compiler** while releasing classes compatible with **Java 17**:
 
 ```groovy
 plugins {
@@ -361,17 +361,17 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Đây là nội dung `build.gradle`, không phải Java code. Hai cấu hình giải quyết **hai việc khác nhau**:
-- `toolchain.languageVersion = 21` yêu cầu Gradle chọn JDK 21 làm compiler, miễn là toolchain này có sẵn hoặc Gradle được cấu hình để cấp phát nó.
-- `options.release = 17` truyền ý định biên dịch tương thích Java 17 vào javac.
+This is `build.gradle` content, not Java code. The two settings address **two different concerns**:
+- `toolchain.languageVersion = 21` asks Gradle to select JDK 21 as the compiler, provided that toolchain is available or Gradle is configured to provision it.
+- `options.release = 17` passes the intent to compile for Java 17 compatibility to `javac`.
 
-Nếu dự án chạy unit test hoặc công cụ code generation, hãy kiểm tra JDK dùng cho **các task khác** (đặc biệt test runtime và plugin/annotation processor). `options.release` cho `JavaCompile` không tự đổi JVM chạy test/application sang Java 17; cần thêm test đúng trên runtime target.
+If the project runs unit tests or code-generation tools, verify which JDK is used for **other tasks** (especially test runtime and plugins/annotation processors). `options.release` on `JavaCompile` does not automatically switch the JVM running tests/applications to Java 17; add proper testing on the target runtime.
 
-Không nên đặt đồng thời `options.release = 17` với những option javac mâu thuẫn như `--source 21` hoặc `--target 21`.
+Do not set `options.release = 17` alongside conflicting `javac` options such as `--source 21` or `--target 21`.
 
 ### 8.2. Maven Compiler Plugin
 
-Với Maven Compiler Plugin hiện đại, có thể đặt trong `pom.xml`:
+With a modern Maven Compiler Plugin, you can set in `pom.xml`:
 
 ```xml
 <properties>
@@ -379,76 +379,76 @@ Với Maven Compiler Plugin hiện đại, có thể đặt trong `pom.xml`:
 </properties>
 ```
 
-Mục đích là yêu cầu Maven Compiler Plugin truyền cấu hình tương đương `--release 17` khi compiler hỗ trợ. **Phiên bản Java dùng để chạy Maven/compiler** vẫn phải được quản lý riêng qua JDK trong CI hoặc Maven toolchain. Đừng cho rằng đặt property trên tự tải hoặc tự chuyển sang JDK 17.
+The goal is to instruct Maven Compiler Plugin to pass the equivalent of `--release 17` when supported by the compiler. **The Java version used to run Maven/the compiler** must still be managed separately via the JDK in CI or Maven toolchains. Do not assume setting the property above downloads or switches to JDK 17 automatically.
 
-### 8.3. IDE và CI/CD
+### 8.3. IDE and CI/CD
 
-Một bản build có thể thành công trong IDE nhưng fail trên CI, hoặc ngược lại, nếu compiler khác nhau. Với một pipeline có nhiều môi trường:
+A build can pass in an IDE yet fail in CI, or vice versa, if compilers differ. For a multi-environment pipeline:
 
-1. Ghi rõ runtime tối thiểu cần hỗ trợ, ví dụ Java 17.
-2. Cố định JDK/toolchain dùng để compile và `release` được chọn.
-3. In/log compiler/JDK thực tế ở CI (`javac -version`, `java -version` hoặc toolchain metadata).
-4. Biên dịch bằng `--release 17` và chạy test/smoke test trên Java 17 thật.
-5. Kiểm tra các thư viện bên ngoài: `--release` giới hạn **JDK platform API** chứ không bắt thư viện bên thứ ba phải tương thích với Java 17. Một dependency được biên dịch cho Java 21 vẫn có thể khiến runtime Java 17 báo lỗi class-file version.
+1. Explicitly document the minimum supported runtime, e.g., Java 17.
+2. Pin the JDK/toolchain used for compilation and the chosen `release`.
+3. Print/log the actual compiler/JDK in CI (`javac -version`, `java -version`, or toolchain metadata).
+4. Compile with `--release 17` and run tests/smoke tests on a real Java 17 runtime.
+5. Check external libraries: `--release` restricts **JDK platform APIs**, not third-party libraries to Java 17 compatibility. A dependency compiled for Java 21 can still cause a Java 17 runtime to report a class-file version error.
 
-Với project nhiều module, áp dụng mức release phù hợp cho từng module. Nếu module API phải chạy trên Java 17 còn module ứng dụng yêu cầu Java 21, đừng tự động nâng release của module API lên 21 chỉ vì ứng dụng dùng compiler mới.
+In multi-module projects, apply the appropriate release level per module. If an API module must run on Java 17 while an application module requires Java 21, do not automatically bump the API module's release to 21 merely because the application uses a newer compiler.
 
-## 9. Kiểm tra phiên bản class file sau build
+## 9. Verifying Class File Version After Build
 
-Bytecode format có version riêng (class-file major version). Ví dụ:
+The bytecode format has its own version (class-file major version). For example:
 
-| Java release đích | Class-file major version |
+| Target Java release | Class-file major version |
 | --- | ---: |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Sau khi build, kiểm tra:
+After building, inspect:
 
 ```bash
 javap -verbose -classpath out demo.App
 ```
 
-hoặc dùng `javap -verbose ModernApi.class` nếu có file class từ một lần biên dịch thành công. Trong output, tìm `major version: 61` với class file Java 17. Cú pháp `javap` ở trên giả định class tồn tại và đúng đường dẫn output.
+or run `javap -verbose ModernApi.class` if you have a class file from a successful compilation. In the output, look for `major version: 61` for Java 17 class files. The `javap` command above assumes the class exists at the proper output path.
 
-**Giới hạn:** `major version: 61` xác nhận mức bytecode nhưng **không tự chứng minh** code chỉ dùng API Java 17 hoặc mọi dependency đều tương thích. Phải kết hợp `--release`, kiểm tra dependency và kiểm thử runtime đích.
+**Limitation:** `major version: 61` confirms the bytecode level yet **does not by itself prove** that the code only uses Java 17 APIs or that all dependencies are compatible. You must combine `--release`, dependency checks, and target-runtime testing.
 
-## 10. Các trường hợp đặc biệt
+## 10. Special Cases
 
-**Preview language features.** `--enable-preview` chỉ hỗ trợ preview của release hiện tại mà compiler đang chạy, với `-source` hoặc `--release` phù hợp. Không dùng preview ở JDK 21 rồi hy vọng `--release 17` có thể biên dịch/tạo class chạy trên Java 17. Preview có ràng buộc biên dịch và runtime riêng; muốn phát hành sản phẩm ổn định, ưu tiên tính năng đã hoàn thiện ở release tối thiểu được hỗ trợ.
+**Preview language features.** `--enable-preview` only supports preview features of the current release that the compiler is running on, with a matching `-source` or `--release`. You cannot use a preview feature in JDK 21 and expect `--release 17` to compile/emit classes runnable on Java 17. Preview features have separate compile-time and runtime constraints; for stable production releases, prefer finalized features in your minimum supported release.
 
-**Không tự kéo API ứng dụng xuống phiên bản đích.** `--release` bảo vệ việc gọi API nền tảng Java, không tự kiểm tra hành vi triển khai, JNI, reflection, native dependencies hoặc phiên bản thư viện bên thứ ba. Ứng dụng vẫn cần test trên runtime mục tiêu.
+**Does not automatically downgrade application APIs.** `--release` guards calls to Java platform APIs; it does not check runtime implementation behavior, JNI, reflection, native dependencies, or third-party library versions. The application still needs testing on the target runtime.
 
-**JDK chạy JavaCompiler API thiếu compiler.** `ToolProvider.getSystemJavaCompiler()` có thể trả `null` khi runtime image không chứa module `jdk.compiler`. Chạy ứng dụng sinh mã/biên dịch động cần JDK/runtime image có công cụ phù hợp. `java.compiler` chứa interface API, còn `jdk.compiler` cung cấp compiler implementation của OpenJDK/JDK thông thường.
+**JDK running `JavaCompiler` API lacks a compiler.** `ToolProvider.getSystemJavaCompiler()` can return `null` when the runtime image lacks the `jdk.compiler` module. Running a code-generation/dynamic-compilation app requires a JDK/runtime image with the appropriate tools. `java.compiler` holds the API interfaces, while `jdk.compiler` provides the compiler implementation in standard OpenJDK/JDK builds.
 
-**Compiler khác với JVM đang chạy tool.** Dù Java Compiler API mặc định trả compiler đi kèm runtime hiện tại, build tool/IDE có thể chọn compiler JDK khác qua toolchain hoặc tiến trình riêng. Chỗ duy nhất xác nhận được target thực tế là tác vụ build chạy với toolchain nào, option gì, và artifact tạo ra ra sao.
+**Compiler differs from the JVM running the tool.** Although the Java Compiler API by default returns the compiler bundled with the current runtime, a build tool/IDE may pick a different JDK compiler via toolchains or a separate process. The only way to verify the actual target is checking which toolchain the build task uses, which options are passed, and what artifacts are produced.
 
-**Release không được hỗ trợ.** Nếu yêu cầu một release ngoài phạm vi compiler, đây là lỗi cấu hình, không nên tự sửa thành "latest" rồi bỏ qua chính sách tương thích. Báo rõ compiler version, requested release và cách chọn toolchain đúng.
+**Unsupported release.** Requesting a release outside the compiler's supported range is a configuration error; do not silently fall back to "latest" and bypass compatibility policy. Report the compiler version, requested release, and how to select the right toolchain.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolutions
 
-| Lỗi/triệu chứng | Nguyên nhân | Hướng xử lý |
+| Error/symptom | Cause | Resolution |
 | --- | --- | --- |
-| `error: release version ... not supported` | Compiler quá cũ đối với target mới, hoặc compiler hiện tại không hỗ trợ bản target đó. | Kiểm tra `javac -version` và danh sách `--release`; đổi JDK toolchain hoặc chọn release được hỗ trợ theo yêu cầu sản phẩm. |
-| `record is not supported in -source 11` | Dùng cú pháp sau Java 11 nhưng target đang khóa Java 11. | Viết lại theo cú pháp hỗ trợ hoặc nâng target khi sản phẩm cho phép. |
-| `cannot find symbol: method toList()` khi biên dịch `--release 11` | API này chưa tồn tại trong Java 11. | Dùng API có ở target, hoặc cập nhật runtime tối thiểu. |
-| `UnsupportedClassVersionError` khi chạy | Một class/dependency có major version cao hơn runtime. | Kiểm tra artifact và dependency; biên dịch theo release thực sự hỗ trợ. |
-| `NoSuchMethodError` khi chạy Java cũ | Bytecode gọi API không có ở runtime hoặc dependency version khác. | Kiểm tra `--release`, API và dependency thực tế; test trên target JRE. |
-| JavaCompiler API trả `null` | Runtime không có system compiler. | Dùng JDK/runtime image có `jdk.compiler` hoặc bố trí compiler phù hợp. |
-| Biên dịch pass ở IDE, CI fail | JDK, compiler options và dependencies khác nhau. | Khóa toolchain, đối chiếu `java/javac -version` và build logs. |
-| `getSourceVersions()` có release nhưng `--release N` không chấp nhận | Danh sách ngôn ngữ và dữ liệu cross-compilation không phải cùng một hợp đồng. | Xác minh option/value theo compiler thực tế thay vì dựa riêng vào enum. |
-| Test vẫn chạy class cũ sau lần compile thất bại | Output cũ chưa bị xóa. | Build sạch hoặc tách output directories; chỉ chạy artifact của lần compile thành công. |
+| `error: release version ... not supported` | Compiler is too old for a newer target, or current compiler dropped support for that target. | Check `javac -version` and `--release` list; switch JDK toolchain or pick a release supported per product requirements. |
+| `record is not supported in -source 11` | Using post-Java 11 syntax while target is locked to Java 11. | Rewrite using supported syntax or raise target when product allows. |
+| `cannot find symbol: method toList()` when compiling `--release 11` | This API did not exist in Java 11. | Use an API available in the target, or update the minimum runtime. |
+| `UnsupportedClassVersionError` at runtime | A class/dependency has a higher major version than the runtime. | Check artifacts and dependencies; compile for a genuinely supported release. |
+| `NoSuchMethodError` on older Java | Bytecode calls an API absent in the runtime or from a different dependency version. | Check `--release`, actual APIs, and dependencies; test on the target JRE. |
+| JavaCompiler API returns `null` | Runtime lacks a system compiler. | Use a JDK/runtime image containing `jdk.compiler` or provision an appropriate compiler. |
+| Compilation passes in IDE, fails in CI | Different JDK, compiler options, and dependencies. | Pin toolchain, compare `java/javac -version` and build logs. |
+| `getSourceVersions()` lists a release yet `--release N` rejects it | Language list and cross-compilation data are not the same contract. | Verify option/value against the actual compiler instead of relying solely on the enum. |
+| Tests still run old classes after a failed compile | Old outputs were not deleted. | Use clean builds or separate output directories; only execute artifacts from successful compilations. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Phiên bản compiler** là giới hạn trên của cú pháp/ngữ nghĩa mà trình biên dịch có thể hiểu; không thể hỗ trợ source release ở tương lai chỉ bằng cách đổi option.
-- **`--release N`** là lựa chọn phù hợp để biên dịch cho một Java release cũ được compiler hỗ trợ: khóa **ngôn ngữ + bytecode + API nền tảng**.
-- **`-source N` và `-target N`** chỉ giải quyết hai khía cạnh đầu; cần lưu ý API nền tảng khi biên dịch bằng JDK mới.
-- **`JavaCompiler.getTask`** chuyển option như `"--release", "17"` vào compiler; `DiagnosticCollector` giúp quan sát các lỗi thực tế.
-- **`SourceVersion` và `getSourceVersions`** hỗ trợ mô tả/kiểm tra phiên bản ngôn ngữ, không thay thế kiểm tra danh sách `--release`.
-- Tính tương thích cuối cùng cần **compiler đúng + dependency đúng + runtime test thực tế**.
+- **Compiler version** is the upper bound on syntax/semantics the compiler can understand; future source releases cannot be enabled just by changing options.
+- **`--release N`** is the right choice to compile for an older Java release supported by the compiler: locks **language + bytecode + platform APIs**.
+- **`-source N` and `-target N`** only address the first two aspects; watch out for platform APIs when compiling with a newer JDK.
+- **`JavaCompiler.getTask`** passes options like `"--release", "17"` to the compiler; `DiagnosticCollector` helps inspect actual errors.
+- **`SourceVersion` and `getSourceVersions`** assist in describing/checking language versions, not replacing verification of the `--release` list.
+- True compatibility requires **the right compiler + right dependencies + actual runtime testing**.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
 - [Oracle JDK 25: javac command — --release, --source, --target](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
 - [Java SE 17: javax.tools.JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html).

@@ -1,57 +1,57 @@
-# Phạm vi biến cục bộ và việc che khuất tên với `var` trong Java
+# Local Variable Scope and Name Shadowing with `var` in Java
 
-**Chủ đề:** Nền tảng `var` (Java 10 trở lên). Các quy tắc dưới đây vẫn áp dụng trong Java hiện đại; các chương trình hoàn chỉnh được viết để chạy với Java 17+.
+**Topic:** `var` Fundamentals (Java 10 and later). The rules below still apply in modern Java; complete programs are written to run on Java 17+.
 
-## 1. `var` chỉ suy luận kiểu, không thay đổi phạm vi
+## 1. `var` only infers the type; it does not change scope
 
-`var` cho phép trình biên dịch suy luận **kiểu tĩnh** của một biến cục bộ từ biểu thức khởi tạo:
+`var` lets the compiler infer the **static type** of a local variable from its initializer expression:
 
 ~~~java
-var quantity = 3;           // kiểu int
-var title = "Java";         // kiểu String
-var prices = new int[]{5, 8}; // kiểu int[]
+var quantity = 3;           // type int
+var title = "Java";         // type String
+var prices = new int[]{5, 8}; // type int[]
 ~~~
 
-Sau khi suy luận, kiểu của biến đã cố định. Chẳng hạn, `quantity = 4;` hợp lệ nhưng `quantity = "bốn";` không hợp lệ. `var` không biến Java thành ngôn ngữ kiểu động, không làm biến tự động thành `final`, và **không tạo thêm phạm vi (scope)**. Quy tắc về tên, khả năng truy cập và thời điểm biến hết phạm vi giống như khi viết kiểu tường minh (`int quantity = 3;`).
+Once inferred, the variable's type is fixed. For example, `quantity = 4;` is valid while `quantity = "bốn";` is invalid. `var` does not turn Java into a dynamically typed language, does not automatically make a variable `final`, and **does not create an extra scope**. Rules for naming, accessibility, and where a variable goes out of scope are identical to writing an explicit type (`int quantity = 3;`).
 
-Để suy luận kiểu, biến phải có biểu thức khởi tạo phù hợp. Các khai báo `var x;` và `var x = null;` đều không biên dịch được; với giá trị `null`, hãy viết kiểu tường minh nếu cần: `String x = null;`.
+To infer the type, the variable must have an appropriate initializer expression. Declarations such as `var x;` and `var x = null;` do not compile; for a `null` value, write an explicit type if needed: `String x = null;`.
 
-## 2. Phạm vi từ vị trí khai báo đến hết khối bao quanh
+## 2. Scope runs from the declaration to the end of the enclosing block
 
-**Biến cục bộ** được khai báo trong thân phương thức, constructor hoặc một khối lệnh. Phạm vi của nó được xác định theo cấu trúc mã nguồn, chủ yếu bởi cặp ngoặc nhọn `{ ... }`:
+**Local variables** are declared inside a method body, constructor, or statement block. Their scope is determined by the source structure, primarily by curly braces `{ ... }`:
 
-- Biến khai báo trong khối chỉ được tham chiếu tại những vị trí hợp lệ sau khai báo **bên trong khối đó** và những khối con không có xung đột tên.
-- Biến không thể được dùng trước khi được khai báo, hoặc sau khi khối chứa khai báo đã kết thúc.
-- Biến cục bộ phải được gán giá trị chắc chắn trước khi đọc (*definite assignment*). Với `var`, yêu cầu khởi tạo ngay lúc khai báo còn chặt hơn.
+- A variable declared in a block can be referenced only at valid locations after the declaration **inside that block** and nested sub-blocks without name conflicts.
+- A variable cannot be used before it is declared, or after the block containing its declaration has ended.
+- A local variable must be definitely assigned before being read (*definite assignment*). With `var`, the requirement to initialize right at declaration is even stricter.
 
-Ví dụ sau **chỉ minh họa lỗi phạm vi**, không phải chương trình độc lập để biên dịch:
+The following example **only illustrates a scope error** and is not a standalone compilable program:
 
 ~~~java
 if (true) {
-    var message = "Bên trong if";
-    System.out.println(message); // hợp lệ
+    var message = "Inside if";
+    System.out.println(message); // valid
 }
-// System.out.println(message);  // lỗi: message nằm ngoài phạm vi
+// System.out.println(message);  // error: message is out of scope
 ~~~
 
-Ngoặc nhọn tạo một khối mới, nhưng không phải mọi ngoặc nhọn đều tạo một tên biến mới có thể trùng với biến cục bộ bên ngoài. Quy tắc khai báo trùng tên được giải thích ở mục 4.
+Curly braces create a new block, yet not every pair of braces introduces a new variable name that can collide with an outer local variable. The rules for redeclaring the same name are explained in section 4.
 
-### Phạm vi trong các cấu trúc thường gặp
+### Scope in common constructs
 
-| Vị trí khai báo | Vùng có thể dùng biến |
+| Declaration position | Region where the variable can be used |
 | --- | --- |
-| `var x = ...;` trong thân phương thức | Từ khai báo đến hết khối bao quanh, trừ các vị trí không đáp ứng luật gán giá trị |
-| `var x = ...;` trong khối `if`/`else` có ngoặc nhọn | Khối nhánh tương ứng; không dùng ở ngoài nhánh |
-| `for (var i = 0; ...; i++)` | Phần điều kiện, cập nhật và thân vòng lặp; không dùng sau `for` |
-| `for (var item : items)` | Thân vòng lặp `for-each`; không dùng sau vòng lặp |
-| `try (var resource = ...)` | Phần khai báo tài nguyên và thân `try` liên quan; không dùng `resource` trong `catch`/`finally` |
-| Tham số lambda `(var x) -> ...` | Thân biểu thức hoặc khối lambda; cú pháp `var` cho tham số lambda được hỗ trợ từ Java 11 |
+| `var x = ...;` inside a method body | From the declaration to the end of the enclosing block, except positions violating assignment rules |
+| `var x = ...;` inside an `if`/`else` block with braces | That branch's block; cannot be used outside the branch |
+| `for (var i = 0; ...; i++)` | Condition, update, and loop body; cannot be used after the `for` loop |
+| `for (var item : items)` | Body of the `for-each` loop; cannot be used after the loop |
+| `try (var resource = ...)` | Resource declaration section and the associated `try` body; `resource` cannot be used in `catch`/`finally` |
+| Lambda parameter `(var x) -> ...` | Lambda expression or block body; `var` syntax for lambda parameters is supported since Java 11 |
 
-`var` cũng không được dùng thay kiểu của field, kiểu trả về phương thức hay tham số phương thức thông thường. Trường hợp tham số lambda ở hàng cuối bảng là ngoại lệ hiện vẫn được hỗ trợ.
+`var` also cannot be used in place of a field type, method return type, or regular method parameter. The lambda parameter case in the last row of the table is a currently supported exception.
 
-## 3. Ví dụ chạy được: phạm vi khối, `if`, `for` và truy cập field
+## 3. Runnable example: block scope, `if`, `for`, and field access
 
-Lưu đoạn sau thành **`VarScopeDemo.java`**:
+Save the following snippet as **`VarScopeDemo.java`**:
 
 ~~~java
 public class VarScopeDemo {
@@ -86,14 +86,14 @@ public class VarScopeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac VarScopeDemo.java
 java VarScopeDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 LOCAL
@@ -105,53 +105,53 @@ BLOCK
 OUTER
 ~~~
 
-Cách đọc chương trình:
+How to read the program:
 
-1. `var label = "LOCAL";` nằm trong phương thức `run`, có cùng tên với field `label`. Tên ngắn `label` trỏ đến biến cục bộ; `this.label` trỏ đến field của đối tượng, nên in ra hai giá trị khác nhau.
-2. `detail` chỉ nằm trong khối `if`. Đưa `System.out.println(detail);` ra sau dấu `}` của khối `if` sẽ làm chương trình không biên dịch.
-3. `index` được khai báo ở phần khởi tạo `for`; có thể dùng trong điều kiện, bước tăng và thân vòng lặp, nhưng không thể dùng sau vòng lặp.
-4. `temp` đầu tiên ở khối lồng bên trong. Khi khối kết thúc, phạm vi của nó kết thúc. Khai báo `var temp = "OUTER";` sau khối vì vậy hợp lệ: hai phạm vi không chồng lấn tại điểm khai báo.
+1. `var label = "LOCAL";` sits inside `run` and shares the name of the `label` field. The unqualified name `label` refers to the local variable; `this.label` refers to the object's field, printing two different values.
+2. `detail` exists only inside the `if` block. Moving `System.out.println(detail);` after the closing `}` of the `if` block prevents compilation.
+3. `index` is declared in the `for` initializer; it can be used in the condition, increment, and loop body, but cannot be used after the loop.
+4. The first `temp` is in the nested inner block. Once that block ends, its scope ends. Declaring `var temp = "OUTER";` afterward is therefore valid: the two scopes do not overlap at the declaration point.
 
-Một lưu ý nhỏ: **phạm vi tên biến** là khái niệm về nơi mã nguồn có thể tham chiếu đến tên; nó không đồng nghĩa với vòng đời của đối tượng hay thời điểm bộ gom rác giải phóng bộ nhớ.
+A quick note: **variable name scope** is a concept about where source code can reference a name; it is not synonymous with an object's lifetime or when the garbage collector frees memory.
 
-## 4. Che khuất tên (*shadowing*) và khai báo trùng tên
+## 4. Name shadowing and duplicate declarations
 
-**Che khuất tên** xảy ra khi một khai báo ở phạm vi gần hơn làm tên không định danh trực tiếp đến khai báo ở xa hơn. Với `var`, trường hợp điển hình là **biến cục bộ che khuất field cùng tên**:
+**Name shadowing** occurs when a declaration in a closer scope prevents a simple name from directly referring to a declaration in an enclosing scope. With `var`, the classic case is a **local variable shadowing a field of the same name**:
 
 ~~~java
 class Account {
     private String status = "FIELD";
 
     void printStatus() {
-        var status = "LOCAL";  // che khuất field status
+        var status = "LOCAL";  // shadows field status
         System.out.println(status);      // LOCAL
         System.out.println(this.status); // FIELD
     }
 }
 ~~~
 
-Đây là **đoạn minh họa** nằm trong một lớp, không có `main` độc lập. Phần `this.status` giúp nói rõ muốn đọc field. Tham số phương thức cũng có thể che khuất field cùng tên.
+This is an **illustrative snippet** inside a class, without a standalone `main`. Using `this.status` makes it explicit that you want to read the field. Method parameters can also shadow fields of the same name.
 
-**Không nhầm shadowing field với khai báo lại biến cục bộ:** Java không cho phép khai báo thêm một biến cục bộ cùng tên trong khối con nếu tên biến cục bộ ở khối ngoài vẫn đang trong phạm vi. Ví dụ **không biên dịch**:
+**Do not confuse field shadowing with redeclaring a local variable:** Java forbids declaring another local variable with the same name in a nested block while the outer block's local variable is still in scope. Example that **does not compile**:
 
 ~~~java
 void invalid() {
     var score = 10;
     {
-        // var score = 20; // LỖI: score cục bộ bên ngoài vẫn trong phạm vi
+        // var score = 20; // ERROR: outer local score is still in scope
     }
 }
 ~~~
 
-Tương tự, trong thân một phương thức, không thể khai báo biến cục bộ trùng tên với tham số phương thức:
+Similarly, within a method body, you cannot declare a local variable with the same name as a method parameter:
 
 ~~~java
 void invalid(int score) {
-    // var score = 20; // LỖI: trùng tên tham số score
+    // var score = 20; // ERROR: collides with parameter name score
 }
 ~~~
 
-Hai ví dụ trên là các **đoạn mã minh họa quy tắc**; những dòng gây lỗi đã được đặt trong comment. Nếu muốn có hai biến với tên giống nhau mà đều là biến cục bộ, hãy đặt chúng trong **hai khối độc lập không chồng phạm vi**:
+The two examples above are **rule-illustration snippets**; the offending lines are commented out. If you want two local variables with the same name, place them in **two independent blocks with non-overlapping scopes**:
 
 ~~~java
 {
@@ -159,16 +159,16 @@ Hai ví dụ trên là các **đoạn mã minh họa quy tắc**; những dòng 
     System.out.println(score);
 }
 {
-    var score = 20; // hợp lệ: score của khối trước đã hết phạm vi
+    var score = 20; // valid: score from the previous block is already out of scope
     System.out.println(score);
 }
 ~~~
 
-Trong mã thực tế, nên chọn tên biểu đạt vai trò (`localStatus`, `savedStatus`, `currentScore`) thay vì cố tình dùng cùng tên ở nhiều vị trí. Khi tên tham số trùng field là có chủ ý (ví dụ trong constructor hoặc setter), dùng `this.field = field;` để tránh nhập nhằng.
+In real code, choose names that express their roles (`localStatus`, `savedStatus`, `currentScore`) instead of intentionally reusing the same name in multiple places. When a parameter name intentionally matches a field (e.g., in constructors or setters), use `this.field = field;` to avoid ambiguity.
 
-## 5. Ví dụ chạy được: tham số che khuất field và lambda sử dụng biến `var`
+## 5. Runnable example: parameter shadowing a field and lambda using a `var` variable
 
-Lưu thành **`ShadowingDemo.java`**:
+Save as **`ShadowingDemo.java`**:
 
 ~~~java
 public class ShadowingDemo {
@@ -190,14 +190,14 @@ public class ShadowingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ShadowingDemo.java
 java ShadowingDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 parameter=3
@@ -205,29 +205,29 @@ field=100
 base=7
 ~~~
 
-Ở `show(int count)`, tham số `count` che khuất field `count`, nên `this.count` được dùng để chỉ field. Trong `main`, `base` là biến cục bộ được suy luận kiểu `int`. Lambda có thể **capture** biến cục bộ đó vì `base` là *effectively final* (được gán một lần và không bị gán lại). Nếu thêm `base = 8;` sau khai báo rồi vẫn capture trong lambda, mã sẽ không biên dịch. Viết `var` không bỏ quy tắc *final/effectively final* của lambda.
+In `show(int count)`, the parameter `count` shadows the field `count`, so `this.count` is used to refer to the field. In `main`, `base` is a local variable inferred as type `int`. The lambda can **capture** that local variable because `base` is *effectively final* (assigned once and never reassigned). If you add `base = 8;` after the declaration while still capturing it in the lambda, the code will not compile. Writing `var` does not waive the lambda *final/effectively final* rule.
 
-Lambda có thể khai báo tham số với `var` (ví dụ `(var a, var b) -> a + b`) khi tất cả tham số được khai báo theo cách phù hợp; việc đặt tên tham số lambda trùng với một biến cục bộ đang nằm trong phạm vi bao quanh cũng bị cấm. Đây là quy tắc hiện còn áp dụng trong Java hiện đại.
+A lambda may declare parameters with `var` (e.g., `(var a, var b) -> a + b`) when all parameters are declared consistently; naming a lambda parameter the same as a local variable currently in an enclosing scope is also forbidden. These rules still apply in modern Java.
 
-## 6. Các lỗi dễ gặp và cách sửa
+## 6. Common mistakes and how to fix them
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Dùng biến khai báo trong `if` sau khi khối `if` kết thúc | Ngoài phạm vi khối | Khai báo bên ngoài nếu cần dùng ở cả hai nơi; gán giá trị theo các nhánh thích hợp |
-| Dùng `index` sau `for (var index = ... )` | Phạm vi biến khởi tạo vòng lặp đã kết thúc | Tính/lưu giá trị cần dùng sau vòng lặp vào biến khai báo bên ngoài |
-| Khai báo `var count` trong khối con khi `count` cục bộ ở khối ngoài vẫn còn phạm vi | Java cấm hai biến cục bộ trùng tên ở các phạm vi lồng nhau | Đổi tên biến con hoặc tái sử dụng đúng biến ngoài |
-| Tưởng `var status` tự lấy giá trị field `status` | Khai báo mới che khuất field | Dùng `this.status` để đọc field hoặc đổi tên cục bộ |
-| `var value;` hoặc `var value = null;` | Không có kiểu khởi tạo để suy luận | Gán giá trị cụ thể ngay khi khai báo, hoặc viết kiểu tường minh |
-| Gán lại biến `var` đã được lambda capture | Lambda chỉ capture biến cục bộ `final` hoặc *effectively final* | Giữ biến không gán lại, hoặc tạo giá trị riêng cho phép tính cần thay đổi |
-| Cho rằng `var` thay đổi kiểu theo phép gán sau | Kiểu được suy luận tại thời điểm biên dịch | Chọn kiểu tường minh phù hợp hoặc tạo biến mới |
+| Using a variable declared in `if` after the `if` block ends | Outside the block's scope | Declare outside if needed in both places; assign values along appropriate branches |
+| Using `index` after `for (var index = ... )` | The loop-initializer variable's scope has ended | Compute/store the value needed after the loop into an outer variable |
+| Declaring `var count` in a sub-block while an outer local `count` is still in scope | Java forbids two same-named local variables in nested scopes | Rename the inner variable or reuse the outer one appropriately |
+| Assuming `var status` automatically reads the `status` field | New declaration shadows the field | Use `this.status` to read the field or rename the local variable |
+| `var value;` or `var value = null;` | No initializer type to infer | Assign a concrete value at declaration, or write an explicit type |
+| Reassigning a `var` variable captured by a lambda | Lambdas only capture `final` or *effectively final* local variables | Keep the variable unassigned afterward, or create a separate variable for changing computations |
+| Assuming `var` changes type on a later assignment | Type is inferred at compile time | Choose a suitable explicit type or create a new variable |
 
-Khi cần truy cập một tên, hãy kiểm tra theo thứ tự: **nó được khai báo ở đâu, có đang nằm trong phạm vi tại dòng hiện tại không, và có field cùng tên đang bị che khuất không?** Sau đó kiểm tra giá trị đã được gán chắc chắn chưa và kiểu suy luận của `var` có phù hợp với phép toán hay không.
+When accessing a name, check in order: **where was it declared, is it still in scope on the current line, and is a same-named field being shadowed?** Then check whether it has been definitely assigned and whether the type inferred for `var` fits the operation.
 
-## 7. Tự kiểm tra
+## 7. Self-check
 
-1. Trong `for (var i = 0; i < 3; i++)`, vì sao có thể dùng `i` ở điều kiện và thân vòng lặp nhưng không dùng được ở dòng sau vòng lặp?
-2. Vì sao `var name = "local";` trong một phương thức có thể cùng tên với field `name`, trong khi `var name` ở khối con thường không được trùng với `name` cục bộ của khối ngoài?
-3. Nếu muốn in field khi tham số phương thức cùng tên, dùng cú pháp nào?
-4. Vì sao lambda đọc được `var base = 7;` nhưng báo lỗi khi `base` bị gán lại?
+1. In `for (var i = 0; i < 3; i++)`, why can you use `i` in the condition and loop body, yet not on the line after the loop?
+2. Why can `var name = "local";` inside a method share the name of a field `name`, while `var name` in a sub-block generally cannot share the name of an outer block's local `name`?
+3. If you want to print a field when a method parameter has the same name, what syntax do you use?
+4. Why can a lambda read `var base = 7;` yet report an error if `base` is reassigned?
 
-**Đáp án ngắn:** (1) `i` chỉ tồn tại trong phạm vi cấu trúc `for`; (2) Java cho phép cục bộ/tham số che khuất field nhưng không cho khai báo trùng biến cục bộ ở các khối lồng có phạm vi giao nhau; (3) `this.name` trong phương thức thực thể; (4) biến cục bộ được lambda capture phải `final` hoặc *effectively final*.
+**Brief answers:** (1) `i` exists only within the scope of the `for` construct; (2) Java allows locals/parameters to shadow fields, but forbids duplicate local variable declarations in nested overlapping scopes; (3) `this.name` in an instance method; (4) local variables captured by a lambda must be `final` or *effectively final*.

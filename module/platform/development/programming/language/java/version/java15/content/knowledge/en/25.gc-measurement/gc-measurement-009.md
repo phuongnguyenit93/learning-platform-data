@@ -1,171 +1,171 @@
-# Kiểm thử quá tải và khả năng phục hồi khi đo lường GC trong Java 15+
+# Overload Testing and Recovery When Measuring GC in Java 15+
 
-## 1. Mục tiêu: phát hiện điểm gãy và chứng minh hệ thống phục hồi được
+## 1. Objective: Find Breaking Points and Prove the System Recovers
 
-Một dịch vụ Java có thể xử lý rất tốt ở tải bình thường nhưng mất ổn định khi **tốc độ cấp phát object**, số request đồng thời, kích thước live set hoặc tốc độ giữ dữ liệu trong queue/cache tăng đột ngột. Garbage collector (GC) cố thu hồi bộ nhớ, nhưng vẫn phải cạnh tranh CPU, memory bandwidth và heap headroom với application threads.
+A Java service may perform smoothly under normal load yet destabilize when **object allocation rate**, concurrent request count, live-set size, or queue/cache retention spikes abruptly. The garbage collector (GC) works to reclaim memory, yet still competes with application threads for CPU, memory bandwidth, and heap headroom.
 
-Kiểm thử **quá tải (*overload/stress*)** không chỉ hỏi “JVM có bị `OutOfMemoryError` không?”. Nó phải xác định:
+**Overload/stress** testing does not merely ask "Does the JVM throw `OutOfMemoryError`?". It must establish:
 
-1. **Tải công bố có thể phục vụ** (*supported load*) là bao nhiêu, với p95/p99 latency, throughput và error rate thỏa mục tiêu.
-2. **Điểm bão hòa** nằm ở đâu và triệu chứng sớm là gì: queue tăng, CPU throttling, allocation stalls, GC pauses, timeouts hoặc lỗi.
-3. Khi tải **vượt công suất**, ứng dụng có **giới hạn tài nguyên**, **backpressure/load shedding** và trả lỗi có kiểm soát hay cứ nhận thêm đến khi sụp đổ.
-4. Khi tải giảm lại, **độ trễ, tỷ lệ lỗi, backlog, mức dùng heap và số instance khỏe mạnh** có trở lại ngưỡng chấp nhận được trong một thời hạn xác định không.
-5. Nếu xảy ra lỗi nặng hơn (OOM, container OOMKilled, restart), **dịch vụ** có tự phục hồi qua supervisor/orchestrator hay không, và có mất dữ liệu/vi phạm idempotency không.
+1. What the **supported load** is while meeting p95/p99 latency, throughput, and error-rate targets.
+2. Where the **saturation point** lies and what early symptoms appear: growing queues, CPU throttling, allocation stalls, GC pauses, timeouts, or errors.
+3. When load **exceeds capacity**, whether the application enforces **resource bounds**, **backpressure/load shedding**, and controlled error responses rather than accepting work until collapse.
+4. Once load subsides, whether **latency, error rate, backlog, heap usage, and healthy instance count** return to acceptable thresholds within a defined deadline.
+5. If a severe failure occurs (OOM, container OOMKilled, restart), whether the **service** recovers via its supervisor/orchestrator without data loss or idempotency violations.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **GC đang chạy:** đã xác định collector, thấy GC logs/events.
-- **Thử nghiệm đã hoàn thành:** chương trình/luồng thao tác không bị lỗi trong bài test cụ thể.
-- **Khả năng phục hồi đạt yêu cầu:** service trở về trạng thái ổn định theo SLO và recovery criteria; đây là kết luận cần số liệu nhiều lần thử, không thể chỉ đọc exit code 0.
+- **GC is running:** the collector has been identified and GC logs/events are visible.
+- **The test completed:** the test program/workflow did not fail during that specific run.
+- **Recovery meets requirements:** the service returned to a steady state meeting SLOs and recovery criteria; this conclusion requires multi-run metrics, never just exit code 0.
 
-Bài áp dụng trên **Java 15+**, ưu tiên các API/flags vẫn hiện hành trên **JDK 17, 21, 24–26**. Các ví dụ Java tự chứa được biên dịch bằng `javac --release 17`. GC options chỉ là tham số của HotSpot và phụ thuộc JDK/vendor/OS; không mặc định mọi collector đều hỗ trợ trên mọi runtime.
+This lesson applies to **Java 15+**, prioritizing APIs and flags still current on **JDK 17, 21, and 24–26**. Self-contained Java examples compile with `javac --release 17`. GC options are HotSpot parameters depending on JDK/vendor/OS; never assume every collector is supported on every runtime.
 
-## 2. Cơ chế làm quá tải GC và hệ quả đến ứng dụng
+## 2. How GC Gets Overloaded and Its Impact on the Application
 
-Khi application code gọi `new` liên tục, JVM phải cấp phát bộ nhớ object. Object hết reachable có thể được GC thu hồi, nhưng **GC không tạo ra bộ nhớ vô hạn**, cũng không tự giải quyết giữ dữ liệu không giới hạn.
+When application code calls `new` continuously, the JVM must allocate object memory. Unreachable objects can be reclaimed by GC, yet **GC cannot create infinite memory**, nor can it resolve unbounded data retention.
 
 ```text
-Tốc độ request tăng / payload lớn hơn / batch rộng hơn
+Higher request rate / larger payloads / wider batches
                 |
                 v
-       Allocation rate tăng (MiB/s)
+       Allocation rate rises (MiB/s)
                 |
-                +-- object ngắn sống ---> GC phải reclaim thường xuyên
+                +-- short-lived objects ---> GC must reclaim frequently
                 |
-                +-- object còn được giữ ---> live set/old occupancy tăng
+                +-- retained objects ------> live set / old occupancy rises
                 |
-                +-- large objects -------> humongous/fragmentation pressure
+                +-- large objects ---------> humongous / fragmentation pressure
                 |
                 v
       GC work + CPU + memory bandwidth + heap headroom
                 |
-                +-- còn đủ năng lực --> latency/throughput ổn định
+                +-- sufficient capacity --> latency/throughput stable
                 |
-                +-- gần ngưỡng -----> GC cycles nhiều, queue, p99 tăng
+                +-- near threshold -------> frequent GC cycles, queueing, p99 rises
                 |
-                +-- vượt ngưỡng ----> allocation stalls / Full GC /
-                                      OOME / process death
+                +-- beyond threshold -----> allocation stalls / Full GC /
+                                            OOME / process death
                 |
                 v
-  Giảm tải, loại bỏ backlog, kiểm tra recovery
+  Reduce load, drain backlog, verify recovery
 ```
 
-Tốc độ cấp phát (**allocation rate**) và mức dùng heap (**heap occupancy**) không phải cùng một số:
+**Allocation rate** and **heap occupancy** are not the same number:
 
-- Tạo 500 MiB object ngắn sống trên **một khoảng thời gian**, nhưng chỉ giữ 20 MiB reachable, có thể không cần heap 500 MiB tại cùng một thời điểm.
-- Giữ 200 MiB trong cache/queue và tiếp tục tạo object mới có thể làm GC không còn đủ free space, dù tốc độ cấp phát trung bình không quá cao.
-- Một hệ thống có GC pauses ngắn vẫn có thể bị **pacing/allocation stalls**, cạn CPU, timeout hoặc nghẽn thread pool.
+- Allocating 500 MiB of short-lived objects over **an interval** while keeping only 20 MiB reachable may not require a 500 MiB heap at any single instant.
+- Retaining 200 MiB in caches/queues while allocating new objects can starve GC of free space even if average allocation rate is moderate.
+- A system with short GC pauses can still suffer **pacing/allocation stalls**, CPU exhaustion, timeouts, or thread-pool saturation.
 
-**GC pressure không đồng nghĩa GC là root cause.** Queue không có giới hạn, retry storm, DB nghẽn, slow downstream, thread contention hoặc CPU quota thấp có thể dẫn đến allocation tăng rồi GC bị áp lực như **hệ quả**. Đo cả request path lẫn GC mới phân biệt được.
+**GC pressure does not mean GC is the root cause.** Unbounded queues, retry storms, DB bottlenecks, slow downstream services, thread contention, or low CPU quotas can cause allocations to pile up so GC comes under pressure as a **symptom**. Measure both the request path and GC to tell them apart.
 
-## 3. Các kiểu kiểm thử phải tách bạch
+## 3. Test Types That Must Be Kept Separate
 
-| Loại thử nghiệm | Cách tăng tải | Câu hỏi cần trả lời |
+| Test type | How load is applied | Question to answer |
 |---|---|---|
-| **Baseline** | Tải nhẹ/ổn định, sau warm-up | Hệ thống bình thường có p95/p99, GC rate và memory footprint thế nào? |
-| **Ramp / step test** | Tăng request rate hoặc concurrency từng nấc | Ngưỡng nào bắt đầu làm latency/error/queue tăng nhanh? |
-| **Spike / burst** | Tăng tải đột ngột trong thời gian ngắn | Headroom và autoscaling/backpressure có hấp thụ đợt đỉnh được không? |
-| **Sustained stress** | Duy trì trên mức công suất được tuyên bố | Hệ thống suy giảm có kiểm soát hay bị sập dây chuyền? |
-| **Soak / endurance** | Tải vừa hoặc cao trong thời gian đủ dài | Có memory leak, queue/backlog tăng dần, fragmentation và GC trend xấu không? |
-| **Recovery** | Giảm tải từ stress về baseline và đo từng cửa sổ | Có trả p99/error/heap/backlog về mức đạt yêu cầu không? Mất bao lâu? |
-| **Fault injection** | Cô lập tình huống restart, OOM, node loss, CPU throttle | Có xử lý lỗi và phục hồi dịch vụ/dữ liệu theo thiết kế không? |
+| **Baseline** | Light/steady load after warm-up | Under normal load, what are p95/p99, GC rate, and memory footprint? |
+| **Ramp / step test** | Increase request rate or concurrency in steps | At what threshold do latency/errors/queues begin climbing sharply? |
+| **Spike / burst** | Sudden short-term load surge | Can headroom and autoscaling/backpressure absorb the peak? |
+| **Sustained stress** | Hold above declared capacity | Does the system degrade gracefully or collapse in a cascade? |
+| **Soak / endurance** | Moderate or high load over a long period | Are there memory leaks, growing backlogs, fragmentation, or worsening GC trends? |
+| **Recovery** | Drop load from stress back to baseline and measure per window | Do p99/errors/heap/backlog return within targets, and how fast? |
+| **Fault injection** | Isolate restarts, OOM, node loss, CPU throttling | Are failures handled and services/data recovered as designed? |
 
-**Tránh định nghĩa “stress” bằng một số duy nhất như `-Xmx128m`.** Một heap nhỏ có thể làm lộ bug/pressure nhanh hơn, nhưng ứng dụng production có heap khác, live set khác và concurrency khác. Stress test có ý nghĩa phải có **workload profile** và kết quả gắn với một môi trường đã mô tả.
+**Avoid defining "stress" with a single number like `-Xmx128m`.** A tiny heap may expose bugs/pressure faster, yet production has different heaps, live sets, and concurrency. A meaningful stress test requires a **workload profile** tied to a described environment.
 
-Ví dụ để phân biệt:
+Example distinction:
 
 ```text
-normal:  400 request/s trong 10 phút
-step 1:  600 request/s trong 5 phút
-step 2:  800 request/s trong 5 phút
-spike:  1600 request/s trong 30 giây
-return:  400 request/s, quan sát thêm 5 phút
+normal:  400 requests/s for 10 minutes
+step 1:  600 requests/s for 5 minutes
+step 2:  800 requests/s for 5 minutes
+spike:  1600 requests/s for 30 seconds
+return:  400 requests/s, observe for 5 more minutes
 ```
 
-Đây là **kịch bản minh họa**, không phải mức công suất hợp lệ cho mọi service. Cần chọn số, thời gian và concurrency dựa trên capacity/SLO thật, không lấy các giá trị này để áp dụng ngay ở production.
+This is an **illustrative scenario**, not valid capacity limits for every service. Choose rates, durations, and concurrency from real capacity/SLOs rather than applying these numbers directly to production.
 
-## 4. Trước khi chạy: định nghĩa tiêu chí đạt và môi trường
+## 4. Before Running: Define Pass Criteria and Environment
 
-Một bài kiểm thử có thể tạo đồ thị rất đẹp mà không đưa ra được kết luận nếu không có acceptance criteria **trước khi chạy**.
+A test can produce impressive charts yet yield no actionable conclusion without upfront **acceptance criteria**.
 
-Cần ghi rõ:
+Specify clearly:
 
-- **SLO dưới tải được hỗ trợ:** ví dụ p99 request latency không quá **200 ms** và error rate dưới **1%** trong khoảng tải đã công bố. Những số này chỉ là **giả định của ví dụ**, không phải chuẩn của Java.
-- **Quá tải có kiểm soát:** request vượt capacity nên nhận `429`, `503` hoặc response phù hợp trong một deadline, thay vì bị treo/queue vô hạn. Xác định cách phân loại rejected vs service errors khi tính SLO.
-- **Recovery:** sau khi tải về mức bình thường, trong **2 phút** p99 và error rate trở lại các ngưỡng trên, backlog thu hẹp và instance đủ khỏe. Đây cũng là **ví dụ yêu cầu**, không áp dụng chung.
-- **Không mất dữ liệu sai hợp đồng:** kiểm tra idempotency, duplicate requests, semantics của retries; metric latency “đẹp” không bù được dữ liệu sai.
-- **Giới hạn tài nguyên:** heap/RSS, container memory, CPU quota, thread/connection pool, queue depth và eviction policy.
-- **Giới hạn phạm vi tải:** chỉ môi trường staging/lab có quyền, tách các downstream/tenant thật, dữ liệu giả và kế hoạch dừng test.
+- **SLO under supported load:** e.g., p99 request latency no higher than **200 ms** and error rate under **1%** within declared load. These numbers are **illustrative assumptions**, not Java standards.
+- **Controlled overload:** requests beyond capacity should receive `429`, `503`, or an appropriate response within a deadline rather than hanging or queueing unboundedly. Define how rejections vs. service errors count toward SLOs.
+- **Recovery:** after load returns to normal, within **2 minutes** p99 and error rate return below those thresholds, backlogs drain, and instances remain healthy. This too is an **example requirement**, not universal.
+- **No contract-violating data loss:** verify idempotency, duplicate requests, and retry semantics; pretty latency numbers do not excuse corrupted data.
+- **Resource bounds:** heap/RSS, container memory, CPU quota, thread/connection pools, queue depth, and eviction policies.
+- **Load scope limits:** authorized staging/lab environments only, isolated from real downstream/tenants, synthetic data, and an abort plan.
 
-**Baseline phải tương đương:** cùng JDK build, GC, `-Xms/-Xmx`, CPU limit, hardware, traffic mix, dependency latency và warm-up khi so sánh một thay đổi. Nếu thay collector và tăng gấp đôi RAM trong cùng thử nghiệm, không thể kết luận collector là nguyên nhân cải thiện.
+**Baselines must be equivalent:** same JDK build, GC, `-Xms/-Xmx`, CPU limits, hardware, traffic mix, dependency latency, and warm-up when evaluating a change. Changing collector and doubling RAM in the same test prevents attributing improvement to the collector.
 
-## 5. Workload profile ảnh hưởng GC thế nào?
+## 5. How Does the Workload Profile Affect GC?
 
-Không chỉ số request/s; **mỗi request cấp phát gì và giữ bao lâu** cũng quyết định khả năng chịu tải.
+Capacity depends not just on requests/s, but on **what each request allocates and how long it stays live**.
 
-| Yếu tố | Khi thay đổi | Điều cần đo |
+| Factor | When it changes | What to measure |
 |---|---|---|
-| **Request size / JSON complexity** | Object graph lớn, nhiều mảng và String | Allocated bytes/request, allocations/s, CPU |
-| **Concurrency** | Nhiều request cùng tồn tại | Live request objects, queue, threads, peak heap |
-| **Cache/retention** | Keys hoặc results bị giữ lâu | Live set, old generation occupancy, eviction |
-| **Batch size** | Một request tạo nhiều object một lượt | Allocation burst, p99, GC pause |
-| **Payload lớn** | Humongous allocations hoặc direct buffers | Fragmentation, RSS, large-object allocation failures |
-| **Retries/timeouts** | Failed requests quay lại | Retry amplification, queue growth và churn |
-| **Downstream chậm** | Request giữ state lâu | Object lifetime, pending futures, backlog |
-| **GC CPU** | Concurrent GC chia CPU với app | Throughput, CPU saturation, allocation stalls |
-| **Native/direct memory** | `ByteBuffer.allocateDirect`, JNI, TLS | RSS/OOMKilled dù heap chưa chạm `-Xmx` |
+| **Request size / JSON complexity** | Larger object graphs, more arrays and Strings | Allocated bytes/request, allocations/s, CPU |
+| **Concurrency** | Many concurrent live requests | Live request objects, queues, threads, peak heap |
+| **Cache/retention** | Keys or results kept long-term | Live set, old-generation occupancy, eviction |
+| **Batch size** | One request allocates many objects at once | Allocation bursts, p99, GC pauses |
+| **Large payloads** | Humongous allocations or direct buffers | Fragmentation, RSS, large-object allocation failures |
+| **Retries/timeouts** | Failed requests come back | Retry amplification, queue growth, churn |
+| **Slow downstream** | Requests hold state longer | Object lifetimes, pending futures, backlog |
+| **GC CPU** | Concurrent GC shares CPU with app | Throughput, CPU saturation, allocation stalls |
+| **Native/direct memory** | `ByteBuffer.allocateDirect`, JNI, TLS | RSS/OOMKilled even before heap reaches `-Xmx` |
 
-**Tải có cùng RPS nhưng allocation rate khác nhau** không phải hai bài thử tương đương. Ví dụ một endpoint trả tài liệu lớn có thể cấp phát nhiều hơn nhiều so với endpoint health-check, dù throughput request bằng nhau.
+**Workloads with the same RPS but different allocation rates** are not equivalent tests. An endpoint returning large documents allocates far more than a health-check endpoint at identical request throughput.
 
-Cần có **request mix** hoặc workload chia theo loại endpoint, không chỉ một route giả quá nhẹ. Khi muốn đo memory pressure, kết hợp cả **short-lived allocations** và **long-lived live set** thay vì chỉ tạo một mảng thật lớn rồi giữ nó mãi.
+Include a **request mix** or endpoint-split workload rather than a single trivially light route. To test memory pressure, combine **short-lived allocations** and **long-lived live set** instead of just allocating one huge array and holding it forever.
 
-## 6. Những metric cần thu thập cùng thời gian
+## 6. Metrics to Collect Simultaneously
 
-| Metric | Đơn vị/cách quan sát | Vai trò trong stress/recovery |
+| Metric | Unit / how to observe | Role in stress/recovery |
 |---|---|---|
-| **Arrival rate / offered load** | requests/s được load generator cố gửi | Biết tải yêu cầu, không lẫn với requests hoàn tất |
-| **Completed throughput** | successful requests/s | Biết công suất thực đạt |
-| **Latency p50/p95/p99/p99.9** | ms của request end-to-end | Phát hiện tail latency; không thay bằng average |
-| **Timeouts / errors / rejections** | số lượng và tỷ lệ, phân tách theo loại | Nhận biết fail có kiểm soát vs service bất ổn |
-| **In-flight / pending / queue depth** | count, age of oldest item | Phát hiện backlog che giấu quá tải |
-| **Allocation rate** | MiB/s, allocated bytes/request | Đo tốc độ tạo object và đỉnh |
-| **Live set / heap used/committed/max** | MiB và tỷ lệ qua thời gian | Theo dõi dữ liệu còn reachable, headroom |
-| **GC cycles, pause histogram** | count, duration, percentiles | Phân biệt GC activity với GC stop-the-world |
-| **GC CPU/concurrent work** | thời gian/CPU utilization | Đánh giá overhead và khả năng theo kịp |
-| **Allocation stalls / pacing** | số lần và thời gian chờ | Có thể làm p99 xấu ngay cả khi GC pause ngắn |
-| **Full GC / degenerated GC** | số lần, duration | Dấu hiệu collector pressure hoặc recovery mode |
-| **Process RSS / container memory** | MiB, OOMKilled events | Phát hiện native memory vượt budget |
-| **CPU throttling / saturation** | quota throttling, utilization | GC concurrent không có đủ CPU |
-| **Recovery time** | giây từ lúc tải giảm đến khi đạt ngưỡng | Tiêu chí chính của khả năng phục hồi |
-| **Restart count / healthy replicas** | count theo thời gian | Đánh giá phục hồi cấp tiến trình/service |
+| **Arrival rate / offered load** | requests/s attempted by load generator | Knows requested load, distinct from completed requests |
+| **Completed throughput** | successful requests/s | Measures actual achieved capacity |
+| **Latency p50/p95/p99/p99.9** | ms of end-to-end request | Detects tail latency; never replace with average |
+| **Timeouts / errors / rejections** | counts and rates, broken down by type | Distinguishes controlled fail-fast from instability |
+| **In-flight / pending / queue depth** | count, age of oldest item | Spots backlogs masking overload |
+| **Allocation rate** | MiB/s, allocated bytes/request | Measures object creation rate and spikes |
+| **Live set / heap used/committed/max** | MiB and ratios over time | Tracks reachable data and headroom |
+| **GC cycles, pause histogram** | count, duration, percentiles | Separates GC activity from GC stop-the-world pauses |
+| **GC CPU/concurrent work** | time/CPU utilization | Evaluates overhead and collector pace |
+| **Allocation stalls / pacing** | count and wait duration | Can degrade p99 even when GC pauses stay short |
+| **Full GC / degenerated GC** | count, duration | Signals collector pressure or fallback recovery mode |
+| **Process RSS / container memory** | MiB, OOMKilled events | Detects native memory exceeding budget |
+| **CPU throttling / saturation** | quota throttling, utilization | Concurrent GC lacks sufficient CPU |
+| **Recovery time** | seconds from load drop to meeting thresholds | Primary resilience criterion |
+| **Restart count / healthy replicas** | count over time | Evaluates process/service-level recovery |
 
-**Không đánh đồng `GarbageCollectorMXBean.getCollectionTime()` với tổng thời gian dừng application trong mọi collector.** Với G1, ZGC, Shenandoah hoặc các JVM khác, bean names, count/time semantics và hỗ trợ `-1` có thể khác. Để đo GC pause thật, ưu tiên **GC log/JFR events** được tài liệu phiên bản VM xác nhận.
+**Do not equate `GarbageCollectorMXBean.getCollectionTime()` with total application stop time across all collectors.** Across G1, ZGC, Shenandoah, and other JVMs, bean names, count/time semantics, and `-1` support differ. To measure true GC pauses, prefer **GC logs/JFR events** documented for your VM version.
 
-## 7. Công cụ Java đang áp dụng: GC logs, JFR, JMX và hệ thống ngoài JVM
+## 7. Current Java Tooling: GC Logs, JFR, JMX, and External Metrics
 
-### 7.1. Unified GC logging
+### 7.1. Unified GC Logging
 
-Với HotSpot Java 17+:
+With HotSpot Java 17+:
 
 ```bash
 java -Xms64m -Xmx256m -Xlog:gc*=info:file=gc-stress.log:uptime,level,tags -cp . GcOverloadRecoveryDemo
 ```
 
-Cú pháp `-Xlog` là cơ chế hiện hành. File sẽ chứa các sự kiện từ JVM (tùy collector), bao gồm thời điểm khởi tạo, chu kỳ và những dữ liệu GC khác.
+`-Xlog` syntax is the current mechanism. The file records JVM events (collector-dependent), including startup, cycles, and other GC data.
 
-Khi chạy trên **PowerShell**, có thể quote toàn bộ các `-XX` và `-Xlog` arguments:
+When running on **PowerShell**, quote `-XX` and `-Xlog` arguments properly:
 
 ```powershell
 java '-Xms64m' '-Xmx256m' '-Xlog:gc*=info:file=gc-stress.log:uptime,level,tags' -cp . GcOverloadRecoveryDemo
 ```
 
-Log GC có thể thay đổi **tên trường, tags, số lần và thời điểm** giữa JDK/collector. Không snapshot nguyên file để QA xuyên phiên bản; chỉ kiểm tra tín hiệu có ý nghĩa với collector thực tế, bảo vệ disk quota/rotation/retention.
+GC logs can change **field names, tags, counts, and timing** across JDK/collectors. Do not snapshot raw files for cross-version QA; inspect signals meaningful to the actual collector, and protect disk quotas/rotation/retention.
 
 ### 7.2. Java Flight Recorder (JFR)
 
-**JFR** là công cụ quan sát tích hợp trong OpenJDK/HotSpot hiện hành; tùy template/config có thể thu thập GC, allocation, CPU, thread stalls và các sự kiện liên quan.
+**JFR** is the built-in observability tool in current OpenJDK/HotSpot; depending on template/config, it captures GC, allocations, CPU, thread stalls, and related events.
 
-Với một tiến trình đang chạy, có thể dùng:
+For a running process, use:
 
 ```text
 jcmd <PID> VM.command_line
@@ -175,62 +175,62 @@ jcmd <PID> JFR.start name=GcStress settings=profile duration=60s filename=gc-str
 jcmd <PID> JFR.check
 ```
 
-`<PID>` là ký hiệu **thay bằng PID thực**, không gõ nguyên dấu góc trong shell. `JFR.start` ghi đến đường dẫn do bạn chỉ định nếu runtime/JFR/tooling/quyền cho phép. Tên event và event settings phụ thuộc JDK và template đang chọn, nên cần kiểm tra những event mong muốn **thật sự được bật**.
+`<PID>` is a placeholder to **replace with the real PID**, without typing angle brackets in the shell. `JFR.start` writes to the specified path if runtime/JFR/tooling/permissions permit. Event names and settings depend on JDK and template, so verify desired events **are actually enabled**.
 
-JFR/heap dump có thể chứa thông tin về class, stack traces hoặc dữ liệu ứng dụng nhạy cảm; phải kiểm soát **quyền truy cập, retention và đường dẫn xuất**. Không tự bật full tracing trên production hoặc ghi heap dump trong môi trường đa tenant mà không được phép.
+JFR/heap dumps can contain class details, stack traces, or sensitive application data; enforce **access controls, retention, and output paths**. Never enable full tracing in production or dump heaps in multi-tenant environments without authorization.
 
-### 7.3. JMX/ManagementFactory
+### 7.3. JMX/`ManagementFactory`
 
-Trong Java có API:
+Java provides APIs:
 
 ```java
 ManagementFactory.getGarbageCollectorMXBeans();
 ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
 ```
 
-Đây là **các biểu thức minh họa trong class có `import java.lang.management.ManagementFactory;`**. Có thể đọc GC count/time và heap memory usage; tuy nhiên:
+These are **illustrative expressions inside a class with `import java.lang.management.ManagementFactory;`** that read GC counts/times and heap memory usage; however:
 
-- `getCollectionCount()` có thể trả **`-1`** nếu VM không hỗ trợ.
-- `getCollectionTime()` có semantics phụ thuộc VM/collector, **không thay thế pause histogram**.
-- `MemoryUsage.getUsed()` là snapshot heap, **không phải allocation rate**.
-- Một số beans hoặc pool names khác nhau giữa collector/JDK; không hard-code tên `"G1 Young Generation"`, `"ZGC Cycles"` hay tên tương tự làm điều kiện duy nhất để xác nhận Collector hoạt động.
+- `getCollectionCount()` may return **`-1`** if unsupported by the VM.
+- `getCollectionTime()` has VM/collector-dependent semantics and **does not replace a pause histogram**.
+- `MemoryUsage.getUsed()` is a heap snapshot, **not an allocation rate**.
+- Bean or pool names differ across collectors/JDKs; never hardcode `"G1 Young Generation"`, `"ZGC Cycles"`, or similar names as the sole check that a collector is active.
 
-### 7.4. Metrics ở ngoài JVM
+### 7.4. Metrics Outside the JVM
 
-Thu thập cả **CPU quota/throttling**, RSS/working set, OOMKilled từ container, reverse proxy/LB request metrics, queue length, thread pools, dependency latency. Một lần GC xấu có thể là hệ quả của **dịch vụ downstream chậm**, không phải lỗi tuning của GC.
+Also collect **CPU quota/throttling**, RSS/working set, container OOMKilled events, reverse-proxy/LB request metrics, queue depth, thread pools, and dependency latencies. A bad GC episode may be a consequence of a **slow downstream service**, not a GC tuning defect.
 
-Tất cả nguồn nên có **timestamp đồng bộ** để tương quan khi phân tích một spike. Không dùng một đồ thị chỉ lấy average toàn bộ thời gian kiểm thử để kết luận recovery.
+All sources should have **synchronized timestamps** for spike correlation. Never rely on a single test-wide average graph to declare recovery.
 
-## 8. Thiết kế bài lab an toàn: ba giai đoạn và giới hạn cấp phát
+## 8. Designing a Safe Lab: Three Phases and Bounded Allocations
 
-Bài lab sau làm việc **trong một tiến trình test độc lập**, không có network traffic và không cần dịch vụ thật. Chúng ta tạo một workload bằng các object `byte[]` có giới hạn số vòng lặp; mục tiêu là quan sát GC và xác minh code còn hoạt động sau một giai đoạn cấp phát cao.
+The lab below runs **in a standalone test process**, with no network traffic and no real external service. We generate a bounded-loop `byte[]` workload to observe GC and verify the code keeps operating after a high-allocation phase.
 
-**Cấu hình mặc định của lab:**
+**Default lab configuration:**
 
-| Giai đoạn | Số batch | Mỗi batch | Tổng payload cấp phát |
+| Phase | Batches | Per batch | Total payload allocated |
 |---|---:|---:|---:|
-| **Baseline** | 128 | 8 mảng × 32 KiB | **32 MiB** |
-| **Burst** | 2048 | 8 mảng × 32 KiB | **512 MiB** |
-| **Post-burst** | 128 | 8 mảng × 32 KiB | **32 MiB** |
-| **Live data giữ lại** | 256 mảng | 64 KiB/mảng | **16 MiB** |
-| **Tổng tạo trong 3 phase** | — | — | **576 MiB** transient payload |
-| **Cộng vùng retained được tạo** | — | — | **592 MiB** payload qua thời gian |
+| **Baseline** | 128 | 8 arrays × 32 KiB | **32 MiB** |
+| **Burst** | 2048 | 8 arrays × 32 KiB | **512 MiB** |
+| **Post-burst** | 128 | 8 arrays × 32 KiB | **32 MiB** |
+| **Retained live data** | 256 arrays | 64 KiB/array | **16 MiB** |
+| **Total created across 3 phases** | — | — | **576 MiB** transient payload |
+| **Including retained region created** | — | — | **592 MiB** payload over time |
 
-**576 MiB transient allocations không có nghĩa JVM cần heap 576 MiB cùng lúc.** Các mảng trong loop liên tục thay reference; nhiều object không còn reachable và có thể thu hồi. Lab dùng `-Xmx256m` với **16 MiB live retained** để có free headroom. Nó **không ép JVM phải OOM** và **không phải load test đại diện cho traffic HTTP**.
+**576 MiB of transient allocations does not mean the JVM needs 576 MiB of heap at once.** Loop arrays continuously overwrite references; most objects become unreachable and can be reclaimed. The lab uses `-Xmx256m` with **16 MiB live retained** to leave free headroom. It **does not force the JVM to OOM** and **is not an HTTP traffic load test**.
 
-Đặc biệt: một bài test cấp phát cao nhưng chạy xong nhanh chưa chắc đã đạt **saturation/overload**. Cụm từ “burst” ở lab chỉ một phase có **tổng số allocation lớn hơn**, còn việc JVM thực sự bão hòa phải chứng minh bằng observed rate, CPU, GC cycle, queue hoặc stalls. Đừng đổi tên kết quả thành “ứng dụng chịu được 512 MiB/s” vì chương trình **không điều khiển rate cố định**.
+Specifically: a high-allocation test that finishes quickly has not necessarily reached **saturation/overload**. The term "burst" in this lab means only a phase with **greater total allocation**, whereas actual JVM saturation must be proven via observed rates, CPU, GC cycles, queues, or stalls. Never re-label the output as "the app handles 512 MiB/s", because the program **does not pace to a fixed rate**.
 
-### 8.1. Giới hạn an toàn
+### 8.1. Safety Bounds
 
-Code có `demo.burstBatches` mặc định **2048**, chỉ chấp nhận **1–8192**. Mỗi batch tạo **256 KiB transient data**. Đây là giới hạn lập trình để tránh một vòng vô hạn, **không phải định mức an toàn cho mọi máy**. Với `8192`, tổng transient allocations có thể rất lớn qua thời gian; chỉ thay đổi trong sandbox/lab được cấp quyền.
+The code defaults `demo.burstBatches` to **2048**, accepting only **1–8192**. Each batch creates **256 KiB of transient data**. This is a programmatic guard against an infinite loop, **not a safe limit for every machine**. At `8192`, total transient allocations can be large over time; adjust only in an authorized sandbox/lab.
 
-Không nên chạy nhiều bản sao đồng thời trên máy sản xuất, không chạy trong container dùng chung tài nguyên quan trọng và không dùng dữ liệu/credential người dùng thật trong bài thử.
+Do not run multiple copies concurrently on production machines, in containers sharing critical resources, or with real user data/credentials.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Chương trình tự tạo các mảng trong RAM, giữ một lượng live set nhỏ, lấy mẫu **thời gian một batch cấp phát**, quan sát GC bean và in **11 dòng quyết định được** theo cấu hình mặc định đã kiểm thử. Bật property `demo.showMetrics=true` để xem rate và p99 thực đo nhưng **không ép giá trị đo thời gian phải giống nhau giữa hai máy**.
+The program allocates arrays in RAM, holds a small live set, samples **batch allocation durations**, inspects GC beans, and prints **11 deterministic lines** under the tested default settings. Set `demo.showMetrics=true` to print measured rates and p99, while **not expecting identical timing values across different machines**.
 
-### 9.1. Tạo `GcOverloadRecoveryDemo.java`
+### 9.1. Create `GcOverloadRecoveryDemo.java`
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -366,16 +366,16 @@ public final class GcOverloadRecoveryDemo {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compile and Run
 
-Lưu source dưới dạng UTF-8, ở thư mục chỉ dùng để thử nghiệm:
+Save source as UTF-8 in a test-only directory:
 
 ```bash
 javac --release 17 -encoding UTF-8 GcOverloadRecoveryDemo.java
 java -XX:+UseG1GC -Xms64m -Xmx256m -cp . GcOverloadRecoveryDemo
 ```
 
-**Stdout chính xác đã kiểm chứng** trên **OpenJDK Zulu 24.0.2, HotSpot, Windows** với G1, ZGC và Shenandoah được chạy **riêng từng tiến trình**:
+**Exact verified stdout** on **OpenJDK Zulu 24.0.2, HotSpot, Windows** with G1, ZGC, and Shenandoah run in **separate processes**:
 
 ```text
 gcBeansPresent=true
@@ -391,36 +391,36 @@ gcCountMonotonicOrUnsupported=true
 checksum=2226176
 ```
 
-**Quan trọng:** đây là **kết quả cụ thể của demo trong môi trường kiểm thử**, không phải cam kết rằng bất kỳ JVM/OS nào cũng có GC beans và đáp ứng mọi memory limit. Một hệ thống chạy không đúng VM hoặc thiếu memory có thể báo lỗi. Những giá trị như `gcBeansPresent=true` có thể không portable sang VM khác, và việc test còn chạy được **không chứng minh dịch vụ HTTP đã phục hồi về p99 SLO**.
+**Important:** this is a **demo-specific result in a test environment**, not a promise that every JVM/OS exposes GC beans or fits every memory limit. Systems running on different VMs or tight memory may fail. Values like `gcBeansPresent=true` may not be portable across all VMs, and the test completing **does not prove an HTTP service recovered to its p99 SLO**.
 
-### 9.3. Kết quả phần nào là bất biến?
+### 9.3. Which Parts of the Output Are Invariant?
 
 - **`baselineAllocatedMiB=32`**: `128 × 8 × 32 KiB`.
 - **`burstAllocatedMiB=512`**: `2048 × 8 × 32 KiB`.
-- **`recoveryAllocatedMiB=32`**: cùng số batch với baseline.
-- **`retainedPayloadMiB=16`**: `256 × 64 KiB` mảng được giữ trong `List`.
-- **`checksum=2226176`**: cộng tất cả `Byte.toUnsignedInt(block[0])` do chương trình tự gán trong các vòng lặp.
-- **`gcCountMonotonicOrUnsupported=true`**: đếm GC không giảm nếu có chỉ số được hỗ trợ, hoặc một mẫu không khả dụng trả `-1` được phân loại đúng. Nó **không** nói chắc GC đã chạy ít nhất một cycle.
-- **`allPhasesCompleted=true`**: chỉ in sau khi các vòng lặp đã hoàn tất mà không có uncaught exception trong quá trình chạy; không thay thế health-check của ứng dụng.
-- **`postBurstOperationsSucceeded=true`**: code vẫn hoàn thành **128 batch sau burst**, không phải bằng chứng latency đã phục hồi về SLO.
+- **`recoveryAllocatedMiB=32`**: same batch count as baseline.
+- **`retainedPayloadMiB=16`**: `256 × 64 KiB` arrays held in the `List`.
+- **`checksum=2226176`**: sum of all `Byte.toUnsignedInt(block[0])` assigned by the program in the loops.
+- **`gcCountMonotonicOrUnsupported=true`**: GC count did not decrease if supported, or an unsupported `-1` sample was handled properly. It **does not** guarantee at least one GC cycle ran.
+- **`allPhasesCompleted=true`**: printed only after all loops finish without an uncaught exception; does not replace an application health check.
+- **`postBurstOperationsSucceeded=true`**: the code completed **128 batches after the burst**, not proof that latency returned to SLO.
 
-Đoạn code dùng `volatile` field `observable` để một object vừa cấp phát được publish, hạn chế việc JIT loại bỏ toàn bộ phép cấp phát không quan sát được. `Reference.reachabilityFence(retained)` đảm bảo danh sách retained vẫn được coi là reachable tới cuối bài test. Đây là mô hình nhân tạo, không phải mô hình giữ object của một dịch vụ thực.
+The code uses the `volatile` field `observable` to publish newly allocated objects, limiting dead-code elimination of unobservable allocations. `Reference.reachabilityFence(retained)` ensures the retained list remains reachable until test end. This is an artificial model, not a real service's retention pattern.
 
-### 9.4. Tại sao tổng cấp phát vượt `-Xmx` nhưng chương trình vẫn chạy?
+### 9.4. Why Does Total Allocation Exceed `-Xmx` Yet the Program Still Runs?
 
-Tổng **592 MiB payload qua thời gian** (gồm mảng giữ lại) khác với **592 MiB live cùng lúc**. Các mảng ngắn sống có thể được GC thu hồi rồi dùng lại không gian trong heap tối đa `256 MiB`. Một vài object khác, class metadata và object headers cũng chiếm bộ nhớ nhưng không nằm trong số payload byte-array được tính trong bài.
+Total **592 MiB of payload over time** (including retained arrays) differs from **592 MiB simultaneously live**. Short-lived arrays are reclaimed by GC and their heap space reused within the `256 MiB` max heap. Other objects, class metadata, and object headers also consume memory outside the byte-array payload totals tracked here.
 
-Không suy luận “JVM có thể dùng 592 MiB cùng lúc trong heap 256 MiB”, cũng không suy luận phải có tối thiểu bao nhiêu GC cycle dựa vào tổng bytes của chương trình. Collector, timing và heap policy quyết định thực tế.
+Do not conclude "the JVM can hold 592 MiB at once inside a 256 MiB heap", nor assume a minimum GC cycle count from the program's total bytes. Collector behavior, timing, and heap policy decide what happens at runtime.
 
-## 10. Bật metric chi tiết: rate, p99 batch và GC count
+## 10. Enabling Detailed Metrics: Rate, Batch p99, and GC Count
 
-Có thể chạy:
+You can run:
 
 ```bash
 java -XX:+UseG1GC -Xms64m -Xmx256m -Ddemo.showMetrics=true -cp . GcOverloadRecoveryDemo
 ```
 
-Ba dòng **bổ sung** sẽ có dạng:
+Three **additional** lines will look like:
 
 ```text
 observedRatesMiBps=3612.0,9713.0,13192.6
@@ -428,38 +428,38 @@ observedP99BatchMs=0.062,0.077,0.022
 gcCountDelta=12
 ```
 
-**Đây chỉ là một lần đo đã quan sát trên máy thử**, không phải expected stdout cố định. Con số rate/p99/GC count có thể khác rất nhiều giữa các lần chạy, kể cả trên cùng máy, vì JIT, scheduler, CPU, GC activity, system load và platform. Không dùng ba con số mẫu đó làm threshold.
+**This is only one observed run on a test machine**, not fixed expected stdout. Rates, p99, and GC counts can vary widely across runs even on the same host due to JIT, scheduler, CPU, GC activity, system load, and platform. Never use those three sample numbers as thresholds.
 
-Dòng `observedRatesMiBps` lần lượt mô tả:
+`observedRatesMiBps` reports, in order:
 
 ```text
 baseline MiB/s, burst MiB/s, post-burst MiB/s
 ```
 
-Chúng được tính bằng tổng **bytes được mã test chủ động tạo** chia cho thời gian wall-clock đo bằng `System.nanoTime()`. Đây **không phải lượng object toàn JVM tạo**, không phải GC reclaim rate và không phải công suất request/s.
+They are computed as **bytes explicitly allocated by the test code** divided by `System.nanoTime()` wall-clock duration. This is **not total JVM-wide object allocation**, not GC reclaim rate, and not request/s capacity.
 
-Dòng `observedP99BatchMs` là percentile 99 của **thời gian cấp phát 8 mảng** trong từng phase. Đây **không phải HTTP request p99**; không có network, queue, serialization, downstream hoặc server thread pool. Nếu burst phase có p99 thấp hơn baseline ở một lần đo, điều đó có thể do JIT/warm-up và phương pháp sampling, **không** phải bằng chứng stress giúp ứng dụng nhanh hơn.
+`observedP99BatchMs` is the 99th percentile of **8-array batch allocation duration** in each phase. It is **not HTTP request p99**; there is no network, queue, serialization, downstream, or server thread pool. If the burst phase shows lower p99 than baseline on one run, that may stem from JIT/warm-up and sampling, **not** proof that stress makes applications faster.
 
-### Cách tính p99 trong demo
+### How p99 Is Computed in the Demo
 
-Với một tập `N` độ trễ batch, code sắp xếp giá trị tăng dần và lấy chỉ số:
+For a set of `N` batch latencies, the code sorts values ascending and picks index:
 
 ```text
 index = max(0, ceil(0.99 × N) - 1)
 p99   = sortedLatency[index]
 ```
 
-Đây là phương pháp **nearest-rank percentile** cho tập dữ liệu trong lab. Khi đo hệ thống thực, cần **đủ số mẫu** ở mỗi khoảng, quy định cách tính percentile nhất quán và phân biệt windowing, sampling, completion latency với offered-load latency.
+This is the **nearest-rank percentile** method for lab data. When measuring real systems, ensure **enough samples** per window, use a consistent percentile definition, and distinguish windowing, sampling, completion latency, and offered-load latency.
 
-### Vì sao không in p99 như một con số cố định?
+### Why Is p99 Not Printed as a Fixed Number?
 
-Ngay cả khi payload và checksum không thay đổi, thời gian phân bổ object phụ thuộc GC/JIT/CPU, nên một “stdout exact” chứa p99 với ba số thực sẽ dễ sai. Bài chọn in **`p99SamplesMeasured=true`** cố định, còn giá trị p99 được cung cấp ở mode diagnostic **để người học tự quan sát**.
+Even with identical payloads and checksums, allocation timings depend on GC/JIT/CPU, so a hardcoded "exact stdout" containing three floating-point p99 numbers would be brittle and wrong. The demo prints a deterministic **`p99SamplesMeasured=true`**, while providing p99 values in diagnostic mode **for learners to observe directly**.
 
-## 11. So sánh G1, ZGC và Shenandoah đúng cách
+## 11. Comparing G1, ZGC, and Shenandoah Properly
 
-Java/HotSpot hỗ trợ nhiều collectors tùy phiên bản/runtime. Một thử nghiệm hợp lệ cần khởi động **JVM riêng cho từng collector**; không cố đổi GC bằng `System.setProperty` trong cùng process.
+Java/HotSpot supports multiple collectors depending on version/runtime. A valid test must launch a **separate JVM per collector**; never attempt to switch GC via `System.setProperty` inside the same process.
 
-Trên **JDK đã xác minh có hỗ trợ các collector**:
+On a **JDK verified to support these collectors**:
 
 ```bash
 java -XX:+UseG1GC -Xms64m -Xmx256m -Xlog:gc=info:file=g1-gc.log:uptime,level,tags -cp . GcOverloadRecoveryDemo
@@ -467,37 +467,37 @@ java -XX:+UseZGC -Xms64m -Xmx256m -Xlog:gc=info:file=zgc-gc.log:uptime,level,tag
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -Xlog:gc=info:file=shenandoah-gc.log:uptime,level,tags -cp . GcOverloadRecoveryDemo
 ```
 
-Trên **OpenJDK 24.0.2** thử nghiệm, cả **G1, ZGC và Shenandoah** đều biên dịch/chạy chương trình với **11 dòng stdout khớp** và tạo GC log. **Không** suy luận tất cả JDK vendors, platforms hoặc phiên bản đều hỗ trợ đủ ba options. Nếu một VM không có collector, JVM có thể từ chối khởi động; kết luận đúng là **UNSUPPORTED CONFIGURATION**, không phải “GC thua benchmark”.
+On the tested **OpenJDK 24.0.2**, **G1, ZGC, and Shenandoah** all compiled and ran the program with **matching 11-line stdout** and produced GC logs. **Do not** assume every JDK vendor, platform, or version supports all three options. If a VM lacks a collector, the JVM may refuse to start; the proper result is **UNSUPPORTED CONFIGURATION**, not "the GC lost the benchmark".
 
-### Những gì so sánh cần giữ công bằng
+### What Comparisons Must Keep Fair
 
-- Cùng JDK major/minor/vendor khi có thể; nếu khác, ghi rõ.
-- Cùng `-Xmx`, `-Xms`, container memory/cpu limit và OS policies.
-- Cùng traffic mix, arrival rate, duration, concurrency policy, warm-up.
-- Cùng trạng thái cache/dataset và các hệ thống phụ thuộc.
-- Chạy nhiều lần, đảo thứ tự thử nếu cần để giảm bias do thermal throttling/OS state.
-- So **app latency/error/throughput, GC pauses, CPU, RSS, allocation stalls và recovery**; không so mỗi số GC cycles.
+- Same JDK major/minor/vendor whenever possible; if different, disclose explicitly.
+- Same `-Xmx`, `-Xms`, container memory/CPU limits, and OS policies.
+- Same traffic mix, arrival rate, duration, concurrency policy, and warm-up.
+- Same cache/dataset state and downstream systems.
+- Multiple runs with rotated order if needed to reduce thermal throttling/OS state bias.
+- Compare **app latency/errors/throughput, GC pauses, CPU, RSS, allocation stalls, and recovery**—never GC cycle counts alone.
 
-**Collector “tốt hơn” phải xét mục tiêu:** G1 có thể phù hợp với throughput và footprint của nhiều dịch vụ; ZGC và Shenandoah có thể cải thiện low-pause latency ở workload phù hợp nhưng concurrent work có trade-offs CPU/RAM. Một demo vài trăm MiB transient cấp phát không đủ để xếp hạng collectors.
+**A "better" collector depends on goals:** G1 may suit throughput and footprint for many services; ZGC and Shenandoah may improve low-pause latency on suitable workloads, while concurrent work carries CPU/RAM trade-offs. A few hundred MiB of transient allocations in a demo is insufficient to rank collectors.
 
-**Phiên bản hiện hành:** từ JDK 24, ZGC chỉ còn generational mode; Shenandoah có lịch sử/chế độ generational riêng (JDK 25+). Không dùng các flags chuyển tiếp bị loại bỏ hoặc giả định hai collectors có lifecycle flags giống nhau. Bài này ưu tiên **các startup flags chuẩn đang được hỗ trợ** thay vì microtuning theo tài liệu rất cũ.
+**Current versions:** from JDK 24, ZGC supports generational mode only; Shenandoah has its own generational history/mode (JDK 25+). Do not use removed transition flags or assume collectors share identical lifecycle flags. This lesson prioritizes **standard supported startup flags** rather than microtuning from outdated guides.
 
-## 12. Tại sao phép đo tải phải tránh *coordinated omission*?
+## 12. Why Load Tests Must Avoid *Coordinated Omission*
 
-Khi load generator gửi request **chỉ sau khi request trước hoàn thành**, một hệ thống chậm lại sẽ tự động nhận ít request hơn. Nếu thống kê chỉ trên các request hoàn thành và bỏ qua khoảng thời gian khách hàng đáng lẽ gửi request, kết quả p99 có thể **trông tốt hơn** tình huống arrival rate thật.
+When a load generator sends the next request **only after the previous request finishes**, a slowing system automatically receives fewer requests. Recording statistics only on completed requests while ignoring intervals when clients would have sent requests can make p99 **look artificially better** than under a real arrival rate.
 
-Đây là vấn đề thường gọi là **coordinated omission**.
+This issue is commonly called **coordinated omission**.
 
-### 12.1. Closed-loop vs open-loop
+### 12.1. Closed-Loop vs. Open-Loop
 
-- **Closed-loop:** mỗi client/virtual user gửi request tiếp khi request trước xong. Hữu ích để mô phỏng số người dùng cố định, nhưng offered load có thể tự giảm khi server chậm.
-- **Open-loop/arrival-rate:** generator cố gắng phát request theo lịch đến xác định, không tự giảm offered load vì response chậm. Phù hợp khi muốn xác định service phản ứng ra sao với tải vào cố định, nhưng chính generator cũng cần đủ capacity.
+- **Closed-loop:** each client/virtual user sends the next request after the prior one completes. Useful for modeling a fixed user pool, though offered load drops automatically when the server slows.
+- **Open-loop / arrival-rate:** the generator attempts to emit requests on a fixed arrival schedule without slowing offered load when responses lag. Appropriate for measuring how a service reacts to fixed incoming traffic, provided the generator itself has sufficient capacity.
 
-Không có mô hình duy nhất đúng cho mọi sản phẩm. Nên chọn theo workload thật và **công bố rõ** loại generator; khi thử capacity/overload, đừng chỉ nhìn throughput hoàn thành mà quên **offered RPS**.
+No single model fits every product. Choose based on real workloads and **explicitly report** the generator type; in capacity/overload tests, never look only at completed throughput and forget **offered RPS**.
 
-### 12.2. Có phải mọi latency thấp là đạt?
+### 12.2. Is Low Latency Always a Pass?
 
-Không. Ví dụ:
+No. For example:
 
 ```text
 Offered load       : 2000 requests/s
@@ -506,183 +506,183 @@ Rejected/Timed out : 1200 requests/s
 p99 successful only: 25 ms
 ```
 
-Nếu chỉ nhìn `p99 successful=25ms`, kết quả có vẻ tốt, nhưng **60% yêu cầu không hoàn thành thành công**. Cần một biểu đồ/đánh giá riêng cho **timeouts, rejections, backlog và deadline violations**. Định nghĩa SLO phải nói rõ request bị shed có được tính vào error budget hay là hành vi được phép dưới overload.
+Looking only at `p99 successful=25ms` makes things look fine, yet **60% of requests failed to complete successfully**. Track **timeouts, rejections, backlogs, and deadline violations** separately. SLO definitions must state whether shed requests count against the error budget or are permitted behavior under overload.
 
-**Đừng bỏ các request timeout ra khỏi bộ đo của bài test chỉ vì chúng không có response latency hoàn chỉnh.** Ghi outcome và deadline; nếu dùng histogram latency, quy định cách báo cáo những request không hoàn tất.
+**Do not drop timed-out requests from test metrics merely because they lack a normal completion latency.** Record outcomes and deadlines; in latency histograms, define how incomplete requests are accounted.
 
-## 13. Backpressure, bounded queues và load shedding là khả năng phục hồi
+## 13. Backpressure, Bounded Queues, and Load Shedding Are Resilience
 
-Một service có thể tránh OOME bằng cách **không giữ vô hạn dữ liệu chờ**. Các biện pháp hiện hành ở tầng ứng dụng:
+A service can avoid OOME by **not retaining unbounded queued work**. Current application-tier measures include:
 
-- **Bounded thread/connection pools:** giới hạn số công việc chạy đồng thời; không mở thread tùy ý cho mỗi request.
-- **Bounded queues:** giới hạn request/tasks đang chờ, tránh giữ hàng triệu DTO hoặc `CompletableFuture` rồi gây live-set growth.
-- **Admission control:** từ chối có kiểm soát khi capacity đã đầy.
-- **Backpressure:** downstream/client giảm tốc độ gửi hoặc chỉ cấp thêm khi có slot.
-- **Timeout + deadline propagation:** request hết thời hạn không tiếp tục giữ object/resources vô ích.
-- **Retry budget + jitter:** tránh “retry storm” khiến một service vừa hồi phục bị quá tải lại.
-- **Circuit breaker:** khi downstream liên tục lỗi, ngừng đổ thêm request và thử hồi phục có kiểm soát.
-- **Autoscaling:** có thể mở thêm capacity nhưng **không phải giải pháp tức thời** cho burst dưới vài giây; còn thời gian start/warm-up.
+- **Bounded thread/connection pools:** cap concurrent work; never spawn arbitrary threads per request.
+- **Bounded queues:** cap waiting requests/tasks, avoiding millions of queued DTOs or `CompletableFuture`s causing live-set growth.
+- **Admission control:** reject cleanly when capacity is full.
+- **Backpressure:** downstream/clients slow down or send only when slots open.
+- **Timeouts + deadline propagation:** expired requests stop holding objects/resources needlessly.
+- **Retry budgets + jitter:** prevent "retry storms" from re-overloading a recovering service.
+- **Circuit breakers:** when downstream fails repeatedly, stop sending extra load and probe recovery safely.
+- **Autoscaling:** adds capacity over time, yet **is not an instant fix** for sub-second bursts due to startup/warm-up lag.
 
-**Load shedding có thể là dấu hiệu hệ thống hoạt động đúng** dưới tải vượt công suất: vài request được từ chối nhanh, nhưng service giữ ổn định cho request được nhận và phục hồi nhanh khi tải trở lại bình thường.
+**Load shedding can signal a healthy system** under excess load: some requests fail fast, while accepted requests stay stable and recovery is rapid when load drops.
 
-Tuy nhiên, không tự coi `429`/`503` là “thành công”: báo cáo **rejection rate và error budget rõ ràng**, và kiểm tra hợp đồng API/client retry chính xác. Nếu một payment API bị timeout nhưng thực ra đã thực hiện giao dịch, retry không có idempotency key có thể tạo kết quả sai.
+However, never treat `429`/`503` as "success": report **rejection rates and error budgets transparently**, and verify API/client retry contracts. If a payment API times out after already committing a transaction, retrying without an idempotency key can corrupt business state.
 
-### Sơ đồ quyết định ở mức ứng dụng
+### Application-Level Decision Diagram
 
 ```text
-Request đến
+Incoming request
      |
-     +-- deadline đã hết? ---> trả timeout/reject theo contract
+     +-- deadline expired? ---> return timeout/reject per contract
      |
-     +-- có slot xử lý và queue dưới ngưỡng?
+     +-- processing slot & queue below threshold?
              |
-             +-- có ---> nhận, xử lý, release slot trong finally
+             +-- yes ---> accept, process, release slot in finally
              |
-             +-- không ---> reject nhanh / backpressure
-                                      |
-                                      v
-                           theo dõi admitted/rejected
+             +-- no ----> reject fast / backpressure
+                                   |
+                                   v
+                        track admitted/rejected
 ```
 
-GC tuning không thể thay thế một hàng đợi vô hạn bằng phép màu. Khi live objects còn referenced trong queue, GC **không được** giải phóng chúng.
+GC tuning cannot magically rescue an unbounded queue. While live objects stay referenced inside a queue, GC **cannot** free them.
 
-## 14. Đo khả năng phục hồi một cách kiểm chứng được
+## 14. Measuring Recovery Verifiably
 
-**Recovery** cần mốc thời gian và điều kiện rõ ràng:
+**Recovery** needs explicit timestamps and criteria:
 
 ```text
-T0  bắt đầu tải baseline
-T1  bắt đầu spike/stress
-T2  kết thúc stress, offered load quay về baseline
-T3  request p99/error/queue/healthy replicas đáp ứng điều kiện
-    trong đủ N cửa sổ quan sát liên tiếp
+T0  baseline load starts
+T1  spike/stress starts
+T2  stress ends; offered load returns to baseline
+T3  request p99/errors/queues/healthy replicas meet criteria
+    across N consecutive observation windows
 Recovery time = T3 - T2
 ```
 
-Đừng kết luận “phục hồi ngay ở T2” chỉ vì client ngừng phát thêm request. Hệ thống có thể còn backlog, pending retries, GC concurrent work, full GC, old objects chưa được giải phóng hoặc replicas đang restart.
+Do not declare "recovered immediately at T2" just because clients stopped sending extra load. The system may still hold backlogs, pending retries, concurrent GC work, Full GCs, uncollected old objects, or restarting replicas.
 
-### Ví dụ acceptance criteria có cấu trúc
+### Example Structured Acceptance Criteria
 
-Giả sử service công bố ở baseline:
+Suppose a service declares at baseline:
 
 ```text
-Mục tiêu minh họa (KHÔNG phải tiêu chuẩn chung):
+Illustrative targets (NOT universal standards):
   latency p99 <= 200 ms
-  errors < 1% dưới tải được hỗ trợ
+  errors < 1% under supported load
   queue depth <= 100
-  ít nhất 2 replicas healthy
-  recovery <= 120 s sau khi offered load trở về baseline
+  at least 2 healthy replicas
+  recovery <= 120 s after offered load returns to baseline
 ```
 
-Để chống kết luận từ một vài mẫu may mắn, định nghĩa **cửa sổ 10 giây** và yêu cầu, chẳng hạn, **3 cửa sổ liên tiếp** thỏa các điều kiện. Khoảng thời gian và ngưỡng phải được tổ chức chấp nhận trước khi chạy. Không chỉ dùng một lần gọi health endpoint trả 200.
+To avoid relying on a few lucky samples, define **10-second windows** and require, say, **3 consecutive windows** meeting all conditions. Durations and thresholds must be agreed upfront before running—never just a single HTTP 200 health check.
 
-**Có thể cần recovery cấp nhiều tầng:**
+**Recovery may span multiple layers:**
 
-1. **Application recovery:** tiếp nhận request mới, queue drained, circuit breaker đóng lại nếu phù hợp, không có hidden data corruption.
-2. **GC/memory recovery:** không còn lỗi memory/GC liên tục, heap used/live ổn định theo tải mới và headroom đủ; không đòi heap committed/RSS phải trở về đúng giá trị trước đó ngay lập tức.
-3. **Infrastructure recovery:** readiness, số replicas, restart count, memory throttling trở lại bình thường.
-4. **Data recovery:** công việc đã nhận không bị mất/nhân đôi ngoài hợp đồng; retry và idempotency được kiểm thử.
+1. **Application recovery:** accepting new requests, queues drained, circuit breakers closed if appropriate, no hidden data corruption.
+2. **GC/memory recovery:** no ongoing memory/GC errors, heap used/live stable at new load with enough headroom; do not require committed heap/RSS to drop immediately to pre-stress values.
+3. **Infrastructure recovery:** readiness, replica count, restart count, and memory throttling back to normal.
+4. **Data recovery:** accepted work is neither lost nor duplicated beyond contract; retries and idempotency verified.
 
-**Heap committed không cần giảm về mức ban đầu để coi app phục hồi**: một số JVM giữ heap đã commit để tái sử dụng. Ngược lại, heap used thấp nhưng backlog vẫn tăng và error rate cao thì service **chưa** phục hồi.
+**Committed heap need not shrink back to initial levels for an app to be recovered:** JVMs often keep committed heap for reuse. Conversely, if heap used is low while backlogs keep growing and errors stay high, the service has **not** recovered.
 
-## 15. Kiểm thử OOM và process death — cách làm an toàn
+## 15. Testing OOM and Process Death Safely
 
-Bài demo **cố tình không gây `OutOfMemoryError`**. Thử OOM và failover là nhiệm vụ khác, có thể ảnh hưởng dữ liệu, file system, heap dump, pods và downstream.
+The demo **deliberately avoids triggering `OutOfMemoryError`**. OOM and failover testing are separate tasks that can affect data, filesystems, heap dumps, pods, and downstream dependencies.
 
-Nếu mục tiêu yêu cầu thử **OOM handling / restart**:
+When testing **OOM handling / restarts**:
 
-- Chỉ thực hiện trong **một sandbox/staging riêng**, được phép tác động, với dữ liệu giả và resource limits.
-- Có **process boundary**: nếu JVM chết, test harness bên ngoài ghi exit status, OOMKilled, restart count và health state. Code trong JVM vừa OOM **không phải** thành phần đáng tin duy nhất để báo “đã phục hồi”.
-- Đặt memory/CPU quota rõ; kiểm tra các container khác không bị ảnh hưởng.
-- Chỉ inject một failure mode tại một thời điểm để quan sát nguyên nhân.
-- Kiểm tra readiness/liveness probes, replica replacement, backlog/idempotency và client behavior sau restart.
-- Không tạo infinite allocation loop mà không có giới hạn chỉ để “xem bao giờ die”.
-- Nếu dùng `-XX:+HeapDumpOnOutOfMemoryError`, heap dump có thể chứa thông tin nhạy cảm; cấu hình **đường dẫn, quota, quyền truy cập, retention** và không lưu cùng public logs.
+- Run only in an **isolated, authorized sandbox/staging environment** with synthetic data and resource limits.
+- Maintain a **process boundary**: when a JVM dies, an external test harness records exit status, OOMKilled, restart count, and health state. Code inside the OOMing JVM **is not** a reliable sole reporter of "recovered".
+- Enforce strict memory/CPU quotas; verify neighbor containers remain unaffected.
+- Inject one failure mode at a time to isolate causality.
+- Verify readiness/liveness probes, replica replacement, backlog/idempotency, and client behavior post-restart.
+- Never run unbounded allocation loops just to "see when it dies".
+- If using `-XX:+HeapDumpOnOutOfMemoryError`, dumps can hold sensitive data; configure **path, quota, permissions, and retention**, and never store them with public logs.
 
-**Khác biệt quan trọng:** `OutOfMemoryError: Java heap space` là lỗi JVM không đáp ứng cấp phát heap. **OOMKilled** do OS/container memory limit có thể dừng process mà không có Java exception hoặc hook cleanup. Chúng không phải cùng một tín hiệu, và cách giám sát/recovery khác nhau.
+**Key distinction:** `OutOfMemoryError: Java heap space` is a JVM error when heap allocation fails. **OOMKilled** from an OS/container memory limit can kill the process without a Java exception or cleanup hook. They are not the same signal, and monitoring/recovery differ.
 
-### Có nên `catch (OutOfMemoryError)` rồi tiếp tục service?
+### Should You `catch (OutOfMemoryError)` and Keep Serving?
 
-Không nên xem catch `OutOfMemoryError` là một chiến lược tổng quát để ứng dụng phục hồi an toàn: khi không đủ memory, logger, exception formatter, cache cleanup hay việc khởi tạo response cũng có thể thất bại. Một số hệ thống có thiết kế chuyên biệt có thể xử lý một trường hợp cụ thể, nhưng phải có hợp đồng được thử nghiệm; recovery cấp **process/orchestrator** thường cần được xem xét riêng.
+Do not treat catching `OutOfMemoryError` as a general strategy for safe recovery: under memory exhaustion, loggers, exception formatters, cache cleanup, or response allocation can also fail. Specialized systems may handle specific allocation failures under tested contracts, while **process/orchestrator-level** recovery generally needs separate design.
 
-**Không dùng `System.gc()` làm công cụ “cứu OOME” mặc định.** Lời gọi này là yêu cầu/đề nghị đối với JVM tùy collector/config, có thể gây tác động latency và không giải phóng object vẫn reachable.
+**Never use `System.gc()` as a default "OOME rescue" tool.** It is a hint/request depending on collector/config, can hurt latency, and cannot free reachable objects.
 
-## 16. Diễn giải GC log khi overload
+## 16. Interpreting GC Logs Under Overload
 
-Khi đã có GC logs và workload timeline, kiểm tra **đúng giai đoạn** thay vì chỉ quét keyword.
+Once you have GC logs and a workload timeline, inspect the **exact relevant phase** rather than just grepping keywords.
 
-| Dấu hiệu | Ý nghĩa có thể | Bước điều tra |
+| Signal | Possible meaning | Investigation step |
 |---|---|---|
-| GC cycles tăng mạnh | Allocation pressure tăng hoặc heap headroom giảm | So allocation rate, live set, throughput cùng cửa sổ |
-| Pause histogram có spike | GC/safepoint gây ngừng application | Correlate request p99, cpu/scheduling, phase của collector |
-| `Pause Full` (G1) | Full GC có thể tốn nhiều thời gian | Tìm allocation failure, humongous, retained/old occupancy |
-| ZGC allocation stalls | Concurrent GC không theo kịp allocation | Kiểm tra heap headroom, live set, rate, CPU |
-| Shenandoah pacing | Mutators bị điều tiết để GC bắt kịp | Tách pacing delay khỏi stop-the-world pause |
-| Shenandoah degenerated/full | Recovery collector tốn pause hơn | Kiểm tra reserve/free-set, allocation burst và fragmentation |
-| Heap used tăng không trở lại | Có thể tăng retained set hoặc GC chưa chạy ở phase mong đợi | Dùng JFR/heap profiling, queue/cache instrumentation |
-| GC CPU cao, app throughput giảm | CPU contention với concurrent GC hoặc overhead | So collector và CPU quota, phân bổ threads |
-| Container RSS tăng liên tục | Heap + native/direct buffers/threads | Tách heap committed khỏi native memory và page cache |
-| Có lỗi khi tắt tải | Có thể còn request in-flight hoặc leaked resources | Kiểm tra drain, deadline, cleanup, thread state |
+| GC cycles jump sharply | Rising allocation pressure or shrinking headroom | Compare allocation rate, live set, throughput in same window |
+| Pause histogram spikes | GC/safepoints halting application | Correlate with request p99, CPU/scheduling, collector phase |
+| `Pause Full` (G1) | Full GC can take substantial time | Check allocation failure, humongous objects, retained/old occupancy |
+| ZGC allocation stalls | Concurrent GC falling behind allocation | Check heap headroom, live set, rate, CPU |
+| Shenandoah pacing | Mutators throttled so GC catches up | Separate pacing delay from stop-the-world pauses |
+| Shenandoah degenerated/full | Collector recovery incurs longer pauses | Check reserve/free-set, allocation bursts, fragmentation |
+| Heap used rises and stays up | Growing retained set or GC phase timing | Use JFR/heap profiling and queue/cache instrumentation |
+| High GC CPU, lower app throughput | CPU contention with concurrent GC or overhead | Compare collectors, CPU quota, thread allocation |
+| Container RSS rises continuously | Heap + native/direct buffers/threads | Separate committed heap from native memory and page cache |
+| Errors during load ramp-down | In-flight requests or leaked resources | Check draining, deadlines, cleanup, thread states |
 
-Không suy luận một Full GC nhất thiết có nguyên nhân duy nhất là “heap quá nhỏ”. Có thể có memory leak, humongous fragmentation, explicit `System.gc()`, native pressure hoặc một heap policy đặc thù; dùng timestamps, logs và code profile để xác định.
+Do not assume a Full GC always has one cause like "heap too small". It may stem from memory leaks, humongous fragmentation, explicit `System.gc()`, native pressure, or specific heap policies; use timestamps, logs, and profiles to pinpoint.
 
-**GC log không phải SLO:** ngay cả khi collector không hề có pause quá 1 ms, người dùng vẫn có thể thấy request timeout do queue/dependency. Hãy dùng cả metrics bên ngoài JVM.
+**GC logs are not an SLO:** even if no GC pause exceeds 1 ms, users may hit request timeouts from queues or dependencies. Always combine external metrics.
 
-## 17. Thí nghiệm đối chiếu với nhiều mức heap
+## 17. Comparative Experiment Across Multiple Heap Sizes
 
-Để thấy headroom ảnh hưởng GC như thế nào, chạy **ba JVM riêng**, giữ workload demo mặc định:
+To observe how headroom affects GC, launch **three separate JVMs** with the default demo workload:
 
 ```bash
-# Mức heap 128 MiB (có thể gây nhiều áp lực hơn)
+# 128 MiB heap (can create higher pressure)
 java -XX:+UseG1GC -Xms64m -Xmx128m -Xlog:gc=info -cp . GcOverloadRecoveryDemo
 
-# Mức heap 256 MiB của bài QA
+# 256 MiB heap used in QA baseline
 java -XX:+UseG1GC -Xms64m -Xmx256m -Xlog:gc=info -cp . GcOverloadRecoveryDemo
 
-# Mức heap 512 MiB để so thêm
+# 512 MiB heap for further comparison
 java -XX:+UseG1GC -Xms64m -Xmx512m -Xlog:gc=info -cp . GcOverloadRecoveryDemo
 ```
 
-**Các câu lệnh này chỉ dành cho môi trường lab**; không có bảo đảm GC count, p99 hay rate sẽ tăng/giảm theo một quan hệ tuyến tính. Khi tăng `-Xmx`, GC ergonomics có thể đổi kích thước young generation, heap regions hoặc ngưỡng GC, làm số chu kỳ biến động.
+**These commands are for lab environments only**; there is no guarantee GC count, p99, or rates scale linearly. Raising `-Xmx` can alter GC ergonomics for young generation size, heap regions, or GC thresholds, shifting cycle counts.
 
-Một thí nghiệm đáng tin cần phân tích:
+A reliable experiment inspects:
 
-- `p99` theo nhiều lần chạy và số mẫu đủ lớn.
-- Allocation rate có tương đương không; code có làm cùng lượng công việc không.
-- Live set/retention có ổn định không; không bị warm-cache hoặc leak qua các lần.
-- GC pause và CPU time; không so mỗi số cycles.
-- Tổng RSS/native memory và container budget.
-- Startup/JIT warm-up và noise từ OS.
+- `p99` across multiple runs with sufficient sample counts.
+- Whether allocation rate and work completed remain equivalent.
+- Whether live set/retention is stable without warm-cache drift or leaks across runs.
+- GC pauses and CPU time, not cycle count alone.
+- Total RSS/native memory and container budget.
+- Startup/JIT warm-up and OS noise.
 
-**Không đánh đồng “heap lớn hơn” với “luôn phục hồi tốt hơn”**: heap lớn giúp có headroom hơn ở một số workload nhưng có thể tốn RAM, ảnh hưởng density/cost và thay đổi GC scheduling. Giải pháp bền vững có thể là giảm object churn, bounded queues hoặc sửa leak thay vì liên tục tăng heap.
+**Do not equate "bigger heap" with "always better recovery":** larger heaps add headroom for some workloads yet consume more RAM, affect density/cost, and alter GC scheduling. Sustainable fixes often reduce object churn, bound queues, or plug leaks rather than endlessly growing heap.
 
-## 18. Tạo test matrix cho CI và quy trình release
+## 18. Building a Test Matrix for CI and Release Workflows
 
-Một bộ kiểm tra tự động có thể phân làm **smoke**, **load test**, **stress test** và **chaos/failover**. Không phải mọi PR đều cần chạy phá hủy resource của một cluster.
+Automated test suites can separate **smoke**, **load**, **stress**, and **chaos/failover** tests. Not every PR needs cluster-breaking stress runs.
 
-| Cấp test | Chạy khi nào | Pass/fail nên dựa vào |
+| Test tier | When to run | Pass/fail criteria |
 |---|---|---|
-| **Unit/smoke trong JVM** | PR/CI thường xuyên | Bài demo compile, chạy đúng output invariants, không hang, exit code 0 |
-| **Integration/GC config** | Build image hoặc đổi JDK/GC flags | Collector thực sự hỗ trợ, GC logs/JFR hoạt động, heap flags đúng |
-| **Performance baseline** | Release định kỳ | p95/p99, throughput, error rate so với lịch sử/SLO trong môi trường chuẩn |
-| **Stress/soak** | Release gate/định kỳ ngoài giờ | Saturation, GC stalls, queue bounds, ổn định khi tải cao |
-| **Recovery test** | Release gate cho dịch vụ quan trọng | Đáp ứng SLO sau khi tải giảm trong deadline đã định |
-| **Fault-injection/chaos** | Staging cô lập, có phê duyệt | Restart/failover, idempotency, backlog drain, không mất dữ liệu trái hợp đồng |
+| **In-JVM unit/smoke** | Frequent PR/CI | Demo compiles, passes output invariants, does not hang, exits 0 |
+| **Integration/GC config** | Image build or JDK/GC flag change | Collector supported, GC logs/JFR work, heap flags valid |
+| **Performance baseline** | Scheduled releases | p95/p99, throughput, error rate vs. history/SLO in standard env |
+| **Stress/soak** | Release gate / off-hours schedule | Saturation, GC stalls, queue bounds, stability under high load |
+| **Recovery test** | Release gate for critical services | Meets SLOs after load drop within deadline |
+| **Fault-injection/chaos** | Isolated staging, authorized | Restarts/failover, idempotency, backlog drain, no contract-violating loss |
 
-### 18.1. Kiểm thử smoke hữu ích
+### 18.1. Useful Smoke Checks
 
-Đối với class mẫu, có thể xác minh:
+For the sample class, verify:
 
-- `javac --release 17` thành công.
-- `java -XX:+UseG1GC -Xms64m -Xmx256m` trả exit code **0** trên HotSpot phù hợp.
-- Kết quả 11 dòng trùng với mẫu được cung cấp **cho đúng cấu hình mặc định**.
-- Có log `gc-stress.log` nếu đã bật `-Xlog`.
-- Không cần hard-code `gcCountDelta>0` cho mọi VM/workload.
-- Nếu dùng `-Ddemo.burstBatches` khác 2048, **giá trị burst và checksum có thể đổi**; không so với output mặc định.
+- `javac --release 17` succeeds.
+- `java -XX:+UseG1GC -Xms64m -Xmx256m` exits **0** on a compatible HotSpot VM.
+- All 11 output lines match the provided reference **for the default configuration**.
+- `gc-stress.log` exists when `-Xlog` is enabled.
+- Do not hardcode `gcCountDelta>0` across all VMs/workloads.
+- If `-Ddemo.burstBatches` differs from 2048, **burst and checksum values change**; do not assert against default output.
 
-### 18.2. Hướng kiểm tra overload ở mức dịch vụ
+### 18.2. Service-Level Overload Verification Outline
 
-Một test harness chạy **ngoài process Java** nên ghi:
+An external **out-of-process** test harness should record:
 
 ```text
 test metadata:
@@ -700,89 +700,89 @@ time series:
 
 conclusion:
   saturation threshold
-  recovery T3-T2 và số windows hợp lệ
+  recovery T3-T2 and valid window count
   SLO pass/fail + error budget
-  root cause evidence (không chỉ suy đoán GC)
+  root cause evidence (not mere GC guesses)
 ```
 
-Đây là **schema gợi ý**, không phải định dạng chuẩn do Java tự xuất. Test harness phải tính percentile/response outcome đúng và không bỏ qua request đã timeout.
+This is a **suggested schema**, not a format emitted by Java itself. The test harness must compute percentiles and outcomes accurately without dropping timed-out requests.
 
-## 19. Những sai lầm thường gặp và cách tránh
+## 19. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Tại sao sai | Cách làm tốt hơn |
+| Mistake | Why it is wrong | Better practice |
 |---|---|---|
-| Xem `java` exit 0 là “chịu được quá tải” | Chỉ một process lab nhỏ hoàn thành | Stress theo offered load và thu service metrics |
-| Gọi tổng 512 MiB allocation là 512 MiB/s | Không đo thời gian | Dùng `bytes / seconds`, ghi rõ phạm vi đo |
-| Coi 512 MiB transient là live set 512 MiB | Object có thể đã chết/được GC thu hồi | Theo dõi retention/heap occupancy |
-| Chỉ xem average latency | Che p99/p99.9 spikes | Percentile/histogram với đủ mẫu |
-| Bỏ request timeout khỏi thống kê | Tạo coordinated omission / báo cáo thiên lệch | Ghi offered, completed, timed-out và deadline |
-| Đo chỉ request thành công | Dịch vụ reject 60% nhưng p99 “đẹp” | Tính error/rejection rate theo SLO |
-| Chỉ xem GC cycle count | Nhiều cycle ngắn có thể ít gây hại hơn vài pause dài | Dùng GC pause histogram và app latency |
-| Coi `GC MXBean collectionTime` là pause STW chuẩn | Semantics phụ thuộc collector/JVM | Dùng GC logs/JFR pause events |
-| Kiểm thử soak quá ngắn | Memory leak có thể cần hàng giờ mới biểu hiện | Chạy đủ thời lượng, theo dõi live-set trend |
-| Tăng concurrency mà không ghi actual RPS | Offered load không rõ và generator có thể nghẽn | Đo cả arrival rate và generator saturation |
-| Chỉ hạ `-Xmx` rồi gọi là production stress | Khác production resource profile | Giữ tải, heap, CPU quota hợp lý và ghi rõ test objective |
-| Tự động retry vô hạn khi server overload | Retry storm làm GC và queue trầm trọng hơn | Retry budget, exponential backoff + jitter |
-| Dùng unbounded queue để “không bỏ request” | Live set tăng, OOM và latency vô hạn | Bounded queues và admission control |
-| Gọi `System.gc()` để reset trước recovery | Thay đổi hành vi đo, không đảm bảo thu hồi object reachable | Đo recovery tự nhiên theo service protocol |
-| Giả định ZGC/Shenandoah không thể bị stall | Concurrent collectors vẫn cần CPU/heap headroom | Theo dõi stalls, pacing, Full/Degenerated GC |
-| Set `-Xmx` bằng container memory limit | Native memory vượt limit -> OOMKilled | Chừa native headroom và đo RSS |
-| So collectors khi đổi hardware/dataset cùng lúc | Không phân biệt nguyên nhân | Chỉ đổi một yếu tố và chạy lặp |
-| Thu heap dump/JFR không kiểm soát | Dump có thể chứa dữ liệu nhạy cảm | ACL, encryption, quota, retention |
-| Để chaos test chạy vào production không phê duyệt | Có thể gây gián đoạn/dữ liệu sai | Test cô lập, tiêu chí dừng và rollback |
-| Dùng mã giả lập này để tuyên bố dịch vụ đạt SLO | Demo không có network/request mix/backpressure | Load test end-to-end ngoài JVM |
+| Treating `java` exit 0 as "survived overload" | Only a tiny lab process finished | Stress by offered load and collect service metrics |
+| Calling 512 MiB total allocation "512 MiB/s" | Does not divide by time | Compute `bytes / seconds` and state measurement scope |
+| Treating 512 MiB transient as 512 MiB live set | Objects may already be dead and reclaimed | Track retention/heap occupancy |
+| Looking only at average latency | Hides p99/p99.9 spikes | Percentiles/histograms with sufficient samples |
+| Excluding timed-out requests from stats | Causes coordinated omission / biased reporting | Track offered, completed, timed-out, and deadlines |
+| Measuring only successful requests | Service rejects 60% yet p99 looks "clean" | Evaluate error/rejection rates per SLO |
+| Watching only GC cycle count | Many short cycles can hurt less than a few long pauses | Use GC pause histograms and app latency |
+| Treating `GC MXBean collectionTime` as standard STW pause | Semantics depend on collector/JVM | Use GC logs/JFR pause events |
+| Running soak tests too briefly | Memory leaks can take hours to surface | Run long enough and monitor live-set slope |
+| Raising concurrency without recording actual RPS | Offered load is unknown and generator may bottleneck | Measure arrival rate and generator saturation |
+| Only lowering `-Xmx` and calling it production stress | Differs from production resource profile | Use realistic load, heap, CPU quota, and state objective |
+| Retrying infinitely on server overload | Retry storms worsen GC and queues | Retry budgets, exponential backoff + jitter |
+| Using unbounded queues to "never drop requests" | Live set grows, causing OOM and unbounded latency | Bounded queues and admission control |
+| Calling `System.gc()` to reset before recovery | Alters measured behavior and cannot free reachable objects | Measure natural recovery per service protocol |
+| Assuming ZGC/Shenandoah can never stall | Concurrent collectors still need CPU/heap headroom | Monitor stalls, pacing, Full/Degenerated GCs |
+| Setting `-Xmx` equal to container memory limit | Native memory exceeds limit -> OOMKilled | Reserve native headroom and monitor RSS |
+| Comparing collectors while changing hardware/dataset | Cannot isolate causes | Change one variable at a time and repeat runs |
+| Capturing heap dumps/JFR without controls | Dumps can expose sensitive data | ACLs, encryption, quotas, retention |
+| Running chaos tests in production unapproved | Risk of outages and corrupted data | Isolated testing, abort criteria, and rollback |
+| Using this synthetic code to claim service SLOs | Demo lacks network, request mix, and backpressure | End-to-end load testing outside the JVM |
 
-## 20. Một quy trình điều tra khi p99 tăng lúc quá tải
+## 20. Investigation Workflow When p99 Spikes Under Overload
 
-Giả sử trong lúc tăng tải, p99 từ 80 ms lên 900 ms. Phân tích nên theo thứ tự:
+Suppose during a load increase, p99 jumps from 80 ms to 900 ms. Investigate in order:
 
-1. **Xác nhận tải thực:** arrival rate, completion rate và request mix đã đổi như kế hoạch chưa?
-2. **Xem queue/in-flight:** nếu queue age tăng trước p99, service có thể đang backlog.
-3. **Xem CPU/quota:** CPU bị throttled có thể làm cả application và concurrent GC chậm.
-4. **Xem allocation rate và live-set:** tăng object churn hay retained data?
-5. **Xem GC logs/JFR:** có Full GC, evacuation failure, ZGC allocation stall hoặc Shenandoah pacing trùng thời điểm?
-6. **Xem downstream metrics:** database/cache/network latency có tăng trước GC pressure không?
-7. **Xem rejected/timeouts/retries:** có amplification làm tải còn cao hơn client gốc không?
-8. **Khi trả tải về baseline:** đo thời gian backlog drain và p99/error ổn định, không đo một mẫu đơn.
-9. **Kết luận:** đưa evidence về bottleneck, action (bounded queue, heap headroom, code allocation, CPU) và kiểm chứng lại trên cùng test.
+1. **Verify actual load:** did arrival rate, completion rate, and request mix change as planned?
+2. **Check queues/in-flight:** if queue age rises before p99, the service is backlogged.
+3. **Check CPU/quota:** throttled CPU slows both the application and concurrent GC.
+4. **Check allocation rate and live set:** did object churn or retained data rise?
+5. **Check GC logs/JFR:** were there Full GCs, evacuation failures, ZGC allocation stalls, or Shenandoah pacing at that exact time?
+6. **Check downstream metrics:** did database/cache/network latency rise before GC pressure?
+7. **Check rejections/timeouts/retries:** is amplification pushing load above original client traffic?
+8. **When load returns to baseline:** measure backlog drain time and p99/error stabilization, not a single sample.
+9. **Conclude:** present bottleneck evidence, action (bounded queue, heap headroom, code allocations, CPU), and re-verify on the same test.
 
-Nếu nguyên nhân là queue giữ hàng triệu request đang chờ DB, thay `UseG1GC` bằng `UseZGC` có thể làm GC pauses ngắn hơn nhưng **không xóa được references trong queue**. Điều chỉnh backpressure/DB request timeout có thể hiệu quả hơn.
+If the root cause is a queue holding millions of requests waiting on the DB, switching `UseG1GC` to `UseZGC` may shorten GC pauses yet **cannot clear references inside the queue**. Tuning backpressure or DB timeouts will be far more effective.
 
-Nếu ngược lại GC log cho thấy Full GC hoặc allocation stalls khi free heap thấp và live set ổn định, cân nhắc **heap headroom hoặc giảm allocation churn** trước khi tinh chỉnh hàng loạt collector flags.
+Conversely, if GC logs show Full GCs or allocation stalls with low free heap and a stable live set, consider **heap headroom or reducing allocation churn** before tweaking dozens of collector flags.
 
-## 21. Checklist đầy đủ để tránh báo cáo QA sai
+## 21. Comprehensive Checklist to Avoid Flawed QA Reports
 
-- [ ] Có **tài liệu test plan**: mục tiêu, workload, thời gian, SLO và recovery definition.
-- [ ] Đã khóa JDK/vendor/collector/heap flags, CPU/RAM/OS/container image.
-- [ ] Workload gồm short-lived allocations, live set và traffic mix phù hợp ứng dụng.
-- [ ] Có warm-up, nhiều lần đo và cùng điều kiện so sánh.
-- [ ] Đo offered load **và** completed throughput; không chỉ successful responses.
-- [ ] Thu p95/p99 và cả errors/timeouts/rejections, tránh coordinated omission.
-- [ ] GC metrics đủ: GC pauses, cycles, allocation rate, headroom, stalls và CPU.
-- [ ] Thu queue depth, thread pool/connection pool, downstream latency và RSS.
-- [ ] Test ramp/spike/sustained stress **đến ngưỡng được phê duyệt**, có điều kiện dừng.
-- [ ] Không làm OOM/kill/cpu throttle trên môi trường dùng chung khi chưa được phép.
-- [ ] Kiểm tra bounded queues, admission control, retries và idempotency.
-- [ ] Sau khi giảm tải, đo **T3−T2** và xác nhận đủ cửa sổ liên tiếp đạt SLO.
-- [ ] Không coi committed heap/RSS chưa giảm là tự động fail recovery.
-- [ ] Không coi một request thành công hoặc exit code 0 là recovery đạt yêu cầu.
-- [ ] Dùng JFR/GC logs và `jcmd` theo JDK mục tiêu; không hard-code log schema.
-- [ ] Nếu cần failover, test ở **process/orchestrator boundary** và kiểm tra data consistency.
-- [ ] Có kế hoạch rollback sau GC/JDK tuning thay đổi.
-- [ ] Giới hạn log size, bảo vệ dữ liệu chẩn đoán và lưu lại metrics đủ để so sánh.
+- [ ] Documented **test plan**: goals, workload, duration, SLOs, and recovery definition.
+- [ ] Locked JDK/vendor/collector/heap flags, CPU/RAM/OS/container image.
+- [ ] Workload includes short-lived allocations, live set, and application-matching traffic mix.
+- [ ] Included warm-up, repeated runs, and identical comparison conditions.
+- [ ] Measured offered load **and** completed throughput, not just successful responses.
+- [ ] Captured p95/p99 alongside errors/timeouts/rejections, avoiding coordinated omission.
+- [ ] Collected full GC metrics: pauses, cycles, allocation rate, headroom, stalls, and CPU.
+- [ ] Collected queue depth, thread/connection pools, downstream latency, and RSS.
+- [ ] Tested ramp/spike/sustained stress **up to approved thresholds** with abort conditions.
+- [ ] Avoided unauthorized OOM/kills/CPU throttling in shared environments.
+- [ ] Verified bounded queues, admission control, retries, and idempotency.
+- [ ] After load drop, measured **T3−T2** and confirmed consecutive windows meeting SLOs.
+- [ ] Did not treat unshrunk committed heap/RSS as automatic recovery failure.
+- [ ] Did not treat one successful request or exit code 0 as satisfactory recovery.
+- [ ] Used JFR/GC logs and `jcmd` appropriate to the target JDK without hardcoding log schemas.
+- [ ] For failover, tested at the **process/orchestrator boundary** and verified data consistency.
+- [ ] Prepared a rollback plan for GC/JDK tuning changes.
+- [ ] Bounded log sizes, protected diagnostic data, and archived metrics for comparison.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Kiểm thử quá tải GC** là bài toán của cả **JVM, application, request scheduler và hệ thống vận hành**. Muốn hiểu giới hạn công suất phải đồng thời đo **allocation rate, live set, GC pauses/stalls, CPU, RSS, p99 latency, lỗi, backlog và throughput**. Muốn chứng minh **khả năng phục hồi** phải đo việc hệ thống trở về ngưỡng SLO sau khi tải giảm, cùng **thời gian recovery** và tính đúng đắn của dữ liệu, chứ không chỉ kiểm tra không có `OutOfMemoryError`.
+**GC overload testing** spans the **JVM, application, request scheduler, and operational infrastructure**. Understanding capacity limits requires simultaneously measuring **allocation rate, live set, GC pauses/stalls, CPU, RSS, p99 latency, errors, backlogs, and throughput**. Proving **recovery** requires measuring the return to SLO thresholds after load drops—alongside **recovery time** and data correctness—rather than merely checking for the absence of `OutOfMemoryError`.
 
-Demo Java 17 trong bài tạo **baseline 32 MiB → burst 512 MiB → post-burst 32 MiB** với **16 MiB retained payload**, tính checksum và các sample latencies. Chương trình đã biên dịch và chạy trên **OpenJDK 24** với **G1, ZGC và Shenandoah** và cho **11 dòng stdout chính xác**. Nó là công cụ học tập và smoke test GC observations; **không phải chứng chỉ về hiệu năng, ngưỡng overload hay recovery SLO của một dịch vụ production**.
+The Java 17 demo in this lesson executes **baseline 32 MiB → burst 512 MiB → post-burst 32 MiB** with **16 MiB retained payload**, computing a checksum and sample latencies. It compiled and ran on **OpenJDK 24** with **G1, ZGC, and Shenandoah**, producing **11 exact stdout lines**. It serves as a learning tool and GC observation smoke test—**not a certification of performance, overload limits, or recovery SLOs for a production service**.
 
-### Tài liệu chính thức còn áp dụng
+### Current Official Documentation
 
-- [Oracle Java SE 26 — HotSpot Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/index.html): collector selection, GC behavior và tuning.
-- [Oracle Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): Full GC, evacuation issues và cách đọc GC logs.
-- [Oracle Java SE 26 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): chẩn đoán bottleneck bằng JFR, không chỉ GC.
+- [Oracle Java SE 26 — HotSpot Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/index.html): collector selection, GC behavior, and tuning.
+- [Oracle Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): Full GCs, evacuation issues, and reading GC logs.
+- [Oracle Java SE 26 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): diagnosing bottlenecks with JFR, beyond GC alone.
 - [Oracle Java SE 26 — `jcmd` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `VM.flags`, `GC.heap_info`, `JFR.start`.
-- [Oracle Java SE 26 — `java` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-XX:+UseG1GC`, `-XX:+UseZGC`, `-XX:+UseShenandoahGC`, heap flags và `-Xlog`.
-- [Oracle Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html), [`MemoryMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html): quan sát JVM qua API.
-- [OpenJDK — JEP 271: Unified GC Logging](https://openjdk.org/jeps/271): unified logging được dùng từ các JDK hiện đại.
+- [Oracle Java SE 26 — `java` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-XX:+UseG1GC`, `-XX:+UseZGC`, `-XX:+UseShenandoahGC`, heap flags, and `-Xlog`.
+- [Oracle Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html), [`MemoryMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html): observing the JVM via APIs.
+- [OpenJDK — JEP 271: Unified GC Logging](https://openjdk.org/jeps/271): unified logging used across modern JDKs.

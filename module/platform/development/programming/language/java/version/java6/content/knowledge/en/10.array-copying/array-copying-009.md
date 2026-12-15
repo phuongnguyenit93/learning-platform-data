@@ -1,115 +1,115 @@
-# Kiểm thử chỉ số sai, mảng rỗng và nguồn null
+# Testing Invalid Indices, Empty Arrays, and Null Sources
 
-## 1. Kiểm thử biên để tránh hiểu sai hợp đồng
+## 1. Boundary Testing to Avoid Misunderstanding the Contract
 
-Một thao tác sao chép mảng không chỉ cần chạy đúng với dữ liệu thông thường. Các lỗi hay xuất hiện ở ranh giới:
+An array-copying operation must not only work on normal data. Bugs often appear at the boundaries:
 
-- Chỉ số đầu bằng đúng độ dài nguồn.
-- Khoảng sao chép có độ dài 0.
-- Chỉ số cuối vượt đuôi nguồn.
-- Nguồn là mảng rỗng.
-- Nguồn là `null`.
+- Starting index equals the exact source length.
+- Copy range has length 0.
+- Ending index exceeds the tail of the source.
+- Source is an empty array.
+- Source is `null`.
 
-Những trường hợp này không có cùng ý nghĩa. Đặc biệt, **mảng rỗng là một đối tượng mảng hợp lệ**, còn `null` nghĩa là không có đối tượng mảng để sử dụng.
+These cases do not mean the same thing. In particular, **an empty array is a valid array object**, whereas `null` means there is no array object to use.
 
-Mục tiêu kiểm thử là khẳng định hành vi theo hợp đồng của phương thức: kết quả nào hợp lệ, ngoại lệ nào được mong đợi và dữ liệu nào phải giữ nguyên. Không nên chỉ chạy thử, thấy một ngoại lệ rồi kết luận mọi chỉ số khác thường đều sai.
+The goal of testing is to assert behavior according to the method's contract: which results are valid, which exceptions are expected, and which data must remain unchanged. You should not merely run a test, see an exception, and conclude every unusual index is invalid.
 
-Bài dùng `Arrays.copyOf`, `Arrays.copyOfRange` và một số ca đối chiếu với `System.arraycopy`. Các API này vẫn áp dụng trong Java hiện đại; chương trình kiểm tra đầy đủ chạy bằng Java 17+.
+This lesson uses `Arrays.copyOf`, `Arrays.copyOfRange`, and several comparison cases with `System.arraycopy`. These APIs still apply in modern Java; the complete test program runs on Java 17+.
 
-## 2. Viết điều kiện đúng trước khi viết test
+## 2. Write Down the Exact Conditions Before Writing Tests
 
 ### Arrays.copyOf
 
-Với mảng nguồn khác `null`:
+For a non-`null` source array:
 
 ```java
 int[] copied = Arrays.copyOf(source, newLength);
 ```
 
-Đây là mẫu lời gọi, cần các biến tương ứng trong chương trình.
+This is a call template; matching variables are needed in a program.
 
-- `newLength >= 0` là độ dài kết quả hợp lệ về mặt dấu.
-- `newLength == 0` tạo mảng rỗng.
-- `newLength > source.length` được phép; phần dư nhận giá trị mặc định.
-- `newLength < 0` gây `NegativeArraySizeException`.
-- Nguồn `null` gây `NullPointerException`, kể cả khi độ dài mong muốn bằng 0.
+- `newLength >= 0` is a valid result length in terms of sign.
+- `newLength == 0` creates an empty array.
+- `newLength > source.length` is permitted; extra slots receive default values.
+- `newLength < 0` causes `NegativeArraySizeException`.
+- A `null` source causes `NullPointerException`, even when the desired length is 0.
 
-Không áp điều kiện “độ dài mới phải nằm trong độ dài nguồn” cho `copyOf`. Nếu viết test mong ngoại lệ khi tăng độ dài, test đó đang kiểm tra một yêu cầu không thuộc hợp đồng của API.
+Do not impose a "new length must be within source length" rule on `copyOf`. If you write a test expecting an exception when increasing the length, that test is checking a requirement that does not belong to the API's contract.
 
 ### Arrays.copyOfRange
 
-`Arrays.copyOfRange(source, from, to)` dùng khoảng nửa mở `[from, to)`: gồm `from`, không gồm `to`.
+`Arrays.copyOfRange(source, from, to)` uses the half-open interval `[from, to)`: inclusive of `from`, exclusive of `to`.
 
-Với nguồn khác `null`, các ràng buộc quan trọng là:
+For a non-`null` source, the key constraints are:
 
 ```text
 0 <= from <= source.length
 from <= to
-độ dài kết quả = to - from
+result length = to - from
 ```
 
-`to` có thể lớn hơn `source.length`; đó là trường hợp có đệm, không mặc nhiên là lỗi vượt chỉ số. Hợp đồng của các biến thể sao chép được mô tả trong [tài liệu Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
+`to` may be greater than `source.length`; that is the padding case, not automatically an out-of-bounds error. The contract of the copy overloads is described in the [Arrays documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
 
-Giả sử `source = new int[] {3, 6, 9}`:
+Suppose `source = new int[] {3, 6, 9}`:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
 | `copyOfRange(source, 0, 3)` | `[3, 6, 9]` |
-| `copyOfRange(source, 3, 3)` | Mảng rỗng |
+| `copyOfRange(source, 3, 3)` | Empty array |
 | `copyOfRange(source, 3, 5)` | `[0, 0]` |
 | `copyOfRange(source, 1, 5)` | `[6, 9, 0, 0]` |
 | `copyOfRange(source, -1, 1)` | `ArrayIndexOutOfBoundsException` |
 | `copyOfRange(source, 4, 4)` | `ArrayIndexOutOfBoundsException` |
 | `copyOfRange(source, 2, 1)` | `IllegalArgumentException` |
 
-Ca `(4, 4)` rất hữu ích: khoảng yêu cầu có độ dài 0 nhưng vị trí bắt đầu đã nằm ngoài biên cho phép. **Khoảng rỗng không làm mọi chỉ số trở nên hợp lệ.**
+The `(4, 4)` case is very instructive: the requested range has length 0, yet the starting position is already outside the permitted bounds. **An empty range does not make arbitrary indices valid.**
 
-## 3. Mảng rỗng khác null ngay cả khi không sao chép phần tử
+## 3. An Empty Array Differs from null Even When Copying Zero Elements
 
-Đặt:
+Let:
 
 ```java
 int[] empty = new int[0];
 int[] missing = null;
 ```
 
-Hai biến có cùng kiểu khai báo `int[]`, nhưng trạng thái khác nhau.
+Both variables have the same declared type `int[]`, but different states.
 
-| Thao tác | Với `empty` | Với `missing` |
+| Operation | With `empty` | With `missing` |
 | --- | --- | --- |
-| `Arrays.copyOf(source, 0)` | Mảng rỗng hợp lệ | `NullPointerException` |
+| `Arrays.copyOf(source, 0)` | Valid empty array | `NullPointerException` |
 | `Arrays.copyOf(source, 2)` | `[0, 0]` | `NullPointerException` |
-| `Arrays.copyOfRange(source, 0, 0)` | Mảng rỗng hợp lệ | `NullPointerException` |
+| `Arrays.copyOfRange(source, 0, 0)` | Valid empty array | `NullPointerException` |
 | `Arrays.copyOfRange(source, 0, 2)` | `[0, 0]` | `NullPointerException` |
-| Đọc `source.length` | Giá trị 0 | `NullPointerException` |
+| Reading `source.length` | Value 0 | `NullPointerException` |
 
-Đừng tạo nguồn rỗng bằng cách viết `null` trong test. Hai đầu vào này phải được kiểm thử riêng vì chúng thể hiện hai hợp đồng khác nhau.
+Do not represent an empty source by writing `null` in a test. These two inputs must be tested separately because they represent two different contracts.
 
-Khi gọi một phương thức có nhiều biến thể cho nhiều kiểu mảng, một literal `null` không chỉ rõ kiểu có thể khiến trình biên dịch không chọn được biến thể. Dùng biến đã khai báo kiểu như `int[] missing = null;` hoặc ép rõ `(int[]) null` khi test. Lỗi chọn biến thể ở lúc biên dịch khác với ngoại lệ khi chạy.
+When calling a method with multiple overloads for different array types, an untyped `null` literal can prevent the compiler from resolving an overload. Use a typed variable such as `int[] missing = null;` or cast explicitly `(int[]) null` in tests. A compile-time overload-resolution error is different from a runtime exception.
 
-## 4. Mỗi ca lỗi nên vi phạm một điều kiện chính
+## 4. Each Error Case Should Violate One Primary Condition
 
-Một test tốt giúp người đọc biết nguyên nhân thất bại.
+A good test helps the reader know why it failed.
 
-Ví dụ, để kiểm tra vị trí bắt đầu vượt nguồn dài 3, dùng `from = 4, to = 4`. Điều kiện thứ tự `from <= to` vẫn đúng, nên lỗi cần quan sát là vị trí bắt đầu.
+For example, to test a starting position past a source of length 3, use `from = 4, to = 4`. The ordering condition `from <= to` still holds, so the error observed is the starting position.
 
-Để kiểm tra khoảng đảo chiều, dùng `from = 2, to = 1`. Cả hai giá trị không vượt độ dài nguồn; điều sai là thứ tự khoảng.
+To test a reversed range, use `from = 2, to = 1`. Neither value exceeds the source length; what is wrong is the range ordering.
 
-Không dùng một lời gọi như sau để học riêng quy tắc nguồn `null`:
+Do not use a call like the following to test the `null` source rule specifically:
 
 ```java
 Arrays.copyOfRange((int[]) null, -5, -10);
 ```
 
-Đoạn này cố ý có nhiều đối số sai. Nếu hợp đồng không cam kết thứ tự ưu tiên kiểm tra, test không nên khóa chặt vào một loại ngoại lệ chỉ vì một phiên bản JVM hiện tại kiểm tra điều kiện đó trước.
+This snippet deliberately has multiple invalid arguments. If the contract does not guarantee check precedence, a test should not lock into one exception type just because one current JVM version checks that condition first.
 
-Với nguồn `null`, hãy giữ các chỉ số thông thường như `0, 0`. Với độ dài âm, hãy dùng một nguồn không `null`. Cách tách này giúp test rõ nghĩa và ít phụ thuộc vào chi tiết triển khai.
+With a `null` source, keep normal indices such as `0, 0`. With a negative length, use a non-`null` source. Separating them keeps tests clear and less coupled to implementation details.
 
-## 5. Chương trình kiểm thử độc lập, không cần thư viện ngoài
+## 5. Standalone Test Program Without External Libraries
 
-Chương trình sau kiểm tra cả kết quả và loại ngoại lệ. Nếu một ca sai, nó ném `AssertionError` và không in dòng PASS.
+The following program verifies both results and exception types. If any case fails, it throws `AssertionError` and does not print the PASS line.
 
-Lưu thành `ArrayCopyBoundaryChecks.java`:
+Save as `ArrayCopyBoundaryChecks.java`:
 
 ```java
 import java.util.Arrays;
@@ -210,7 +210,7 @@ public class ArrayCopyBoundaryChecks {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac ArrayCopyBoundaryChecks.java
@@ -223,31 +223,31 @@ Stdout:
 PASS: 20 checks
 ```
 
-Không cần bật `-ea`: ví dụ không dùng từ khóa Java `assert`, mà chủ động ném `AssertionError` khi không đúng mong đợi.
+Enabling `-ea` is not required: the example does not use the Java `assert` keyword, and instead explicitly throws `AssertionError` when expectations fail.
 
-Hàm `expectThrows` kiểm tra bằng `expected.isInstance(actual)`, nên chấp nhận cả một lớp con của loại ngoại lệ mong đợi. Nếu không có ngoại lệ hoặc có loại ngoại lệ khác, ca kiểm tra thất bại.
+`expectThrows` checks via `expected.isInstance(actual)`, so it also accepts a subclass of the expected exception type. If no exception or a different exception type occurs, the test case fails.
 
-Các phép so sánh dùng `Arrays.equals`, không dùng `==`. Hai mảng khác đối tượng vẫn có thể chứa cùng các giá trị mong đợi.
+The comparisons use `Arrays.equals`, not `==`. Two distinct array objects can still hold the same expected values.
 
-## 6. Vì sao đối chiếu với System.arraycopy?
+## 6. Why Compare Against System.arraycopy?
 
-Ba ca cuối nhắc rằng không phải mọi API sao chép đều có cùng quy tắc biên.
+The last three cases remind us that not every copying API shares the same boundary rules.
 
-`System.arraycopy` sao chép vào mảng đích đã tồn tại và yêu cầu đoạn nguồn, đoạn đích hợp lệ. Với độ dài sao chép bằng 0:
+`System.arraycopy` copies into an existing target array and requires valid source and target ranges. For a copy length of 0:
 
-- Sao chép từ mảng rỗng tại vị trí 0 sang mảng rỗng tại vị trí 0 là hợp lệ.
-- Vị trí đầu vượt độ dài mảng vẫn không hợp lệ.
-- Nguồn `null` vẫn gây `NullPointerException`.
+- Copying from an empty array at position 0 to an empty array at position 0 is valid.
+- A starting position beyond the array length is still invalid.
+- A `null` source still causes `NullPointerException`.
 
-Hợp đồng của phương thức quy định lỗi chỉ số bằng `IndexOutOfBoundsException`; không nên bắt test phải nhận một lớp con cụ thể chỉ dựa trên thông báo của một lần chạy. Xem [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
+The method's contract specifies index errors as `IndexOutOfBoundsException`; do not force tests to expect one specific subclass based only on the message from a single run. See [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
 
-Đừng bê nguyên test của `copyOfRange` sang `arraycopy` rồi mong việc đọc vượt đuôi cũng được đệm. Mỗi lời gọi phải được kiểm tra theo đúng hợp đồng của nó.
+Do not copy-paste `copyOfRange` tests onto `arraycopy` expecting reads past the end to be padded as well. Each call must be tested according to its own contract.
 
-## 7. Chuyển sang JUnit Jupiter
+## 7. Moving to JUnit Jupiter
 
-Khi dự án đã cấu hình JUnit Jupiter, có thể diễn đạt cùng các ca bằng `assertArrayEquals`, `assertThrows` và `assertDoesNotThrow`.
+When a project has JUnit Jupiter configured, the same cases can be expressed with `assertArrayEquals`, `assertThrows`, and `assertDoesNotThrow`.
 
-Đoạn dưới là một lớp test trong dự án đã có JUnit Jupiter, không phải chương trình chạy trực tiếp bằng lệnh `java`:
+The snippet below is a test class in a project with JUnit Jupiter, not a program run directly with the `java` command:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -275,49 +275,49 @@ class ArrayCopyBoundaryTest {
 }
 ```
 
-`assertThrows` chấp nhận loại ngoại lệ chỉ định hoặc lớp con của nó. Nếu thật sự cần đúng một lớp cụ thể, JUnit có `assertThrowsExactly`; chỉ dùng yêu cầu chặt hơn này khi hợp đồng cần kiểm thử bảo đảm như vậy. Các phương thức được mô tả trong [JUnit Jupiter Assertions](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html).
+`assertThrows` accepts the specified exception type or any of its subclasses. If you truly require an exact single class, JUnit has `assertThrowsExactly`; only use this stricter requirement when the contract under test guarantees it. These methods are described in [JUnit Jupiter Assertions](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html).
 
-Một ca bắt ngoại lệ nên đặt lời gọi đang kiểm tra trực tiếp trong lambda. Không để nhiều thao tác không liên quan cùng nằm bên trong, vì một thao tác khác có thể ném cùng loại ngoại lệ và khiến test qua nhầm.
+An exception-asserting test should put the call under test directly inside the lambda. Do not bundle unrelated operations inside, because another operation could throw the same exception type and let the test pass mistakenly.
 
-Ví dụ, test nguồn `null` không nên chỉ viết `() -> source.length`: ngoại lệ đó đến từ việc đọc `length`, chưa hề chứng minh lời gọi sao chép đã được kiểm tra.
+For instance, a `null` source test should not just write `() -> source.length`: that exception comes from reading `length`, without ever proving the copy call was tested.
 
-## 8. Kiểm thử nội dung, độ dài và việc giữ nguyên nguồn
+## 8. Testing Contents, Length, and Source Preservation
 
-Chỉ kiểm tra “không ném ngoại lệ” còn thiếu nhiều thông tin.
+Checking only "does not throw" leaves out a lot of information.
 
-Với một lời gọi hợp lệ, có thể kiểm tra:
+For a valid call, you can verify:
 
-- Độ dài đúng yêu cầu.
-- Các phần tử được lấy từ đúng vị trí.
-- Phần dư có đúng giá trị mặc định nếu hợp đồng cho phép đệm.
-- Nguồn giữ nguyên khi dùng các phương thức tạo bản sao như `copyOf` hoặc `copyOfRange`.
+- Exact expected length.
+- Elements come from the right positions.
+- Extra slots have the right default values if the contract allows padding.
+- The source remains intact when using copy-creating methods such as `copyOf` or `copyOfRange`.
 
-`assertArrayEquals` hoặc phép so sánh trong ví dụ độc lập đã kiểm tra cả độ dài và thứ tự các giá trị. Nếu viết thêm kiểm tra độ dài riêng, hãy dùng nó khi giúp báo lỗi rõ hơn, không phải để tăng số lượng test.
+`assertArrayEquals` or the comparison in the standalone example already checks both length and the order of values. If you add a separate length check, use it when it makes failure messages clearer, not to pad test count.
 
-Với mảng tham chiếu, cần thêm ca tương ứng cho `null` trong phần đệm. Một mảng hợp lệ chứa phần tử `null` khác với chính tham chiếu nguồn bằng `null`.
+With reference arrays, add corresponding cases for `null` in padding. A valid array containing a `null` element differs from the source reference itself being `null`.
 
-Nếu chuyển sang `System.arraycopy`, không mặc định mọi lỗi đều giữ nguyên đích. Lỗi kiểu phần tử trong khi sao chép mảng tham chiếu có thể để lại phần đầu đã được chép. Đó là một nhóm hợp đồng khác với chỉ số sai trong bài này.
+If switching to `System.arraycopy`, do not assume every error leaves the target untouched. Element-type errors when copying reference arrays can leave the leading portion already copied. That is a different group of contracts from the invalid-index cases in this lesson.
 
-## 9. Các lỗi viết test thường gặp
+## 9. Common Test-Writing Mistakes
 
-| Lỗi | Vì sao test chưa đúng | Cách điều chỉnh |
+| Mistake | Why the test is wrong | How to fix |
 | --- | --- | --- |
-| Mong lỗi khi `to > source.length` với `copyOfRange` | API cho phép đệm khi vị trí bắt đầu hợp lệ | Kiểm tra nội dung có đệm |
-| Chỉ có nguồn thông thường | Bỏ sót rỗng, biên cuối và `null` | Chọn các ca tại ranh giới |
-| Dùng nguồn `null` thay cho mảng rỗng | Hai trạng thái khác hợp đồng | Tạo `new int[0]` cho ca rỗng |
-| Vi phạm nhiều điều kiện rồi khóa chặt ngoại lệ đầu tiên | Có thể phụ thuộc thứ tự kiểm tra của triển khai | Tách ca theo một điều kiện chính |
-| Bắt `Exception` rồi coi là test qua | Có thể che lỗi khác hoàn toàn | Kiểm tra loại ngoại lệ mong đợi |
-| Dùng `==` để kiểm tra nội dung mảng | Đang so sánh tham chiếu | Dùng so sánh mảng theo phần tử |
-| Kiểm tra nguyên văn thông báo lỗi của JDK | Thông báo không phải lúc nào cũng là hợp đồng ổn định | Ưu tiên loại ngoại lệ và trạng thái dữ liệu |
-| Đặt thao tác gây lỗi phụ trước lời gọi cần test | Có thể test nhầm thao tác | Thu hẹp lambda vào đúng lời gọi |
+| Expecting an error when `to > source.length` with `copyOfRange` | The API allows padding when the starting position is valid | Verify the padded contents |
+| Testing only ordinary sources | Misses empty, end-boundary, and `null` cases | Choose cases right at the boundaries |
+| Using a `null` source instead of an empty array | The two states have different contracts | Create `new int[0]` for empty cases |
+| Violating multiple conditions and locking onto the first exception | May depend on an implementation's check order | Isolate each case to one primary condition |
+| Catching `Exception` and treating it as passing | May mask an entirely different bug | Verify the expected exception type |
+| Using `==` to check array contents | Compares references instead | Use element-wise array comparison |
+| Asserting exact JDK error message text | Messages are not always a stable contract | Prefer exception type and data state |
+| Placing a side-effecting/failing operation before the tested call | May test the wrong operation by mistake | Narrow the lambda to the exact call |
 
-Trong dự án thật, ưu tiên kiểm thử chính sách và phép tính chỉ số do bạn viết. Nếu một hàm bọc coi `null` là nguồn rỗng, đó là hợp đồng riêng của hàm bọc và cần được đặt tên, tài liệu hóa, kiểm thử riêng; đừng gán hành vi đó cho `Arrays.copyOf`.
+In real projects, prioritize testing the policies and index arithmetic you write yourself. If a wrapper function treats `null` as an empty source, that is the wrapper's own contract and must be named, documented, and tested separately; do not attribute that behavior to `Arrays.copyOf`.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Nguồn dài 3, `copyOfRange(source, 3, 3)` có lỗi không? **Không; đây là khoảng rỗng ở biên cuối hợp lệ.**
-2. Cũng nguồn đó, `copyOfRange(source, 4, 4)` có hợp lệ vì khoảng rỗng không? **Không; vị trí bắt đầu đã vượt nguồn.**
-3. Nguồn rỗng, `copyOfRange(empty, 0, 2)` với `int[]` cho gì? **`[0, 0]`.**
-4. Nguồn `null`, yêu cầu kết quả dài 0 có bỏ qua lỗi được không? **Không; vẫn phải kiểm tra hành vi `NullPointerException`.**
-5. Vì sao kiểm tra độ dài mới âm cần dùng nguồn không `null`? **Để chỉ kiểm tra một điều kiện sai chính, tránh phụ thuộc thứ tự phát hiện lỗi.**
-6. Một ca chỉ bắt được bất kỳ ngoại lệ nào đã đủ chưa? **Chưa; cần xác minh đúng loại và đúng thao tác gây ngoại lệ.**
+1. Given a source of length 3, does `copyOfRange(source, 3, 3)` fail? **No; this is a valid empty range at the ending boundary.**
+2. With that same source, is `copyOfRange(source, 4, 4)` valid because the range is empty? **No; the starting position already exceeds the source.**
+3. Given an empty source, what does `copyOfRange(empty, 0, 2)` produce for `int[]`? **`[0, 0]`.**
+4. With a `null` source, can requesting a length-0 result skip the error? **No; `NullPointerException` behavior must still be verified.**
+5. Why should testing a negative new length use a non-`null` source? **To test only one primary invalid condition and avoid depending on error-detection order.**
+6. Is a test that just catches any exception sufficient? **No; you must verify both the exact exception type and the exact operation throwing it.**

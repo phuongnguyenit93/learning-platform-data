@@ -1,32 +1,32 @@
-# ConcurrentHashMap: newKeySet và keySet với giá trị ánh xạ mặc định
+# ConcurrentHashMap: newKeySet and keySet with Default Mapped Value
 
-## 1. Vì sao `ConcurrentHashMap` có API cho tập hợp khóa?
+## 1. Why does `ConcurrentHashMap` have APIs for key sets?
 
-`ConcurrentHashMap<K,V>` là một map hỗ trợ các thao tác đồng thời. Đôi khi ta **chỉ cần biết một khóa có mặt hay không** chứ không cần gắn dữ liệu có ý nghĩa riêng cho từng khóa. Ví dụ: danh sách ID đã thấy, tập công việc đang được xử lý, tập cờ bật, tập thành viên đã đăng ký hoặc các mã cần loại trùng giữa nhiều thread.
+`ConcurrentHashMap<K,V>` is a map supporting concurrent operations. Sometimes we **only need to know whether a key is present** without attaching meaningful per-key data. Examples: seen IDs, in-progress jobs, enabled flags, registered members, or codes requiring deduplication across multiple threads.
 
-Ta có thể dùng một `Set<K>` concurrent thay vì mỗi lần tự quản lý `ConcurrentHashMap<K,Boolean>`. Từ **Java 8**, `ConcurrentHashMap` cung cấp các factory và key-view để làm việc này:
+You can use a concurrent `Set<K>` instead of manually managing `ConcurrentHashMap<K,Boolean>` every time. Since **Java 8**, `ConcurrentHashMap` provides factories and key views for this:
 
-- `ConcurrentHashMap.newKeySet()` — tạo **set concurrent mới**, được hậu thuẫn bởi một map nội bộ từ khóa tới `Boolean.TRUE`.
-- `ConcurrentHashMap.newKeySet(initialCapacity)` — giống trên, nhưng có gợi ý dung lượng khởi tạo.
-- `existingMap.keySet()` — lấy **view động** của các khóa trong một map đã tồn tại, **cho phép xem/xóa nhưng không cho thêm qua view** vì không biết phải đặt value nào.
-- `existingMap.keySet(mappedValue)` — cũng là view động của map đó, nhưng **cho phép thêm khóa** bằng cách ánh xạ khóa **mới** tới `mappedValue` đã chọn.
+- `ConcurrentHashMap.newKeySet()` — creates a **new concurrent set**, backed by an internal map from keys to `Boolean.TRUE`.
+- `ConcurrentHashMap.newKeySet(initialCapacity)` — same as above, with an initial capacity hint.
+- `existingMap.keySet()` — obtains a **live view** of keys in an existing map, **allowing reads/removals but disallowing additions through the view** because it does not know which value to put.
+- `existingMap.keySet(mappedValue)` — also a live view of that map, yet **allows adding keys** by mapping **new** keys to the chosen `mappedValue`.
 
-Điểm đặc biệt của bài này là **giá trị ánh xạ mặc định** (*default mapped value*): nó là giá trị dùng khi gọi `add`/`addAll` qua `KeySetView`, **không phải** giá trị mặc định trả về từ `Map.get`, **không phải** cơ chế ghi đè các khóa đã có, và **không phải** thuộc tính thay đổi mọi value trong map.
+The highlight of this lesson is the **default mapped value**: it is the value used when calling `add`/`addAll` via `KeySetView`, **not** a default value returned by `Map.get`, **not** a mechanism that overwrites existing keys, and **not** a property that changes all values in the map.
 
-### 1.1. Ví dụ một phút
+### 1.1. One-minute example
 
 ```java
 Set<String> online = ConcurrentHashMap.newKeySet();
 
-online.add("alice"); // true: vừa thêm
-online.add("alice"); // false: đã tồn tại
+online.add("alice"); // true: newly added
+online.add("alice"); // false: already present
 online.contains("alice"); // true
 online.remove("alice"); // true
 ```
 
-Đây là **snippet trong method**, cần `import java.util.Set;` và `import java.util.concurrent.ConcurrentHashMap;`. Việc kiểm tra/tạo mới khóa được thực hiện qua cấu trúc dữ liệu concurrent, không cần bọc toàn bộ `Set` bằng một khóa `synchronized` bên ngoài chỉ để gọi `add` đơn lẻ.
+This is a **method-body snippet**, requiring `import java.util.Set;` and `import java.util.concurrent.ConcurrentHashMap;`. Checking/inserting keys runs on the concurrent data structure without wrapping the whole `Set` in an external `synchronized` lock just to call `add`.
 
-Còn nếu đã có map lưu vai trò:
+And if you already have a map storing roles:
 
 ```java
 ConcurrentHashMap<String, String> members =
@@ -38,40 +38,40 @@ Set<String> keysOnly = members.keySet();
 
 Set<String> keysWithDefault = members.keySet("PENDING");
 keysWithDefault.add("bob");
-// members.get("bob") bằng "PENDING".
-// members.get("alice") vẫn là "ADMIN".
+// members.get("bob") equals "PENDING".
+// members.get("alice") is still "ADMIN".
 ```
 
-Hai view tham chiếu **chính map `members`**, vì vậy thay đổi một bên phản ánh ở bên còn lại.
+Both views reference **the same `members` map**, so changes on one side appear on the other.
 
-## 2. Tổng quan API và điểm khác nhau quyết định
+## 2. API overview and decisive differences
 
-| Lệnh tạo | Tạo map mới hay dùng map cũ? | `add(k)`? | Value cho khóa mới | `remove(k)`? |
+| Creation call | New map or existing map? | `add(k)`? | Value for new key | `remove(k)`? |
 | --- | --- | --- | --- | --- |
-| `ConcurrentHashMap.newKeySet()` | **Map mới** nội bộ | Có | `Boolean.TRUE` | Có |
-| `ConcurrentHashMap.newKeySet(n)` | **Map mới**, có sizing hint | Có | `Boolean.TRUE` | Có |
-| `map.keySet()` | View của **map đã có** | **Không**; ném `UnsupportedOperationException` | Không có default | Có |
-| `map.keySet(v)` | View của **map đã có** | Có | `v`, phải khác null | Có |
+| `ConcurrentHashMap.newKeySet()` | **New internal map** | Yes | `Boolean.TRUE` | Yes |
+| `ConcurrentHashMap.newKeySet(n)` | **New map**, with sizing hint | Yes | `Boolean.TRUE` | Yes |
+| `map.keySet()` | View of **existing map** | **No**; throws `UnsupportedOperationException` | No default | Yes |
+| `map.keySet(v)` | View of **existing map** | Yes | `v`, must be non-null | Yes |
 
-Cả bốn là API **có từ Java 8 và vẫn được duy trì**. Giá trị trả về là `ConcurrentHashMap.KeySetView<K,V>` (hoặc có thể gán cho interface `Set<K>`). `KeySetView` triển khai `Set` và cung cấp thêm `getMap()`, `getMappedValue()`.
+All four are APIs **introduced in Java 8 and still maintained**. The return type is `ConcurrentHashMap.KeySetView<K,V>` (or assignable to the `Set<K>` interface). `KeySetView` implements `Set` and additionally provides `getMap()` and `getMappedValue()`.
 
-**Sự khác nhau quan trọng nhất:** `newKeySet` là một tập hợp có **backing map riêng**, còn `map.keySet(...)` là **một góc nhìn lên dữ liệu của map mà bạn đã có**. Nếu bạn chỉ tạo set riêng, đừng nhầm rằng nó tự dùng chung state với bất kỳ biến `ConcurrentHashMap` nào khác.
+**The most important distinction:** `newKeySet` is a set with its **own backing map**, whereas `map.keySet(...)` is **a view over the data of an existing map**. If you create a standalone set, do not assume it shares state with any other `ConcurrentHashMap` variable.
 
-### 2.1. Không nhầm `map.keySet()` với `map.keySet(value)`
+### 2.1. Do not confuse `map.keySet()` with `map.keySet(value)`
 
-Cả hai đều xuất phát từ **một map**, đều nhìn thấy các khóa và có thể xóa mapping. Nhưng bản **không tham số** không biết cách tạo value cho khóa được thêm, nên API cố ý không hỗ trợ `add`/`addAll`. Bản **có tham số** dùng cùng một `mappedValue` cho những khóa mới thêm qua chính view ấy.
+Both originate from **one map**, both see its keys, and both can remove mappings. However, the **no-argument** version does not know how to construct a value for an added key, so the API intentionally rejects `add`/`addAll`. The **argument-taking** version uses the same `mappedValue` for new keys added via that view.
 
-Đây là khác biệt do **hợp đồng API**, không phải do số thread, không phải do map rỗng và không phải vì `Set` chung vốn không hỗ trợ `add`. Việc map có sẵn value cho một số khóa cũng không làm cho `keySet()` đột nhiên biết value thích hợp cho khóa mới.
+This difference comes from the **API contract**, not thread count, not an empty map, and not because `Set` in general disallows `add`. Having existing values for some keys in the map does not suddenly tell `keySet()` what value fits a new key.
 
-## 3. `ConcurrentHashMap.newKeySet()`: một concurrent Set độc lập
+## 3. `ConcurrentHashMap.newKeySet()`: an independent concurrent Set
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 static <K> ConcurrentHashMap.KeySetView<K, Boolean> newKeySet()
 ```
 
-Factory này tạo một `KeySetView<K,Boolean>` mới, được hậu thuẫn bởi **một `ConcurrentHashMap<K,Boolean>` riêng**. Khi thêm phần tử bằng `add(k)`, khóa `k` được ánh xạ với `Boolean.TRUE`. Khi xóa phần tử bằng `remove(k)`, mapping tương ứng bị xóa khỏi map nội bộ.
+This factory creates a new `KeySetView<K,Boolean>` backed by **its own `ConcurrentHashMap<K,Boolean>`**. When adding an element with `add(k)`, key `k` is mapped to `Boolean.TRUE`. When removing an element with `remove(k)`, the corresponding mapping is removed from the internal map.
 
 ```java
 ConcurrentHashMap.KeySetView<String, Boolean> visited =
@@ -84,7 +84,7 @@ Boolean internal = visited.getMap().get("article-7");
 // Boolean.TRUE
 ```
 
-Nếu không cần những API mở rộng của view, bạn có thể dùng biến kiểu `Set<String>`:
+If you do not need the extended view APIs, you can declare the variable as `Set<String>`:
 
 ```java
 Set<String> ids = ConcurrentHashMap.newKeySet();
@@ -94,9 +94,9 @@ ids.add("B");
 ids.remove("A");
 ```
 
-**Nên chọn `newKeySet` khi:** mục tiêu là một concurrent set để lưu **sự hiện diện của key** và không có map hiện hữu nào cần giữ các value có ý nghĩa.
+**Choose `newKeySet` when:** your goal is a concurrent set storing **key presence** and there is no existing map holding meaningful values.
 
-### 3.1. Tạo nhiều set sẽ tạo nhiều backing map khác nhau
+### 3.1. Creating multiple sets creates different backing maps
 
 ```java
 Set<String> first = ConcurrentHashMap.newKeySet();
@@ -106,11 +106,11 @@ first.add("A");
 // second.contains("A") == false.
 ```
 
-Hai set không tự chia sẻ dữ liệu. Nếu muốn nhiều thành phần đồng thời truy cập **cùng** set, phải truyền đúng đối tượng set chung (qua dependency injection, constructor hoặc cùng một holder được công bố thread-safe), chứ không gọi factory mới trong từng request rồi mong các set dùng chung khóa.
+Two sets do not automatically share data. If multiple components need concurrent access to the **same** set, pass that shared set instance (via dependency injection, constructor, or a safely published holder), rather than calling the factory per request and expecting sets to share keys.
 
-### 3.2. Value nội bộ `Boolean.TRUE` là chi tiết có thể kiểm tra qua `getMap()`
+### 3.2. Internal value `Boolean.TRUE` can be inspected via `getMap()`
 
-`KeySetView.getMap()` trả về **chính backing `ConcurrentHashMap`**, không phải bản sao:
+`KeySetView.getMap()` returns **the actual backing `ConcurrentHashMap`**, not a copy:
 
 ```java
 ConcurrentHashMap.KeySetView<String, Boolean> set =
@@ -121,39 +121,39 @@ ConcurrentHashMap<String, Boolean> backing = set.getMap();
 Boolean value = backing.get("A"); // true
 ```
 
-Đừng tùy tiện sửa backing map thành `Boolean.FALSE` nếu bạn muốn **toàn bộ cấu trúc đại diện thuần set**. Khi đó `set.contains("A")` vẫn có thể là `true` dù map chứa Boolean.FALSE, bởi `KeySetView` chỉ hỏi **khóa có tồn tại không**, chứ không hỏi value có bằng true không.
+Do not arbitrarily mutate the backing map to store `Boolean.FALSE` if you want the **entire structure to represent a pure set**. Otherwise `set.contains("A")` will still return `true` even though the map holds `Boolean.FALSE`, because `KeySetView` only checks **whether the key exists**, not whether the value equals true.
 
-Không cần gọi `getMap()` trong những use case chỉ muốn `add`, `contains`, `remove`. Giữ quyền truy cập backing map hẹp giúp duy trì bất biến dữ liệu.
+Do not call `getMap()` in use cases that only need `add`, `contains`, and `remove`. Keeping access to the backing map narrow helps preserve data invariants.
 
-## 4. `newKeySet(initialCapacity)`: gợi ý dung lượng chứ không phải giới hạn
+## 4. `newKeySet(initialCapacity)`: a sizing hint, not a cap
 
-Chữ ký:
+Signature:
 
 ```java
 static <K> ConcurrentHashMap.KeySetView<K, Boolean>
     newKeySet(int initialCapacity)
 ```
 
-`initialCapacity` là **ước lượng số phần tử ban đầu** giúp implementation có thể sizing bộ nhớ phù hợp. Nó **không** giới hạn số khóa tối đa và **không** mang nghĩa số thread hay số shard bắt buộc.
+`initialCapacity` is an **estimate of the initial element count** helping the implementation size memory appropriately. It does **not** cap the maximum number of keys and does **not** specify a thread count or mandatory shard count.
 
 ```java
 Set<String> largeSet = ConcurrentHashMap.newKeySet(1_024);
 largeSet.add("job-01");
-// Vẫn có thể thêm nhiều hơn 1024 phần tử.
+// Still allows adding more than 1024 elements.
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Giá trị âm bị từ chối bằng `IllegalArgumentException`.
-- Tham số lớn có thể làm tăng chi phí cấp phát bộ nhớ ban đầu; không tự đặt số cực lớn “cho chắc”.
-- Map có thể tăng kích thước khi số phần tử vượt mức dự kiến.
-- Nội bộ phân bổ/bucket/resize là **chi tiết implementation** có thể thay đổi theo JDK; không thiết kế dựa vào giả định Java 7-era “một segment cho mỗi thread”.
+- Negative values are rejected with `IllegalArgumentException`.
+- Large values can increase initial memory allocation overhead; do not pick a huge number "just to be safe."
+- The map can grow when the element count exceeds the initial estimate.
+- Internal allocation/buckets/resizing are **implementation details** that vary across JDKs; do not design around Java 7-era assumptions like "one segment per thread."
 
-Đối với đa số set vừa và nhỏ, `newKeySet()` đủ rõ; dùng hint khi có **ước lượng dữ liệu đáng tin** và đã quan sát hiệu năng phù hợp.
+For most small and medium sets, `newKeySet()` is clear enough; use the hint when you have a **reliable size estimate** and observed performance benefits.
 
-## 5. `map.keySet()`: view hiện hữu, có thể xóa nhưng không thể thêm
+## 5. `map.keySet()`: existing view, allows removal but not addition
 
-Với một map có value riêng cho từng khóa, `keySet()` trả một `KeySetView<K,V>` **liên kết trực tiếp** với map đó:
+For a map with per-key values, `keySet()` returns a `KeySetView<K,V>` **directly linked** to that map:
 
 ```java
 ConcurrentHashMap<String, Integer> counters =
@@ -170,13 +170,13 @@ keys.remove("B");        // true
 counters.containsKey("B"); // false
 ```
 
-Đây là view **động (backed/live view)**: nó phản ánh các `put`/`remove` trực tiếp lên map. Xóa khóa từ view cũng thực sự xóa **cả mapping** tương ứng trong map; không chỉ “ẩn khóa khỏi một danh sách hiển thị”.
+This is a **live (backed) view**: it directly reflects `put`/`remove` operations on the map. Removing a key through the view actually removes the **entire corresponding mapping** from the map; it does not merely "hide the key from a display list."
 
-### 5.1. Tại sao không có `add`?
+### 5.1. Why is `add` unsupported?
 
-`Set.add(K)` chỉ cung cấp key, không có value. Với một map kiểu `ConcurrentHashMap<String, Integer>`, khi gọi `keys.add("C")`, giá trị của `"C"` là bao nhiêu? Không có căn cứ để tự chọn `0`, `null` hoặc số khác.
+`Set.add(K)` only supplies a key, with no value. On a `ConcurrentHashMap<String, Integer>`, when calling `keys.add("C")`, what should the value of `"C"` be? There is no basis to invent `0`, `null`, or any other number.
 
-Vì vậy:
+Therefore:
 
 ```java
 ConcurrentHashMap<String, Integer> counters =
@@ -186,13 +186,13 @@ Set<String> keys = counters.keySet();
 try {
     keys.add("C");
 } catch (UnsupportedOperationException expected) {
-    // Đúng theo hợp đồng: không có mapped value cho phép thêm.
+    // Expected per contract: no mapped value to allow additions.
 }
 ```
 
-Không nên sửa bằng `counters.put("C", null)`: `ConcurrentHashMap` **không hỗ trợ key hoặc value null**. Nếu muốn map gán default khi thêm khóa qua set, hãy chọn một **value khác null có ý nghĩa nghiệp vụ** và dùng `keySet(mappedValue)`.
+Do not work around this with `counters.put("C", null)`: `ConcurrentHashMap` **does not support null keys or null values**. If you want the map to assign a default when adding keys via a set, choose a **meaningful non-null value** and use `keySet(mappedValue)`.
 
-### 5.2. `getMappedValue()` giúp nhận diện khả năng thêm
+### 5.2. `getMappedValue()` identifies whether additions are supported
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -203,23 +203,23 @@ ConcurrentHashMap.KeySetView<String, String> plain =
 // plain.getMappedValue() == null
 ```
 
-`null` ở đây báo rằng **view không có default value cho additions**. Nó không có nghĩa map chứa mapping với null, cũng không có nghĩa `getMap()` trả null.
+Here `null` signals that **the view has no default value for additions**. It does not mean the map contains a null mapping, nor does it mean `getMap()` returns null.
 
-### 5.3. Các phép xóa cũng có tác động tương ứng lên map
+### 5.3. Removals affect the map accordingly
 
-`keySet()` hỗ trợ các thao tác xóa từ `Set` như `remove`, `Iterator.remove`, `removeAll`, `retainAll`, `clear`. Khi sử dụng một view chỉ để hiển thị/duyệt khóa, đừng vô ý gọi những phương thức này vì chúng **xóa dữ liệu trong map gốc**.
+`keySet()` supports `Set` removal operations such as `remove`, `Iterator.remove`, `removeAll`, `retainAll`, and `clear`. When using a view purely to display/traverse keys, avoid calling these methods inadvertently because they **delete data from the underlying map**.
 
-Nếu cần một tập khóa để xử lý riêng mà không ảnh hưởng map, tạo **bản sao** bằng cấu trúc thích hợp. Bản sao tạo từ map đang bị concurrent update vẫn cần lưu ý iterator có thể cho nội dung yếu nhất quán; nó không phải snapshot nguyên tử chỉ vì ta copy trong một dòng code.
+If you need a key set to manipulate independently without affecting the map, create a **copy** in an appropriate structure. When copying from a map undergoing concurrent updates, remember the iterator may yield weakly consistent contents; copying in one line does not automatically produce an atomic snapshot.
 
-## 6. `map.keySet(mappedValue)`: thêm khóa bằng một value chung
+## 6. `map.keySet(mappedValue)`: adding keys with a shared value
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 ConcurrentHashMap.KeySetView<K,V> keySet(V mappedValue)
 ```
 
-Phương thức này tạo view của **chính map đang gọi**, nhưng ngoài việc đọc và xóa, nó cho phép **thêm khóa** bằng cách dùng `mappedValue` cho những **mapping chưa tồn tại**.
+This method creates a view of **the map on which it is called**, yet besides reading and removing, it permits **adding keys** by using `mappedValue` for **mappings that do not yet exist**.
 
 ```java
 ConcurrentHashMap<String, String> status =
@@ -236,30 +236,30 @@ boolean existing = pending.add("alice"); // false
 String alice = status.get("alice");      // "ACTIVE"
 ```
 
-Ở đây, `"PENDING"` là **giá trị dùng cho thêm mới qua view**, không phải biến làm thay đổi mọi value trong map:
+Here, `"PENDING"` is the **value used for new insertions via the view**, not a setting that alters all values in the map:
 
-- Thêm `"bob"` mới tạo mapping `bob → PENDING`.
-- `"alice"` đã có value `"ACTIVE"`. `add("alice")` không ghi đè thành `"PENDING"`.
-- `pending.contains("alice")` vẫn đúng, vì set kiểm tra **sự hiện diện khóa**, không phân loại theo giá trị.
-- Nếu code khác `status.put("bob","ACTIVE")`, `pending.contains("bob")` vẫn đúng và `status.get("bob")` trở thành `"ACTIVE"`.
-- Gọi `pending.remove("alice")` sẽ xóa mapping `"alice"`, **dù value của nó không bằng `"PENDING"`**.
+- Adding `"bob"` creates a new mapping `bob → PENDING`.
+- `"alice"` already has value `"ACTIVE"`. `add("alice")` does not overwrite it with `"PENDING"`.
+- `pending.contains("alice")` still returns true, because the set checks **key presence**, not filtering by value.
+- If other code runs `status.put("bob","ACTIVE")`, `pending.contains("bob")` remains true and `status.get("bob")` becomes `"ACTIVE"`.
+- Calling `pending.remove("alice")` removes the `"alice"` mapping, **even though its value does not equal `"PENDING"`**.
 
-### 6.1. `mappedValue` phải khác null
+### 6.1. `mappedValue` must be non-null
 
-`map.keySet(null)` ném `NullPointerException` vì `ConcurrentHashMap` không chấp nhận null value. Tương tự, `set.add(null)` cũng không được hỗ trợ vì null key bị cấm.
+`map.keySet(null)` throws `NullPointerException` because `ConcurrentHashMap` does not accept null values. Likewise, `set.add(null)` is unsupported because null keys are forbidden.
 
 ```java
 ConcurrentHashMap<String, String> map =
     new ConcurrentHashMap<>();
 
-// Không hợp lệ:
+// Invalid:
  // map.keySet(null);       // NullPointerException
  // map.keySet("NEW").add(null); // NullPointerException
 ```
 
-Hai dòng comment ở trên cố ý minh họa **điều không nên chạy**. Nếu domain cần biểu diễn "chưa có giá trị", dùng enum/sentinel **khác null** có ý nghĩa hoặc thiết kế result model; không dùng null trực tiếp trong ConcurrentHashMap.
+The two commented lines intentionally illustrate **what not to run**. If your domain must represent "no value yet," use a meaningful **non-null** enum/sentinel or design a result model; never use null directly inside `ConcurrentHashMap`.
 
-### 6.2. Có thể có nhiều view với default khác nhau trên cùng map
+### 6.2. Multiple views with different defaults can coexist on the same map
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -270,22 +270,22 @@ Set<String> active = map.keySet("ACTIVE");
 
 pending.add("alice"); // alice -> PENDING
 active.add("bob");     // bob -> ACTIVE
-active.add("alice");   // false, alice vẫn PENDING
+active.add("alice");   // false, alice remains PENDING
 ```
 
-Hai view đều nhìn thấy **cả alice lẫn bob**, không phải một view lọc `PENDING` và view kia lọc `ACTIVE`. Default chỉ quyết định **value khi thêm khóa chưa có**. Nếu cần "tập khóa có value PENDING", phải lọc `entrySet()` theo value ở thời điểm đọc hoặc quản lý một index phụ với chính sách nhất quán.
+Both views see **both alice and bob**; one does not filter for `PENDING` and the other for `ACTIVE`. The default only determines **the value when adding an absent key**. If you need "the set of keys whose value is PENDING," filter `entrySet()` by value at read time or maintain a secondary index under a consistency policy.
 
-## 7. `KeySetView.add(k)` làm gì với khóa mới và khóa đã tồn tại?
+## 7. What does `KeySetView.add(k)` do for new vs. existing keys?
 
-`KeySetView.add(k)` trên view hỗ trợ additions hoạt động theo **ngữ nghĩa set**:
+`KeySetView.add(k)` on an addition-capable view follows **set semantics**:
 
-- Trả `true` nếu thao tác làm tập khóa thay đổi do **thêm mới khóa**.
-- Trả `false` nếu khóa đã có mặt tại thời điểm thao tác xác định kết quả, ngay cả khi value lưu trong map **khác với `mappedValue`**.
-- Việc thêm mới khóa sử dụng mapped value được cấu hình, không cần caller truyền value theo từng lần add.
-- Trên `keySet()` **không có default**, `add` ném `UnsupportedOperationException`.
-- Trên `newKeySet()`, mapped value tương đương `Boolean.TRUE`.
+- Returns `true` if the operation changed the key set by **inserting a new key**.
+- Returns `false` if the key was already present when the operation resolved, even if the value stored in the map **differs from `mappedValue`**.
+- Inserting a new key uses the configured mapped value, so the caller does not pass a value on each `add`.
+- On `keySet()` **without a default**, `add` throws `UnsupportedOperationException`.
+- On `newKeySet()`, the mapped value corresponds to `Boolean.TRUE`.
 
-Một ví dụ dễ mắc lỗi:
+An error-prone example:
 
 ```java
 ConcurrentHashMap<String, Boolean> flags =
@@ -299,50 +299,50 @@ Boolean stored = flags.get("enabled");        // false
 boolean present = enabledKeys.contains("enabled"); // true
 ```
 
-**Không** dùng `flags.keySet(true).add("enabled")` để *bật* một flag đã đang là `false`. Nó chỉ thêm khóa **nếu vắng mặt**, không cập nhật giá trị đã có.
+**Do not** use `flags.keySet(true).add("enabled")` to *turn on* a flag that is already `false`. It only inserts the key **if absent**; it does not update existing values.
 
-Nếu bạn cần đổi `false → true`, dùng API map có ngữ nghĩa value:
+If you need to flip `false → true`, use a map API with value semantics:
 
 ```java
 flags.put("enabled", Boolean.TRUE);
 
-// Hoặc cập nhật có điều kiện theo giá trị cũ:
+// Or conditional update matching the old value:
 boolean changedOnlyIfFalse =
     flags.replace("enabled", Boolean.FALSE, Boolean.TRUE);
 ```
 
-Ở snippet hai dòng trên, `replace` sẽ trả `false` nếu mapping không còn là `false`. Chọn `put` hoặc `replace`/`compute`/`merge` theo hợp đồng cập nhật; đừng ép `Set.add` làm nhiệm vụ sửa value.
+In the two-line snippet above, `replace` returns `false` if the mapping is no longer `false`. Choose `put` or `replace`/`compute`/`merge` per your update contract; do not force `Set.add` to modify values.
 
-### 7.1. `add` mang ý nghĩa atomic membership, không phải transaction bên ngoài
+### 7.1. `add` means atomic membership, not an external transaction
 
-Trong bối cảnh hai thread cùng gọi `set.add("A")` trên cùng một concurrent set ban đầu chưa có khóa:
+When two threads concurrently call `set.add("A")` on the same concurrent set where `"A"` is initially absent:
 
 ```text
 Thread T1: set.add("A") ───┐
-                          ├── chỉ một thao tác chèn khóa thắng
+                          ├── only one key insertion wins
 Thread T2: set.add("A") ───┘
-Kết quả: một lời gọi trả true, lời gọi còn lại trả false
+Result: one call returns true, the other returns false
 ```
 
-**Thứ tự thắng không được dự đoán trước.** Hai thread không thể đồng thời làm cho cùng một khóa “vừa được thêm lần đầu” hai lần theo ngữ nghĩa set. Đây là công cụ hữu ích để loại trùng **trong cùng một tiến trình** khi dữ liệu và set được chia sẻ đúng cách.
+**Which thread wins is unpredictable.** Two threads cannot simultaneously make the same key "newly added for the first time" twice under set semantics. This is useful for **in-process** deduplication when data and the set are shared properly.
 
-Nhưng điều này **không** bảo đảm một tác vụ bên ngoài (ghi DB, chuyển tiền, gửi email) chạy **exactly once** trên mọi tiến trình, restart hay lỗi giữa chừng. Nếu dùng `if (set.add(id)) { publishMessage(id); }`, lỗi sau khi add nhưng trước publish có thể khiến tác vụ không hoàn tất, còn retry có thể bị loại bỏ. Hệ thống có side effect quan trọng cần idempotency key/transaction/outbox theo phạm vi toàn hệ thống.
+However, this does **not** guarantee an external action (DB write, money transfer, sending email) runs **exactly once** across processes, restarts, or mid-way failures. With `if (set.add(id)) { publishMessage(id); }`, an error after `add` and before `publish` can leave the task incomplete while retries get skipped. Systems with critical side effects need system-wide idempotency keys/transactions/outboxes.
 
-### 7.2. `addAll` không phải transaction nguyên khối
+### 7.2. `addAll` is not a monolithic transaction
 
-`addAll(Collection<? extends K>)` thêm từng phần tử như gọi `add` và trả boolean cho biết collection đã thay đổi. Với nhiều thread, các phần tử có thể được nhìn thấy/cạnh tranh **từng khóa**; không có cam kết cả danh sách xuất hiện như **một lần commit nguyên tử**.
+`addAll(Collection<? extends K>)` adds each element as if calling `add` and returns a boolean indicating whether the collection changed. With multiple threads, elements can be observed/contended **key by key**; there is no guarantee the entire list appears as **one atomic commit**.
 
 ```java
 Set<String> names = ConcurrentHashMap.newKeySet();
 boolean changed = names.addAll(Arrays.asList("A", "B", "C"));
-// changed == true trong trường hợp set ban đầu trống.
+// changed == true when the set starts empty.
 ```
 
-Snippet cần import `Arrays`, `Set` và `ConcurrentHashMap`. Nếu một phần tử null hoặc thao tác phát sinh lỗi, đừng giả định các phần tử trước đó chắc chắn được rollback. Nếu ứng dụng cần “tất cả hoặc không”, thiết kế transaction/cơ chế đồng bộ độc lập.
+This snippet requires importing `Arrays`, `Set`, and `ConcurrentHashMap`. If an element is null or an operation fails, do not assume prior elements are automatically rolled back. If the application needs "all or nothing," design an independent transaction/synchronization mechanism.
 
-## 8. View động: thay đổi qua map và qua set nhìn thấy nhau
+## 8. Live view: changes via map and via set are mutually visible
 
-`map.keySet()` và `map.keySet(mappedValue)` đều **backed by map**. Vì vậy:
+Both `map.keySet()` and `map.keySet(mappedValue)` are **backed by the map**. Therefore:
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -359,9 +359,9 @@ map.remove("a");
 boolean gone = !view.contains("a"); // true
 ```
 
-Không phải view chỉ được chụp một lần tại thời điểm gọi `keySet`. Nếu map đang bị nhiều thread cập nhật, view cũng quan sát **dữ liệu đang thay đổi**, không có thứ tự duyệt cố định.
+The view is not captured once when `keySet` is called. If multiple threads update the map, the view likewise observes **live changing data** with no fixed iteration order.
 
-### 8.1. `getMap()` trả backing map, không phải clone
+### 8.1. `getMap()` returns the backing map, not a clone
 
 ```java
 ConcurrentHashMap<String, Integer> map =
@@ -373,15 +373,15 @@ boolean sameObject = (view.getMap() == map); // true
 Integer defaultForAdd = view.getMappedValue(); // 0
 ```
 
-`getMap()` hữu ích để hiểu/kiểm thử view đang dựa vào map nào. Nếu API của bạn chỉ nên cho consumer xem set, **đừng tùy tiện lộ `getMap()`** hoặc view có quyền `clear/remove` cho mã không đáng tin. Đây không phải read-only facade.
+`getMap()` is useful for inspecting/testing which map backs the view. If your API should only let consumers inspect a set, **do not carelessly expose `getMap()`** or a view with `clear/remove` permissions to untrusted code. This is not a read-only facade.
 
-### 8.2. `getMappedValue()` chỉ là mặc định khi thêm
+### 8.2. `getMappedValue()` is only the default on addition
 
-Một key-view với default `"PENDING"` có thể đang chứa những khóa có value `"ACTIVE"`, `"FAILED"` hoặc `"DONE"`. `getMappedValue() == "PENDING"` không nói rằng tất cả entry trong map đều map tới `"PENDING"`.
+A key-view with default `"PENDING"` may contain keys whose values are `"ACTIVE"`, `"FAILED"`, or `"DONE"`. `getMappedValue() == "PENDING"` does not mean all entries in the map map to `"PENDING"`.
 
-Tương tự, `getMappedValue() == null` với view từ `keySet()` có nghĩa **add không hỗ trợ**; không có mapping null nào được tạo.
+Similarly, `getMappedValue() == null` on a view from `keySet()` means **additions are unsupported**; no null mapping exists.
 
-### 8.3. Tạo view không tự thay đổi các mapping đang có
+### 8.3. Creating a view does not alter existing mappings
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -391,22 +391,22 @@ map.put("x", "CUSTOM");
 ConcurrentHashMap.KeySetView<String, String> view =
     map.keySet("DEFAULT");
 
-// map.get("x") vẫn "CUSTOM"; chỉ việc tạo view không đổi gì.
+// map.get("x") is still "CUSTOM"; merely creating the view changes nothing.
 ```
 
-`keySet(mappedValue)` không phải `map.replaceAll(...)`. Nó chỉ ghi nhận một quy tắc dùng khi **sau này thêm phần tử từ view**. Nếu value là object mutable được chia sẻ cho mọi khóa mới, các khóa đó có thể cùng tham chiếu **một object**, nên dễ phát sinh lỗi aliasing. Ưu tiên value mặc định bất biến (enum, Boolean, String bất biến) và dùng API map để tạo value riêng theo từng khóa khi cần.
+`keySet(mappedValue)` is not `map.replaceAll(...)`. It merely records a rule for **future additions through the view**. If the value is a mutable object shared across every newly added key, all those keys will reference **the same object**, easily causing aliasing bugs. Prefer immutable default values (enums, `Boolean`, immutable `String`) and use map APIs to create per-key values when needed.
 
-## 9. Xóa qua set nghĩa là xóa mapping từ map
+## 9. Removing via the set removes the mapping from the map
 
-Cả `newKeySet`, `keySet()` và `keySet(mappedValue)` đều hỗ trợ các thao tác `Set.remove` và các thao tác xóa tập con:
+`newKeySet`, `keySet()`, and `keySet(mappedValue)` all support `Set.remove` and bulk removal operations:
 
-- `remove(key)`: xóa **một mapping** theo key.
-- `Iterator.remove()`: xóa mapping cho phần tử mà iterator đang xử lý.
-- `removeAll(collection)`: loại các khóa có trong collection.
-- `retainAll(collection)`: chỉ giữ lại những khóa thuộc collection được cung cấp.
-- `clear()`: xóa **mọi mapping** trong backing map.
+- `remove(key)`: removes **one mapping** by key.
+- `Iterator.remove()`: removes the mapping for the element currently being visited by the iterator.
+- `removeAll(collection)`: removes keys present in the collection.
+- `retainAll(collection)`: retains only keys present in the provided collection.
+- `clear()`: removes **all mappings** from the backing map.
 
-**Bẫy quan trọng:** Với `map.keySet("NEW")`, `view.remove("a")` xóa mapping `a` **bất kể value hiện tại của `a` là gì**. Nó không chỉ xóa những entry có value bằng `"NEW"`.
+**Important pitfall:** With `map.keySet("NEW")`, `view.remove("a")` removes mapping `a` **regardless of what `a`'s current value is**. It does not only remove entries whose value equals `"NEW"`.
 
 ```java
 ConcurrentHashMap<String, Integer> map =
@@ -418,13 +418,13 @@ map.put("z", 3);
 Set<String> keys = map.keySet(0);
 
 keys.retainAll(Arrays.asList("x", "z"));
-// map không còn "y", dù value ban đầu của y là 2.
+// map no longer has "y", even though y's original value was 2.
 
 keys.clear();
-// map trở thành rỗng.
+// map becomes empty.
 ```
 
-Nếu bạn muốn **chỉ xóa khi value vẫn bằng một giá trị dự kiến**, API phù hợp hơn là `map.remove(key, expectedValue)`:
+If you want to **remove only if the value still equals an expected value**, the right API is `map.remove(key, expectedValue)`:
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -435,42 +435,42 @@ boolean removedWrong = map.remove("A", "PENDING"); // false
 boolean removedRight = map.remove("A", "ACTIVE");  // true
 ```
 
-Điều này hữu ích khi nhiều thread cập nhật trạng thái một khóa. Thao tác `view.remove("A")` không có tham số expected value nên có thể xóa mapping đã được thread khác thay giá trị giữa các bước nghiệp vụ.
+This is useful when multiple threads update a key's status. `view.remove("A")` takes no expected value and could delete a mapping whose value another thread changed between business steps.
 
-### 9.1. Không dùng view cho thao tác “read-only” rồi vô tình xóa dữ liệu
+### 9.1. Do not expose a view for "read-only" use and lose data accidentally
 
-Một API trả `Set<K>` không đảm bảo caller chỉ xem. Nếu nó đang trỏ tới `map.keySet()`, lời gọi `clear()` vẫn có thể xóa map. Nếu cần bề mặt không cho mutate, cân nhắc `Collections.unmodifiableSet(map.keySet())` — wrapper này chặn thao tác sửa **qua wrapper**, nhưng **dữ liệu hiển thị vẫn live** khi map bị cập nhật ở nơi khác.
+An API returning `Set<K>` does not guarantee the caller only reads. If it points to `map.keySet()`, calling `clear()` still empties the map. If you need a non-mutating surface, consider `Collections.unmodifiableSet(map.keySet())` — this wrapper blocks mutations **through the wrapper**, while **displayed data remains live** when the map changes elsewhere.
 
-Nếu cần một snapshot không đổi sau thời điểm thu thập, có thể tạo `Collections.unmodifiableSet(new HashSet<>(map.keySet()))` **sau khi các writer đã dừng**. Khi map vẫn đang bị sửa, copy không cam kết snapshot nhất quán tức thời của toàn map vì iterator yếu nhất quán.
+If you need an unchanging snapshot after collection time, build `Collections.unmodifiableSet(new HashSet<>(map.keySet()))` **after writers have stopped**. While the map is still being modified, copying does not promise an instantaneous consistent snapshot because the iterator is weakly consistent.
 
-## 10. Concurrent add: cùng khóa chỉ có một lần thành công
+## 10. Concurrent add: only one call succeeds for the same key
 
-Lý do chọn `ConcurrentHashMap.newKeySet()` thay vì một `HashSet` thông thường chia sẻ giữa nhiều thread là khả năng thực hiện các thao tác chính trên tập khóa theo cơ chế thread-safe của backing map.
+The reason to choose `ConcurrentHashMap.newKeySet()` over a plain `HashSet` shared across threads is its ability to perform core key-set operations using the backing map's thread-safe mechanism.
 
-Với thao tác:
+With:
 
 ```java
 if (visited.add(taskId)) {
-    // Thread này đã thêm được một key chưa có vào visited.
+    // This thread added a previously absent key into visited.
     processFirstObservation(taskId);
 }
 ```
 
-Đây là snippet kiến trúc; `visited` và `processFirstObservation` do ứng dụng định nghĩa. Khi `add` trả `true`, bạn biết lời gọi đó đã đưa key từ vắng mặt sang có mặt theo contract tại thời điểm chèn. Không cần tự làm:
+This is an architectural snippet; `visited` and `processFirstObservation` are defined by the application. When `add` returns `true`, you know that call transitioned the key from absent to present per the contract at insertion time. Do not manually write:
 
 ```java
-// Có race khi hai thread cùng thấy absent:
+// Race when two threads both see absent:
 if (!visited.contains(taskId)) {
     visited.add(taskId);
     processFirstObservation(taskId);
 }
 ```
 
-Cả hai thread có thể cùng `contains == false`, rồi cùng tiến vào `processFirstObservation`. `add` đơn lẻ trả boolean mới là tín hiệu để phân biệt bên thắng.
+Both threads can observe `contains == false` and both enter `processFirstObservation`. Only the boolean returned by a single `add` signals the winner.
 
-### 10.1. Không suy ra thứ tự khóa từ thứ tự thread
+### 10.1. Do not infer key order from thread order
 
-`ConcurrentHashMap` không giữ thứ tự insertion giống `LinkedHashSet`. Output của `for (String s : concurrentSet)` không được đảm bảo theo thứ tự `A,B,C...`. Nếu cần log hoặc test có thứ tự, thu thập khóa **sau khi các writer hoàn thành** rồi sắp xếp:
+`ConcurrentHashMap` does not preserve insertion order like `LinkedHashSet`. Output from `for (String s : concurrentSet)` is not guaranteed to be `A,B,C...`. If ordered logs or tests are needed, collect keys **after writers finish** and sort:
 
 ```java
 List<String> sorted = new ArrayList<>(concurrentSet);
@@ -478,25 +478,25 @@ Collections.sort(sorted);
 System.out.println(sorted);
 ```
 
-Đây là snippet cần `ArrayList`, `Collections`, `List`, với `concurrentSet` đã tồn tại. Việc sort là để **trình bày ổn định**, không thay đổi bản chất unordered của set.
+This snippet requires `ArrayList`, `Collections`, `List`, and an existing `concurrentSet`. Sorting provides **stable presentation** without changing the unordered nature of the set.
 
-### 10.2. Không đánh đồng set trong JVM với hệ thống dedup toàn cục
+### 10.2. Do not equate an in-JVM set with a global deduplication system
 
-Nếu hai instance backend có **hai** `newKeySet()` riêng, cả hai đều có thể nhận `true` khi thêm cùng task ID. Nếu ứng dụng restart thì set trong RAM mất dữ liệu. Nếu yêu cầu loại trùng xuyên tiến trình hoặc bền qua restart, dùng unique constraint, distributed lock/conditional write hoặc kho idempotency theo domain.
+If two backend instances hold **two** separate `newKeySet()`s, both can receive `true` when adding the same task ID. If the application restarts, RAM sets lose their data. If deduplication across processes or persistence across restarts is required, use unique constraints, distributed locks/conditional writes, or a domain idempotency store.
 
-`ConcurrentHashMap.newKeySet` tốt cho **cùng JVM**, nhưng bản thân nó không phải một distributed store.
+`ConcurrentHashMap.newKeySet` works well **within a single JVM**, not by itself as a distributed store.
 
-## 11. Duyệt trên `KeySetView`: weakly consistent, không phải snapshot
+## 11. Traversing `KeySetView`: weakly consistent, not a snapshot
 
-Iterator và spliterator của `ConcurrentHashMap.KeySetView` là **weakly consistent**:
+The iterator and spliterator of `ConcurrentHashMap.KeySetView` are **weakly consistent**:
 
-- Có thể duyệt trong lúc thread khác thêm/xóa mà không theo mô hình fail-fast iterator truyền thống của `HashMap`.
-- Có thể nhìn thấy một số thay đổi concurrent **hoặc không**; không nên khẳng định duyệt sẽ thấy toàn bộ dữ liệu “tại thời điểm bắt đầu” hay “tại thời điểm kết thúc”.
-- Thứ tự phần tử không được bảo đảm.
-- Một iteration không đại diện cho **snapshot nguyên tử** của toàn bộ map.
-- `Spliterator` báo các đặc tính `CONCURRENT`, `DISTINCT` và `NONNULL` cho các khóa.
+- They can traverse while other threads add/remove without following `HashMap`'s traditional fail-fast iterator model.
+- They **may or may not** reflect concurrent changes; do not assume traversal sees the exact data "at the start" or "at the end."
+- Element order is not guaranteed.
+- An iteration does not represent an **atomic snapshot** of the entire map.
+- `Spliterator` reports `CONCURRENT`, `DISTINCT`, and `NONNULL` characteristics for keys.
 
-Ví dụ:
+Example:
 
 ```java
 ConcurrentHashMap.KeySetView<String, Boolean> keys =
@@ -504,39 +504,39 @@ ConcurrentHashMap.KeySetView<String, Boolean> keys =
 keys.add("A");
 keys.add("B");
 
-// Thread khác có thể tiếp tục keys.add("C") trong lúc duyệt.
+// Another thread may continue calling keys.add("C") during traversal.
 for (String key : keys) {
-    // Không được dựa vào việc thấy đúng A, B hay C
-    // nếu các cập nhật đồng thời vẫn đang diễn ra.
+    // Do not rely on seeing exactly A, B, or C
+    // if concurrent updates are still occurring.
 }
 ```
 
-Đây là snippet minh họa. Không phải lời khuyên dùng vòng lặp rỗng trong production; thực tế bạn sẽ xử lý mỗi key, đồng thời cần chấp nhận mô hình visibility của tập đang thay đổi.
+This is an illustrative snippet. It is not a recommendation to write an empty loop in production; in practice you process each key while accepting the visibility model of a mutating set.
 
-### 11.1. `size`, `mappingCount` và kiểm tra trong lúc concurrent update
+### 11.1. `size`, `mappingCount`, and checks during concurrent updates
 
-`Set.size()`, `map.mappingCount()` và kết quả iteration có thể thay đổi trong khi các thread đang cập nhật. `mappingCount()` trả kiểu `long` và thích hợp cho map rất lớn, nhưng khi có cập nhật đồng thời, số lượng có thể chỉ là **ước lượng tại một thời điểm**.
+`Set.size()`, `map.mappingCount()`, and iteration results can change while threads are updating. `mappingCount()` returns `long` and suits very large maps, yet during concurrent updates the count may only be an **estimate at a point in time**.
 
-Nếu bạn cần “đã xử lý chính xác N task trước khi kết thúc batch”, hãy đồng bộ **vòng đời của batch** bằng `Future.get`, `CountDownLatch`, `Phaser`, transaction hoặc cơ chế hoàn tất công việc; không xem `keys.size() == N` là bằng chứng toàn bộ side effect đã hoàn tất.
+If you need "exactly N tasks processed before ending the batch," synchronize the **batch lifecycle** via `Future.get`, `CountDownLatch`, `Phaser`, transactions, or a work-completion mechanism; do not treat `keys.size() == N` as proof that all side effects finished.
 
-### 11.2. `Stream`, `parallelStream` và bulk operations
+### 11.2. `Stream`, `parallelStream`, and bulk operations
 
-Bạn có thể gọi `stream()`, `parallelStream()` trên `Set`, nhưng không nên dùng stream để tạo **snapshot nhất quán** khi map đang bị cập nhật. Nếu processing cần độ chính xác per-key, dùng APIs concurrent phù hợp và định nghĩa rõ điều kiện thắng/thua.
+You can call `stream()` and `parallelStream()` on `Set`, but do not use streams to create a **consistent snapshot** while the map is updating. When processing needs per-key accuracy, use appropriate concurrent APIs and define clear win/loss conditions.
 
-`ConcurrentHashMap` còn có các bulk operations `forEach`, `search`, `reduce` phục vụ truy cập dữ liệu concurrent. Chúng không biến iterator thành snapshot transaction và không bắt buộc cho use case set membership đơn giản. Không dùng `parallelStream` chỉ vì set “concurrent”: cần cân nhắc CPU, side effect, executor contention và kích thước dữ liệu.
+`ConcurrentHashMap` also provides bulk operations `forEach`, `search`, and `reduce` for concurrent data processing. They do not turn iterators into transactional snapshots and are unnecessary for simple set-membership checks. Never use `parallelStream` merely because a set is "concurrent": weigh CPU cost, side effects, executor contention, and data size.
 
-## 12. Null, equals/hashCode và kiểu khóa
+## 12. Null, equals/hashCode, and key types
 
-`ConcurrentHashMap` **không cho phép null key hoặc null value**. Vì vậy:
+`ConcurrentHashMap` **forbids null keys and null values**. Therefore:
 
-- `newKeySet().add(null)` ném `NullPointerException`.
-- `map.keySet(null)` ném `NullPointerException` ngay khi tạo view.
-- `view.contains(null)`, `view.remove(null)` cũng không được dùng.
-- `newKeySet(-1)` ném `IllegalArgumentException` vì capacity âm.
+- `newKeySet().add(null)` throws `NullPointerException`.
+- `map.keySet(null)` throws `NullPointerException` immediately when creating the view.
+- `view.contains(null)` and `view.remove(null)` must not be used either.
+- `newKeySet(-1)` throws `IllegalArgumentException` due to negative capacity.
 
-### 12.1. Membership dựa trên `equals` và `hashCode`
+### 12.1. Membership is based on `equals` and `hashCode`
 
-Set ánh xạ các phần tử theo định nghĩa khóa của map. Với custom class:
+The set maps elements using the map's key definition. With a custom class:
 
 ```java
 final class JobKey {
@@ -561,41 +561,41 @@ final class JobKey {
 }
 ```
 
-Đây là **snippet class** chưa có `main`. Hai khóa có cùng `id` được coi như một thành viên set; không dựa vào `==` để so identity nếu business key là value. Cần đảm bảo `id` khác null qua constructor/hợp đồng dữ liệu.
+This is a **class snippet** without `main`. Two keys with the same `id` count as the same set member; do not rely on `==` identity when the business key is value-based. Ensure `id` is non-null via constructor/data contracts.
 
-### 12.2. Không mutate những trường quyết định hash sau khi thêm
+### 12.2. Do not mutate hash-affecting fields after adding
 
-Nếu khóa chứa trường mutable ảnh hưởng `equals/hashCode`, việc thay đổi nó sau `set.add(key)` có thể làm `contains`/`remove` không tìm được mapping cũ như mong đợi. Đây là quy tắc chung với hash-based collections, và càng khó gỡ khi nhiều thread cùng thao tác.
+If a key contains a mutable field affecting `equals`/`hashCode`, changing it after `set.add(key)` can prevent `contains`/`remove` from locating the old mapping as expected. This is a general rule for hash-based collections, and even harder to debug with multiple threads.
 
-Ưu tiên khóa bất biến (ví dụ `String`, immutable ID class hoặc `record` nếu dự án dùng Java 16+; `record` **không có trong Java 8**). Nếu dùng key object có nhiều trường, thiết kế rõ trường nào quyết định identity nghiệp vụ.
+Prefer immutable keys (such as `String`, an immutable ID class, or `record` if the project uses Java 16+; `record` **does not exist in Java 8**). For multi-field key objects, clearly specify which fields determine business identity.
 
-## 13. Default value chung: khi nào phù hợp và khi nào nguy hiểm?
+## 13. Shared default value: when appropriate and when dangerous?
 
-`keySet(mappedValue)` phù hợp khi **mọi khóa mới thêm qua view đều có thể dùng chung một value**. Giá trị đó thường là:
+`keySet(mappedValue)` is appropriate when **every new key added via the view can share a single value**. That value is typically:
 
-- `Boolean.TRUE` cho set thuần membership.
-- Một enum như `Status.NEW` khi mỗi khóa mới bắt đầu trong trạng thái NEW.
-- Một String bất biến như `"PENDING"` cho ví dụ minh họa.
-- Một marker object bất biến có thể dùng chung nếu domain định nghĩa rõ.
+- `Boolean.TRUE` for pure membership sets.
+- An enum such as `Status.NEW` when every new key starts in `NEW` state.
+- An immutable `String` like `"PENDING"` in illustrative examples.
+- An immutable marker object safely shareable per clear domain rules.
 
-**Không phù hợp** khi mỗi khóa mới cần value khác nhau, ví dụ một `UserSession` độc lập, một timestamp tạo mới, một counter hoặc một object mutable không thể chia sẻ.
+**Inappropriate** when each new key needs a distinct value, such as an independent `UserSession`, a fresh creation timestamp, a counter, or an unshareable mutable object.
 
-### 13.1. Dùng `putIfAbsent` hoặc `computeIfAbsent` khi value riêng cho từng key
+### 13.1. Use `putIfAbsent` or `computeIfAbsent` for per-key values
 
 ```java
 ConcurrentHashMap<String, Integer> attempts =
     new ConcurrentHashMap<>();
 
 Integer first = attempts.putIfAbsent("A", 0);
-// Nếu A vắng, đặt A -> 0.
+// If A is absent, puts A -> 0.
 
 Integer current = attempts.computeIfAbsent("B",
     key -> calculateInitialValue(key));
 ```
 
-Đây là **snippet**, cần method `calculateInitialValue(key)` do ứng dụng cung cấp. Nếu value tính theo key, dùng `computeIfAbsent` với mapping function phù hợp hơn `keySet(sameValue).add(key)`. Với map chứa các đối tượng mutable hoặc atomic counters, bạn vẫn cần cân nhắc vòng đời, update atomic và chi phí/side effects của mapping function.
+This is a **snippet** requiring an application-provided `calculateInitialValue(key)` method. When values are computed per key, `computeIfAbsent` with a mapping function fits better than `keySet(sameValue).add(key)`. With maps holding mutable objects or atomic counters, still account for lifecycle, atomic updates, and mapping function cost/side effects.
 
-### 13.2. Có nhiều giá trị khác nhau trong map? View vẫn thấy mọi khóa
+### 13.2. Different values in the map? The view still sees every key
 
 ```java
 ConcurrentHashMap<String, String> map =
@@ -605,19 +605,19 @@ map.put("b", "FAILED");
 
 Set<String> pendingAdder = map.keySet("PENDING");
 
-// pendingAdder.contains("a") và contains("b") đều true.
-// pendingAdder.add("c") sẽ thêm c -> PENDING.
+// pendingAdder.contains("a") and contains("b") are both true.
+// pendingAdder.add("c") adds c -> PENDING.
 ```
 
-Tên biến `pendingAdder` nhấn mạnh đây là **view hỗ trợ thêm với default** chứ không phải `Set` chỉ chứa các key có status PENDING. Nếu cần truy vấn “tất cả khóa có trạng thái PENDING”, hãy lọc các entry theo value hoặc duy trì chỉ mục phù hợp. Khi map biến đổi concurrent, kết quả lọc cũng cần được hiểu theo semantics không snapshot.
+The variable name `pendingAdder` emphasizes this is an **addition-capable view with a default**, not a `Set` containing only keys with status `PENDING`. To query "all keys with status PENDING," filter entries by value or maintain a suitable index. When the map mutates concurrently, interpret filtered results under non-snapshot semantics.
 
-## 14. Chương trình đầy đủ: tất cả ba API và phép thêm đồng thời
+## 14. Complete program: all three APIs and concurrent additions
 
-Ví dụ sau sử dụng **chỉ các API có từ Java 8**, vẫn biên dịch/chạy được trên JDK hiện đại. Nó kiểm thử `newKeySet()`, `newKeySet(int)`, `keySet()`, `keySet(V)`, `getMappedValue`, `getMap`, giá trị không bị ghi đè, null, xóa qua view và ba worker cùng thêm khóa có phần giao nhau.
+The following example uses **only APIs available since Java 8**, and still compiles/runs on modern JDKs. It tests `newKeySet()`, `newKeySet(int)`, `keySet()`, `keySet(V)`, `getMappedValue`, `getMap`, preserving existing values, null handling, removals through views, and three workers concurrently adding overlapping keys.
 
-Để output xác định, chương trình **sắp xếp khóa trước khi in** và **chờ tất cả `Future` của worker kết thúc** thay vì dựa vào thứ tự thread. Bài kiểm tra không sử dụng `Thread.sleep` để đoán kết quả.
+For deterministic output, the program **sorts keys before printing** and **waits for all worker `Future`s to finish** rather than relying on thread ordering. The test does not use `Thread.sleep` to guess results.
 
-Tạo file **ConcurrentKeySetDemo.java**:
+Create the file **ConcurrentKeySetDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -764,16 +764,16 @@ public class ConcurrentKeySetDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 8 -encoding UTF-8 ConcurrentKeySetDemo.java
 java ConcurrentKeySetDemo
 ```
 
-Nếu chạy **trực tiếp trên JDK 8** không có cờ `--release`, dùng `javac -encoding UTF-8 ConcurrentKeySetDemo.java`; mã chỉ gọi Java 8 APIs.
+If running **directly on JDK 8** without the `--release` flag, use `javac -encoding UTF-8 ConcurrentKeySetDemo.java`; the code only calls Java 8 APIs.
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 newKeySet default: true
@@ -810,21 +810,21 @@ concurrent accepted adds: 5
 concurrent set size: 5
 ```
 
-### 14.1. Giải thích kết quả theo nhóm
+### 14.1. Result explanation by group
 
-1. **`newKeySet`:** `getMappedValue()` trả `true` vì giá trị mặc định được dùng là `Boolean.TRUE`. Thêm `"A"` lần đầu trả `true`, lần hai trả `false`. `getMap().get("A")` xác nhận backing map chứa `true`.
-2. **Dung lượng ban đầu:** `newKeySet(32)` hoạt động như set; `32` chỉ là gợi ý sizing, không có ý nghĩa số phần tử tối đa.
-3. **`keySet()` plain:** `getMappedValue() == null` và `add("carol")` ném `UnsupportedOperationException`. Map không tự bịa value cho key.
-4. **`keySet("PENDING")`:** view dùng `PENDING` cho khóa mới `carol`, `dave`, `erin`. Khi `add("alice")`, value `OWNER` đã có không đổi.
-5. **Tính live:** `map.put("frank","ACTIVE")` làm view nhìn thấy frank; `view.remove("bob")` và `plain.remove("frank")` đều xóa mapping khỏi map.
-6. **Có khóa nhưng value false:** view `flags.keySet(Boolean.TRUE)` vẫn chứa khóa `disabled` có value `false`; `add("disabled")` không sửa giá trị đó.
-7. **Null bị cấm:** `keySet(null)` và `newKeySet.add(null)` đều ném `NullPointerException`, được mã bắt để in boolean xác định.
-8. **Xóa hàng loạt:** `retainAll` giữ `x,z` và loại `y` từ backing map; `clear` xóa tất cả mapping của map thử nghiệm riêng.
-9. **Ba worker:** mỗi worker nhận danh sách có khóa trùng, tổng cộng có đúng `A,B,C,D,E` phân biệt. Mỗi khóa chỉ có **một `add` trả true**, nên tổng số lần thêm thành công bằng `5`, bất kể lịch scheduling. Chương trình đợi đủ các `Future` rồi mới sắp xếp/in; output không đoán thứ tự thread.
+1. **`newKeySet`:** `getMappedValue()` returns `true` because the default value used is `Boolean.TRUE`. First `add("A")` returns `true`, second returns `false`. `getMap().get("A")` confirms the backing map contains `true`.
+2. **Initial capacity:** `newKeySet(32)` behaves as a set; `32` is merely a sizing hint, not a maximum element limit.
+3. **Plain `keySet()`:** `getMappedValue() == null` and `add("carol")` throws `UnsupportedOperationException`. The map does not invent values for keys.
+4. **`keySet("PENDING")`:** the view uses `PENDING` for new keys `carol`, `dave`, `erin`. On `add("alice")`, the existing `OWNER` value stays unchanged.
+5. **Liveness:** `map.put("frank","ACTIVE")` makes the view see `frank`; `view.remove("bob")` and `plain.remove("frank")` both remove mappings from the map.
+6. **Existing key with value false:** `flags.keySet(Boolean.TRUE)` still contains `disabled` whose value is `false`; `add("disabled")` does not modify that value.
+7. **Null forbidden:** `keySet(null)` and `newKeySet.add(null)` both throw `NullPointerException`, caught to print deterministic booleans.
+8. **Bulk removals:** `retainAll` keeps `x,z` and removes `y` from the backing map; `clear` removes all mappings of that test map.
+9. **Three workers:** each worker receives a list with overlapping keys, totaling `A,B,C,D,E` distinct keys. Each key has **only one `add` returning true**, so total successful adds equal `5` regardless of scheduling. The program waits for all `Future`s before sorting and printing; output does not assume thread order.
 
-## 15. Tình huống áp dụng thực tế
+## 15. Practical application scenarios
 
-### 15.1. Tập ID vừa gặp trong xử lý song song
+### 15.1. Seen IDs set during parallel processing
 
 ```java
 Set<String> seen = ConcurrentHashMap.newKeySet();
@@ -836,9 +836,9 @@ records.parallelStream().forEach(record -> {
 });
 ```
 
-Đây là snippet kiến trúc; `records` và `process` do ứng dụng định nghĩa. Mục tiêu là tránh xử lý hai bản ghi cùng ID trong phạm vi **một lần chạy**. Cần xác nhận `process` thread-safe, không dựa vào thứ tự; nếu side effect quan trọng, bổ sung transaction/idempotency thay vì cho rằng `seen.add` bảo đảm exactly-once toàn hệ thống. Với I/O, `parallelStream` cũng chưa chắc là lựa chọn executor tối ưu; cân nhắc pool có giới hạn tài nguyên.
+This is an architectural snippet; `records` and `process` are defined by the application. The goal is avoiding duplicate processing of two records with the same ID within **a single run**. Verify `process` is thread-safe and order-independent; if side effects matter, add transactions/idempotency rather than assuming `seen.add` guarantees system-wide exactly-once execution. With I/O, `parallelStream` may also not be the optimal executor; consider a resource-bounded pool.
 
-### 15.2. Tập token đang chạy trong một service
+### 15.2. In-flight token set within a service
 
 ```java
 Set<String> inFlight = ConcurrentHashMap.newKeySet();
@@ -846,18 +846,18 @@ Set<String> inFlight = ConcurrentHashMap.newKeySet();
 boolean claimed = inFlight.add("task-7");
 if (claimed) {
     try {
-        // Thực hiện công việc được claim.
+        // Perform the claimed work.
     } finally {
         inFlight.remove("task-7");
     }
 }
 ```
 
-Đây là snippet minh họa một claim trong cùng tiến trình. Nó có **bẫy ownership** nếu task có retries hoặc một bước hoàn thành/cleanup chậm: `remove` không kiểm tra người sở hữu, nên một worker có thể xóa key đã được một thế hệ công việc khác claim sau khi key bị xóa và thêm lại. Nếu cần kiểm soát owner/token, dùng map `key → token` và `remove(key,token)` có điều kiện.
+This snippet illustrates an in-process claim. It has an **ownership trap** if tasks retry or if completion/cleanup lags: `remove` does not check the owner, so one worker could remove a key already claimed by another task generation after the key was removed and re-added. When owner/token verification is needed, use a `key → token` map with conditional `remove(key,token)`.
 
-Không dùng set RAM làm distributed lock hoặc cam kết liveness trong các hệ thống có nhiều instance.
+Do not use an in-RAM set as a distributed lock or liveness guarantee across multiple instances.
 
-### 15.3. Đăng ký khóa mới với trạng thái mặc định
+### 15.3. Registering new keys with a default status
 
 ```java
 enum State { NEW, RUNNING, DONE }
@@ -871,171 +871,171 @@ initial.add("job-1");
 // jobs.get("job-1") == State.NEW
 
 jobs.replace("job-1", State.NEW, State.RUNNING);
-// Cập nhật có điều kiện, không dùng initial.add("job-1") để đổi state.
+// Conditional update; do not use initial.add("job-1") to change state.
 ```
 
-Đây là snippet trong class hoặc method thích hợp (enum cần được khai báo ở phạm vi hợp lệ). `State.NEW` là default rõ ràng. Sau khi job chuyển `RUNNING` hoặc `DONE`, nó **vẫn nằm trong set view** vì khóa vẫn tồn tại. Nếu muốn tập riêng của job NEW, cần cấu trúc/index riêng hoặc lọc entry theo value.
+This is a snippet inside an appropriate class or method (enums must be declared in a valid scope). `State.NEW` is an explicit default. After the job transitions to `RUNNING` or `DONE`, it **still remains in the set view** because the key still exists. If you want a set exclusively for `NEW` jobs, maintain a separate structure/index or filter entries by value.
 
-### 15.4. Đọc khóa từ một map đang lưu dữ liệu có ý nghĩa
+### 15.4. Reading keys from a map storing meaningful data
 
 ```java
 ConcurrentHashMap<String, UserProfile> profiles =
     new ConcurrentHashMap<>();
 
 Set<String> userIds = profiles.keySet();
-// Dùng contains/iterate khi cần thấy các user ID hiện có.
+// Use contains/iterate when you need to inspect existing user IDs.
 ```
 
-Đây là snippet kiến trúc, `UserProfile` được định nghĩa bởi ứng dụng. Thường **không nên** dùng `profiles.keySet(defaultProfile)` nếu mỗi profile là object độc lập, vì value chung sẽ bị chia sẻ. Muốn tạo profile theo user ID, dùng `computeIfAbsent`/`putIfAbsent` với chính sách tạo object riêng.
+This is an architectural snippet; `UserProfile` is defined by the application. Normally you **should not** use `profiles.keySet(defaultProfile)` if each profile is an independent object, because the shared value would be aliased across keys. To create per-user-ID profiles, use `computeIfAbsent`/`putIfAbsent` with a per-key creation policy.
 
-## 16. Vấn đề concurrency và hiệu năng
+## 16. Concurrency and performance considerations
 
-### 16.1. Thread-safe không có nghĩa mọi chuỗi thao tác đều nguyên tử
+### 16.1. Thread-safe does not mean every sequence of operations is atomic
 
-`set.add(k)` là một thao tác an toàn với cập nhật đồng thời, nhưng:
+`set.add(k)` is safe under concurrent updates, yet:
 
 ```java
 if (set.contains(k)) {
-    // Thread khác có thể remove(k) trước dòng tiếp theo.
+    // Another thread may remove(k) before the next line.
     use(k);
 }
 ```
 
-Đây là snippet kiến trúc. Kết quả `contains` là thông tin tại thời điểm gọi, không là khóa giữ membership vĩnh viễn. Nếu cần một đoạn logic nhiều bước được bảo vệ, phải có phối hợp thêm — ví dụ map cập nhật có điều kiện, state machine, lock riêng hoặc giao thức task ownership.
+This is an architectural snippet. The `contains` result reflects a point-in-time check, not a lock preserving membership forever. If a multi-step block must be protected, add coordination — such as conditional map updates, a state machine, explicit locks, or a task-ownership protocol.
 
-Tương tự, `size()==0` trước `add` không ngăn thread khác chèn key; đừng dựa vào `if (set.isEmpty())` để thực thi side effect một lần trong hệ thống concurrent.
+Similarly, `size()==0` before `add` does not stop another thread from inserting a key; never rely on `if (set.isEmpty())` to run a once-only side effect in a concurrent system.
 
-### 16.2. Map-key view và memory visibility
+### 16.2. Map-key views and memory visibility
 
-`ConcurrentHashMap` được thiết kế cho truy cập đồng thời và cung cấp các bảo đảm visibility cho các thao tác cập nhật/truy xuất trên key. Nhưng điều đó không tự làm object mutable được lưu làm **value** trở thành thread-safe sau khi thêm. Nếu một value được chia sẻ giữa các key hoặc các thread tiếp tục sửa state bên trong nó, vẫn phải thiết kế synchronization/immutability cho object đó.
+`ConcurrentHashMap` is designed for concurrent access and provides visibility guarantees for key update/retrieval operations. However, that does not automatically make a mutable object stored as a **value** thread-safe after insertion. If a value is shared across keys or threads continue mutating its internal state, design synchronization/immutability for that object explicitly.
 
-Với các cấu trúc có ý nghĩa chỉ là key presence, `newKeySet()` dùng Boolean.TRUE tránh việc mỗi key cần object value phức tạp.
+For structures whose meaning is purely key presence, `newKeySet()` uses `Boolean.TRUE`, avoiding allocating complex value objects per key.
 
-### 16.3. Kích thước lớn và giữ khóa mãi mãi
+### 16.3. Large sizes and holding keys forever
 
-Một set lưu mọi ID đã thấy **không tự hết hạn**, không tự giới hạn dung lượng và có thể tăng mãi nếu key đến liên tục. `newKeySet(initialCapacity)` chỉ gợi ý kích thước khởi đầu; nó **không** áp dụng TTL, LRU, max size hoặc eviction policy.
+A set storing all seen IDs **never expires entries automatically**, does not self-bound capacity, and can grow indefinitely if keys keep arriving. `newKeySet(initialCapacity)` only hints initial sizing; it applies **no** TTL, LRU, max size, or eviction policy.
 
-Nếu bài toán cần dedup cửa sổ 10 phút hoặc cache bounded, cân nhắc một cache có expiration/maximumSize hoặc cấu trúc lưu thời điểm với chính sách cleanup được thiết kế rõ. Đừng chỉ tạo `newKeySet` rồi kỳ vọng runtime tự thu hồi key chưa bị xóa.
+If the problem needs a 10-minute deduplication window or a bounded cache, consider a cache with expiration/maximumSize or a timestamped structure with an explicit cleanup policy. Never create `newKeySet` expecting the runtime to reclaim unremoved keys automatically.
 
-### 16.4. Khi cần thống kê chính xác hay snapshot toàn bộ
+### 16.4. When exact statistics or whole snapshots are needed
 
-Để thống kê cuối batch, chờ hoàn thành các worker trước khi gọi `size`/duyệt. Nếu cần snapshot nhất quán trong khi vẫn có concurrent writes, phải định nghĩa cơ chế đồng bộ hoặc phiên bản dữ liệu riêng; copy set qua một iterator yếu nhất quán không tự biến thành transaction.
+For end-of-batch statistics, wait for workers to finish before calling `size`/traversing. If you need a consistent snapshot while concurrent writes continue, define a dedicated synchronization or data-versioning mechanism; copying a set through a weakly consistent iterator does not automatically become a transaction.
 
-Không benchmark bằng cảm tính. Để so `ConcurrentHashMap.newKeySet` với một thiết kế khác, dùng workload thật với đủ warm-up và các mức contention khác nhau; trên Java có thể sử dụng JMH. Không mặc định “mọi thao tác concurrent luôn nhanh hơn HashSet” vì `HashSet` thường tốt khi **không có chia sẻ thread**.
+Never benchmark by guesswork. To compare `ConcurrentHashMap.newKeySet` with another design, use realistic workloads with adequate warm-up and varying contention levels; in Java you can use JMH. Do not assume "concurrent operations are always faster than `HashSet`," since `HashSet` is often better when **there is no cross-thread sharing**.
 
-## 17. Những lỗi phổ biến cần tránh
+## 17. Common mistakes to avoid
 
-1. **Dùng `map.keySet().add(k)`:** ném `UnsupportedOperationException`. Muốn thêm qua view, dùng `map.keySet(nonNullDefault).add(k)`.
-2. **Cho rằng `newKeySet()` nối với một map có sẵn:** sai, factory tạo backing map **riêng**; dùng `map.keySet(...)` khi cần tác động map đang tồn tại.
-3. **Tưởng `keySet(mappedValue)` lọc những key có value bằng default:** sai, nó hiển thị **mọi khóa** của map.
-4. **Tưởng `add(existingKey)` ghi đè value cũ:** sai, nó trả false và giữ mapping đã tồn tại.
-5. **Dùng `keySet(true).add(k)` để chuyển value từ false sang true:** sai; dùng `put`/`replace`/`compute`.
-6. **Truyền null làm mapped value hoặc key:** `ConcurrentHashMap` không cho phép null key/value.
-7. **Nhầm `getMappedValue()==null` với một mapping null:** giá trị null ở getter này nghĩa view không hỗ trợ additions.
-8. **Xóa qua view mà quên map bị ảnh hưởng:** `remove`/`retainAll`/`clear` xóa mapping thật; không phải chỉnh bộ lọc hiển thị.
-9. **Dùng `remove(k)` khi chỉ muốn xóa một value cụ thể:** có thể xóa state đã được thread khác cập nhật; dùng `map.remove(k,expectedV)`.
-10. **Cho rằng `addAll` là transaction nguyên tử:** nó là tập thao tác thêm nhiều phần tử, không cam kết all-or-nothing.
-11. **Lặp qua set và kỳ vọng thứ tự ổn định:** iterator weakly consistent, không bảo đảm insertion order hay snapshot.
-12. **Dùng `contains` rồi `add` để quyết định ai sở hữu khóa:** có race; xét trực tiếp boolean của `add`.
-13. **Tin `size` chứng minh mọi side effect của task đã xong:** set membership chỉ ghi nhận key, không phải task completion.
-14. **Đưa object mutable làm mappedValue chung:** nhiều khóa có thể cùng tham chiếu một object; cần kiểm soát aliasing.
-15. **Dùng key mutable thay đổi `equals/hashCode` sau khi add:** membership/remove có thể không tìm được key cũ.
-16. **Tưởng `newKeySet(int)` giới hạn số phần tử:** không, đó chỉ là capacity hint.
-17. **Dùng set JVM để loại trùng trên nhiều server:** trạng thái không chia sẻ xuyên tiến trình/restart; cần kho chung/transaction.
-18. **Để set cache giữ ID mãi:** không có TTL/eviction mặc định, có thể tăng memory liên tục.
-19. **Đưa live `KeySetView` ra ngoài như tập đọc thuần:** caller vẫn có thể gọi các thao tác remove/clear. Dùng facade/wrapper phù hợp.
-20. **Phụ thuộc vào chi tiết segment của ConcurrentHashMap cũ:** cách cài đặt nội bộ thay đổi theo các JDK, chỉ dựa vào API concurrency hiện được tài liệu hóa.
+1. **Calling `map.keySet().add(k)`:** throws `UnsupportedOperationException`. To add via view, use `map.keySet(nonNullDefault).add(k)`.
+2. **Assuming `newKeySet()` connects to an existing map:** wrong, the factory creates its **own** backing map; use `map.keySet(...)` to operate on an existing map.
+3. **Thinking `keySet(mappedValue)` filters keys whose value equals the default:** wrong, it displays **all keys** in the map.
+4. **Thinking `add(existingKey)` overwrites the old value:** wrong, it returns false and keeps the existing mapping.
+5. **Using `keySet(true).add(k)` to flip a value from false to true:** wrong; use `put`/`replace`/`compute`.
+6. **Passing null as a mapped value or key:** `ConcurrentHashMap` forbids null keys/values.
+7. **Confusing `getMappedValue()==null` with a null mapping:** null from this getter means the view does not support additions.
+8. **Removing through the view and forgetting the map is affected:** `remove`/`retainAll`/`clear` delete real mappings, not just display filters.
+9. **Using `remove(k)` when wanting to delete only a specific value:** may delete state updated by another thread; use `map.remove(k,expectedV)`.
+10. **Assuming `addAll` is an atomic transaction:** it adds multiple elements individually without an all-or-nothing guarantee.
+11. **Iterating the set and expecting stable ordering:** iterators are weakly consistent, guaranteeing neither insertion order nor snapshots.
+12. **Using `contains` then `add` to decide key ownership:** race condition; inspect the boolean returned by `add` directly.
+13. **Trusting `size` proves all task side effects finished:** set membership only records keys, not task completion.
+14. **Passing a mutable object as a shared `mappedValue`:** multiple keys will alias one object; manage aliasing carefully.
+15. **Using mutable keys that change `equals/hashCode` after adding:** membership/removal may fail to find the old key.
+16. **Thinking `newKeySet(int)` caps element count:** no, it is only a capacity hint.
+17. **Using an in-JVM set to deduplicate across multiple servers:** state is not shared across processes/restarts; use a shared store/transaction.
+18. **Letting a cache set retain IDs forever:** no default TTL/eviction, can grow memory continuously.
+19. **Exposing a live `KeySetView` as a read-only set:** callers can still invoke `remove`/`clear`. Use a proper facade/wrapper.
+20. **Depending on legacy `ConcurrentHashMap` segment internals:** internal implementations change across JDKs; rely only on currently documented concurrency APIs.
 
-## 18. Bảng quyết định theo nghiệp vụ
+## 18. Decision table by use case
 
-| Tình huống | Cách dùng phù hợp | Vì sao |
+| Scenario | Suitable approach | Why |
 | --- | --- | --- |
-| Chỉ cần một Set concurrent mới | `ConcurrentHashMap.newKeySet()` | Không cần tự quản lý value |
-| Ước lượng ban đầu có nhiều key | `newKeySet(initialCapacity)` | Gợi ý sizing, không giới hạn |
-| Đã có map, muốn xem khóa | `map.keySet()` | View live; không thêm qua view |
-| Đã có map, thêm khóa với value chung | `map.keySet(defaultValue)` | `add` tạo mapping mới tới default |
-| Muốn thêm vào map nhưng mỗi key có value khác | `putIfAbsent`/`computeIfAbsent` | Có thể tạo value theo key |
-| Muốn đổi value khi key đã tồn tại | `put`/`replace`/`compute`/`merge` | `Set.add` không ghi đè |
-| Muốn xóa key bất kể value | `map.keySet().remove(k)` hoặc `map.remove(k)` | Xóa mapping theo key |
-| Chỉ xóa khi value vẫn như dự kiến | `map.remove(k,expectedV)` | Bảo vệ cập nhật concurrent |
-| Muốn những khóa có value `PENDING` | Lọc `entrySet()` theo value, hoặc index riêng | `keySet("PENDING")` không lọc |
-| Chống lặp ID trong cùng JVM | `if (set.add(id))` | Chỉ một lần thêm mới theo key |
-| Loại trùng nhiều server/restart | Database unique key/kho idempotency chung | Set trong RAM không chia sẻ |
-| Duyệt để debug, yêu cầu output ổn định | Sau khi writer dừng, copy và sort | Set không hứa thứ tự |
-| Tập khóa dùng cho read-only API | Wrapper chỉ đọc hoặc copy khi phù hợp | View live vẫn có quyền xóa |
-| Cần số liệu nhất quán toàn bộ map | Đồng bộ batch hoặc cơ chế snapshot riêng | Iterator/size không phải transaction |
-| Muốn set tự hết hạn | Cache TTL/bounded có chính sách rõ | `newKeySet` không tự eviction |
+| Just need a new concurrent Set | `ConcurrentHashMap.newKeySet()` | No manual value management needed |
+| Expect many keys initially | `newKeySet(initialCapacity)` | Sizing hint, not a hard limit |
+| Already have a map, want to inspect keys | `map.keySet()` | Live view; no additions through view |
+| Already have a map, add keys with shared value | `map.keySet(defaultValue)` | `add` creates new mappings to default |
+| Want to insert into map with distinct per-key values | `putIfAbsent`/`computeIfAbsent` | Can construct values per key |
+| Want to change value when key already exists | `put`/`replace`/`compute`/`merge` | `Set.add` does not overwrite |
+| Want to remove key regardless of value | `map.keySet().remove(k)` or `map.remove(k)` | Removes mapping by key |
+| Remove only if value still matches expected | `map.remove(k,expectedV)` | Protects against concurrent updates |
+| Want keys whose value is `PENDING` | Filter `entrySet()` by value, or separate index | `keySet("PENDING")` does not filter |
+| Deduplicate IDs within one JVM | `if (set.add(id))` | Only one initial insertion per key |
+| Deduplicate across servers/restarts | Database unique key / shared idempotency store | In-RAM set is not shared |
+| Traverse for debugging requiring stable output | After writers stop, copy and sort | Set promises no order |
+| Key set for a read-only API | Read-only wrapper or copy where appropriate | Live view still permits removals |
+| Need consistent whole-map metrics | Batch synchronization or dedicated snapshot mechanism | Iterator/size are not transactions |
+| Want keys to expire automatically | TTL/bounded cache with explicit policy | `newKeySet` has no auto-eviction |
 
-## 19. Câu hỏi tự luyện và đáp án
+## 19. Self-check questions and answers
 
-**1.** `ConcurrentHashMap.newKeySet()` dùng default mapped value gì?  
-**Đáp án:** `Boolean.TRUE` trong backing `ConcurrentHashMap<K,Boolean>` mới.
+**1.** What default mapped value does `ConcurrentHashMap.newKeySet()` use?  
+**Answer:** `Boolean.TRUE` in a new backing `ConcurrentHashMap<K,Boolean>`.
 
-**2.** `map.keySet()` có thể thêm khóa mới bằng `add` không?  
-**Đáp án:** không. Nó ném `UnsupportedOperationException` vì không có default mapped value cho additions.
+**2.** Can `map.keySet()` add new keys via `add`?  
+**Answer:** No. It throws `UnsupportedOperationException` because it has no default mapped value for additions.
 
-**3.** `map.keySet("NEW").add("A")` làm gì nếu `"A"` chưa có?  
-**Đáp án:** thêm mapping `A → NEW` vào map, trả true.
+**3.** What does `map.keySet("NEW").add("A")` do if `"A"` is absent?  
+**Answer:** Adds mapping `A → NEW` to the map and returns true.
 
-**4.** Nếu `map.get("A") == "ACTIVE"`, `map.keySet("NEW").add("A")` có đổi thành NEW không?  
-**Đáp án:** không; `add` trả false, giữ value `ACTIVE`.
+**4.** If `map.get("A") == "ACTIVE"`, does `map.keySet("NEW").add("A")` change it to `NEW`?  
+**Answer:** No; `add` returns false and preserves value `ACTIVE`.
 
-**5.** Có thể dùng hai view `map.keySet("NEW")` và `map.keySet("DONE")` để phân nhóm các khóa theo trạng thái không?  
-**Đáp án:** không. Cả hai đều thấy tất cả key trong cùng map; khác nhau ở default value **khi thêm**.
+**5.** Can two views `map.keySet("NEW")` and `map.keySet("DONE")` partition keys by status?  
+**Answer:** No. Both see all keys in the same map; they differ only in the default value **when adding**.
 
-**6.** `KeySetView.getMappedValue() == null` biểu thị điều gì?  
-**Đáp án:** view không có default cho `add`, thường là view tạo bởi `map.keySet()`, không phải có entry với null value.
+**6.** What does `KeySetView.getMappedValue() == null` indicate?  
+**Answer:** The view has no default for `add`, typically a view created by `map.keySet()`, not an entry with a null value.
 
-**7.** `KeySetView.getMap()` trả clone hay map gốc?  
-**Đáp án:** trả **backing map thật**; các thay đổi qua một phía tác động phía còn lại.
+**7.** Does `KeySetView.getMap()` return a clone or the original map?  
+**Answer:** It returns the **actual backing map**; changes through one side affect the other.
 
-**8.** `map.keySet("NEW").remove("A")` có chỉ xóa nếu value vẫn là NEW không?  
-**Đáp án:** không. Nó xóa mapping theo key bất kể value hiện tại; cần `map.remove("A","NEW")` cho conditional remove.
+**8.** Does `map.keySet("NEW").remove("A")` remove only if the value is still `NEW`?  
+**Answer:** No. It removes the mapping by key regardless of current value; use `map.remove("A","NEW")` for conditional removal.
 
-**9.** Tại sao `keySet(Boolean.TRUE).add("A")` không “bật” được key A đang map tới Boolean.FALSE?  
-**Đáp án:** key đã tồn tại, `add` chỉ xét membership và không cập nhật value.
+**9.** Why does `keySet(Boolean.TRUE).add("A")` fail to "turn on" key `A` currently mapped to `Boolean.FALSE`?  
+**Answer:** The key already exists; `add` checks membership only and does not update values.
 
-**10.** `newKeySet(100)` có giới hạn tối đa 100 phần tử không?  
-**Đáp án:** không, `100` chỉ là initial capacity hint.
+**10.** Does `newKeySet(100)` cap the set at 100 elements?  
+**Answer:** No, `100` is only an initial capacity hint.
 
-**11.** `newKeySet().add(null)` và `map.keySet(null)` có hợp lệ không?  
-**Đáp án:** không, đều bị từ chối bằng `NullPointerException`.
+**11.** Are `newKeySet().add(null)` and `map.keySet(null)` valid?  
+**Answer:** No, both are rejected with `NullPointerException`.
 
-**12.** Iterator của `KeySetView` có cam kết luôn nhìn thấy mọi insert xảy ra trong lúc đang duyệt không?  
-**Đáp án:** không. Nó weakly consistent, không hứa snapshot hoặc đầy đủ thay đổi concurrent.
+**12.** Does `KeySetView`'s iterator guarantee seeing every insert made during traversal?  
+**Answer:** No. It is weakly consistent and promises neither a snapshot nor all concurrent changes.
 
-**13.** Hai thread cùng `add("X")` khi X ban đầu vắng mặt có thể cả hai đều nhận true không?  
-**Đáp án:** không đối với thao tác thêm mới cùng khóa đó; chỉ một lời gọi tạo thành viên mới thành công, nếu không có thao tác remove/xóa giữa hai lần add.
+**13.** If two threads call `add("X")` concurrently when `X` is initially absent, can both receive true?  
+**Answer:** No for inserting that same key; only one call succeeds in creating the new member, assuming no `remove` occurs between the two adds.
 
-**14.** Nếu một thread remove X giữa hai lần add của hai thread khác thì có thể có hơn một `add("X") == true` theo thời gian không?  
-**Đáp án:** có. Vì sau remove, X lại vắng mặt; một lần add khác có thể tạo membership mới. “Một lần đầu tiên” chỉ đúng cho **mỗi giai đoạn không có remove**.
+**14.** If a thread removes `X` between two `add` calls by other threads, can `add("X") == true` happen more than once over time?  
+**Answer:** Yes. Because after removal, `X` is absent again; another `add` can create a new membership. "Once for the first time" applies only **per period without removal**.
 
-**15.** `Set.size() == 5` khi có nhiều writer đang chạy có chứng minh 5 tác vụ đã xử lý xong không?  
-**Đáp án:** không. Đây là số phần tử quan sát được, không phải trạng thái side effect; cần chờ completion/đồng bộ workflow.
+**15.** Does `Set.size() == 5` while multiple writers run prove 5 tasks finished processing?  
+**Answer:** No. That is only the observed element count, not side-effect completion; await completion / synchronize the workflow.
 
-**16.** Muốn mỗi key mới có một object cấu hình riêng, nên dùng `keySet(sharedMutableObject)` hay `computeIfAbsent`?  
-**Đáp án:** thường dùng `computeIfAbsent` để khởi tạo theo key; không chia sẻ một mutable object vô tình.
+**16.** If each new key needs its own configuration object, should you use `keySet(sharedMutableObject)` or `computeIfAbsent`?  
+**Answer:** Usually `computeIfAbsent` to initialize per key; never accidentally share one mutable object.
 
-**17.** `view.clear()` trên view của một map có value riêng có giữ nguyên map gốc không?  
-**Đáp án:** không. Nó xóa tất cả mapping trong backing map.
+**17.** Does `view.clear()` on a view of a map with distinct values leave the original map intact?  
+**Answer:** No. It removes all mappings from the backing map.
 
-**18.** `addAll` qua view có được coi là một giao dịch nguyên tử không?  
-**Đáp án:** không. Nó thực hiện các phép thêm từng phần tử theo contract Collection, không có bảo đảm transaction toàn bộ.
+**18.** Is `addAll` through a view treated as an atomic transaction?  
+**Answer:** No. It performs individual additions per the `Collection` contract with no whole-batch transaction guarantee.
 
-**19.** Khi cần một Set thread-safe cho ID đã thấy trong cùng JVM, lựa chọn ngắn gọn là gì?  
-**Đáp án:** `Set<Id> ids = ConcurrentHashMap.newKeySet();` với `Id` là kiểu khóa thích hợp.
+**19.** When needing a thread-safe `Set` for seen IDs within the same JVM, what is a concise choice?  
+**Answer:** `Set<Id> ids = ConcurrentHashMap.newKeySet();` with `Id` as an appropriate key type.
 
-**20.** Khi cần dedup xuyên nhiều instance và bền qua restart, chỉ dùng `newKeySet` đủ chưa?  
-**Đáp án:** chưa. Cần cơ chế lưu trữ/điều phối chung theo domain.
+**20.** When deduplicating across multiple instances and surviving restarts, is `newKeySet` alone enough?  
+**Answer:** Not enough. You need a shared storage/coordination mechanism suited to the domain.
 
-## 20. Tài liệu API chính thức vẫn được duy trì
+## 20. Official API documentation still maintained
 
-Các API chính trong bài đều xuất hiện từ **Java 8** và còn được hỗ trợ. Không có phụ thuộc vào thiết kế segment cũ hay API legacy:
+The main APIs in this lesson were introduced in **Java 8** and remain supported. There is no reliance on old segment designs or legacy APIs:
 
-- [`ConcurrentHashMap` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `newKeySet`, `keySet()`, `keySet(mappedValue)`, cập nhật đồng thời, null, iterator yếu nhất quán, `mappingCount`.
-- [`ConcurrentHashMap.KeySetView` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.KeySetView.html): `getMap()`, `getMappedValue()`, `add`/`addAll`, `remove`, `clear` và các phương thức Set.
-- [`ConcurrentHashMap` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): chứng thực các overload `newKeySet()`, `newKeySet(int)` và `keySet(V)` có từ Java 8.
-- [`Set` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): `add`, `remove`, `equals`/`hashCode`, ngữ nghĩa membership.
-- [`Map` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): `putIfAbsent`, `remove(key,value)`, `computeIfAbsent` và phân biệt thao tác trên key/value.
-- [`CountDownLatch` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): phối hợp thời điểm bắt đầu của worker.
-- [`ExecutorService` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): chạy worker và giải phóng pool.
+- [`ConcurrentHashMap` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `newKeySet`, `keySet()`, `keySet(mappedValue)`, concurrent updates, nulls, weakly consistent iterators, `mappingCount`.
+- [`ConcurrentHashMap.KeySetView` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.KeySetView.html): `getMap()`, `getMappedValue()`, `add`/`addAll`, `remove`, `clear`, and `Set` methods.
+- [`ConcurrentHashMap` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): confirms the `newKeySet()`, `newKeySet(int)`, and `keySet(V)` overloads have existed since Java 8.
+- [`Set` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): `add`, `remove`, `equals`/`hashCode`, membership semantics.
+- [`Map` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): `putIfAbsent`, `remove(key,value)`, `computeIfAbsent`, and distinguishing key/value operations.
+- [`CountDownLatch` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): coordinating worker start times.
+- [`ExecutorService` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): running workers and shutting down the pool.

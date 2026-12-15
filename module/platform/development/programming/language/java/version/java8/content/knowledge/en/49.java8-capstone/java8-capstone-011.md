@@ -1,8 +1,8 @@
-# Tạo nguồn Stream tùy biến với Spliterator trong Java 8
+# Building Custom Stream Sources with Spliterator in Java 8
 
-## 1. Khi nào cần một Spliterator tùy biến?
+## 1. When Do You Need a Custom `Spliterator`?
 
-Stream API thường lấy dữ liệu từ Collection, mảng hoặc factory có sẵn:
+The Stream API usually pulls elements from a `Collection`, an array, or built-in factories:
 
 ~~~java
 List<Order> orders = loadOrders();
@@ -12,35 +12,35 @@ long total = orders.stream()
     .count();
 ~~~
 
-Nhưng không phải nguồn dữ liệu nào cũng là Collection. Dữ liệu có thể đến từ một vùng chỉ số trong mảng hoặc bộ nhớ, một cursor đọc dữ liệu theo từng phần, một cấu trúc cây hoặc đồ thị, một bộ sinh giá trị, một iterator do thư viện khác cung cấp, hoặc một nguồn dữ liệu nội bộ cần được chia thành các phần độc lập.
+Not every data source is a `Collection`. Data may come from an index range in an array or buffer, a cursor reading data in chunks, a tree or graph structure, a value generator, an `Iterator` provided by a third-party library, or an internal source that must be partitioned into independent slices.
 
-Trong những trường hợp đó, có thể tạo một Stream từ nguồn tùy biến bằng Spliterator và StreamSupport.
+In those cases, you can build a `Stream` from a custom source using `Spliterator` and `StreamSupport`.
 
-Spliterator mô tả cách **duyệt** và **chia nhỏ** nguồn dữ liệu. Nó cho phép Stream lấy từng phần tử, xử lý toàn bộ phần còn lại hoặc tách nguồn thành các phần nhỏ hơn để xử lý song song. Đây là điểm khác biệt chính so với Iterator: Spliterator có giao thức trySplit() để phân hoạch dữ liệu.
+A `Spliterator` describes how to **traverse** and **partition** a data source. It lets a Stream fetch one element at a time, process all remaining elements, or split the source into smaller parts for parallel processing. That is the main difference from `Iterator`: `Spliterator` defines the `trySplit()` protocol for partitioning data.
 
-Bài Knowledge **“Tạo nguồn Stream tùy biến với Spliterator”** thuộc nhóm **Thực hành**, module **Java 8**. Bài đi từ hợp đồng của Spliterator đến cách tạo Stream bằng StreamSupport, xây dựng Spliterator có kích thước chính xác, chia phần tử cân bằng, khai báo characteristics, dùng primitive specialization, chuyển Iterator thành nguồn Stream, xử lý nguồn mutable bằng late binding và kiểm thử tính đúng đắn của cả sequential lẫn parallel stream.
+The Knowledge article **"Building Custom Stream Sources with Spliterator"** belongs to the **Practice** group, **Java 8** module. It walks from the `Spliterator` contract to creating Streams with `StreamSupport`, building an exact-sized `Spliterator`, balanced splitting, declaring characteristics, primitive specializations, wrapping an `Iterator` as a Stream source, handling mutable sources via late binding, and testing correctness across both sequential and parallel streams.
 
-**Mục tiêu:** có thể tự tạo một nguồn Stream khi JDK chưa cung cấp adapter phù hợp, mô tả đúng đặc tính dữ liệu và chia nguồn an toàn để Stream có thể xử lý song song khi có lợi.
+**Goal:** build a custom Stream source when the JDK has no built-in adapter, describe data characteristics accurately, and partition the source safely so Streams can run in parallel when beneficial.
 
-## 2. Spliterator và StreamSupport phối hợp với nhau như thế nào?
+## 2. How `Spliterator` and `StreamSupport` Work Together
 
-Một pipeline Stream có ba phần:
+A Stream pipeline has three parts:
 
-1. **Source:** nơi cung cấp phần tử.
-2. **Intermediate operations:** các phép biến đổi như filter, map, distinct hoặc sorted.
-3. **Terminal operation:** thao tác bắt đầu duyệt và tạo kết quả như collect, count, sum hoặc forEach.
+1. **Source:** provides elements.
+2. **Intermediate operations:** transformations such as `filter`, `map`, `distinct`, or `sorted`.
+3. **Terminal operation:** triggers traversal and produces a result such as `collect`, `count`, `sum`, or `forEach`.
 
-Spliterator là giao diện mà Stream dùng để lấy phần tử từ source. StreamSupport là utility cấp thấp để tạo Stream từ một Spliterator hoặc từ Supplier cung cấp Spliterator.
+`Spliterator` is the interface a `Stream` uses to pull elements from the source. `StreamSupport` is a low-level utility for creating a `Stream` from a `Spliterator` or from a `Supplier` of a `Spliterator`.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
-Nguồn dữ liệu tùy biến
+Custom data source
         |
         v
    Spliterator
    |          |
-   |          +---- trySplit() -> Spliterator con
+   |          +---- trySplit() -> child Spliterator
    |
    +---- tryAdvance() / forEachRemaining()
         |
@@ -54,10 +54,10 @@ Nguồn dữ liệu tùy biến
  terminal operation
         |
         v
- kết quả
+   result
 ~~~
 
-Tạo Stream tổng quát:
+Creating a general Stream:
 
 ~~~java
 Spliterator<Order> spliterator = createOrderSpliterator();
@@ -66,7 +66,7 @@ Stream<Order> stream =
     StreamSupport.stream(spliterator, false);
 ~~~
 
-Tham số boolean thứ hai quyết định Stream là sequential hay parallel:
+The second `boolean` parameter chooses whether the `Stream` is sequential or parallel:
 
 ~~~java
 Stream<Order> sequential =
@@ -76,7 +76,7 @@ Stream<Order> parallel =
     StreamSupport.stream(createOrderSpliterator(), true);
 ~~~
 
-Với dữ liệu primitive, dùng factory chuyên biệt:
+For primitive data, use the specialized factories:
 
 ~~~java
 IntStream values =
@@ -89,24 +89,24 @@ DoubleStream measurements =
     StreamSupport.doubleStream(createDoubleSpliterator(), false);
 ~~~
 
-Spliterator mô tả cách duyệt và chia nguồn; nó không phải Executor và không quyết định chính sách thread của ứng dụng. Các factory StreamSupport trong Java 8 nhận tham số sequential/parallel, không có tham số Executor. Khi cần kiểm soát partition, thiết kế trySplit(); khi cần kiểm soát execution resource, đó là một quyết định riêng của hệ thống chạy Stream.
+`Spliterator` describes traversal and partitioning; it is not an `Executor` and does not control application thread policies. `StreamSupport` factories in Java 8 accept a sequential/parallel flag, not an `Executor`. Partition control comes from designing `trySplit()`; execution-resource control is a separate concern of the system running the Stream.
 
-## 3. Bốn phương thức cốt lõi
+## 3. Four Core Methods
 
-Một Spliterator tùy biến thường tập trung vào bốn phương thức:
+A custom `Spliterator` usually centers on four methods:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 | --- | --- |
-| tryAdvance(action) | Lấy và chuyển đúng một phần tử cho action; trả true nếu có phần tử |
-| forEachRemaining(action) | Xử lý tuần tự mọi phần tử còn lại |
-| trySplit() | Chia phần dữ liệu còn lại và trả về một Spliterator con, hoặc null nếu không chia được |
-| estimateSize() | Ước lượng số phần tử còn lại |
+| `tryAdvance(action)` | Fetch and pass exactly one element to `action`; return `true` if an element existed |
+| `forEachRemaining(action)` | Process all remaining elements sequentially |
+| `trySplit()` | Split remaining data and return a child `Spliterator`, or `null` if unsplittable |
+| `estimateSize()` | Estimate the number of remaining elements |
 
-Ngoài ra, characteristics() mô tả những thuộc tính mà Stream có thể dùng để chọn cách xử lý phù hợp.
+Additionally, `characteristics()` describes source properties the Stream can use to optimize execution.
 
-### tryAdvance()
+### `tryAdvance()`
 
-tryAdvance() thực hiện một bước duyệt:
+`tryAdvance()` performs one traversal step:
 
 ~~~java
 public boolean tryAdvance(Consumer<? super T> action) {
@@ -122,145 +122,145 @@ public boolean tryAdvance(Consumer<? super T> action) {
 }
 ~~~
 
-Hợp đồng quan trọng:
+Key contract rules:
 
-- Trả true khi lúc bắt đầu lời gọi còn một phần tử và action được gọi với phần tử đó.
-- Trả false khi không còn phần tử.
-- Phần tử đã trả ra không được trả lại lần nữa trong cùng quá trình duyệt.
-- Nếu action ném exception, exception được truyền lại cho caller.
+- Return `true` if an element existed at the start of the call and `action` was invoked with that element.
+- Return `false` when no elements remain.
+- An element already returned must never be returned again in the same traversal.
+- If `action` throws an exception, propagate it to the caller.
 
-Đối với Spliterator có encounter order, phần tử được trả theo đúng thứ tự đó.
+For a `Spliterator` with an encounter order, elements must be yielded in that order.
 
-### forEachRemaining()
+### `forEachRemaining()`
 
-forEachRemaining() xử lý tất cả phần tử còn lại trong thread hiện tại:
+`forEachRemaining()` processes all remaining elements on the current thread:
 
 ~~~java
 public void forEachRemaining(Consumer<? super T> action) {
     Objects.requireNonNull(action, "action");
 
     while (tryAdvance(action)) {
-        // tryAdvance đã chuyển phần tử cho action.
+        // tryAdvance already passed the element to action.
     }
 }
 ~~~
 
-Interface có implementation mặc định dựa trên tryAdvance(). Có thể override nếu nguồn có cách duyệt hàng loạt hiệu quả hơn, chẳng hạn copy một đoạn mảng hoặc đọc liên tục từ buffer.
+The interface provides a default implementation based on `tryAdvance()`. Override it if the source supports faster bulk traversal, such as walking an array slice or reading sequentially from a buffer.
 
-Không gọi forEachRemaining() rồi tiếp tục kỳ vọng Spliterator còn nguyên dữ liệu: thao tác này tiêu thụ toàn bộ phần còn lại.
+Never call `forEachRemaining()` and expect the `Spliterator` to still hold unconsumed elements: it consumes everything remaining.
 
-### trySplit()
+### `trySplit()`
 
-trySplit() là phần quan trọng nhất nếu muốn hỗ trợ parallel stream.
+`trySplit()` is the most important method if parallel streams are to be supported.
 
-Khi có thể chia, phương thức trả về một Spliterator con mô tả một phần dữ liệu; Spliterator hiện tại tiếp tục quản lý phần còn lại. Hai vùng phải không chồng lấn và không bỏ sót phần tử.
+When splittable, it returns a child `Spliterator` covering a slice of elements while the original `Spliterator` retains the remainder. The two partitions must neither overlap nor omit any element.
 
-Nếu có ORDERED, Spliterator được trả về phải chứa một **strict prefix** của encounter order. Ví dụ nguồn [1, 2, 3, 4, 5, 6, 7, 8] có thể chia thành:
+If `ORDERED`, the returned `Spliterator` must contain a **strict prefix** of the encounter order. For example, `[1, 2, 3, 4, 5, 6, 7, 8]` may split into:
 
 ~~~text
-Spliterator con: [1, 2, 3, 4]
-Spliterator gốc: [5, 6, 7, 8]
+Child Spliterator:    [1, 2, 3, 4]
+Original Spliterator: [5, 6, 7, 8]
 ~~~
 
-Chia cân bằng thường giúp parallel processing hiệu quả hơn. Một lần chia không nhất thiết phải đúng một nửa, nhưng chênh lệch lớn hoặc thuật toán chia tốn nhiều thời gian có thể làm mất lợi ích song song.
+Balanced splitting generally improves parallel efficiency. A split does not have to be an exact half, though extreme skew or costly splitting logic can erase parallel speedups.
 
-Nếu không thể chia thêm, trả null. Với nguồn hữu hạn, việc chia lặp lại cuối cùng phải dừng.
+When no further splitting is possible, return `null`. For finite sources, repeated splitting must eventually terminate.
 
-### estimateSize()
+### `estimateSize()`
 
-estimateSize() trả số phần tử còn lại hoặc một ước lượng hữu ích. Nếu nguồn có kích thước chính xác, hãy báo SIZED và trả số còn lại chính xác.
+`estimateSize()` returns the remaining element count or a useful estimate. If the exact size is known, declare `SIZED` and return the exact remaining count.
 
-Nếu kích thước không biết, có thể trả Long.MAX_VALUE. Khi Spliterator báo SIZED, estimateSize() phải phản ánh đúng số phần tử còn lại theo hợp đồng.
+If the size is unknown, return `Long.MAX_VALUE`. When a `Spliterator` declares `SIZED`, `estimateSize()` must reflect the exact remaining count per contract.
 
-Sau một lần split, tổng kích thước hai phần phải phù hợp với kích thước trước khi chia. Nếu có SUBSIZED, cả hai phần và mọi phần được chia tiếp đều phải có kích thước chính xác.
+After a split, the sum of both halves' sizes must match the size before splitting. If `SUBSIZED` is declared, both halves and every recursively split child must also know their exact sizes.
 
-## 4. Characteristics: chỉ khai báo điều mình bảo đảm
+## 4. Characteristics: Declare Only What You Guarantee
 
-characteristics() trả về tập bit flags mô tả nguồn. Các flags phổ biến:
+`characteristics()` returns a bitmask describing the source. Common flags:
 
-| Flag | Ý nghĩa | Chỉ khai báo khi |
+| Flag | Meaning | Declare Only When |
 | --- | --- | --- |
-| ORDERED | Có encounter order xác định | Thứ tự phần tử có ý nghĩa và được bảo đảm |
-| DISTINCT | Không có phần tử trùng nhau | Mỗi giá trị chỉ xuất hiện một lần |
-| SORTED | Phần tử được sắp theo thứ tự xác định | Nguồn thật sự được sắp xếp; getComparator() phản ánh đúng |
-| SIZED | Biết chính xác số phần tử còn lại | estimateSize() luôn chính xác |
-| NONNULL | Không có phần tử null | Nguồn bảo đảm mọi phần tử khác null |
-| IMMUTABLE | Cấu trúc nguồn không thể bị thay đổi | Không thể thêm/xóa phần tử trong khi duyệt |
-| CONCURRENT | Nguồn hỗ trợ cập nhật đồng thời theo hợp đồng | Nguồn có semantics concurrency rõ ràng |
-| SUBSIZED | Mọi Spliterator con đều SIZED và SUBSIZED | trySplit() luôn bảo toàn kích thước chính xác |
+| `ORDERED` | Defined encounter order exists | Element order is meaningful and guaranteed |
+| `DISTINCT` | No duplicate elements | Every element occurs at most once |
+| `SORTED` | Elements follow a defined sort order | Source is genuinely sorted; `getComparator()` matches |
+| `SIZED` | Exact remaining element count is known | `estimateSize()` is always exact |
+| `NONNULL` | No `null` elements | Source guarantees every element is non-null |
+| `IMMUTABLE` | Source structure cannot change | Elements cannot be added/removed during traversal |
+| `CONCURRENT` | Source supports concurrent updates per contract | Source has explicit concurrency semantics |
+| `SUBSIZED` | All child `Spliterator`s are `SIZED` and `SUBSIZED` | `trySplit()` always preserves exact sizes |
 
-Có thể ghép nhiều flags bằng phép OR:
+Combine flags using bitwise OR:
 
 ~~~java
 return ORDERED | DISTINCT | SIZED | NONNULL | IMMUTABLE | SUBSIZED;
 ~~~
 
-**Khai báo sai characteristics nguy hiểm hơn khai báo thiếu.** Stream có thể dùng flags để tối ưu pipeline. Nếu nói SIZED nhưng estimate sai, DISTINCT nhưng có duplicate, hoặc IMMUTABLE trong khi nguồn vẫn bị sửa, kết quả có thể sai hoặc hành vi không còn được bảo đảm.
+**Declaring false characteristics is more dangerous than omitting them.** Streams may optimize pipelines based on flags. Claiming `SIZED` with inaccurate estimates, `DISTINCT` when duplicates exist, or `IMMUTABLE` while the source mutates can produce wrong results or undefined behavior.
 
-### ORDERED và SORTED không giống nhau
+### `ORDERED` and `SORTED` are not the same
 
-ORDERED chỉ nói thứ tự gặp phần tử được xác định. Một danh sách có thứ tự chèn là ORDERED dù chưa được sắp theo giá trị.
+`ORDERED` means encounter order is defined. A list with insertion order is `ORDERED` even if unsorted by value.
 
-SORTED có nghĩa phần tử tuân theo thứ tự sort xác định. Nếu dùng thứ tự tự nhiên, getComparator() phải trả null. Nếu dùng comparator riêng, trả về đúng comparator đó. Nếu không báo SORTED, implementation mặc định của getComparator() ném IllegalStateException.
+`SORTED` means elements adhere to a defined sort order. For natural ordering, `getComparator()` must return `null`. For a custom comparator, return that `Comparator`. If `SORTED` is not declared, the default `getComparator()` implementation throws `IllegalStateException`.
 
-### SIZED và SUBSIZED
+### `SIZED` and `SUBSIZED`
 
-- SIZED: kích thước chính xác của phần còn lại đã biết.
-- SUBSIZED: mọi Spliterator được tạo bởi trySplit(), kể cả chia tiếp nhiều lần, đều có SIZED và SUBSIZED.
+- `SIZED`: exact size of the remaining elements is known.
+- `SUBSIZED`: every `Spliterator` produced by `trySplit()`, across all recursive splits, is also `SIZED` and `SUBSIZED`.
 
-Một nguồn có kích thước chính xác nhưng chia ra các phần mà kích thước không thể tính chính xác có thể báo SIZED mà không báo SUBSIZED.
+A source whose initial total size is known, yet whose splits have sizes that cannot be computed exactly, may declare `SIZED` without `SUBSIZED`.
 
-### IMMUTABLE và CONCURRENT
+### `IMMUTABLE` and `CONCURRENT`
 
-IMMUTABLE nói cấu trúc nguồn không bị thay đổi trong khi duyệt. CONCURRENT nói nguồn có thể chịu được cập nhật đồng thời theo semantics của chính nó.
+`IMMUTABLE` means the source structure cannot be modified during traversal. `CONCURRENT` means the source safely supports concurrent modifications according to its own contract.
 
-Không đánh dấu một ArrayList tùy biến là CONCURRENT chỉ vì nhiều thread cùng đọc nó. Đọc đồng thời và cập nhật đồng thời là hai điều khác nhau. Nếu nguồn mutable không phải concurrent, cần chính sách binding và phát hiện structural interference rõ ràng.
+Never mark a custom `ArrayList` wrapper as `CONCURRENT` merely because multiple threads read it. Concurrent reads and concurrent structural mutation are completely different. For mutable non-concurrent sources, establish clear binding and structural interference detection rules.
 
-## 5. Thiết kế một Spliterator có thể chia hiệu quả
+## 5. Designing a `Spliterator` That Splits Efficiently
 
-Với nguồn dữ liệu có thể đánh số phần tử, một thiết kế đơn giản là giữ hai mốc:
+For indexable data sources, a simple design keeps two bounds:
 
-- current: vị trí phần tử tiếp theo;
-- fence: vị trí kết thúc, không bao gồm fence.
+- `current`: position of the next element;
+- `fence`: exclusive upper bound.
 
-Ví dụ nguồn [start, end):
+Example range `[start, end)`:
 
 ~~~text
 current                         fence
    |                               |
    v                               v
-   [  phần tử còn lại, phần tử cuối  )
+   [  remaining elements, last    )
 ~~~
 
-tryAdvance() lấy current rồi tăng current. trySplit() tính midpoint, tạo Spliterator con cho [current, midpoint), sau đó chuyển current của Spliterator gốc thành midpoint.
+`tryAdvance()` takes `current` and increments `current`. `trySplit()` computes the midpoint, creates a child `Spliterator` for `[current, midpoint)`, and advances the original `Spliterator`'s `current` to `midpoint`.
 
 ~~~text
-Trước khi chia:
+Before split:
 [ current ------------------------- fence )
 
-Sau khi chia:
+After split:
 [ current -------- middle ) [ middle -------- fence )
-  Spliterator con                Spliterator gốc
+  Child Spliterator               Original Spliterator
 ~~~
 
-Đây là cách phù hợp với mảng, vùng chỉ số, dãy số và nguồn có thể phân hoạch theo key/range.
+This design fits arrays, index slices, numeric ranges, and key/range-partitioned sources.
 
-### Những nguyên tắc cần giữ
+### Principles to maintain
 
-1. Không trả cùng một phần tử cho cả hai nhánh.
-2. Không bỏ sót phần tử tại ranh giới split.
-3. Nếu ORDERED, phần con được trả về là prefix.
-4. trySplit() nên rẻ và không phải duyệt toàn bộ nguồn mới chia được.
-5. estimateSize() giảm đúng sau mỗi lần chia.
-6. Chia lặp lại phải kết thúc khi phần còn lại quá nhỏ.
-7. Mỗi Spliterator chỉ được một thread sử dụng tại một thời điểm.
-8. Không chia sẻ cursor mutable giữa các Spliterator con nếu không có cơ chế phân vùng rõ ràng.
+1. Never emit the same element to both branches.
+2. Never skip an element at the split boundary.
+3. If `ORDERED`, return the strict prefix as the child.
+4. `trySplit()` should be cheap and avoid scanning the whole source to split.
+5. `estimateSize()` decreases accurately on every split.
+6. Repeated splitting stops once the remaining slice is too small.
+7. Each `Spliterator` instance is used by at most one thread at a time.
+8. Never share a mutable cursor across child `Spliterator`s without explicit partitioning.
 
-## 6. Ví dụ 1 — xây dựng IntRangeSpliterator hoàn chỉnh
+## 6. Example 1 — Building a Complete `IntRangeSpliterator`
 
-Tệp **IntRangeSpliteratorDemo.java** tạo nguồn số nguyên trong khoảng [startInclusive, endExclusive). Ví dụ dùng Spliterator.OfInt và IntStream để tránh boxing Integer khi duyệt dữ liệu primitive.
+File **`IntRangeSpliteratorDemo.java`** supplies integers over `[startInclusive, endExclusive)`. It implements `Spliterator.OfInt` and `IntStream` to avoid `Integer` boxing when traversing primitive values.
 
-Một chi tiết đáng chú ý: cursor và fence dùng long. Nhờ vậy, có thể biểu diễn cả khoảng int đầy đủ từ Integer.MIN_VALUE đến Integer.MAX_VALUE bằng fence exclusive là Integer.MAX_VALUE + 1 mà không tràn số.
+A subtle detail: `current` and `fence` are `long`. That allows covering the entire `int` domain from `Integer.MIN_VALUE` to `Integer.MAX_VALUE` using an exclusive fence of `Integer.MAX_VALUE + 1` without integer overflow.
 
 ~~~java
 import java.util.*;
@@ -386,21 +386,21 @@ public class IntRangeSpliteratorDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 8:
+Compile and run with JDK 8:
 
 ~~~bash
 javac -encoding UTF-8 IntRangeSpliteratorDemo.java
 java IntRangeSpliteratorDemo
 ~~~
 
-Hoặc dùng JDK mới để kiểm tra source/API tương thích Java 8:
+Or use a modern JDK to verify Java 8 source/API compatibility:
 
 ~~~bash
 javac --release 8 -encoding UTF-8 IntRangeSpliteratorDemo.java
 java IntRangeSpliteratorDemo
 ~~~
 
-**Stdout đã biên dịch và chạy kiểm chứng:**
+**Verified compiled and executed stdout:**
 
 ~~~text
 initialEstimate=10
@@ -416,26 +416,26 @@ sortedComparatorIsNatural=true
 PASS
 ~~~
 
-### Vì sao implementation này đúng?
+### Why is this implementation correct?
 
-- Khoảng dữ liệu dùng fence exclusive, nên mỗi phần tử có đúng một vị trí.
-- tryAdvance() tăng current đúng một lần sau khi lấy phần tử.
-- trySplit() trả prefix từ current đến midpoint, rồi cập nhật current sang midpoint.
-- estimateSize() bằng fence - current, luôn chính xác.
-- Mỗi phần con tiếp tục có cùng quy tắc chia và kích thước chính xác.
-- Dãy số tăng dần, không trùng, không null, không phụ thuộc collection mutable.
-- SORTED dùng thứ tự tự nhiên nên getComparator() trả null.
-- Primitive IntConsumer giúp tránh boxing trong quá trình duyệt số nguyên.
+- The range uses an exclusive fence, giving every element a unique slot.
+- `tryAdvance()` advances `current` exactly once after reading an element.
+- `trySplit()` returns the prefix from `current` to `middle`, then moves `current` to `middle`.
+- `estimateSize()` equals `fence - current`, always exact.
+- Each sub-spliterator preserves the exact same split rules and exact sizing.
+- The sequence is strictly increasing, distinct, non-null, and independent of any mutable collection.
+- `SORTED` uses natural ordering, so `getComparator()` returns `null`.
+- Primitive `IntConsumer` avoids boxing during integer traversal.
 
-Ví dụ cũng kiểm tra cả khoảng int đầy đủ. Tổng số giá trị là 4.294.967.296, lớn hơn giới hạn int; vì vậy cursor và phép tính kích thước phải dùng long.
+The example also tests the full `int` range. Total element count is 4,294,967,296, exceeding `int` range; hence cursors and size arithmetic must use `long`.
 
-## 7. Tạo Stream tổng quát từ Iterator có sẵn
+## 7. Creating General Streams from an Existing `Iterator`
 
-Nếu nguồn đã có Iterator và không cần thuật toán chia tùy biến, không nhất thiết phải tự viết class Spliterator. JDK cung cấp adapter trong Spliterators.
+When a source already exposes an `Iterator` and no custom splitting algorithm is needed, you do not have to write a `Spliterator` class from scratch. The JDK provides adapters in `Spliterators`.
 
-### Kích thước chưa biết
+### Unknown size
 
-Dùng spliteratorUnknownSize():
+Use `spliteratorUnknownSize()`:
 
 ~~~java
 Iterator<String> iterator =
@@ -451,11 +451,11 @@ Stream<String> stream =
     StreamSupport.stream(spliterator, false);
 ~~~
 
-Adapter này không báo SIZED vì số phần tử ban đầu không được cung cấp. estimateSize() trả Long.MAX_VALUE khi kích thước không biết. Nó có thể hỗ trợ chia ở mức giới hạn, nhưng thường không có phân hoạch cân bằng tốt như nguồn có chỉ số hoặc kích thước rõ ràng.
+This adapter does not declare `SIZED` because the initial count is unknown. `estimateSize()` returns `Long.MAX_VALUE` when size is unknown. It supports limited batch splitting, though usually without balanced partitioning like index- or size-aware sources.
 
-### Kích thước đã biết chính xác
+### Exact known size
 
-Nếu biết chính xác số phần tử còn lại, có thể dùng:
+When the exact number of remaining elements is known, use:
 
 ~~~java
 Spliterator<String> spliterator =
@@ -466,11 +466,11 @@ Spliterator<String> spliterator =
     );
 ~~~
 
-Giá trị exactRemainingCount phải đúng với số phần tử mà iterator thực sự còn trả ra. Nếu khai báo sai kích thước, hành vi duyệt và split không còn được bảo đảm.
+`exactRemainingCount` must equal the exact number of elements the iterator will actually yield. Declaring a wrong size invalidates traversal and splitting behavior.
 
-### Ví dụ 2 — adapter cho iterator không biết kích thước
+### Example 2 — Adapter for an unknown-size iterator
 
-Tệp **UnknownSizeIteratorDemo.java** chuyển iterator thành Stream tuần tự, đồng thời xác minh estimateSize() và kết quả.
+File **`UnknownSizeIteratorDemo.java`** turns an iterator into a sequential Stream while verifying `estimateSize()` and output.
 
 ~~~java
 import java.util.*;
@@ -509,7 +509,7 @@ javac --release 8 -encoding UTF-8 UnknownSizeIteratorDemo.java
 java UnknownSizeIteratorDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 estimateBefore=9223372036854775807
@@ -517,13 +517,13 @@ result=[ALPHA, BETA, GAMMA]
 PASS
 ~~~
 
-Nếu nguồn thực tế là một Collection, ưu tiên spliterator() của Collection hoặc Spliterators.spliterator(collection, characteristics). JDK đã biết cấu trúc và chính sách duyệt của các collection chuẩn; tự bọc iterator có thể làm mất thông tin sizing hoặc split hiệu quả mà nguồn gốc đã có.
+If the source is actually a `Collection`, prefer the `Collection`'s own `spliterator()` or `Spliterators.spliterator(collection, characteristics)`. The JDK already knows standard collections' internal structures and traversal policies; wrapping their `Iterator` loses sizing and efficient splitting metadata the source already had.
 
-## 8. Nguồn mutable và late binding
+## 8. Mutable Sources and Late Binding
 
-Với nguồn mutable như ArrayList, có một vấn đề: nếu lấy Spliterator quá sớm, nguồn có thể thay đổi trước lúc Stream bắt đầu duyệt.
+With mutable sources like `ArrayList`, a subtle issue arises: acquiring a `Spliterator` too early risks the source changing before the `Stream` begins traversing.
 
-Một cách giảm cửa sổ interference là dùng overload StreamSupport nhận Supplier:
+One way to narrow the interference window is using the `StreamSupport` overload taking a `Supplier`:
 
 ~~~java
 Stream<T> stream = StreamSupport.stream(
@@ -533,15 +533,15 @@ Stream<T> stream = StreamSupport.stream(
 );
 ~~~
 
-Supplier chỉ tạo Spliterator khi terminal operation bắt đầu traversal. Điều này cho phép các thay đổi được thực hiện **trước khi traversal bắt đầu** được phản ánh trong nguồn.
+The `Supplier` acquires the `Spliterator` only when the terminal operation starts traversal. Modifications made **before traversal begins** are therefore reflected in the stream.
 
-Đặc tính truyền vào StreamSupport phải tương ứng với characteristics của Spliterator mà Supplier trả về. Không khai báo thêm flag mà nguồn không bảo đảm.
+The characteristics passed to `StreamSupport` must match the characteristics of the `Spliterator` returned by the `Supplier`. Never declare extra flags the source does not guarantee.
 
-Late binding không cấp quyền sửa nguồn trong lúc Stream đang chạy. Khi terminal operation đã bắt đầu, không được structurally modify một nguồn không hỗ trợ concurrent modification. Tùy implementation, việc đó có thể gây ConcurrentModificationException hoặc hành vi không xác định.
+Late binding does not grant permission to mutate the source while the `Stream` is running. Once a terminal operation starts, never structurally modify a non-concurrent source. Depending on the implementation, that can trigger `ConcurrentModificationException` or undefined behavior.
 
-### Ví dụ 3 — Supplier tạo Spliterator khi traversal bắt đầu
+### Example 3 — `Supplier` creating the `Spliterator` when traversal begins
 
-Tệp **LateBindingStreamDemo.java** tạo Stream trước, thêm một phần tử vào ArrayList, rồi mới chạy terminal operation. Supplier lấy Spliterator sau khi nguồn đã được cập nhật.
+File **`LateBindingStreamDemo.java`** builds the `Stream` first, appends an element to `ArrayList`, and only then invokes the terminal operation. The `Supplier` retrieves the `Spliterator` after the source was updated.
 
 ~~~java
 import java.util.*;
@@ -578,7 +578,7 @@ javac --release 8 -encoding UTF-8 LateBindingStreamDemo.java
 java LateBindingStreamDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 result=[alpha, beta]
@@ -586,13 +586,13 @@ lateBindingObserved=true
 PASS
 ~~~
 
-ArrayList.spliterator() cung cấp ORDERED, SIZED và SUBSIZED; nó là late-binding và fail-fast. Ví dụ chỉ sửa danh sách trước khi terminal operation bắt đầu. Không thêm/xóa phần tử trong lúc collect đang chạy.
+`ArrayList.spliterator()` provides `ORDERED`, `SIZED`, and `SUBSIZED`; it is late-binding and fail-fast. This example modifies the list only before the terminal operation begins. Never add/remove elements while `collect` is running.
 
-## 9. Khi nào dùng Spliterators.AbstractSpliterator?
+## 9. When to Use `Spliterators.AbstractSpliterator`?
 
-Nếu nguồn không dễ chia cân bằng hoặc bạn chỉ muốn cung cấp logic tryAdvance(), có thể kế thừa Spliterators.AbstractSpliterator<T>.
+When balanced splitting is awkward or you mainly need to implement `tryAdvance()`, extend `Spliterators.AbstractSpliterator<T>`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 Iterator<String> iterator = obtainIterator();
@@ -617,86 +617,86 @@ Spliterator<String> spliterator =
     };
 ~~~
 
-AbstractSpliterator đã cung cấp một implementation trySplit() cho phép một mức parallelism giới hạn. Đây là điểm khởi đầu hữu ích khi việc chia nguồn thủ công khó thực hiện.
+`AbstractSpliterator` already supplies a default `trySplit()` enabling limited parallelism. It is a practical starting point when custom splitting is hard.
 
-Tuy nhiên, implementation mặc định không thay thế một thuật toán chia theo cấu trúc nguồn. Nếu nguồn có thể chia chính xác theo index, range hoặc partition key, một Spliterator chuyên biệt với trySplit() cân bằng thường dễ dự đoán và có hiệu năng tốt hơn.
+However, the default implementation does not replace a structure-aware splitting algorithm. If a source splits cleanly by index, range, or partition key, a dedicated `Spliterator` with balanced `trySplit()` is usually more predictable and faster.
 
-### Chọn cách triển khai nào?
+### Which implementation approach should you choose?
 
-| Nguồn | Cách ưu tiên |
+| Source | Preferred Approach |
 | --- | --- |
-| Collection chuẩn | Dùng source.spliterator() |
-| Mảng | Dùng Arrays.spliterator() |
-| Iterator, không biết size | Spliterators.spliteratorUnknownSize() |
-| Iterator, biết chính xác size | Spliterators.spliterator(iterator, size, flags) |
-| Chỉ cần viết tryAdvance, split khó | Spliterators.AbstractSpliterator |
-| Nguồn có index/range rõ ràng | Spliterator tùy biến với split theo midpoint |
-| Primitive int/long/double | Spliterator.OfInt/OfLong/OfDouble |
-| Nguồn mutable cần lấy dữ liệu muộn | StreamSupport.stream(Supplier, flags, parallel) |
+| Standard `Collection` | Use `source.spliterator()` |
+| Array | Use `Arrays.spliterator()` |
+| `Iterator`, unknown size | `Spliterators.spliteratorUnknownSize()` |
+| `Iterator`, exact known size | `Spliterators.spliterator(iterator, size, flags)` |
+| Only `tryAdvance` needed, hard to split | `Spliterators.AbstractSpliterator` |
+| Clear index/range source | Custom `Spliterator` splitting at midpoint |
+| Primitive `int`/`long`/`double` | `Spliterator.OfInt`/`OfLong`/`OfDouble` |
+| Mutable source needing late acquisition | `StreamSupport.stream(Supplier, flags, parallel)` |
 
-Không tự triển khai Spliterator nếu adapter có sẵn đã mô tả đúng nguồn. Tự viết chỉ có ích khi bạn cần kiểm soát cách duyệt, metadata, late binding hoặc cách chia dữ liệu.
+Do not hand-write a `Spliterator` if a built-in adapter already fits the source accurately. Custom implementations pay off when you need specialized traversal, metadata, late binding, or custom partitioning.
 
-## 10. Parallel stream: Spliterator tốt chưa đủ
+## 10. Parallel Streams: A Good `Spliterator` Is Necessary but Not Sufficient
 
-Parallel stream có thể chia công việc thành nhiều nhánh, nhưng tốc độ phụ thuộc nhiều yếu tố:
+Parallel streams can fan work across branches, yet actual speedup depends on several factors:
 
-- trySplit() có tạo các phần cân bằng không?
-- Việc chia có rẻ hơn chi phí xử lý không?
-- Mỗi phần tử có đủ công việc để bù overhead scheduling không?
-- Nguồn có phải chờ I/O hoặc lock không?
-- Các operation có stateless và non-interfering không?
-- Reduction có associative để ghép kết quả theo nhóm khác nhau không?
+- Does `trySplit()` produce balanced partitions?
+- Is splitting cheaper than per-element work?
+- Does each element involve enough computation to offset scheduling overhead?
+- Is the source blocked on I/O or locks?
+- Are pipeline operations stateless and non-interfering?
+- Is the reduction associative so partial results merge validly?
 
-Một Spliterator không chia được vẫn có thể dùng với Stream tuần tự. Khi tạo parallel stream mà trySplit() liên tục trả null, nguồn không có nhiều cơ hội xử lý song song.
+An unsplittable `Spliterator` still works fine with sequential Streams. When running in parallel, if `trySplit()` repeatedly returns `null`, little parallel execution occurs.
 
-### Phân hoạch cân bằng
+### Balanced partitioning
 
-Nếu có 1.000.000 phần tử, split thành hai phần 500.000 thường thuận lợi hơn chia thành 999.999 và 1 phần. Nếu mỗi lần split phải quét toàn bộ dữ liệu để tìm điểm chia, chi phí phân hoạch có thể lớn hơn lợi ích xử lý song song.
+Given 1,000,000 elements, splitting into two halves of 500,000 is far better than splitting into 999,999 and 1. If every split has to scan the whole dataset to find a split point, splitting overhead can exceed parallel gains.
 
-Nguồn có thể chia bằng index thường rất phù hợp:
+Index-addressable sources fit naturally:
 
-- mảng: chia khoảng chỉ số;
-- range: chia midpoint;
-- cây cân bằng: chia theo subtree;
-- partitioned data: chia theo partition độc lập.
+- arrays: split index ranges;
+- ranges: split at midpoint;
+- balanced trees: split by subtree;
+- partitioned data: split along independent partitions.
 
-Nguồn dạng stream một chiều hoặc socket có thể không chia được. Khi đó parallel stream không tự biến I/O tuần tự thành I/O song song.
+One-way streams or sockets may be unsplittable. Parallel streams cannot automatically turn sequential I/O into parallel I/O.
 
-### Encounter order và terminal operation
+### Encounter order and terminal operations
 
-Nếu Spliterator báo ORDERED, Stream có thể giữ encounter order cho các operation yêu cầu thứ tự. Nhưng forEach() trên parallel stream không bảo đảm thứ tự thực thi.
+If a `Spliterator` declares `ORDERED`, Streams preserve encounter order for order-sensitive operations. However, `forEach()` on a parallel stream does not guarantee execution order.
 
-Nếu cần xuất kết quả theo thứ tự nguồn, dùng forEachOrdered() hoặc terminal operation/collector có semantics giữ encounter order. Trong ví dụ, collect(Collectors.toList()) trên ordered stream cho danh sách theo thứ tự encounter.
+When output must follow source encounter order, use `forEachOrdered()` or a terminal operation/collector that preserves order. In the example, `collect(Collectors.toList())` on an ordered stream produces a list in encounter order.
 
-### Reduction phải phù hợp với parallel execution
+### Reductions must fit parallel execution
 
-Các phép cộng, min, max và kết hợp dữ liệu có tính associative thường dễ chia nhỏ rồi ghép kết quả. Một accumulator có side effect hoặc phép gộp phụ thuộc thứ tự có thể cho kết quả khác khi chạy song song.
+Summation, `min`, `max`, and associative combinations split and merge cleanly. Accumulators with side effects or order-dependent combining can yield different results in parallel.
 
-Không dùng shared mutable ArrayList trong parallel forEach nếu không có cơ chế đồng bộ thích hợp. Ưu tiên collector được thiết kế cho reduction, hoặc tạo accumulator riêng cho từng nhánh.
+Never mutate a shared `ArrayList` in parallel `forEach` without proper synchronization. Prefer collectors built for reduction, or per-branch accumulators.
 
-## 11. Primitive specialization để tránh boxing
+## 11. Primitive Specialization to Avoid Boxing
 
-Nếu nguồn là int, long hoặc double, nên dùng:
+For `int`, `long`, or `double` sources, prefer:
 
-- Spliterator.OfInt với IntConsumer;
-- Spliterator.OfLong với LongConsumer;
-- Spliterator.OfDouble với DoubleConsumer.
+- `Spliterator.OfInt` with `IntConsumer`;
+- `Spliterator.OfLong` with `LongConsumer`;
+- `Spliterator.OfDouble` with `DoubleConsumer`.
 
-Và tạo stream tương ứng bằng:
+And construct the corresponding stream via:
 
-- StreamSupport.intStream(...);
-- StreamSupport.longStream(...);
-- StreamSupport.doubleStream(...).
+- `StreamSupport.intStream(...)`;
+- `StreamSupport.longStream(...)`;
+- `StreamSupport.doubleStream(...)`.
 
-Nếu dùng Spliterator<Integer> cho dãy số lớn, mỗi phần tử có thể cần boxing/unboxing. Primitive specialization giúp tránh overhead đó ở đường duyệt. Đây là lý do ví dụ đầu tiên triển khai Spliterator.OfInt.
+Using `Spliterator<Integer>` over millions of numbers incurs boxing/unboxing per element. Primitive specialization avoids that traversal overhead. That is why Example 1 implements `Spliterator.OfInt`.
 
-Với object như Order, Customer hoặc Event, dùng Spliterator<T> là tự nhiên; không cần cố ép thành primitive.
+For object types like `Order`, `Customer`, or `Event`, `Spliterator<T>` is natural; do not force object models into primitives.
 
-## 12. Quản lý resource khi nguồn là file, socket hoặc cursor
+## 12. Resource Management for File, Socket, or Cursor Sources
 
-Spliterator không kế thừa AutoCloseable. Nếu nó đọc từ BufferedReader, file, socket hoặc database cursor, việc hoàn tất traversal không tự động đóng resource.
+`Spliterator` does not extend `AutoCloseable`. If it reads from a `BufferedReader`, file, socket, or database cursor, completing traversal does not automatically close the underlying resource.
 
-Có thể gắn cleanup vào Stream bằng onClose():
+Attach cleanup to the `Stream` via `onClose()`:
 
 ~~~java
 Stream<String> stream =
@@ -708,41 +708,41 @@ try (Stream<String> managed = stream) {
 }
 ~~~
 
-closeSource() phải đóng tài nguyên và xử lý checked exception phù hợp. Nếu dùng reader/database cursor, có thể để component sở hữu resource quản lý trực tiếp bằng try-with-resources.
+`closeSource()` must close the resource and handle checked exceptions properly. If backed by a reader or database cursor, you can also let the resource-owning component manage it directly with `try-with-resources`.
 
-Không mở connection/file trong mỗi tryAdvance() rồi để chúng không được đóng. Không giữ resource vô hạn nếu terminal operation short-circuit như findFirst() hoặc limit() dừng sớm. Khi nguồn có tài nguyên, đường đóng phải hoạt động cả khi traversal kết thúc bình thường lẫn khi pipeline ném exception.
+Never open a connection/file per `tryAdvance()` and leave it unclosed. Never leave resources open indefinitely if short-circuiting terminal operations like `findFirst()` or `limit()` stop early. Resource cleanup must trigger whether traversal finishes normally or fails with an exception.
 
-## 13. Kiểm thử Spliterator trước khi đưa vào Stream
+## 13. Testing a `Spliterator` Before Putting It in a `Stream`
 
-Một Spliterator tùy biến nên được test trực tiếp, trước khi test pipeline.
+A custom `Spliterator` should be tested directly before testing full pipelines.
 
-### Kiểm thử duyệt tuần tự
+### Sequential traversal tests
 
-- tryAdvance() trả đúng phần tử tiếp theo.
-- Sau phần tử cuối, tryAdvance() trả false.
-- forEachRemaining() chỉ xử lý phần còn lại.
-- Không có phần tử lặp lại hoặc bị bỏ qua.
+- `tryAdvance()` returns the next element accurately.
+- After the last element, `tryAdvance()` returns `false`.
+- `forEachRemaining()` processes only the remaining elements.
+- No elements are duplicated or skipped.
 
-### Kiểm thử chia
+### Splitting tests
 
-- trySplit() trả null khi không còn đủ phần tử để chia.
-- Prefix và phần còn lại không giao nhau.
-- Hợp hai phần tái tạo đúng toàn bộ dữ liệu.
-- Với ORDERED, prefix đứng trước phần còn lại.
-- Tổng estimateSize() của các phần bằng kích thước trước split nếu báo SUBSIZED.
-- Chia lặp lại cuối cùng phải dừng.
+- `trySplit()` returns `null` when too few elements remain to split.
+- Prefix and remainder do not overlap.
+- Combining both parts reconstructs the full dataset.
+- If `ORDERED`, prefix strictly precedes remainder.
+- Sum of `estimateSize()` of all parts equals the pre-split size when `SUBSIZED`.
+- Repeated splitting eventually terminates.
 
-### Kiểm thử characteristics
+### Characteristics tests
 
-- SIZED chỉ khi size chính xác.
-- SUBSIZED chỉ khi mọi split có size chính xác.
-- SORTED phải có comparator đúng.
-- NONNULL, DISTINCT, IMMUTABLE và CONCURRENT phải phản ánh đúng nguồn.
-- Không tự đặt thêm flag chỉ để Stream có vẻ tối ưu hơn.
+- `SIZED` only when size is exact.
+- `SUBSIZED` only when every split has an exact size.
+- `SORTED` provides the matching comparator.
+- `NONNULL`, `DISTINCT`, `IMMUTABLE`, and `CONCURRENT` accurately reflect the source.
+- Never add flags merely hoping the Stream optimizes faster.
 
-### Kiểm thử Stream
+### Stream tests
 
-Chạy cùng một phép toán trên sequential và parallel stream:
+Run the identical operation on sequential and parallel streams:
 
 ~~~java
 long sequentialCount = StreamSupport
@@ -756,176 +756,176 @@ long parallelCount = StreamSupport
     .count();
 ~~~
 
-Với phép toán deterministic và không có interference, kết quả phải tương đương. Tạo Spliterator mới cho mỗi pipeline vì mỗi Spliterator chỉ phục vụ một lần bulk computation.
+For deterministic operations without interference, results must match. Construct a fresh `Spliterator` per pipeline because each `Spliterator` serves one bulk traversal.
 
-Không test concurrency bằng Thread.sleep(). Nếu cần điều khiển thời điểm giữa các thread, dùng CountDownLatch, barrier hoặc cơ chế đồng bộ phù hợp.
+Never test concurrency with `Thread.sleep()`. When coordinating timing across threads, use `CountDownLatch`, barriers, or proper synchronization primitives.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| tryAdvance() không tăng cursor | Trả lại một phần tử vô hạn | Chỉ tiêu thụ mỗi phần tử một lần |
-| trySplit() trả hai vùng chồng lấn | Duplicate trong stream | Tách prefix và remainder không giao nhau |
-| Bỏ sót phần tử ở midpoint | Kết quả thiếu | Xác định rõ range inclusive/exclusive |
-| ORDERED nhưng split không trả prefix | Vi phạm encounter order | Trả strict prefix khi chia |
-| SIZED nhưng estimateSize sai | Stream có thể tối ưu sai | Chỉ báo SIZED khi chính xác |
-| Báo SUBSIZED dù split không chính xác | Sai giả định về kích thước con | Kiểm mọi split và split tiếp |
-| SORTED nhưng comparator không đúng | Sort semantics sai | Trả comparator đúng hoặc bỏ SORTED |
-| Báo NONNULL cho nguồn có null | Stream có thể tối ưu sai | Chỉ báo khi nguồn bảo đảm |
-| Báo IMMUTABLE cho list có thể sửa | Interference không được mô tả đúng | Dùng late-binding/fail-fast hoặc source phù hợp |
-| Dùng CONCURRENT cho mọi truy cập đa luồng | Nhầm read concurrency với concurrent mutation | Chỉ báo khi nguồn hỗ trợ cập nhật đồng thời |
-| Chia quá mất cân bằng | Parallel stream chậm | Split theo range/partition cân bằng |
-| trySplit() quét toàn bộ nguồn mỗi lần | Chi phí chia quá cao | Chia bằng index/metadata nếu có |
-| Dùng iterator unknown-size cho dữ liệu lớn cần parallel | Khả năng chia và sizing hạn chế | Viết Spliterator theo cấu trúc nguồn |
-| Chia sẻ cùng một Spliterator cho nhiều thread | Cursor race, mất/nhân phần tử | Mỗi instance chỉ một thread tại một thời điểm |
-| Sửa nguồn trong lúc Stream chạy | CME hoặc kết quả không xác định | Không interference; dùng concurrent source khi phù hợp |
-| Dùng lại Stream đã terminal | IllegalStateException hoặc hành vi không hợp lệ | Tạo Stream mới từ nguồn |
-| Không đóng resource-backed stream | Rò rỉ file/socket/cursor | Gắn onClose và dùng try-with-resources |
-| Dùng boxing cho primitive stream lớn | Tăng allocation/CPU | OfInt/OfLong/OfDouble |
-| Nghĩ parallel luôn nhanh hơn | Overhead có thể lớn hơn công việc | Benchmark với dữ liệu và workload thực tế |
+| `tryAdvance()` fails to advance cursor | Yields the same element forever | Consume each element exactly once |
+| `trySplit()` returns overlapping ranges | Duplicate elements in stream | Split prefix and remainder disjointly |
+| Skipping an element at the midpoint | Missing results | Define inclusive/exclusive bounds clearly |
+| `ORDERED` yet split does not return prefix | Violates encounter order | Return strict prefix on split |
+| `SIZED` with inaccurate `estimateSize` | Stream may mis-optimize | Declare `SIZED` only when exact |
+| Declaring `SUBSIZED` when sub-splits are inexact | Breaks child-size assumptions | Verify every split and recursive split |
+| `SORTED` with wrong comparator | Broken sort semantics | Return exact comparator or omit `SORTED` |
+| Declaring `NONNULL` for nullable source | Stream may optimize unsafely | Declare only when guaranteed |
+| Declaring `IMMUTABLE` on mutable list | Interference not accounted for | Use late binding/fail-fast or immutable source |
+| Using `CONCURRENT` for multi-threaded reads | Confuses read concurrency with concurrent mutation | Declare only when concurrent mutation is supported |
+| Severely unbalanced splits | Slow parallel streams | Split evenly by range/partition |
+| `trySplit()` scans entire source every call | Split cost exceeds benefit | Split by index/metadata if available |
+| Using unknown-size iterator for large parallel workloads | Poor splitting and sizing | Implement a structure-aware `Spliterator` |
+| Sharing one `Spliterator` across threads | Cursor races, lost/duplicated items | One thread per instance at a time |
+| Modifying source while Stream runs | `CME` or undefined behavior | Avoid interference; use concurrent sources where suitable |
+| Reusing a Stream after a terminal operation | `IllegalStateException` or invalid state | Create a new Stream from the source |
+| Not closing resource-backed streams | File/socket/cursor leaks | Attach `onClose` and use `try-with-resources` |
+| Boxing large primitive streams | Extra allocations/CPU | Use `OfInt`/`OfLong`/`OfDouble` |
+| Assuming parallel is always faster | Overhead can outweigh work | Benchmark with realistic data and workloads |
 
-## 15. Bài tập thực hành có đáp án
+## 15. Practice Exercises with Answers
 
-### Bài 1 — mục đích của Spliterator
+### Exercise 1 — Purpose of `Spliterator`
 
-**Đề:** Spliterator khác Iterator ở khả năng quan trọng nào?
+**Prompt:** What key capability distinguishes `Spliterator` from `Iterator`?
 
-**Đáp án:** Spliterator có trySplit() để phân hoạch phần dữ liệu còn lại, ngoài việc duyệt từng phần tử. Điều này hỗ trợ parallel stream.
+**Answer:** `Spliterator` provides `trySplit()` to partition remaining elements, in addition to element-by-element traversal. This enables parallel streams.
 
-### Bài 2 — tryAdvance
+### Exercise 2 — `tryAdvance`
 
-**Đề:** Khi không còn phần tử, tryAdvance() phải trả gì?
+**Prompt:** When no elements remain, what must `tryAdvance()` return?
 
-**Đáp án:** false. Nếu có phần tử, action nhận một phần tử và phương thức trả true.
+**Answer:** `false`. If an element exists, `action` receives one element and the method returns `true`.
 
-### Bài 3 — trySplit
+### Exercise 3 — `trySplit`
 
-**Đề:** Một nguồn ORDERED có encounter order [A, B, C, D]. Nếu trySplit() trả [C, D], có hợp lệ không?
+**Prompt:** An `ORDERED` source has encounter order `[A, B, C, D]`. If `trySplit()` returns `[C, D]`, is that valid?
 
-**Đáp án:** Không theo hợp đồng prefix của ORDERED. Phần được trả về phải là strict prefix, ví dụ [A, B].
+**Answer:** No under the `ORDERED` prefix contract. The returned slice must be a strict prefix, such as `[A, B]`.
 
-### Bài 4 — kích thước
+### Exercise 4 — Sizing
 
-**Đề:** estimateSize() trả một con số phỏng đoán. Có thể báo SIZED không?
+**Prompt:** `estimateSize()` returns an approximate guess. May `SIZED` be declared?
 
-**Đáp án:** Không. SIZED yêu cầu kích thước chính xác.
+**Answer:** No. `SIZED` requires an exact count.
 
-### Bài 5 — SUBSIZED
+### Exercise 5 — `SUBSIZED`
 
-**Đề:** Một Spliterator báo SIZED. Có bắt buộc báo SUBSIZED không?
+**Prompt:** A `Spliterator` declares `SIZED`. Must it also declare `SUBSIZED`?
 
-**Đáp án:** Không. SUBSIZED còn yêu cầu mọi Spliterator con được tạo bởi split đều có kích thước chính xác.
+**Answer:** No. `SUBSIZED` additionally requires every child `Spliterator` produced by splitting to know its exact size.
 
-### Bài 6 — SORTED
+### Exercise 6 — `SORTED`
 
-**Đề:** Một Spliterator chứa số nguyên theo thứ tự tăng tự nhiên. getComparator() trả gì khi báo SORTED?
+**Prompt:** A `Spliterator` holds integers in natural ascending order. What does `getComparator()` return when `SORTED` is declared?
 
-**Đáp án:** null, biểu thị thứ tự tự nhiên.
+**Answer:** `null`, indicating natural ordering.
 
-### Bài 7 — primitive
+### Exercise 7 — Primitives
 
-**Đề:** Nguồn chứa hàng triệu int. Nên triển khai Spliterator<Integer> hay OfInt?
+**Prompt:** A source produces millions of `int`s. Should you implement `Spliterator<Integer>` or `OfInt`?
 
-**Đáp án:** OfInt giúp tránh boxing trong đường duyệt primitive.
+**Answer:** `OfInt` avoids boxing overhead along the primitive traversal path.
 
-### Bài 8 — iterator unknown size
+### Exercise 8 — Unknown-size iterator
 
-**Đề:** Iterator không biết trước số phần tử. Adapter nào có sẵn?
+**Prompt:** An `Iterator` has an unknown element count. Which built-in adapter fits?
 
-**Đáp án:** Spliterators.spliteratorUnknownSize(iterator, characteristics).
+**Answer:** `Spliterators.spliteratorUnknownSize(iterator, characteristics)`.
 
-### Bài 9 — late binding
+### Exercise 9 — Late binding
 
-**Đề:** Muốn lấy Spliterator khi terminal operation bắt đầu, dùng factory nào?
+**Prompt:** You want to acquire the `Spliterator` only when the terminal operation starts. Which factory do you use?
 
-**Đáp án:** StreamSupport.stream(Supplier, characteristics, parallel).
+**Answer:** `StreamSupport.stream(Supplier, characteristics, parallel)`.
 
-### Bài 10 — source interference
+### Exercise 10 — Source interference
 
-**Đề:** Có thể thêm phần tử vào ArrayList trong khi parallel stream đang duyệt không?
+**Prompt:** Can you add elements to an `ArrayList` while a parallel stream is traversing it?
 
-**Đáp án:** Không. Nguồn mutable không concurrent không được structurally modify trong traversal.
+**Answer:** No. Non-concurrent mutable sources must not be structurally modified during traversal.
 
-### Bài 11 — thread safety
+### Exercise 11 — Thread safety
 
-**Đề:** Có thể gọi tryAdvance() đồng thời trên cùng một Spliterator từ hai thread không?
+**Prompt:** Can two threads call `tryAdvance()` concurrently on the same `Spliterator`?
 
-**Đáp án:** Không. Mỗi instance chỉ nên được một thread sử dụng tại một thời điểm. Chia bằng trySplit() rồi chuyển các instance con cho thread khác.
+**Answer:** No. Each instance must be used by only one thread at a time. Split via `trySplit()` and hand child instances to other threads.
 
-### Bài 12 — parallel order
+### Exercise 12 — Parallel ordering
 
-**Đề:** Parallel stream dùng forEach() có bảo đảm thứ tự encounter không?
+**Prompt:** Does `forEach()` on a parallel stream guarantee encounter order?
 
-**Đáp án:** Không. Nếu cần xử lý theo encounter order, dùng forEachOrdered() hoặc collector giữ thứ tự.
+**Answer:** No. When encounter-order processing is needed, use `forEachOrdered()` or an order-preserving collector.
 
-### Bài 13 — AbstractSpliterator
+### Exercise 13 — `AbstractSpliterator`
 
-**Đề:** Khi nào AbstractSpliterator hữu ích?
+**Prompt:** When is `AbstractSpliterator` useful?
 
-**Đáp án:** Khi có thể triển khai tryAdvance() nhưng thuật toán chia nguồn tùy biến khó thực hiện; implementation mặc định cung cấp một mức splitting giới hạn.
+**Answer:** When you can implement `tryAdvance()` easily while custom splitting is hard; its default implementation offers limited splitting.
 
-### Bài 14 — resource
+### Exercise 14 — Resources
 
-**Đề:** Spliterator đọc file có tự đóng BufferedReader khi stream kết thúc không?
+**Prompt:** Does a file-reading `Spliterator` close its `BufferedReader` automatically when the stream ends?
 
-**Đáp án:** Không. Gắn cleanup bằng onClose() và đóng Stream bằng try-with-resources hoặc để owner quản lý resource.
+**Answer:** No. Attach cleanup with `onClose()` and close the `Stream` with `try-with-resources`, or let the resource owner manage it.
 
-### Bài 15 — parallel performance
+### Exercise 15 — Parallel performance
 
-**Đề:** trySplit() trả hai phần đúng nhưng chia rất chậm. Parallel stream có chắc nhanh không?
+**Prompt:** `trySplit()` splits accurately into two halves, yet splitting is very slow. Will a parallel stream necessarily be faster?
 
-**Đáp án:** Không. Chi phí chia, scheduling và mất cân bằng có thể lớn hơn lợi ích song song. Hãy đo workload thực tế.
+**Answer:** No. Splitting overhead, scheduling, and imbalance can outweigh parallel speedups. Measure on realistic workloads.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-**1.** Spliterator thuộc package nào? — java.util.
+**1.** Which package contains `Spliterator`? — `java.util`.
 
-**2.** StreamSupport thuộc package nào? — java.util.stream.
+**2.** Which package contains `StreamSupport`? — `java.util.stream`.
 
-**3.** Phương thức lấy một phần tử là gì? — tryAdvance().
+**3.** Which method consumes one element? — `tryAdvance()`.
 
-**4.** Phương thức chia nguồn là gì? — trySplit().
+**4.** Which method partitions the source? — `trySplit()`.
 
-**5.** Khi không chia được, trySplit() trả gì? — null.
+**5.** When unsplittable, what does `trySplit()` return? — `null`.
 
-**6.** estimateSize() biểu diễn gì? — Ước lượng số phần tử còn lại.
+**6.** What does `estimateSize()` represent? — Estimated count of remaining elements.
 
-**7.** SIZED có nghĩa gì? — Kích thước chính xác đã biết.
+**7.** What does `SIZED` mean? — Exact remaining size is known.
 
-**8.** SUBSIZED có nghĩa gì? — Mọi phần được split tiếp đều có size chính xác.
+**8.** What does `SUBSIZED` mean? — Every recursively split part also knows its exact size.
 
-**9.** ORDERED yêu cầu gì khi split? — Phần trả về là strict prefix.
+**9.** What does `ORDERED` require on split? — Returned slice is a strict prefix.
 
-**10.** SORTED với natural order trả comparator nào? — null.
+**10.** What comparator does `SORTED` with natural ordering return? — `null`.
 
-**11.** NONNULL bảo đảm điều gì? — Không có phần tử null.
+**11.** What does `NONNULL` guarantee? — No `null` elements.
 
-**12.** IMMUTABLE mô tả gì? — Cấu trúc nguồn không thể bị thay đổi.
+**12.** What does `IMMUTABLE` describe? — The source structure cannot change.
 
-**13.** CONCURRENT có nghĩa gì? — Nguồn hỗ trợ cập nhật đồng thời theo hợp đồng.
+**13.** What does `CONCURRENT` mean? — The source supports concurrent updates per contract.
 
-**14.** Spliterator có thread-safe mặc định không? — Không.
+**14.** Is a `Spliterator` thread-safe by default? — No.
 
-**15.** Dùng API nào để tạo Stream từ Spliterator? — StreamSupport.stream().
+**15.** Which API creates a `Stream` from a `Spliterator`? — `StreamSupport.stream()`.
 
-**16.** Dùng API nào cho nguồn int? — StreamSupport.intStream().
+**16.** Which API is for an `int` source? — `StreamSupport.intStream()`.
 
-**17.** Adapter cho Iterator không biết size? — Spliterators.spliteratorUnknownSize().
+**17.** Adapter for an unknown-size `Iterator`? — `Spliterators.spliteratorUnknownSize()`.
 
-**18.** Factory nào hỗ trợ late binding? — StreamSupport.stream(Supplier, characteristics, parallel).
+**18.** Which factory supports late binding? — `StreamSupport.stream(Supplier, characteristics, parallel)`.
 
-**19.** Một Stream có thể được terminal nhiều lần không? — Không; tạo stream mới cho lần duyệt mới.
+**19.** Can a `Stream` execute multiple terminal operations? — No; create a new stream for a new traversal.
 
-**20.** Spliterator có tự đóng file/socket không? — Không; resource phải được quản lý riêng.
+**20.** Does `Spliterator` close files or sockets automatically? — No; resources must be managed explicitly.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 8 — Spliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterator.html) — hợp đồng tryAdvance, trySplit, estimateSize, characteristics và primitive specialization.
-- [Java SE 8 — StreamSupport](https://docs.oracle.com/javase/8/docs/api/java/util/stream/StreamSupport.html) — tạo Stream/IntStream từ Spliterator hoặc Supplier.
-- [Java SE 8 — Spliterators](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterators.html) — adapter cho Collection, Iterator, unknown size và AbstractSpliterator.
-- [Java SE 8 — Spliterators.AbstractSpliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterators.AbstractSpliterator.html) — hỗ trợ triển khai tryAdvance với limited splitting.
-- [Java SE 8 — Stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html) — source, pipeline, laziness, sequential và parallel semantics.
-- [Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html) — xác nhận các hợp đồng Spliterator tiếp tục hiện hành.
-- [Java SE 26 — StreamSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/StreamSupport.html) — factory Stream từ Spliterator và Supplier ở JDK hiện tại.
+- [Java SE 8 — Spliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterator.html) — contracts for `tryAdvance`, `trySplit`, `estimateSize`, characteristics, and primitive specializations.
+- [Java SE 8 — StreamSupport](https://docs.oracle.com/javase/8/docs/api/java/util/stream/StreamSupport.html) — creating `Stream`/`IntStream` from a `Spliterator` or `Supplier`.
+- [Java SE 8 — Spliterators](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterators.html) — adapters for `Collection`, `Iterator`, unknown size, and `AbstractSpliterator`.
+- [Java SE 8 — Spliterators.AbstractSpliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterators.AbstractSpliterator.html) — support for implementing `tryAdvance` with limited splitting.
+- [Java SE 8 — Stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html) — sources, pipelines, laziness, sequential and parallel semantics.
+- [Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html) — confirms `Spliterator` contracts remain current.
+- [Java SE 26 — StreamSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/StreamSupport.html) — `Stream` factories from `Spliterator` and `Supplier` in current JDKs.
 
-**Ghi nhớ:** Spliterator là hợp đồng duyệt và phân hoạch nguồn; StreamSupport kết nối hợp đồng đó với Stream API. tryAdvance() tiêu thụ một phần tử, trySplit() chia phần còn lại không chồng lấn, estimateSize() phải chính xác khi báo SIZED và characteristics chỉ được khai báo khi nguồn bảo đảm. Với nguồn có thể chia theo index/range, hãy ưu tiên split cân bằng; với Iterator, dùng adapter có sẵn nếu đủ. Dùng Supplier-based StreamSupport để late-bind nguồn mutable trước khi traversal bắt đầu, tránh sửa nguồn trong lúc stream đang chạy, và dùng OfInt/OfLong/OfDouble cho dữ liệu primitive. Parallel chỉ có lợi khi việc chia và xử lý thực sự hiệu quả.
+**Key takeaway:** `Spliterator` is the source traversal and partitioning contract; `StreamSupport` bridges that contract to the Stream API. `tryAdvance()` consumes one element, `trySplit()` splits remaining elements without overlap, `estimateSize()` must be exact when `SIZED` is declared, and characteristics must be declared only when guaranteed by the source. For index/range-splittable sources, prefer balanced splits; for `Iterator`s, use built-in adapters when sufficient. Use `Supplier`-based `StreamSupport` to late-bind mutable sources before traversal starts, avoid mutating sources during traversal, and use `OfInt`/`OfLong`/`OfDouble` for primitives. Parallelism helps only when both splitting and per-element processing are genuinely efficient.

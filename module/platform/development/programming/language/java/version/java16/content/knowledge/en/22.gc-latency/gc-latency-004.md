@@ -1,25 +1,25 @@
-# Phân biệt mục tiêu pause thấp với bảo đảm độ trễ toàn ứng dụng
+# Distinguishing Low-Pause Goals from Application-Wide Latency Guarantees
 
-Một GC pause ngắn không đồng nghĩa mọi request của ứng dụng đều có độ trễ thấp. GC pause là khoảng thời gian garbage collector tạm dừng các luồng ứng dụng trong một số pha; độ trễ end-to-end còn bao gồm thời gian chờ hàng đợi, xử lý nghiệp vụ, lập lịch CPU, lock, I/O và dịch vụ bên ngoài. Vì vậy, `-XX:MaxGCPauseMillis` là mục tiêu để JVM tối ưu hành vi GC, không phải cam kết rằng request luôn hoàn tất dưới một ngưỡng thời gian.
+A short GC pause does not mean every application request has low latency. A GC pause is the time a garbage collector pauses application threads during certain phases; end-to-end latency also includes queue wait time, business logic processing, CPU scheduling, locks, I/O, and external services. Therefore, `-XX:MaxGCPauseMillis` is a target for the JVM to optimize GC behavior, not a guarantee that requests always complete under a time threshold.
 
-Khi đặt mục tiêu latency, cần đo cả pause của GC và phân phối độ trễ của request, đặc biệt p95, p99 và p99.9. Một collector hướng tới pause thấp có thể giảm thời gian dừng ứng dụng, nhưng vẫn cần CPU và bộ nhớ để chạy các pha concurrent; nếu hệ thống thiếu tài nguyên hoặc allocation rate quá cao, ứng dụng vẫn có thể chậm hoặc bị allocation stall.
+When setting latency targets, measure both GC pauses and the request latency distribution, especially p95, p99, and p99.9. A low-pause collector can reduce application pause times, but it still requires CPU and memory to run concurrent phases; if the system lacks resources or the allocation rate is too high, the application can still slow down or suffer allocation stalls.
 
-Bài học thuộc chương **GC và độ trễ** của module **JAVA_VERSION_JAVA16**. Các nguyên tắc về G1 pause goal, collector concurrent và đo latency vẫn áp dụng trong JDK hiện đại. Nội dung tập trung vào cách diễn giải đúng mục tiêu pause, xác định giới hạn của GC và đo hiệu năng ứng dụng; không xem một tùy chọn GC là bảo đảm SLA.
+This lesson belongs to the **GC and Latency** chapter of module **JAVA_VERSION_JAVA16**. The principles regarding G1 pause goals, concurrent collectors, and latency measurement continue to apply in modern JDKs. The content focuses on how to correctly interpret pause goals, identify GC limits, and measure application performance; do not treat a GC option as an SLA guarantee.
 
-## 1. GC pause và request latency là hai số đo khác nhau
+## 1. GC Pauses and Request Latency Are Two Different Measurements
 
-**GC pause** là khoảng thời gian một pha GC dừng các luồng ứng dụng (stop-the-world). Trong khoảng dừng đó, các luồng Java không tiếp tục thực thi code nghiệp vụ. Tùy collector, một số pha GC khác có thể chạy concurrent trong lúc ứng dụng tiếp tục hoạt động.
+**GC pause** is the duration a GC phase stops application threads (stop-the-world). During that pause, Java threads do not continue executing business code. Depending on the collector, other GC phases may run concurrently while the application continues operating.
 
-**Request latency** là thời gian từ lúc request được nhận tới lúc kết quả được trả về. Nó có thể bao gồm:
+**Request latency** is the time from when a request is received until the response is returned. It can include:
 
-- Thời gian request nằm trong queue trước khi worker xử lý.
-- Thời gian thực thi code ứng dụng.
-- Thời gian chờ lock, thread pool hoặc tài nguyên dùng chung.
-- Thời gian chờ database, filesystem, network hoặc dịch vụ khác.
-- Thời gian ứng dụng bị dừng bởi GC pause hoặc một safepoint khác.
-- Thời gian bị ảnh hưởng bởi CPU scheduling, throttling hoặc memory pressure.
+- Time the request sits in a queue before a worker processes it.
+- Time executing application code.
+- Time waiting on locks, thread pools, or shared resources.
+- Time waiting on databases, filesystems, networks, or other services.
+- Time the application is paused by a GC pause or another safepoint.
+- Time affected by CPU scheduling, throttling, or memory pressure.
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
 Request latency
@@ -30,233 +30,233 @@ Request latency
   + time affected by GC and safepoints
 ```
 
-Đây là mô hình phân tích, không phải công thức cộng các trường log một cách máy móc. Các khoảng thời gian có thể chồng lấp, nhất là khi request chờ I/O trong lúc GC chạy concurrent.
+This is an analytical model, not a formula for mechanically summing log fields. Intervals can overlap, especially when requests wait on I/O while GC runs concurrently.
 
-Ví dụ: GC pause lớn nhất trong một cửa sổ đo là 30 ms, nhưng p99 request latency là 900 ms. Điều đó không mâu thuẫn. Phần lớn độ trễ có thể đến từ queue, database hoặc CPU contention; GC pause chỉ là một thành phần nhỏ.
+Example: the largest GC pause in a measurement window is 30 ms, yet p99 request latency is 900 ms. There is no contradiction. Most of the latency may come from queues, databases, or CPU contention; GC pauses are only a small component.
 
-## 2. Mục tiêu pause của G1 không phải hard limit
+## 2. G1's Pause Goal Is Not a Hard Limit
 
-G1 là collector mặc định trong nhiều cấu hình HotSpot hiện đại. Có thể đặt mục tiêu pause bằng:
+G1 is the default collector in many modern HotSpot configurations. You can set a pause goal with:
 
 ```bash
 java -XX:MaxGCPauseMillis=100 -jar service.jar
 ```
 
-`-XX:MaxGCPauseMillis` yêu cầu G1 cố gắng giữ thời gian pause ở gần mục tiêu đã đặt. JVM dùng mục tiêu này trong các quyết định ergonomics, ví dụ điều chỉnh kích thước young generation và lượng công việc đưa vào collection set.
+`-XX:MaxGCPauseMillis` asks G1 to try to keep pause times near the specified target. The JVM uses this goal in ergonomics decisions, such as adjusting young generation size and the amount of work placed into the collection set.
 
-Điều cần nhớ:
+Points to remember:
 
-- Đây là mục tiêu tối ưu, không phải hard deadline.
-- G1 có thể vượt mục tiêu nếu trạng thái heap, tốc độ cấp phát hoặc công việc cần thực hiện không cho phép đáp ứng.
-- Đặt mục tiêu quá thấp có thể khiến G1 thu nhỏ lượng công việc mỗi lần pause và thực hiện GC thường xuyên hơn.
-- GC thường xuyên hơn có thể làm tăng overhead và giảm throughput.
-- Mục tiêu pause không kiểm soát thời gian database, network, lock hoặc queue.
+- This is an optimization goal, not a hard deadline.
+- G1 may exceed the target if heap state, allocation rate, or required work does not allow meeting it.
+- Setting the target too low can cause G1 to shrink the work per pause and perform GC more frequently.
+- More frequent GCs can increase overhead and reduce throughput.
+- The pause goal does not control database, network, lock, or queue times.
 
-Ví dụ, đặt mục tiêu 50 ms không có nghĩa mọi GC pause đều nhỏ hơn hoặc bằng 50 ms, càng không có nghĩa mọi HTTP request hoàn tất trong 50 ms. Hãy xem đây là một tín hiệu cho thuật toán điều chỉnh GC, sau đó kiểm tra kết quả qua log và latency thực tế.
+For example, setting a 50 ms goal does not mean every GC pause is less than or equal to 50 ms, let alone that every HTTP request completes within 50 ms. Treat this as a hint to the GC tuning algorithm, then verify results via logs and actual latency.
 
-## 3. Pause ngắn không có nghĩa GC không tiêu thụ tài nguyên
+## 3. Short Pauses Do Not Mean GC Consumes Zero Resources
 
-Các collector concurrent thực hiện một phần công việc trong khi ứng dụng vẫn chạy. Điều này giúp giảm thời gian stop-the-world, nhưng công việc GC vẫn sử dụng CPU và bộ nhớ.
+Concurrent collectors perform part of their work while the application is still running. This reduces stop-the-world time, but GC work still uses CPU and memory.
 
-Nếu GC cạnh tranh CPU với ứng dụng:
+If GC competes with the application for CPU:
 
-- Worker có thể nhận ít CPU time hơn.
-- Queue request có thể tăng dù pause rất ngắn.
-- Pha concurrent kéo dài hơn khi CPU bị giới hạn.
-- Ứng dụng có thể phải chờ khi tốc độ cấp phát vượt khả năng cấp phát an toàn tại thời điểm đó.
+- Workers may receive less CPU time.
+- Request queues may grow even when pauses are very short.
+- Concurrent phases lengthen when CPU is constrained.
+- The application may have to wait when the allocation rate exceeds the safe allocation capacity at that moment.
 
-Với collector concurrent, cần phân biệt **pause time** với **thời gian hoàn thành chu kỳ GC**. Một chu kỳ có thể kéo dài nhiều trăm mili giây hoặc lâu hơn nhưng chỉ có một số pause ngắn; trong suốt chu kỳ đó, GC vẫn dùng tài nguyên và có thể ảnh hưởng throughput.
+With concurrent collectors, distinguish **pause time** from **GC cycle completion time**. A cycle may span several hundred milliseconds or longer while having only a few short pauses; throughout that cycle, GC continues consuming resources and can affect throughput.
 
-## 4. ZGC hướng tới pause thấp nhưng không bảo đảm end-to-end latency
+## 4. ZGC Targets Low Pauses but Does Not Guarantee End-to-End Latency
 
-ZGC là collector concurrent, được đưa vào production từ JDK 15. Nó được thiết kế để giữ các pause của GC rất ngắn và ít phụ thuộc vào dung lượng heap. Đây là lựa chọn đáng cân nhắc cho ứng dụng có yêu cầu latency chặt chẽ, nhưng không loại bỏ mọi nguồn gây chậm.
+ZGC is a concurrent collector made production-ready in JDK 15. It is designed to keep GC pauses very short and largely independent of heap size. It is worth considering for applications with tight latency requirements, though it does not eliminate every source of slowness.
 
-Ví dụ chọn ZGC trên JDK hiện đại:
+Example selecting ZGC on modern JDKs:
 
 ```bash
 java -XX:+UseZGC -jar service.jar
 ```
 
-Trên các JDK mới, ZGC có chế độ generational; hãy dùng tài liệu của đúng phiên bản JDK để xác định chế độ và tùy chọn đang có. Không sao chép cờ thử nghiệm hoặc tùy chọn của một bản JDK cũ sang môi trường mới mà không kiểm tra hỗ trợ.
+On newer JDKs, ZGC has generational mode; consult the documentation for your exact JDK version to determine available modes and options. Do not copy experimental flags or options from an older JDK release to a new environment without checking support.
 
-Ngay cả khi pause rất ngắn, ứng dụng vẫn có thể gặp:
+Even with very short pauses, an application can still encounter:
 
-- **Allocation stall:** luồng ứng dụng phải chờ khi cần cấp phát nhưng GC chưa thu hồi hoặc tái sử dụng được vùng nhớ kịp thời.
-- **CPU contention:** các pha concurrent của GC cạnh tranh CPU với worker.
-- **Memory pressure:** hệ điều hành hoặc container thiếu RAM, dẫn đến reclaim, paging hoặc throttling.
-- **Application bottleneck:** database, network, lock, queue hoặc code nghiệp vụ chậm.
+- **Allocation stalls:** application threads must wait when needing to allocate but GC has not reclaimed or reused memory in time.
+- **CPU contention:** concurrent GC phases compete for CPU with workers.
+- **Memory pressure:** the operating system or container lacks RAM, leading to reclaim, paging, or throttling.
+- **Application bottlenecks:** slow databases, networks, locks, queues, or business logic.
 
-ZGC giảm một nguồn gây dừng ứng dụng; nó không đặt giới hạn cho tổng thời gian request.
+ZGC reduces one source of application pauses; it does not place a bound on total request duration.
 
-## 5. So sánh mục tiêu của collector với SLO ứng dụng
+## 5. Comparing Collector Goals with Application SLOs
 
-| Chỉ số hoặc mục tiêu | Đo điều gì? | Có bảo đảm request latency không? |
+| Metric or Goal | What Does It Measure? | Does It Guarantee Request Latency? |
 | --- | --- | --- |
-| G1 `MaxGCPauseMillis` | Mục tiêu pause để G1 điều chỉnh hoạt động GC | Không |
-| GC pause duration | Thời gian một pha GC dừng ứng dụng | Không |
-| Concurrent GC cycle duration | Thời gian hoàn thành các pha GC concurrent | Không |
-| Allocation rate | Tốc độ ứng dụng tạo object | Không |
-| Request p95/p99/p99.9 | Phân phối độ trễ request thực tế | Là số đo trực tiếp để đánh giá SLO |
-| Timeout/error rate | Tỷ lệ request không hoàn tất đúng hạn | Là số đo trực tiếp về chất lượng dịch vụ |
+| G1 `MaxGCPauseMillis` | Pause target for G1 to adjust GC behavior | No |
+| GC pause duration | Time a GC phase pauses the application | No |
+| Concurrent GC cycle duration | Time to complete concurrent GC phases | No |
+| Allocation rate | Speed at which the application creates objects | No |
+| Request p95/p99/p99.9 | Actual request latency distribution | Direct measurement for evaluating SLOs |
+| Timeout/error rate | Share of requests not completing on time | Direct measurement of service quality |
 
-Nếu SLO yêu cầu 99% request hoàn tất trong 200 ms, cần đo p99 của request ở ranh giới dịch vụ. GC pause goal có thể hỗ trợ đạt SLO, nhưng không thể thay thế phép đo đó.
+If an SLO requires 99% of requests to complete within 200 ms, measure request p99 at the service boundary. A GC pause goal can help meet the SLO, but it cannot replace that measurement.
 
-## 6. Dùng percentile thay vì chỉ xem average
+## 6. Use Percentiles Instead of Looking Only at Averages
 
-Latency thường có phân phối lệch: nhiều request nhanh nhưng một số request rất chậm. Average có thể che khuất các request ở tail.
+Latency usually has a skewed distribution: many fast requests and some very slow requests. Averages can hide tail requests.
 
-| Chỉ số | Cách đọc |
+| Metric | How to Read It |
 | --- | --- |
-| p50 | Một nửa request nhanh hơn hoặc bằng giá trị này |
-| p95 | 95% request nhanh hơn hoặc bằng giá trị này |
-| p99 | 99% request nhanh hơn hoặc bằng giá trị này |
-| p99.9 | 99,9% request nhanh hơn hoặc bằng giá trị này |
-| Maximum | Request chậm nhất trong cửa sổ đo; nhạy với outlier và cỡ mẫu |
+| p50 | Half of requests are faster than or equal to this value |
+| p95 | 95% of requests are faster than or equal to this value |
+| p99 | 99% of requests are faster than or equal to this value |
+| p99.9 | 99.9% of requests are faster than or equal to this value |
+| Maximum | Slowest request in the measurement window; sensitive to outliers and sample size |
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chỉ số | Trước điều chỉnh | Sau điều chỉnh |
+| Metric | Before Tuning | After Tuning |
 | --- | ---: | ---: |
 | GC pause p99 | 80 ms | 35 ms |
 | Request p50 | 18 ms | 18 ms |
 | Request p99 | 240 ms | 225 ms |
 | Request p99.9 | 1.2 s | 1.1 s |
 
-Pause giảm đáng kể nhưng tail latency của request chỉ cải thiện ít. Đây là dấu hiệu cần tiếp tục điều tra queue, CPU, lock hoặc downstream dependency thay vì chỉ tiếp tục ép pause thấp hơn.
+Pauses dropped significantly, yet request tail latency improved only slightly. This is a sign to continue investigating queues, CPU, locks, or downstream dependencies rather than continuing solely to push pauses lower.
 
-Khi benchmark, chọn cửa sổ đo đủ dài và tải đại diện. Load generator nên tránh coordinated omission: nếu chính client phát tải ngừng gửi request trong lúc hệ thống chậm, histogram có thể bỏ qua một phần độ trễ mà người dùng thực tế phải chịu.
+When benchmarking, choose a sufficiently long measurement window and representative load. Load generators should avoid coordinated omission: if the load-generating client itself stops sending requests while the system is slow, the histogram can miss part of the latency actual users experience.
 
-## 7. Những nguồn latency không nằm trong GC pause
+## 7. Latency Sources Outside GC Pauses
 
-Khi p99 tăng nhưng GC pause không tăng tương ứng, kiểm tra các nhóm sau:
+When p99 increases without a corresponding rise in GC pauses, inspect these categories:
 
-| Nguồn | Dấu hiệu thường gặp | Hướng điều tra |
+| Source | Common Symptoms | Investigation Direction |
 | --- | --- | --- |
-| CPU saturation | CPU gần giới hạn, runnable thread tăng | CPU profile, container CPU throttling, mức cạnh tranh GC/worker |
-| Queue buildup | Thời gian chờ trước khi xử lý tăng | Queue depth, worker pool size, admission control |
-| Lock contention | Thread chờ monitor hoặc lock lâu | JFR monitor/park events, thread dump |
-| Database | Thời gian query hoặc pool wait tăng | Database metrics, connection pool wait, query plan |
-| Network/I/O | Socket read, write hoặc filesystem wait kéo dài | JFR I/O events, network và storage metrics |
-| Safepoint ngoài GC | Có pause nhưng không tương ứng GC event | Safepoint log và nguyên nhân VM operation |
-| JIT/compiler | Latency tăng ở giai đoạn warm-up hoặc deoptimization | JFR compiler events, compilation log |
-| Memory pressure | CPU reclaim, swap hoặc container OOM pressure | RSS, container memory metrics, OS metrics |
+| CPU saturation | CPU near limit, runnable threads rising | CPU profile, container CPU throttling, GC/worker contention |
+| Queue buildup | Wait time before processing increases | Queue depth, worker pool size, admission control |
+| Lock contention | Threads waiting long on monitors or locks | JFR monitor/park events, thread dumps |
+| Database | Query time or pool wait increases | Database metrics, connection pool wait, query plans |
+| Network/I/O | Socket read/write or filesystem waits lengthen | JFR I/O events, network and storage metrics |
+| Non-GC safepoints | Pauses present without matching GC events | Safepoint logs and VM operation causes |
+| JIT/compiler | Latency rises during warm-up or deoptimization | JFR compiler events, compilation logs |
+| Memory pressure | CPU reclaim, swap, or container OOM pressure | RSS, container memory metrics, OS metrics |
 
-Không kết luận mọi khoảng dừng của Java thread đều do GC. JVM có các safepoint phục vụ nhiều hoạt động khác. Bật log safepoint giúp phân biệt thời gian dừng liên quan GC với các safepoint khác.
+Do not conclude that every pause of Java threads is caused by GC. The JVM has safepoints serving many other activities. Enabling safepoint logs helps distinguish GC-related pause times from other safepoints.
 
-## 8. Thu thập GC và safepoint log
+## 8. Collecting GC and Safepoint Logs
 
-Unified Logging là cách hiện hành để ghi GC và safepoint trên JDK hiện đại:
+Unified Logging is the current way to record GC and safepoints on modern JDKs:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc-safepoint.log:time,uptime,level,tags -jar service.jar
 ```
 
-Khi đọc log, đối chiếu:
+When reading logs, compare:
 
-- Thời điểm và duration của từng pause.
-- Loại GC event và nguyên nhân kích hoạt.
-- Heap occupancy trước và sau GC.
-- Khoảng cách giữa các pause và tần suất GC.
-- Thời lượng các pha concurrent nếu collector ghi nhận.
-- Safepoint synchronization và thời gian dừng liên quan VM operation.
+- Timestamp and duration of each pause.
+- GC event type and trigger cause.
+- Heap occupancy before and after GC.
+- Intervals between pauses and GC frequency.
+- Duration of concurrent phases if recorded by the collector.
+- Safepoint synchronization and pause duration related to VM operations.
 
-Không chỉ nhìn dòng pause dài nhất. Hãy so sánh log với histogram request theo cùng khoảng thời gian để biết pause có trùng với tail latency hay không.
+Do not look only at the longest pause line. Compare logs against request histograms over the same time window to see whether pauses coincide with tail latency.
 
-## 9. Dùng JFR để tìm nguyên nhân request chậm
+## 9. Using JFR to Find Causes of Slow Requests
 
-Java Flight Recorder (JFR) thu thập sự kiện JVM và ứng dụng để hỗ trợ phân tích. Có thể bắt đầu một recording trong thời gian giới hạn:
+Java Flight Recorder (JFR) collects JVM and application events to aid analysis. You can start a time-bounded recording:
 
 ```bash
 jcmd <pid> JFR.start name=latency settings=profile duration=60s filename=latency.jfr
 ```
 
-Mở file recording bằng Java Mission Control hoặc công cụ phân tích JFR phù hợp. Tùy workload và recording settings, xem các nhóm sự kiện:
+Open the recording file with Java Mission Control or a compatible JFR analysis tool. Depending on the workload and recording settings, inspect event groups:
 
-- Garbage collection và GC phase/pause.
-- Execution samples và CPU load.
-- Thread park, monitor contention và thread scheduling.
-- Socket/file I/O và thời gian chờ.
-- JIT compilation và compiler activity.
+- Garbage collection and GC phases/pauses.
+- Execution samples and CPU load.
+- Thread parking, monitor contention, and thread scheduling.
+- Socket/file I/O and wait times.
+- JIT compilation and compiler activity.
 
-JFR giúp liên hệ thời điểm latency tăng với hoạt động JVM. Nó không tự thay thế metrics request của ứng dụng; hãy giữ timestamp hoặc trace ID phù hợp để đối chiếu histogram và distributed tracing.
+JFR helps correlate moments of rising latency with JVM activity. It does not replace application request metrics; preserve appropriate timestamps or trace IDs to correlate histograms and distributed tracing.
 
-Recording `profile` có overhead nhất định. Đo trong khoảng thời gian đủ để bắt được vấn đề, cân nhắc settings phù hợp môi trường và không mặc định bật một cấu hình thu thập chi tiết trên mọi instance nếu chưa đánh giá chi phí.
+The `profile` recording has some overhead. Record for long enough to capture the issue, consider settings appropriate to the environment, and avoid enabling detailed collection by default on every instance without evaluating the cost.
 
-## 10. Đọc các dấu hiệu GC cần theo dõi
+## 10. Reading GC Signals to Watch For
 
-| Dấu hiệu | Có thể gợi ý điều gì? | Cần kiểm tra thêm |
+| Signal | What It May Suggest | What Else to Check |
 | --- | --- | --- |
-| Pause duration tăng | Heap/collection set lớn hoặc công việc GC tăng | Collector, heap occupancy, allocation rate |
-| Pause ngắn nhưng GC cycle kéo dài | Concurrent work bị kéo dài hoặc thiếu CPU | CPU headroom, allocation rate, GC cycle log |
-| Allocation stall | Ứng dụng cấp phát nhanh hơn khả năng cấp phát an toàn tại thời điểm đó | Allocation rate, heap headroom, concurrent GC progress |
-| GC liên tục nhưng ít reclaim | Live set lớn hoặc object còn reachable | Heap dump khi phù hợp, object retention, cache |
-| Request p99 tăng nhưng pause ổn định | Nguồn latency có thể nằm ngoài GC pause | Queue, CPU, lock, I/O, downstream |
-| Pause ổn định nhưng timeout tăng | Deadline hoặc dependency không đáp ứng | Timeout budget, retry, pool saturation |
+| Pause duration rising | Larger heap/collection set or increased GC work | Collector, heap occupancy, allocation rate |
+| Short pauses but long GC cycles | Concurrent work stretched out or CPU shortage | CPU headroom, allocation rate, GC cycle logs |
+| Allocation stall | Application allocating faster than safe allocation capacity at that time | Allocation rate, heap headroom, concurrent GC progress |
+| Frequent GC with little reclaim | Large live set or objects still reachable | Heap dump when appropriate, object retention, caches |
+| Request p99 rising while pauses stable | Latency source may lie outside GC pauses | Queues, CPU, locks, I/O, downstream |
+| Pauses stable but timeouts rising | Deadlines or dependencies failing to respond | Timeout budget, retries, pool saturation |
 
-Với ZGC, hãy quan sát các event đặc thù của collector và allocation stalls trong log của đúng JDK đang chạy. Không diễn giải các dòng log của G1 theo cùng cách với ZGC hoặc collector khác.
+With ZGC, watch collector-specific events and allocation stalls in logs for the exact JDK running. Do not interpret G1 log lines the same way as ZGC or another collector.
 
-## 11. Quy trình đánh giá một thay đổi GC
+## 11. Repeatable Process for Evaluating a GC Change
 
-Không thay collector hoặc pause goal chỉ dựa vào một con số. Dùng quy trình có thể lặp lại:
+Do not change collectors or pause goals based on a single number. Use a repeatable process:
 
-1. **Định nghĩa SLO:** xác định p95/p99/p99.9 và timeout mục tiêu ở ranh giới request.
-2. **Đo baseline:** ghi latency histogram, throughput, error rate, CPU, memory và GC logs dưới tải đại diện.
-3. **Xác định tương quan:** kiểm tra request chậm có trùng với GC pause, concurrent GC, safepoint hay không.
-4. **Tìm bottleneck:** xem queue, CPU throttling, lock, I/O, pool và downstream.
-5. **Thay một yếu tố:** ví dụ thay G1 pause goal hoặc thử collector khác; không thay đồng thời nhiều tham số.
-6. **Chạy lại cùng workload:** so sánh p99/p99.9, throughput, CPU, memory và error rate.
-7. **Kiểm tra độ ổn định:** thử tải cao, burst, warm-up và thời gian chạy dài.
+1. **Define SLO:** specify target p95/p99/p99.9 and timeouts at the request boundary.
+2. **Measure baseline:** record latency histograms, throughput, error rate, CPU, memory, and GC logs under representative load.
+3. **Determine correlation:** check whether slow requests coincide with GC pauses, concurrent GC, or safepoints.
+4. **Find bottlenecks:** inspect queues, CPU throttling, locks, I/O, pools, and downstream services.
+5. **Change one factor:** for example, change G1 pause goal or test another collector; do not change multiple parameters simultaneously.
+6. **Re-run the same workload:** compare p99/p99.9, throughput, CPU, memory, and error rate.
+7. **Check stability:** test high load, bursts, warm-up, and long-running periods.
 
-Chỉ giữ thay đổi nếu cải thiện latency mục tiêu mà không làm throughput, độ ổn định hoặc chi phí tài nguyên xấu đi ngoài mức chấp nhận.
+Keep a change only if it improves target latency without degrading throughput, stability, or resource cost beyond acceptable bounds.
 
-## 12. Chọn G1 hay ZGC theo yêu cầu thực tế
+## 12. Choosing G1 or ZGC Based on Real Requirements
 
-| Tiêu chí | G1 | ZGC |
+| Criterion | G1 | ZGC |
 | --- | --- | --- |
-| Định hướng | Cân bằng throughput và pause goal | Pause thấp, phần lớn công việc GC chạy concurrent |
-| Điều chỉnh pause | Có `-XX:MaxGCPauseMillis` làm mục tiêu heuristic | Không dùng G1 pause goal để đặt SLA cho ZGC |
-| Tài nguyên concurrent | Có các pha concurrent và stop-the-world | Cần CPU headroom cho hoạt động concurrent |
-| Trường hợp phù hợp | Ứng dụng tổng quát, cần cân bằng hiệu năng | Ứng dụng nhạy với pause và có thể cấp đủ tài nguyên |
-| Điều cần đo | Pause, throughput, allocation và tail latency | Pause, concurrent cycle, allocation stall, CPU và tail latency |
+| Orientation | Balances throughput and pause goals | Low pauses, most GC work runs concurrently |
+| Pause tuning | Has `-XX:MaxGCPauseMillis` as a heuristic target | Do not use G1 pause goals to set SLAs for ZGC |
+| Concurrent resources | Has concurrent and stop-the-world phases | Requires CPU headroom for concurrent activity |
+| Suitable cases | General applications needing balanced performance | Pause-sensitive applications able to provide sufficient resources |
+| What to measure | Pauses, throughput, allocations, and tail latency | Pauses, concurrent cycles, allocation stalls, CPU, and tail latency |
 
-Không có collector tốt nhất cho mọi workload. G1 có thể đáp ứng tốt một dịch vụ với SLO vừa phải; ZGC có thể phù hợp khi tail latency nhạy với pause. Quyết định phải dựa trên benchmark của chính ứng dụng, JDK, heap size, CPU quota và môi trường triển khai.
+There is no single best collector for every workload. G1 can serve a service with moderate SLOs well; ZGC can fit when tail latency is pause-sensitive. Decisions must be based on benchmarks of the actual application, JDK, heap size, CPU quota, and deployment environment.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- Xem `MaxGCPauseMillis` như một giới hạn cứng hoặc SLA request.
-- Chỉ theo dõi average latency mà bỏ qua p99 và p99.9.
-- Cho rằng collector concurrent không dùng CPU hoặc không ảnh hưởng throughput.
-- Chọn ZGC chỉ vì muốn latency thấp mà không cấp đủ CPU/memory headroom.
-- Tăng heap hoặc giảm pause goal mà không kiểm tra allocation rate và live set.
-- Đổ mọi safepoint hoặc request spike cho GC.
-- So sánh hai cấu hình bằng workload khác nhau hoặc cửa sổ đo quá ngắn.
-- Đo closed-loop load test khiến histogram bỏ qua thời gian chờ do coordinated omission.
+- Treating `MaxGCPauseMillis` as a hard limit or request SLA.
+- Monitoring only average latency while ignoring p99 and p99.9.
+- Assuming concurrent collectors use no CPU or do not affect throughput.
+- Choosing ZGC just for low latency without providing enough CPU/memory headroom.
+- Increasing heap size or lowering pause goals without checking allocation rate and live set.
+- Blaming every safepoint or request spike on GC.
+- Comparing two configurations using different workloads or overly short measurement windows.
+- Running closed-loop load tests that cause histograms to miss wait time due to coordinated omission.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một API có SLO p99 dưới 250 ms. Nhóm vận hành đặt `-XX:MaxGCPauseMillis=50` cho G1. GC log cho thấy phần lớn pause dưới 50 ms, nhưng p99 API vẫn là 700 ms. JFR cho thấy một phần lớn thời gian request chờ connection pool và database; CPU container cũng thường xuyên bị throttling.
+An API has a p99 SLO under 250 ms. The operations team sets `-XX:MaxGCPauseMillis=50` for G1. GC logs show most pauses are under 50 ms, yet API p99 remains 700 ms. JFR shows a large share of request time waiting on the connection pool and database; container CPU is also frequently throttled.
 
-Hãy trả lời:
+Answer:
 
-1. `MaxGCPauseMillis=50` có nghĩa p99 API phải dưới 50 ms không?
-2. Vì sao GC pause thấp nhưng p99 vẫn cao?
-3. Nên kiểm tra những chỉ số nào trước khi tiếp tục giảm pause goal?
-4. Nếu thử ZGC, cần đo thêm những yếu tố nào?
-5. Dùng số liệu nào để kết luận SLO đã đạt?
+1. Does `MaxGCPauseMillis=50` mean API p99 must be under 50 ms?
+2. Why are GC pauses low while p99 remains high?
+3. Which metrics should be checked before lowering the pause goal further?
+4. If trying ZGC, what additional factors must be measured?
+5. Which metric determines whether the SLO is met?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. Đây là mục tiêu heuristic cho G1, không phải giới hạn request latency.
-2. Request còn chờ connection pool/database và bị ảnh hưởng bởi CPU throttling.
-3. Queue wait, connection pool wait, database latency, CPU throttling, throughput, GC pause và safepoint.
-4. Concurrent GC CPU usage, allocation rate, allocation stalls, heap headroom, throughput và p99/p99.9.
-5. Histogram request tại ranh giới API, đặc biệt p99 trong cửa sổ tải đại diện, cùng error/timeout rate.
+1. No. This is a heuristic target for G1, not a request latency limit.
+2. Requests are also waiting on the connection pool/database and are affected by CPU throttling.
+3. Queue wait, connection pool wait, database latency, CPU throttling, throughput, GC pauses, and safepoints.
+4. Concurrent GC CPU usage, allocation rate, allocation stalls, heap headroom, throughput, and p99/p99.9.
+5. The request histogram at the API boundary, especially p99 during a representative load window, along with error/timeout rates.
 
-## Ghi nhớ
+## Summary
 
-**Mục tiêu pause thấp chỉ giúp JVM tối ưu thời gian GC dừng ứng dụng; nó không bảo đảm độ trễ end-to-end của request.** `-XX:MaxGCPauseMillis` là mục tiêu heuristic của G1, còn collector concurrent như ZGC vẫn cần CPU và bộ nhớ, đồng thời có thể chịu allocation stall. Hãy đo p95/p99/p99.9, throughput và timeout ở tầng ứng dụng; đối chiếu với GC/safepoint logs, JFR, CPU, queue, lock, I/O và downstream dependency trước khi điều chỉnh collector.
+**A low-pause goal only helps the JVM optimize how long GC pauses the application; it does not guarantee end-to-end request latency.** `-XX:MaxGCPauseMillis` is G1's heuristic goal, while concurrent collectors like ZGC still require CPU and memory and can suffer allocation stalls. Measure p95/p99/p99.9, throughput, and timeouts at the application layer; correlate with GC/safepoint logs, JFR, CPU, queues, locks, I/O, and downstream dependencies before tuning the collector.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/)
 - [Oracle Java SE 26 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html)

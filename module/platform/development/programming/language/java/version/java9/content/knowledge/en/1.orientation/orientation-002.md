@@ -1,90 +1,90 @@
-# Quan hệ giữa cải tiến ngôn ngữ, thư viện, công cụ và JVM
+# Relationship Between Language, Library, Tooling, and JVM Improvements
 
-## Mục tiêu
+## Objectives
 
-Một phiên bản Java có thể mang đến nhiều loại thay đổi cùng lúc: cú pháp và quy tắc ngôn ngữ, API thư viện chuẩn, công cụ phát triển, định dạng bytecode và cách JVM vận hành. Hiểu đúng từng lớp giúp bạn biết thay đổi nào tác động đến mã nguồn, thay đổi nào chỉ cần JDK mới, và thay đổi nào ảnh hưởng đến cách ứng dụng được build hoặc chạy.
+A Java release can bring multiple kinds of changes at once: syntax and language rules, standard library APIs, development tools, bytecode format, and how the JVM operates. Understanding each layer properly helps you know which changes affect source code, which ones only require a new JDK, and which ones impact how an application is built or run.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ngôn ngữ Java, Java SE API, công cụ JDK, công cụ build và JVM.
-- Giải thích cách mã nguồn đi từ trình biên dịch đến bytecode rồi được JVM thực thi.
-- Nhận diện các cải tiến từ Java 9 vẫn còn giá trị trong Java hiện đại.
-- Chọn mức tương thích phù hợp khi biên dịch và chạy ứng dụng.
-- Tránh nhầm một tính năng của công cụ hoặc JVM với tính năng của ngôn ngữ.
+- Distinguish between the Java language, Java SE API, JDK tools, build tools, and the JVM.
+- Explain how source code goes from the compiler to bytecode and is then executed by the JVM.
+- Identify improvements from Java 9 that still hold value in modern Java.
+- Choose the appropriate compatibility level when compiling and running an application.
+- Avoid confusing a tooling or JVM feature with a language feature.
 
-## 1. Các lớp tạo nên một nền tảng Java
+## 1. Layers That Make Up a Java Platform
 
-Một chương trình Java thường đi qua nhiều lớp có trách nhiệm khác nhau:
+A Java program typically passes through multiple layers with distinct responsibilities:
 
-| Lớp | Thành phần tiêu biểu | Trách nhiệm |
+| Layer | Typical Components | Responsibilities |
 |---|---|---|
-| Ngôn ngữ Java | Cú pháp, kiểu dữ liệu, biểu thức, interface, class | Quy định mã nguồn hợp lệ và ý nghĩa của chương trình |
-| Java SE API | java.base, collections, streams, concurrency, I/O | Cung cấp các kiểu và dịch vụ chuẩn mà chương trình gọi |
-| Công cụ JDK | javac, java, jar, jshell, jdeps, jlink | Biên dịch, khởi chạy, đóng gói, kiểm tra và tạo runtime image |
-| Công cụ build | Gradle, Maven | Quản lý dependency, source set, tác vụ biên dịch, kiểm thử và đóng gói |
-| JVM | Class loading, bytecode verification, JIT, garbage collection, thread scheduling | Nạp và thực thi bytecode, quản lý tài nguyên và tối ưu khi chạy |
+| Java Language | Syntax, data types, expressions, interfaces, classes | Defines valid source code and program semantics |
+| Java SE API | java.base, collections, streams, concurrency, I/O | Provides standard types and services that programs call |
+| JDK Tools | javac, java, jar, jshell, jdeps, jlink | Compiles, launches, packages, inspects, and creates runtime images |
+| Build Tools | Gradle, Maven | Manages dependencies, source sets, compilation tasks, testing, and packaging |
+| JVM | Class loading, bytecode verification, JIT, garbage collection, thread scheduling | Loads and executes bytecode, manages resources, and optimizes at runtime |
 
-Các lớp phối hợp với nhau nhưng không phải một khái niệm duy nhất.
+These layers work together, yet they are not a single concept.
 
-- **Ngôn ngữ** trả lời câu hỏi: mã nguồn có hợp lệ và có ý nghĩa gì?
-- **Thư viện** trả lời câu hỏi: chương trình có thể sử dụng những API nào?
-- **Công cụ** trả lời câu hỏi: mã nguồn được biên dịch, phân tích, đóng gói và chạy bằng cách nào?
-- **JVM** trả lời câu hỏi: bytecode được nạp và thực thi ra sao?
-- **Gradle/Maven** điều phối các bước build và dependency trong một dự án.
+- **Language** answers the question: is the source code valid and what does it mean?
+- **Library** answers the question: what APIs can the program use?
+- **Tools** answer the question: how is the source code compiled, analyzed, packaged, and run?
+- **JVM** answers the question: how is bytecode loaded and executed?
+- **Gradle/Maven** orchestrate build steps and dependencies within a project.
 
-JDK là bộ công cụ dành cho phát triển Java, bao gồm trình biên dịch, các công cụ và môi trường chạy cần thiết. JVM là máy ảo thực thi bytecode. Vì thế, nói “JDK mới có tính năng” chưa đủ chính xác: cần xác định tính năng đó thuộc ngôn ngữ, API, công cụ hay runtime.
+The JDK is the development toolkit for Java, including the compiler, tools, and necessary runtime environment. The JVM is the virtual machine that executes bytecode. Therefore, saying "the new JDK has a feature" is not precise enough: you need to identify whether that feature belongs to the language, API, tooling, or runtime.
 
-## 2. Luồng từ mã nguồn đến chương trình đang chạy
+## 2. Flow from Source Code to Running Program
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
-Tệp .java
+.java file
    |
    v
-javac: phân tích cú pháp, kiểm tra kiểu và API
+javac: parses syntax, checks types and APIs
    |
    v
-Tệp .class: Java bytecode
+.class file: Java bytecode
    |
    v
 JAR / module path / class path
    |
    v
-java launcher và JVM
+java launcher and JVM
    |
    v
 Class loading -> verification -> linking -> initialization
    |
    v
-Thực thi bytecode, JIT và quản lý bộ nhớ
+Bytecode execution, JIT, and memory management
 ~~~
 
-### Bước 1: Trình biên dịch xử lý ngôn ngữ và API
+### Step 1: The Compiler Processes Language and API
 
-Trình biên dịch đọc mã nguồn, kiểm tra cú pháp, kiểu dữ liệu, quyền truy cập và các quy tắc ngôn ngữ. Khi mã nguồn gọi một API như List.of hoặc Stream.takeWhile, trình biên dịch còn cần nhìn thấy khai báo API tương ứng trong nền tảng Java mục tiêu.
+The compiler reads source code, checks syntax, data types, access permissions, and language rules. When source code calls an API such as `List.of` or `Stream.takeWhile`, the compiler also needs to see the corresponding API declaration in the target Java platform.
 
-Một cải tiến cú pháp cần trình biên dịch hiểu cú pháp đó. Một API mới cần trình biên dịch nhìn thấy khai báo API và runtime cung cấp implementation tương ứng.
+A syntax improvement requires the compiler to understand that syntax. A new API requires the compiler to see the API declaration and the runtime to provide the corresponding implementation.
 
-### Bước 2: Bytecode làm cầu nối đến JVM
+### Step 2: Bytecode Bridges to the JVM
 
-Sau khi biên dịch, mã Java được chuyển thành bytecode trong các tệp .class. Bytecode không phải mã máy riêng cho một bộ xử lý cụ thể. JVM đọc định dạng class file, kiểm tra tính hợp lệ và thực thi các lệnh bytecode.
+After compilation, Java code is transformed into bytecode inside `.class` files. Bytecode is not native machine code specific to a particular processor. The JVM reads the class file format, verifies validity, and executes bytecode instructions.
 
-Mỗi thế hệ Java có thể nâng phiên bản class file hoặc bổ sung bytecode và quy tắc nền tảng. JVM cũ có thể không hiểu class file được tạo bởi JDK mới hơn. Đây là lý do một chương trình biên dịch thành công vẫn có thể không chạy được trên runtime quá cũ.
+Each Java generation may bump the class file version or add bytecode instructions and platform rules. An older JVM might not understand class files generated by a newer JDK. This is why a program that compiles successfully can still fail to run on a runtime that is too old.
 
-### Bước 3: JVM thực thi và tối ưu
+### Step 3: The JVM Executes and Optimizes
 
-JVM nạp lớp, xác minh bytecode, liên kết tham chiếu, khởi tạo lớp và thực thi chương trình. Trong quá trình chạy, JVM có thể biên dịch một số đoạn bytecode thành mã máy bằng JIT, quản lý heap, thu gom rác và điều phối luồng.
+The JVM loads classes, verifies bytecode, links references, initializes classes, and executes the program. During execution, the JVM can compile hot bytecode segments into machine code via JIT, manage the heap, collect garbage, and schedule threads.
 
-Những tối ưu như cách lưu trữ String hoặc cách garbage collector hoạt động có thể thay đổi mà không buộc người dùng sửa mã nguồn. Đây là thay đổi ở tầng runtime.
+Optimizations such as how `String` is stored or how the garbage collector works can change without forcing users to modify source code. These are runtime-layer changes.
 
-## 3. Các cải tiến Java 9 vẫn còn áp dụng
+## 3. Java 9 Improvements That Still Apply
 
-Java 9 mang đến thay đổi ở nhiều lớp. Một số cải tiến có giá trị sử dụng lâu dài và vẫn hiện diện trong các JDK hiện đại.
+Java 9 brought changes across multiple layers. Several improvements have long-term practical value and remain present in modern JDKs.
 
-### Ngôn ngữ: private method trong interface
+### Language: Private Methods in Interfaces
 
-Từ Java 9, interface có thể khai báo private instance method hoặc private static method. Chúng cho phép các default method hoặc static method dùng chung logic nội bộ.
+Starting in Java 9, interfaces can declare private instance methods or private static methods. They allow default methods or static methods to share internal logic.
 
 ~~~java
 interface PricePolicy {
@@ -100,31 +100,31 @@ interface PricePolicy {
 }
 ~~~
 
-Phương thức private không trở thành API mà lớp triển khai phải cung cấp và không được gọi trực tiếp từ mã bên ngoài interface. Nó giúp tránh lặp logic giữa nhiều default method. Đây là khả năng của ngôn ngữ và trình biên dịch; JVM vẫn thực thi bytecode được tạo ra.
+A private method does not become an API that implementing classes must provide and cannot be called directly from code outside the interface. It helps avoid duplicating logic across multiple default methods. This is a language and compiler capability; the JVM simply executes the generated bytecode.
 
-### Thư viện: factory method cho collection
+### Library: Factory Methods for Collections
 
-Java 9 bổ sung các factory method như List.of, Set.of và Map.of:
+Java 9 adds factory methods such as `List.of`, `Set.of`, and `Map.of`:
 
 ~~~java
 List<String> names = List.of("Java", "JVM", "JDK");
 ~~~
 
-Các collection tạo bởi những phương thức này không hỗ trợ thay đổi cấu trúc hoặc thay thế phần tử. Chúng cũng từ chối null; Set.of và Map.of từ chối phần tử hoặc khóa bị trùng theo hợp đồng API.
+Collections created by these methods do not support structural modifications or element replacement. They also reject `null`; `Set.of` and `Map.of` reject duplicate elements or keys per their API contract.
 
-Điểm cần nhớ là collection không cho phép sửa cấu trúc, nhưng nếu phần tử bên trong là một object có trạng thái thay đổi thì trạng thái của object đó vẫn có thể thay đổi. Không nên đồng nhất collection không sửa được với mọi object chứa trong nó đều bất biến.
+The key point to remember is that the collection forbids structural changes, yet if an element inside is a mutable object, that object's state can still change. Do not equate an unmodifiable collection with every object inside it being immutable.
 
-### Thư viện: Stream và Optional
+### Library: Stream and Optional
 
-Java 9 bổ sung một số API hữu ích:
+Java 9 adds several useful APIs:
 
-- Stream.takeWhile(predicate) lấy phần đầu liên tiếp của stream khi điều kiện còn đúng.
-- Stream.dropWhile(predicate) bỏ phần đầu liên tiếp thỏa điều kiện rồi trả về phần còn lại.
-- Stream.ofNullable(value) tạo stream rỗng khi giá trị là null, hoặc stream có một phần tử khi giá trị khác null.
-- Optional.stream() chuyển Optional thành stream có 0 hoặc 1 phần tử.
-- Stream.iterate(seed, hasNext, next) tạo stream có điều kiện dừng.
+- Stream.takeWhile(predicate) takes the contiguous prefix of the stream while the condition remains true.
+- Stream.dropWhile(predicate) drops the contiguous prefix matching the condition and returns the remainder.
+- Stream.ofNullable(value) creates an empty stream when the value is null, or a single-element stream when the value is non-null.
+- Optional.stream() converts an Optional into a stream with 0 or 1 element.
+- Stream.iterate(seed, hasNext, next) creates a stream with a termination condition.
 
-Với stream có thứ tự, takeWhile khác filter: takeWhile dừng tại phần tử đầu tiên không thỏa điều kiện, trong khi filter vẫn tiếp tục xét các phần tử phía sau.
+For ordered streams, `takeWhile` differs from `filter`: `takeWhile` stops at the first element that fails the condition, whereas `filter` continues evaluating subsequent elements.
 
 ~~~java
 List<Integer> result = Stream.of(1, 2, 3, 1, 4)
@@ -132,59 +132,59 @@ List<Integer> result = Stream.of(1, 2, 3, 1, 4)
         .collect(Collectors.toList());
 ~~~
 
-Kết quả là [1, 2]. Hai số 1 và 4 ở cuối không được xét tiếp sau khi điều kiện sai tại số 3.
+The result is `[1, 2]`. The trailing numbers `1` and `4` are not evaluated further after the condition becomes false at `3`.
 
-### Thư viện: Flow API và ProcessHandle
+### Library: Flow API and ProcessHandle
 
-Java 9 bổ sung Flow API trong java.util.concurrent với các giao diện Publisher, Subscriber, Subscription và Processor. Đây là bộ giao diện chuẩn cho mô hình truyền dữ liệu bất đồng bộ có backpressure. Framework reactive có thể triển khai hoặc tích hợp các giao diện này; Flow không tự biến ứng dụng thành một hệ thống reactive hoàn chỉnh.
+Java 9 adds the Flow API in `java.util.concurrent` with the `Publisher`, `Subscriber`, `Subscription`, and `Processor` interfaces. This is a standard set of interfaces for asynchronous data transfer with backpressure. Reactive frameworks can implement or integrate these interfaces; Flow does not by itself turn an application into a complete reactive system.
 
-ProcessHandle cung cấp API chuẩn để truy vấn và thao tác với tiến trình của hệ điều hành, ví dụ lấy PID, thông tin tiến trình và các tiến trình con. API này hữu ích khi ứng dụng phải quản lý tiến trình bên ngoài theo cách có cấu trúc hơn.
+`ProcessHandle` provides a standard API to query and interact with operating system processes, such as retrieving the PID, process info, and child processes. This API is useful when an application must manage external processes in a more structured way.
 
-### Công cụ JDK: JShell
+### JDK Tool: JShell
 
-JShell là môi trường tương tác cho phép thử biểu thức, câu lệnh và đoạn mã Java mà không cần tạo một project hoặc lớp main hoàn chỉnh. Nó hữu ích khi học API, kiểm tra nhanh một ý tưởng hoặc khám phá hành vi của một đoạn mã nhỏ.
+JShell is an interactive environment for testing expressions, statements, and Java code snippets without creating a full project or `main` class. It is helpful when learning APIs, quickly testing an idea, or exploring the behavior of a small piece of code.
 
-JShell là công cụ phát triển. Việc chạy một biểu thức trong JShell không thay thế quy trình biên dịch, kiểm thử và đóng gói ứng dụng.
+JShell is a development tool. Running an expression in JShell does not replace the application's compilation, testing, and packaging workflow.
 
-### Công cụ JDK: jlink và jdeps
+### JDK Tools: jlink and jdeps
 
-jlink tạo runtime image tùy chỉnh bằng cách liên kết các mô-đun cần thiết cùng các phụ thuộc của chúng. Điều này giúp ứng dụng modular có thể phân phối một runtime phù hợp với phạm vi sử dụng thay vì luôn yêu cầu người dùng cài một bộ runtime đầy đủ.
+`jlink` creates a custom runtime image by linking required modules together with their dependencies. This enables modular applications to distribute a runtime tailored to their usage scope instead of always requiring users to install a full runtime.
 
-jdeps là công cụ đã có từ JDK 8; trong hệ sinh thái mô-đun từ Java 9 trở đi, nó hỗ trợ phân tích dependency ở cấp class hoặc JAR và nhận diện quan hệ phụ thuộc mô-đun. Công cụ này hữu ích khi kiểm tra ứng dụng hoặc thư viện trong quá trình tổ chức sang JPMS.
+`jdeps` has existed since JDK 8; in the modular ecosystem from Java 9 onward, it supports analyzing dependencies at the class or JAR level and identifying module dependency relationships. This tool is useful when inspecting an application or library during migration to JPMS.
 
-### Công cụ biên dịch: tùy chọn --release
+### Compiler Tool: The `--release` Option
 
-Tùy chọn javac --release cho phép chọn phiên bản Java mục tiêu một cách nhất quán: trình biên dịch kiểm tra cú pháp/ngôn ngữ, tạo class file tương thích và giới hạn API Java SE theo phiên bản được chọn.
+The `javac --release` option lets you select the target Java version consistently: the compiler checks syntax/language rules, produces compatible class files, and restricts Java SE APIs to the selected version.
 
-Chỉ dùng -source và -target có thể chưa đủ để ngăn mã nguồn gọi một API chỉ xuất hiện ở JDK mới hơn. --release giải quyết cả phần API nền tảng được phép sử dụng.
+Using only `-source` and `-target` may not be enough to prevent source code from calling an API that only exists in a newer JDK. `--release` resolves the allowed platform API surface as well.
 
-Ví dụ, JDK mới có thể biên dịch mã cho Java 17:
+For example, a newer JDK can compile code targeting Java 17:
 
 ~~~bash
 javac --release 17 -d out src/PlatformExample.java
 ~~~
 
-Mã được tạo có thể chạy trên runtime Java 17 trở lên, miễn là các dependency bên ngoài cũng tương thích. Nếu chương trình gọi API chỉ có ở Java 21, việc biên dịch với --release 17 sẽ báo lỗi thay vì âm thầm tạo ra ứng dụng không chạy được trên Java 17.
+The generated code can run on Java 17 or later runtimes, provided external dependencies are also compatible. If the program calls an API available only in Java 21, compiling with `--release 17` will fail with an error rather than silently producing an application that cannot run on Java 17.
 
-## 4. Các cải tiến ở tầng JVM vẫn có ý nghĩa
+## 4. JVM-Layer Improvements That Remain Meaningful
 
-Java 9 không chỉ thay đổi ngôn ngữ và API. Một số cải tiến tác động đến cách JVM vận hành:
+Java 9 did not only change the language and APIs. Several improvements affect how the JVM operates:
 
-- **G1 trở thành garbage collector mặc định trên cấu hình server-class:** G1 chia heap thành các region và ưu tiên đạt mục tiêu thời gian tạm dừng có thể dự đoán hơn so với cách thu gom toàn heap truyền thống. G1 vẫn là lựa chọn mặc định trong nhiều môi trường JDK hiện đại; collector thực tế còn phụ thuộc cấu hình và mục tiêu vận hành.
-- **Unified JVM Logging:** Cú pháp -Xlog thống nhất việc bật và định tuyến log từ nhiều thành phần JVM. Ví dụ -Xlog:gc* có thể bật log liên quan đến garbage collection. Cách này vẫn được dùng trong vận hành và chẩn đoán ứng dụng.
-- **Compact Strings:** JVM có thể lưu String bằng biểu diễn nội bộ tiết kiệm bộ nhớ hơn đối với nội dung phù hợp. Đây là tối ưu implementation; chương trình vẫn sử dụng String theo Java API và không nên phụ thuộc vào cấu trúc nội bộ của nó.
+- **G1 became the default garbage collector on server-class configurations:** G1 divides the heap into regions and prioritizes achieving more predictable pause time goals compared to traditional whole-heap collection. G1 remains the default choice in many modern JDK environments; the actual collector depends on configuration and operational goals.
+- **Unified JVM Logging:** The `-Xlog` syntax unifies enabling and routing logs from multiple JVM components. For example, `-Xlog:gc*` can enable logs related to garbage collection. This approach is still used in application operations and diagnostics.
+- **Compact Strings:** The JVM can store `String` values using a more memory-efficient internal representation for suitable content. This is an implementation optimization; programs still use `String` via the Java API and should not depend on its internal layout.
 
-Các thay đổi này không tạo ra cú pháp Java mới. Chúng ảnh hưởng đến hiệu năng, bộ nhớ và khả năng quan sát khi ứng dụng chạy.
+These changes do not introduce new Java syntax. They impact performance, memory usage, and observability while the application runs.
 
-Không nên mặc định một tối ưu JVM luôn làm ứng dụng nhanh hơn trong mọi tải công việc. Cần đo bằng dữ liệu thực tế, xem GC log, heap usage, latency và throughput trước khi thay đổi collector hoặc JVM flags.
+Do not assume a JVM optimization always makes an application faster across every workload. Measure with real data, inspect GC logs, heap usage, latency, and throughput before changing collectors or JVM flags.
 
-## 5. Một ví dụ nối nhiều lớp với nhau
+## 5. An Example Connecting Multiple Layers
 
-Ví dụ dưới đây kết hợp ba cải tiến có nguồn gốc từ Java 9:
+The example below combines three improvements originating in Java 9:
 
-1. Private method trong interface thuộc lớp ngôn ngữ.
-2. List.of và Stream.takeWhile thuộc Java SE API.
-3. javac --release thuộc công cụ JDK.
+1. Private method in an interface belongs to the language layer.
+2. `List.of` and `Stream.takeWhile` belong to the Java SE API.
+3. `javac --release` belongs to JDK tooling.
 
 ~~~java
 import java.util.List;
@@ -225,14 +225,14 @@ public class PlatformExample {
 }
 ~~~
 
-Lưu mã nguồn trong tệp PlatformExample.java. Dùng JDK 17 trở lên và chạy tại thư mục chứa tệp:
+Save the source code in `PlatformExample.java`. Use JDK 17 or later and run from the directory containing the file:
 
 ~~~bash
 javac --release 17 -d out PlatformExample.java
 java -cp out PlatformExample
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 [language, libraries, tools]
@@ -240,75 +240,75 @@ Stdout chính xác:
 900
 ~~~
 
-Giải thích theo từng lớp:
+Layer-by-layer explanation:
 
-- javac phân tích interface, private method, kiểu dữ liệu và lời gọi API.
-- List.of tạo collection không sửa được cấu trúc; Stream.takeWhile lấy phần đầu thỏa điều kiện.
-- --release 17 bảo đảm mã nguồn chỉ dùng ngôn ngữ và API nền tảng thuộc Java 17.
-- javac tạo bytecode trong thư mục out.
-- java launcher khởi động JVM; JVM nạp class, kiểm tra bytecode và thực thi main.
-- Khi chạy, JVM có thể JIT các đoạn mã phù hợp và quản lý bộ nhớ cho các object được tạo ra.
+- `javac` parses the interface, private method, data types, and API calls.
+- `List.of` creates a structurally unmodifiable collection; `Stream.takeWhile` takes the prefix matching the condition.
+- `--release 17` ensures the source code uses only Java 17 language features and platform APIs.
+- `javac` produces bytecode inside the `out` directory.
+- The `java` launcher starts the JVM; the JVM loads classes, verifies bytecode, and executes `main`.
+- At runtime, the JVM can JIT-compile hot code paths and manage memory for allocated objects.
 
-Ví dụ dùng cú pháp và API có từ Java 9, nhưng biên dịch theo mục tiêu Java 17 để minh họa cách một ứng dụng hiện đại chọn baseline hỗ trợ. JDK 24 đã được dùng để biên dịch và chạy ví dụ; stdout thu được khớp với kết quả trên.
+The example uses syntax and APIs available since Java 9, yet compiles targeting Java 17 to illustrate how a modern application chooses a supported baseline. JDK 24 was used to compile and run the example; the stdout matches the output above.
 
-## 6. Vai trò của Gradle/Maven trong mối quan hệ này
+## 6. Role of Gradle/Maven in This Relationship
 
-Gradle và Maven không thay thế javac hoặc JVM. Chúng tổ chức quy trình build và thường gọi công cụ JDK ở những bước tương ứng.
+Gradle and Maven do not replace `javac` or the JVM. They organize the build workflow and typically invoke JDK tools at the corresponding steps.
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Build tool đọc cấu hình project, chọn JDK/toolchain và giải quyết dependency.
-2. Tác vụ compile gọi javac với source level, release và classpath/module path phù hợp.
-3. Tác vụ test khởi chạy test engine trên JVM.
-4. Tác vụ package tạo JAR hoặc artifact khác, có thể bao gồm module descriptor.
-5. Ứng dụng được chạy bằng java launcher trên JVM có phiên bản tương thích.
+1. The build tool reads project configuration, selects the JDK/toolchain, and resolves dependencies.
+2. The compile task invokes `javac` with the appropriate source level, release, and classpath/module path.
+3. The test task launches the test engine on the JVM.
+4. The package task creates a JAR or other artifact, potentially including a module descriptor.
+5. The application is run via the `java` launcher on a compatible JVM version.
 
-Cấu hình build có thể chọn một JDK để thực thi Gradle/Maven và một Java toolchain để biên dịch ứng dụng. Hai phiên bản này không nhất thiết phải giống nhau. Điều cần kiểm tra là compiler, API mục tiêu, class file và runtime deployment phải tương thích với nhau.
+The build configuration may select one JDK to execute Gradle/Maven and a Java toolchain to compile the application. These two versions do not necessarily have to match. What must be verified is that the compiler, target APIs, class files, and deployment runtime are compatible with each other.
 
-Với dự án modular, build tool còn phải đặt dependency đúng module path và giữ module descriptor trong artifact. Với ứng dụng không dùng JPMS, dependency thường được đưa vào classpath. Đây là lựa chọn kiến trúc và cấu hình của dự án, không phải mọi project Java đều bắt buộc dùng module path.
+For modular projects, the build tool must also place dependencies on the proper module path and retain the module descriptor in the artifact. For applications not using JPMS, dependencies are typically placed on the classpath. This is an architectural and project configuration choice; not every Java project is forced to use the module path.
 
-## 7. Các loại tương thích cần phân biệt
+## 7. Types of Compatibility to Distinguish
 
-| Loại tương thích | Câu hỏi cần trả lời |
+| Compatibility Type | Question to Answer |
 |---|---|
-| Source compatibility | Mã nguồn có được compiler của phiên bản mục tiêu chấp nhận không? |
-| API compatibility | Các API Java SE mà mã nguồn gọi có tồn tại trong phiên bản mục tiêu không? |
-| Class file compatibility | JVM đích có hiểu phiên bản class file đã biên dịch không? |
-| Runtime compatibility | Các dependency, module và dịch vụ cần thiết có sẵn khi chạy không? |
-| Behavioral compatibility | Chương trình có giữ hành vi mong muốn trên runtime mới không? |
+| Source compatibility | Is the source code accepted by the target version's compiler? |
+| API compatibility | Do the Java SE APIs called by the source code exist in the target version? |
+| Class file compatibility | Does the target JVM understand the compiled class file version? |
+| Runtime compatibility | Are required dependencies, modules, and services available at runtime? |
+| Behavioral compatibility | Does the program preserve expected behavior on the new runtime? |
 
-Một chương trình có thể biên dịch trên JDK mới nhưng thất bại trên runtime cũ do class file quá mới hoặc do gọi API không tồn tại. Dùng --release giúp kiểm soát source/API/class file cho Java SE mục tiêu, nhưng không tự bảo đảm mọi thư viện bên ngoài đều tương thích. Cần kiểm tra dependency và chạy test trên baseline runtime được hỗ trợ.
+A program can compile on a newer JDK yet fail on an older runtime because the class file version is too new or because it calls a non-existent API. Using `--release` helps control source/API/class file compatibility for the target Java SE, but does not automatically guarantee every external library is compatible. You must inspect dependencies and run tests on the supported baseline runtime.
 
-## 8. Cách phân loại một thay đổi Java
+## 8. How to Classify a Java Change
 
-Khi đọc release note hoặc một đề xuất JEP, hãy xác định thay đổi nằm ở lớp nào:
+When reading release notes or a JEP proposal, determine which layer the change belongs to:
 
-| Dấu hiệu | Lớp thay đổi | Ảnh hưởng thường gặp |
+| Indicator | Change Layer | Common Impact |
 |---|---|---|
-| Có cú pháp, quy tắc kiểu hoặc cách khai báo mới | Ngôn ngữ | Cần compiler hỗ trợ; có thể ảnh hưởng source compatibility |
-| Có lớp, method hoặc package API mới | Thư viện | Cần API có trong nền tảng mục tiêu và runtime |
-| Có lệnh, tùy chọn javac/java hoặc công cụ mới | Công cụ JDK | Thay đổi quy trình phát triển, build, kiểm tra hoặc triển khai |
-| Có thay đổi JIT, GC, class loading hoặc logging | JVM | Ảnh hưởng thực thi, hiệu năng, bộ nhớ hoặc chẩn đoán |
-| Có thay đổi task, plugin hoặc cách giải quyết dependency | Công cụ build | Ảnh hưởng cấu hình và pipeline của project |
+| New syntax, type rules, or declaration forms | Language | Requires compiler support; may affect source compatibility |
+| New class, method, or package API | Library | Requires the API to exist in the target platform and runtime |
+| New command, javac/java option, or tool | JDK Tooling | Changes development, build, inspection, or deployment workflows |
+| Changes to JIT, GC, class loading, or logging | JVM | Affects execution, performance, memory, or diagnostics |
+| Changes to tasks, plugins, or dependency resolution | Build Tools | Affects project configuration and pipelines |
 
-Một thay đổi có thể tác động nhiều lớp. JPMS là ví dụ rõ: module descriptor là cấu trúc mã nguồn do compiler xử lý; module system cung cấp quy tắc đọc và đóng gói; launcher/JVM phân giải mô-đun khi chạy; công cụ jar, jdeps và jlink hỗ trợ đóng gói, phân tích và tạo runtime image.
+A single change can span multiple layers. JPMS is a clear example: the module descriptor is a source code construct processed by the compiler; the module system provides readability and encapsulation rules; the launcher/JVM resolves modules at runtime; `jar`, `jdeps`, and `jlink` support packaging, analysis, and creating runtime images.
 
-## 9. Checklist khi nâng cấp JDK
+## 9. Checklist When Upgrading the JDK
 
-Khi chuyển ứng dụng sang JDK mới, hãy kiểm tra theo thứ tự:
+When migrating an application to a new JDK, verify in order:
 
-1. **Baseline:** Xác định phiên bản Java thấp nhất mà sản phẩm phải hỗ trợ.
-2. **Compiler:** Chọn toolchain và --release phù hợp; không chỉ đổi JDK cài trên máy phát triển.
-3. **API:** Kiểm tra API Java SE và API bên thứ ba mà mã nguồn sử dụng.
-4. **Dependencies:** Kiểm tra thư viện, plugin build, test engine và module descriptor.
-5. **Runtime:** Chạy ứng dụng trên đúng loại runtime sẽ được triển khai; kiểm tra JVM flags và module path/classpath.
-6. **Behavior:** Chạy test và đo hiệu năng, latency, throughput, bộ nhớ cùng log GC trên tải đại diện.
-7. **Packaging:** Xác minh JAR, module descriptor và runtime image nếu ứng dụng phân phối runtime riêng.
+1. **Baseline:** Identify the lowest Java version the product must support.
+2. **Compiler:** Select the appropriate toolchain and `--release`; do not simply swap the JDK installed on a development machine.
+3. **API:** Audit Java SE APIs and third-party APIs used by the source code.
+4. **Dependencies:** Audit libraries, build plugins, test engines, and module descriptors.
+5. **Runtime:** Run the application on the exact type of runtime that will be deployed; verify JVM flags and module path/classpath.
+6. **Behavior:** Run tests and measure performance, latency, throughput, memory, and GC logs under representative load.
+7. **Packaging:** Verify JARs, module descriptors, and runtime images if the application distributes its own runtime.
 
-Không nên kết luận nâng cấp thành công chỉ vì bước compile hoàn tất. Ứng dụng còn phải chạy được với dependency thật, runtime mục tiêu và cấu hình triển khai thực tế.
+Do not conclude an upgrade succeeded simply because the compile step completed. The application must also run with real dependencies, the target runtime, and actual deployment configurations.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Một phiên bản Java là sự phối hợp của ngôn ngữ, Java SE API, công cụ JDK, công cụ build và JVM. Cải tiến ngôn ngữ quyết định mã nguồn có thể viết như thế nào; thư viện mở rộng khả năng chương trình; công cụ giúp biên dịch và đóng gói; JVM thực thi bytecode và quản lý tài nguyên khi chạy.
+A Java release is a coordination of the language, Java SE APIs, JDK tools, build tools, and the JVM. Language improvements determine how source code can be written; libraries expand program capabilities; tools assist with compilation and packaging; the JVM executes bytecode and manages resources at runtime.
 
-Các cải tiến Java 9 như private method trong interface, factory method cho collection, Stream.takeWhile, Flow API, JShell, jlink, jdeps, javac --release, unified logging và các cải tiến JVM vẫn có ứng dụng trong Java hiện đại. Khi đánh giá một tính năng, hãy phân loại đúng tầng của nó và kiểm tra khả năng tương thích từ compiler đến runtime.
+Java 9 improvements such as private methods in interfaces, collection factory methods, `Stream.takeWhile`, the Flow API, JShell, `jlink`, `jdeps`, `javac --release`, unified logging, and JVM enhancements remain applicable in modern Java. When evaluating a feature, classify its layer accurately and verify compatibility from compiler to runtime.

@@ -1,142 +1,142 @@
-# MetaspaceSize là ngưỡng kích hoạt GC và khác với MaxMetaspaceSize
+# MetaspaceSize Is a GC Trigger Threshold and Differs from MaxMetaspaceSize
 
-`-XX:MetaspaceSize` và `-XX:MaxMetaspaceSize` đều liên quan tới vùng Metaspace, nhưng chúng có hai vai trò khác nhau. `MetaspaceSize` đặt high-water mark ban đầu: khi lượng bộ nhớ Metaspace đã commit vượt ngưỡng này, JVM có thể kích hoạt garbage collection để xem có class metadata nào được giải phóng hay không. `MaxMetaspaceSize` đặt giới hạn trên cho native memory được phép cấp phát để lưu class metadata.
+`-XX:MetaspaceSize` and `-XX:MaxMetaspaceSize` both relate to the Metaspace region, yet they serve two different roles. `MetaspaceSize` sets the initial high-water mark: when committed Metaspace memory exceeds this threshold, the JVM may trigger garbage collection to see whether any class metadata can be freed. `MaxMetaspaceSize` sets the upper limit on native memory allowed to be allocated for storing class metadata.
 
-Vì vậy, `MetaspaceSize` không phải dung lượng tối đa và cũng không phải lượng bộ nhớ được cấp phát cố định ngay lúc JVM khởi động. Ngược lại, `MaxMetaspaceSize` không phải ngưỡng GC thông thường; đây là giới hạn cấp phát. Sau GC, JVM có thể điều chỉnh high-water mark dựa trên lượng metadata được thu hồi và mức dung lượng còn trống. Hiểu sự khác biệt này giúp tránh tăng nhầm tham số khi gặp GC thường xuyên hoặc `OutOfMemoryError: Metaspace`.
+Therefore, `MetaspaceSize` is neither the maximum capacity nor an amount of memory fixedly allocated right at JVM startup. Conversely, `MaxMetaspaceSize` is not a routine GC threshold; it is an allocation cap. After GC, the JVM can adjust the high-water mark based on the amount of metadata reclaimed and remaining free capacity. Understanding this difference helps avoid tuning the wrong parameter when encountering frequent GCs or `OutOfMemoryError: Metaspace`.
 
-Bài học thuộc chương **Elastic Metaspace** của module **JAVA_VERSION_JAVA16**. Java 16 giới thiệu Elastic Metaspace qua JEP 387; cơ chế quản lý và thu hồi vùng nhớ này tiếp tục được dùng trong JDK hiện đại. Nội dung tập trung vào hai flag vẫn còn áp dụng, cách đọc số liệu và cách chẩn đoán trước khi điều chỉnh.
+This lesson belongs to the **Elastic Metaspace** chapter of module **JAVA_VERSION_JAVA16**. Java 16 introduced Elastic Metaspace via JEP 387; this memory management and reclamation mechanism continues to be used in modern JDKs. The content focuses on the two flags that remain applicable, how to read metrics, and how to diagnose before tuning.
 
-## 1. Metaspace lưu trữ gì?
+## 1. What Does Metaspace Store?
 
-Metaspace là vùng native memory của HotSpot VM dùng để lưu class metadata, tức dữ liệu nội bộ mô tả các class đã được nạp. Nó không phải Java heap và không chứa các object nghiệp vụ thông thường.
+Metaspace is a native memory region of the HotSpot VM used to store class metadata, i.e., internal data describing loaded classes. It is not the Java heap and does not contain ordinary business objects.
 
-Class metadata được quản lý theo class loader. Khi class loader không còn reachable và các điều kiện class unloading được đáp ứng, JVM có thể unload các class do loader đó định nghĩa. Metadata tương ứng được thu hồi và các chunk có thể được tái sử dụng hoặc trả lại cho hệ điều hành.
+Class metadata is managed per class loader. When a class loader is no longer reachable and class unloading conditions are met, the JVM can unload the classes defined by that loader. The corresponding metadata is reclaimed and chunks can be reused or returned to the operating system.
 
-| Vùng nhớ | Lưu trữ | Tham số thường liên quan |
+| Memory Region | Stores | Commonly Related Parameters |
 | --- | --- | --- |
-| Java heap | Object và array của ứng dụng | `-Xms`, `-Xmx` |
-| Metaspace | Class metadata trong native memory | `-XX:MetaspaceSize`, `-XX:MaxMetaspaceSize` |
-| Compressed class space | Metadata liên quan compressed class pointers khi tính năng này được bật | `-XX:CompressedClassSpaceSize` |
+| Java heap | Application objects and arrays | `-Xms`, `-Xmx` |
+| Metaspace | Class metadata in native memory | `-XX:MetaspaceSize`, `-XX:MaxMetaspaceSize` |
+| Compressed class space | Metadata related to compressed class pointers when enabled | `-XX:CompressedClassSpaceSize` |
 
-`-Xmx` không đặt giới hạn cho Metaspace. Một ứng dụng có thể còn nhiều heap trống nhưng vẫn gặp `OutOfMemoryError: Metaspace` nếu giới hạn metadata đã đạt tới hoặc tiến trình không còn đủ native memory để cấp phát.
+`-Xmx` does not set a limit for Metaspace. An application can have plenty of free heap space yet still encounter `OutOfMemoryError: Metaspace` if the metadata limit is reached or the process runs out of native memory to allocate.
 
-Khi compressed class pointers được bật, HotSpot dùng một vùng compressed class space riêng bên cạnh phần metadata còn lại. `-XX:CompressedClassSpaceSize` điều khiển kích thước vùng địa chỉ dành cho compressed class pointers; nó không thay thế `-XX:MaxMetaspaceSize`. Theo cách HotSpot tính giới hạn, `MaxMetaspaceSize` áp dụng cho tổng phần committed của compressed class space và vùng metadata còn lại.
+When compressed class pointers are enabled, HotSpot uses a separate compressed class space region alongside the remaining metadata area. `-XX:CompressedClassSpaceSize` controls the size of the address region reserved for compressed class pointers; it does not replace `-XX:MaxMetaspaceSize`. Under how HotSpot calculates the limit, `MaxMetaspaceSize` applies to the combined committed portion of compressed class space and the remaining metadata area.
 
-## 2. MetaspaceSize là high-water mark ban đầu
+## 2. MetaspaceSize Is the Initial High-Water Mark
 
-`-XX:MetaspaceSize=<size>` đặt ngưỡng ban đầu cho lượng class metadata đã commit. Khi lượng committed metadata vượt ngưỡng, JVM kích hoạt một lần garbage collection để có cơ hội unload các class không còn sử dụng.
+`-XX:MetaspaceSize=<size>` sets the initial threshold for committed class metadata. When committed metadata exceeds the threshold, the JVM triggers a garbage collection for an opportunity to unload unused classes.
 
-Ví dụ:
+Example:
 
 ```bash
 java -XX:MetaspaceSize=128m -jar application.jar
 ```
 
-Trong ví dụ này, `128m` là giá trị high-water mark ban đầu. Nó không có nghĩa JVM cấp phát sẵn 128 MB ngay lúc khởi động, cũng không có nghĩa Metaspace không thể tăng quá 128 MB.
+In this example, `128m` is the initial high-water mark value. It does not mean the JVM pre-allocates 128 MB at startup, nor does it mean Metaspace cannot grow past 128 MB.
 
-Sau GC, JVM đánh giá lượng metadata đã thu hồi và phần dung lượng còn trống để điều chỉnh high-water mark. Ngưỡng có thể tăng nếu cần tránh GC liên tiếp quá sớm, hoặc giảm khi còn quá nhiều dung lượng trống. Vì thế, giá trị threshold có thể thay đổi trong suốt vòng đời tiến trình.
+After GC, the JVM evaluates the amount of metadata reclaimed and remaining free capacity to adjust the high-water mark. The threshold can increase to avoid back-to-back GCs too early, or decrease when too much free capacity remains. Consequently, the threshold value can change throughout the process lifetime.
 
-Trong HotSpot, việc điều chỉnh high-water mark còn chịu ảnh hưởng của `-XX:MinMetaspaceFreeRatio` và `-XX:MaxMetaspaceFreeRatio`, là các tỷ lệ dung lượng trống mục tiêu sau GC. Đây là các tham số tinh chỉnh nâng cao; chỉ nên thay đổi khi log và phép đo cho thấy cần thiết.
+In HotSpot, high-water mark adjustment is also influenced by `-XX:MinMetaspaceFreeRatio` and `-XX:MaxMetaspaceFreeRatio`, which are target free-space ratios after GC. These are advanced tuning parameters; they should only be changed when logs and measurements show a need.
 
-`MetaspaceSize` mặc định phụ thuộc nền tảng và cấu hình JVM. Không nên lấy một giá trị mặc định từ máy khác làm chuẩn cho mọi ứng dụng.
+The default `MetaspaceSize` depends on the platform and JVM configuration. Do not use a default value from another machine as the standard for every application.
 
-## 3. MaxMetaspaceSize là giới hạn cấp phát
+## 3. MaxMetaspaceSize Is an Allocation Cap
 
-`-XX:MaxMetaspaceSize=<size>` đặt giới hạn trên cho native memory có thể được cấp phát để lưu class metadata:
+`-XX:MaxMetaspaceSize=<size>` sets the upper limit on native memory that can be allocated to store class metadata:
 
 ```bash
 java -XX:MaxMetaspaceSize=512m -jar application.jar
 ```
 
-Trong ví dụ, JVM không được cấp phát vượt giới hạn 512 MB cho phần class metadata theo cách HotSpot tính giới hạn này. Giá trị mặc định của `MaxMetaspaceSize` là không giới hạn bởi một cap do flag đặt ra; tiến trình vẫn chịu giới hạn bộ nhớ của hệ điều hành, container và máy chủ.
+In the example, the JVM is not permitted to allocate beyond the 512 MB limit for class metadata as HotSpot accounts for this limit. The default value of `MaxMetaspaceSize` is unbounded by a flag-imposed cap; the process remains constrained by operating system, container, and host memory limits.
 
-Khi cần thêm metadata nhưng không thể cấp phát do đã chạm giới hạn, JVM có thể thực hiện GC để thử thu hồi class metadata. Nếu sau đó vẫn không đủ dung lượng, ứng dụng có thể kết thúc với:
+When additional metadata is needed but cannot be allocated because the limit is reached, the JVM may run GC to attempt reclaiming class metadata. If capacity is still insufficient afterward, the application may terminate with:
 
 ```text
 java.lang.OutOfMemoryError: Metaspace
 ```
 
-Tăng `MaxMetaspaceSize` chỉ hợp lý khi số liệu cho thấy ứng dụng thực sự cần thêm class metadata và ngân sách native memory còn đủ. Nếu class loader bị giữ lại ngoài ý muốn hoặc ứng dụng tạo class liên tục, tăng cap có thể chỉ trì hoãn lỗi.
+Raising `MaxMetaspaceSize` is only sensible when metrics show the application genuinely needs more class metadata and the native memory budget allows it. If class loaders are retained unintentionally or the application continuously generates classes, raising the cap may only delay the error.
 
-## 4. So sánh hai tham số
+## 4. Comparing the Two Parameters
 
-| Tiêu chí | `-XX:MetaspaceSize` | `-XX:MaxMetaspaceSize` |
+| Criterion | `-XX:MetaspaceSize` | `-XX:MaxMetaspaceSize` |
 | --- | --- | --- |
-| Vai trò | High-water mark ban đầu kích hoạt GC khi vượt ngưỡng | Giới hạn trên của native memory dành cho class metadata |
-| Ảnh hưởng chính | Thời điểm xảy ra GC do Metaspace | Khả năng cấp phát thêm metadata |
-| Có phải hard cap? | Không | Có |
-| JVM có tự điều chỉnh? | Có, high-water mark thay đổi sau GC | Không tự nâng cap vượt giá trị cấu hình |
-| Giá trị mặc định | Phụ thuộc nền tảng | Không giới hạn bởi flag |
-| Triệu chứng liên quan | GC do metadata có thể xảy ra quá thường xuyên | Có thể gặp `OutOfMemoryError: Metaspace` khi chạm giới hạn |
+| Role | Initial high-water mark triggering GC when exceeded | Upper limit on native memory dedicated to class metadata |
+| Primary effect | Timing of Metaspace-induced GC | Ability to allocate additional metadata |
+| Is a hard cap? | No | Yes |
+| Does the JVM adjust it automatically? | Yes, high-water mark changes after GC | Does not automatically raise cap above configured value |
+| Default value | Platform-dependent | Unbounded by flag |
+| Related symptom | Metadata-induced GC may occur too frequently | May encounter `OutOfMemoryError: Metaspace` when reaching the limit |
 
-Hãy ghi nhớ:
+Keep in mind:
 
-- Tăng `MetaspaceSize` có thể giảm các GC do metadata bị kích hoạt quá sớm, nhưng không tăng giới hạn cấp phát.
-- Tăng `MaxMetaspaceSize` cho phép cấp phát nhiều metadata hơn, nhưng không tự sửa nguyên nhân class loader leak.
-- Đặt `MetaspaceSize` cao hơn `MaxMetaspaceSize` không tạo thêm dung lượng; cap vẫn là giới hạn trên.
+- Increasing `MetaspaceSize` can reduce metadata GCs triggered too early, but it does not raise the allocation limit.
+- Increasing `MaxMetaspaceSize` allows allocating more metadata, but it does not fix the root cause of a class loader leak.
+- Setting `MetaspaceSize` higher than `MaxMetaspaceSize` does not create extra capacity; the cap remains the upper bound.
 
-## 5. Điều gì xảy ra khi Metaspace vượt ngưỡng?
+## 5. What Happens When Metaspace Exceeds the Threshold?
 
-Có thể mô tả luồng xử lý ở mức khái quát:
+The flow can be described at a high level:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng nạp class"] --> B["Metaspace cấp phát class metadata"]
-    B --> C{"Committed metadata vượt high-water mark?"}
-    C -->|Không| B
-    C -->|Có| D["JVM kích hoạt GC"]
-    D --> E["Có class loader đủ điều kiện unload?"]
-    E -->|Có| F["Unload class và thu hồi metadata"]
-    E -->|Không| G["Không thu hồi được nhiều metadata"]
-    F --> H["Điều chỉnh high-water mark"]
+    A["Application loads classes"] --> B["Metaspace allocates class metadata"]
+    B --> C{"Committed metadata exceeds high-water mark?"}
+    C -->|No| B
+    C -->|Yes| D["JVM triggers GC"]
+    D --> E["Any class loaders eligible for unloading?"]
+    E -->|Yes| F["Unload classes and reclaim metadata"]
+    E -->|No| G["Not much metadata reclaimed"]
+    F --> H["Adjust high-water mark"]
     G --> H
-    H --> I{"Còn khả năng cấp phát trong giới hạn?"}
-    I -->|Có| B
-    I -->|Không| J["Có thể ném OutOfMemoryError: Metaspace"]
+    H --> I{"Allocation still possible within limit?"}
+    I -->|Yes| B
+    I -->|No| J["May throw OutOfMemoryError: Metaspace"]
 ```
 
-Đây là mô hình khái quát; chi tiết thời điểm và loại GC phụ thuộc collector, trạng thái ứng dụng và cách class loader được quản lý. Không phải mọi GC đều đảm bảo unload class. Một class chỉ có thể được thu hồi khi class loader định nghĩa nó không còn được giữ sống và collector thực hiện class unloading theo cấu hình hiện tại.
+This is a conceptual model; exact GC timing and type depend on the collector, application state, and how class loaders are managed. Not every GC guarantees class unloading. A class can only be reclaimed when its defining class loader is no longer kept alive and the collector performs class unloading under the current configuration.
 
-## 6. Ví dụ đặt cả hai tham số
+## 6. Example Setting Both Parameters
 
-Có thể cấu hình cả threshold và cap:
+Both threshold and cap can be configured:
 
 ```bash
 java -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=512m -jar application.jar
 ```
 
-Ý nghĩa:
+Meaning:
 
-- High-water mark ban đầu là 128 MB.
-- Khi committed metadata vượt ngưỡng, JVM có thể kích hoạt GC.
-- JVM có thể điều chỉnh high-water mark sau GC.
-- Tổng native memory được phép cấp phát cho class metadata vẫn bị giới hạn ở 512 MB.
+- The initial high-water mark is 128 MB.
+- When committed metadata exceeds the threshold, the JVM may trigger GC.
+- The JVM can adjust the high-water mark after GC.
+- Total native memory permitted for class metadata remains capped at 512 MB.
 
-Các con số chỉ để minh họa cách kết hợp flag. Không có một cặp giá trị phù hợp cho mọi ứng dụng. Framework lớn, ứng dụng dùng nhiều proxy/bytecode generation, plugin hoặc nhiều class loader có thể có nhu cầu metadata khác hẳn một ứng dụng nhỏ.
+The numbers only illustrate how to combine flags. There is no single pair of values suitable for all applications. Large frameworks, applications using heavy proxy/bytecode generation, plugins, or multiple class loaders can have vastly different metadata demands from a small application.
 
-## 7. Elastic Metaspace từ Java 16 thay đổi điều gì?
+## 7. What Does Elastic Metaspace from Java 16 Change?
 
-JEP 387 đưa Elastic Metaspace vào Java 16 để cải thiện cách HotSpot quản lý vùng nhớ dành cho class metadata. Bộ cấp phát mới quản lý các chunk và commit/uncommit các vùng nhớ theo nhu cầu. Những vùng không còn cần thiết có thể được uncommit để giảm lượng native memory đã commit và trả tài nguyên về hệ điều hành.
+JEP 387 introduced Elastic Metaspace in Java 16 to improve how HotSpot manages the memory region dedicated to class metadata. The new allocator manages chunks and commits/uncommits regions on demand. Regions no longer needed can be uncommitted to reduce committed native memory and return resources to the operating system.
 
-Điều này giúp giảm footprint và hạn chế phân mảnh trong các tình huống class loader được tạo rồi giải phóng thường xuyên. Nó không thay đổi vai trò của hai flag:
+This reduces footprint and curbs fragmentation in scenarios where class loaders are frequently created and released. It does not change the roles of the two flags:
 
-- `MetaspaceSize` vẫn là high-water mark ban đầu cho GC do metadata.
-- `MaxMetaspaceSize` vẫn là giới hạn cấp phát metadata nếu được cấu hình.
-- Elastic Metaspace cải thiện việc quản lý và thu hồi bộ nhớ; nó không làm cho giới hạn `MaxMetaspaceSize` biến mất.
+- `MetaspaceSize` remains the initial high-water mark for metadata-induced GC.
+- `MaxMetaspaceSize` remains the metadata allocation cap if configured.
+- Elastic Metaspace improves memory management and reclamation; it does not eliminate the `MaxMetaspaceSize` limit.
 
-Sau khi class được unload, giá trị `used` có thể giảm. Bộ nhớ `committed` cũng có thể giảm khi các chunk đủ điều kiện được uncommit. Tuy nhiên, `reserved` có thể vẫn lớn vì đó là vùng địa chỉ ảo đã reserve, không đồng nghĩa toàn bộ vùng đó đang chiếm RAM vật lý.
+After classes unload, the `used` value can decrease. `committed` memory can also decrease when eligible chunks are uncommitted. However, `reserved` may stay large because it is reserved virtual address space, which does not mean all of that region is occupying physical RAM.
 
-## 8. Phân biệt used, committed và reserved
+## 8. Distinguishing used, committed, and reserved
 
-Khi xem báo cáo Metaspace, ba con số này trả lời các câu hỏi khác nhau:
+When viewing Metaspace reports, these three numbers answer different questions:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `used` | Phần dung lượng đang chứa class metadata đã sử dụng |
-| `committed` | Bộ nhớ đã commit cho Metaspace và sẵn sàng được dùng để cấp phát |
-| `reserved` | Không gian địa chỉ ảo đã reserve cho Metaspace; chưa chắc đã commit hoặc chiếm RAM vật lý |
+| `used` | Portion containing class metadata currently in use |
+| `committed` | Memory committed for Metaspace and ready to be used for allocation |
+| `reserved` | Virtual address space reserved for Metaspace; not necessarily committed or occupying physical RAM |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Metaspace:
@@ -145,149 +145,149 @@ Metaspace:
   reserved  = 512 MB
 ```
 
-Ở đây, 90 MB đang được dùng cho metadata; 128 MB đã commit; 512 MB là không gian địa chỉ đã reserve. Không được kết luận ứng dụng đang sử dụng 512 MB RAM chỉ từ giá trị `reserved`.
+Here, 90 MB is currently used for metadata; 128 MB is committed; 512 MB is reserved address space. Do not conclude the application is using 512 MB of RAM solely from the `reserved` value.
 
-Nếu sau một đợt class unloading, `used` giảm nhưng `committed` chưa giảm tương ứng, các chunk còn trống có thể đang được giữ lại để tái sử dụng. Với Elastic Metaspace, những chunk phù hợp có thể được uncommit sau đó; vì vậy, hãy theo dõi xu hướng qua nhiều thời điểm thay vì chỉ nhìn một snapshot.
+If after a round of class unloading, `used` drops while `committed` does not drop correspondingly, empty chunks may be retained for reuse. With Elastic Metaspace, suitable chunks may be uncommitted later; therefore, monitor trends across multiple timestamps rather than looking at a single snapshot.
 
-## 9. Theo dõi Metaspace bằng jcmd
+## 9. Monitoring Metaspace with jcmd
 
-`jcmd` cung cấp lệnh `VM.metaspace` để xem thống kê Metaspace của một JVM đang chạy:
+`jcmd` provides the `VM.metaspace` command to inspect Metaspace statistics of a running JVM:
 
 ```bash
 jcmd <pid> VM.metaspace
 ```
 
-Có thể xem mức sử dụng theo class loader:
+You can view usage by class loader:
 
 ```bash
 jcmd <pid> VM.metaspace show-loaders=true
 jcmd <pid> VM.classloader_stats
 ```
 
-Các lệnh này giúp trả lời:
+These commands help answer:
 
-- Số lượng class loader đang tồn tại có tăng liên tục không?
-- Loader nào đang giữ nhiều metadata?
-- Used, committed và free space thay đổi thế nào theo thời gian?
-- Sau khi đóng ứng dụng con/plugin, metadata có được thu hồi không?
+- Is the number of existing class loaders growing continuously?
+- Which loader is holding the most metadata?
+- How do used, committed, and free space change over time?
+- After closing a sub-application/plugin, is metadata reclaimed?
 
-Để kiểm tra các flag thực tế của JVM:
+To check the actual JVM flags:
 
 ```bash
 jcmd <pid> VM.flags
 ```
 
-Nếu cần log GC liên quan tới Metaspace, có thể khởi chạy JVM với Unified Logging:
+If GC logs related to Metaspace are needed, you can launch the JVM with Unified Logging:
 
 ```bash
 java -Xlog:gc+metaspace=info -jar application.jar
 ```
 
-Lệnh `VM.metaspace` và `VM.classloader_stats` có thể tạo một snapshot có ích cho chẩn đoán. Khi cần kết luận về leak, hãy thu thập nhiều snapshot trong cùng một workload và so sánh sau các chu kỳ tạo/đóng class loader.
+`VM.metaspace` and `VM.classloader_stats` produce a useful diagnostic snapshot. When concluding about a leak, collect multiple snapshots under the same workload and compare after class loader creation/closing cycles.
 
-## 10. Theo dõi native memory bằng Native Memory Tracking
+## 10. Monitoring Native Memory with Native Memory Tracking
 
-Metaspace là native memory, vì vậy Native Memory Tracking (NMT) có thể bổ sung góc nhìn về bộ nhớ của tiến trình. NMT phải được bật khi JVM khởi động:
+Metaspace is native memory, so Native Memory Tracking (NMT) can supplement your view of process memory. NMT must be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ```
 
-Sau đó, lấy thống kê:
+Then retrieve statistics:
 
 ```bash
 jcmd <pid> VM.native_memory summary
 ```
 
-Có thể đặt baseline sau khi ứng dụng ổn định rồi so sánh:
+You can set a baseline after the application stabilizes and compare:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-NMT có overhead hiệu năng và bộ nhớ; tài liệu Oracle ghi nhận mức giảm hiệu năng khoảng 5–10% tùy workload. Vì vậy, hãy bật khi cần điều tra hoặc trong môi trường đo lường phù hợp, không mặc định bật trên mọi production instance.
+NMT has performance and memory overhead; Oracle documentation notes roughly 5–10% performance reduction depending on workload. Therefore, enable it when investigating or in appropriate measurement environments rather than by default on every production instance.
 
-NMT cho thấy bộ nhớ native theo subsystem. Dùng `VM.metaspace` để xem chi tiết Metaspace và class loader; dùng NMT để đối chiếu Metaspace với tổng thể native memory của tiến trình.
+NMT shows native memory by subsystem. Use `VM.metaspace` for Metaspace and class loader details; use NMT to compare Metaspace against the process's overall native memory.
 
-## 11. Chẩn đoán khi GC xảy ra quá thường xuyên
+## 11. Diagnosing When GC Occurs Too Frequently
 
-Nếu log cho thấy GC thường xuyên do Metaspace:
+If logs show frequent GCs caused by Metaspace:
 
-1. Xác nhận high-water mark hiện tại bằng `jcmd <pid> VM.flags`.
-2. Theo dõi `VM.metaspace` để xem `used` và `committed`.
-3. Kiểm tra số lượng class loader và tốc độ nạp class.
-4. Xác định workload có tạo nhiều proxy, class động hoặc plugin loader hay không.
-5. Nếu ứng dụng có mức metadata ổn định nhưng threshold ban đầu quá thấp, cân nhắc tăng `MetaspaceSize` sau khi đo.
+1. Confirm the current high-water mark using `jcmd <pid> VM.flags`.
+2. Monitor `VM.metaspace` to inspect `used` and `committed`.
+3. Check the number of class loaders and class loading rate.
+4. Determine whether the workload creates many proxies, dynamic classes, or plugin loaders.
+5. If the application has a stable metadata level but the initial threshold is too low, consider raising `MetaspaceSize` after measuring.
 
-Không tăng `MetaspaceSize` chỉ vì thấy một lần GC. GC có thể là một phần bình thường của quá trình quản lý class metadata. Cần đánh giá tần suất, pause time, lượng metadata được thu hồi và ảnh hưởng tới latency.
+Do not raise `MetaspaceSize` simply upon seeing a single GC. GC can be a normal part of class metadata management. Evaluate frequency, pause times, metadata reclaimed, and impact on latency.
 
-## 12. Chẩn đoán OutOfMemoryError: Metaspace
+## 12. Diagnosing OutOfMemoryError: Metaspace
 
-Khi gặp `OutOfMemoryError: Metaspace`, hãy kiểm tra:
+When encountering `OutOfMemoryError: Metaspace`, check:
 
-- Có cấu hình `MaxMetaspaceSize` quá thấp so với workload không?
-- `used` tăng liên tục theo thời gian hay ổn định sau warm-up?
-- Số lượng class loader có tăng sau mỗi lần reload ứng dụng/plugin không?
-- Class loader cũ có bị giữ lại bởi thread context class loader, static reference, ThreadLocal, callback hoặc cache không?
-- Ứng dụng có tạo class động liên tục qua proxy, ORM, scripting hoặc bytecode generation không?
-- Tổng native memory và giới hạn container có còn đủ không?
+- Is `MaxMetaspaceSize` configured too low for the workload?
+- Does `used` climb continuously over time, or stabilize after warm-up?
+- Does the number of class loaders increase after each application/plugin reload?
+- Are old class loaders retained by thread context class loaders, static references, ThreadLocals, callbacks, or caches?
+- Does the application continuously generate dynamic classes via proxies, ORM, scripting, or bytecode generation?
+- Are total native memory and container limits still sufficient?
 
-Nếu cap được đặt thấp hơn nhu cầu hợp lệ, có thể tăng `MaxMetaspaceSize` sau khi tính ngân sách native memory. Nếu metadata tăng không ngừng do class loader leak, cần sửa vòng đời loader và tham chiếu giữ loader sống. Tăng cap không giải quyết được nguyên nhân giữ metadata.
+If the cap is set below legitimate demand, you can raise `MaxMetaspaceSize` after calculating the native memory budget. If metadata grows endlessly due to a class loader leak, fix the loader lifecycle and references keeping the loader alive. Raising the cap does not solve metadata retention.
 
-Không dùng `-Xmx` để sửa trực tiếp lỗi Metaspace. Heap và Metaspace là hai khu vực khác nhau; thay đổi heap chỉ có thể ảnh hưởng gián tiếp đến ngân sách bộ nhớ chung của tiến trình.
+Do not use `-Xmx` to directly fix a Metaspace error. Heap and Metaspace are two different regions; changing the heap can only indirectly affect the overall process memory budget.
 
-## 13. Quy trình chọn giá trị phù hợp
+## 13. Procedure for Choosing Appropriate Values
 
-Không có công thức cố định cho `MetaspaceSize` và `MaxMetaspaceSize`. Có thể làm theo quy trình:
+There is no fixed formula for `MetaspaceSize` and `MaxMetaspaceSize`. You can follow this procedure:
 
-1. Chạy workload đại diện với cấu hình mặc định.
-2. Thu thập `VM.metaspace`, class loader statistics và GC log.
-3. Đo sau startup, sau warm-up, khi tải cao và sau khi unload plugin/redeploy.
-4. Xác định mức metadata bình thường và biên tăng trưởng.
-5. Nếu GC do threshold quá sớm gây ảnh hưởng đã đo được, điều chỉnh `MetaspaceSize` từng bước.
-6. Chỉ đặt `MaxMetaspaceSize` khi có lý do vận hành rõ ràng và đủ ngân sách native memory.
-7. Lặp lại bài đo dưới cùng workload để xác nhận hiệu quả.
+1. Run a representative workload with default settings.
+2. Collect `VM.metaspace`, class loader statistics, and GC logs.
+3. Measure after startup, after warm-up, during high load, and after plugin unload/redeploy.
+4. Determine normal metadata demand and growth margin.
+5. If premature threshold GCs cause measurable impact, adjust `MetaspaceSize` incrementally.
+6. Only set `MaxMetaspaceSize` when there is a clear operational reason and adequate native memory budget.
+7. Repeat the measurements under the same workload to verify effectiveness.
 
-| Dấu hiệu | Hướng xem xét |
+| Symptom | Direction to Consider |
 | --- | --- |
-| GC metadata sớm, nhưng `used` ổn định và còn nhiều native headroom | Đánh giá tăng `MetaspaceSize` |
-| `used` tăng liên tục cùng số class loader | Điều tra loader leak hoặc class generation không giới hạn |
-| `used` ổn định gần cap và xuất hiện OOME | Đánh giá nhu cầu thực và `MaxMetaspaceSize` |
-| `used` giảm sau unload nhưng `committed` giảm chậm | Theo dõi khả năng tái sử dụng/uncommit của Elastic Metaspace |
-| `reserved` lớn nhưng `committed` nhỏ | Không xem `reserved` là RAM đang dùng; kiểm tra committed/RSS |
+| Early metadata GC, yet `used` is stable and native headroom is ample | Evaluate raising `MetaspaceSize` |
+| `used` grows steadily along with class loader count | Investigate loader leak or unbounded class generation |
+| `used` stabilizes near cap and OOME occurs | Evaluate real demand and `MaxMetaspaceSize` |
+| `used` drops after unload while `committed` drops slowly | Monitor Elastic Metaspace reuse/uncommit behavior |
+| `reserved` is large while `committed` is small | Do not treat `reserved` as RAM in use; check committed/RSS |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một ứng dụng chạy với:
+An application runs with:
 
 ```bash
 java -XX:MetaspaceSize=96m -XX:MaxMetaspaceSize=384m -jar service.jar
 ```
 
-Sau một thời gian, log cho thấy GC được kích hoạt khi Metaspace vượt ngưỡng ban đầu. Sau GC, JVM tiếp tục chạy. Vài giờ sau, ứng dụng ném `OutOfMemoryError: Metaspace`; báo cáo cho thấy nhiều class loader của plugin vẫn còn tồn tại.
+After a while, logs show GC is triggered when Metaspace crosses the initial threshold. After GC, the JVM continues running. Several hours later, the application throws `OutOfMemoryError: Metaspace`; reports show many plugin class loaders still exist.
 
-Hãy trả lời:
+Answer:
 
-1. `MetaspaceSize=96m` có phải giới hạn tối đa của Metaspace không?
-2. JVM có thể điều chỉnh high-water mark sau GC không?
-3. Tham số nào đặt cap 384 MB?
-4. Vì sao tăng `MetaspaceSize` không giải quyết trực tiếp OOME?
-5. Nên kiểm tra gì khi class loader của plugin vẫn tồn tại sau khi plugin đã dừng?
+1. Is `MetaspaceSize=96m` the maximum Metaspace limit?
+2. Can the JVM adjust the high-water mark after GC?
+3. Which parameter sets the 384 MB cap?
+4. Why does raising `MetaspaceSize` not directly resolve the OOME?
+5. What should be checked when plugin class loaders still exist after the plugins have stopped?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. Đây là high-water mark ban đầu để kích hoạt GC do metadata.
-2. Có. JVM điều chỉnh ngưỡng dựa trên lượng metadata được thu hồi và dung lượng trống.
+1. No. It is the initial high-water mark for triggering metadata-induced GC.
+2. Yes. The JVM adjusts the threshold based on the amount of metadata reclaimed and free capacity.
 3. `-XX:MaxMetaspaceSize=384m`.
-4. `MetaspaceSize` không nâng giới hạn cấp phát. OOME có thể xảy ra khi chạm `MaxMetaspaceSize` hoặc không còn khả năng cấp phát metadata.
-5. Kiểm tra thread context class loader, thread còn sống, ThreadLocal, static reference, cache, callback và các đối tượng còn tham chiếu tới loader.
+4. `MetaspaceSize` does not raise the allocation limit. OOME can happen when hitting `MaxMetaspaceSize` or when metadata can no longer be allocated.
+5. Check thread context class loaders, live threads, ThreadLocals, static references, caches, callbacks, and objects still referencing the loaders.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`MetaspaceSize` là high-water mark ban đầu kích hoạt GC khi committed class metadata vượt ngưỡng; `MaxMetaspaceSize` là giới hạn trên của native memory dành cho class metadata.** JVM có thể tự điều chỉnh high-water mark sau GC, nhưng không tự vượt cap do `MaxMetaspaceSize` đặt ra. Khi chẩn đoán, phân biệt `used`, `committed` và `reserved`, theo dõi class loader bằng `jcmd VM.metaspace` và chỉ điều chỉnh flag sau khi đã đo workload. Elastic Metaspace từ Java 16 giúp uncommit vùng không còn cần, nhưng không thay đổi vai trò của hai tham số này.
+**`MetaspaceSize` is the initial high-water mark that triggers GC when committed class metadata exceeds the threshold; `MaxMetaspaceSize` is the upper limit on native memory dedicated to class metadata.** The JVM can automatically adjust the high-water mark after GC, but it will not automatically exceed the cap set by `MaxMetaspaceSize`. When diagnosing, distinguish `used`, `committed`, and `reserved`, monitor class loaders with `jcmd VM.metaspace`, and only tune flags after measuring the workload. Elastic Metaspace from Java 16 helps uncommit unneeded regions, but it does not change the roles of these two parameters.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — The java Command: MetaspaceSize and MaxMetaspaceSize](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
 - [Oracle Java SE 26 — Garbage Collection Tuning: Class Metadata](https://docs.oracle.com/en/java/javase/26/gctuning/other-considerations.html)

@@ -1,31 +1,31 @@
-# Java 9+: Giới hạn quét tĩnh và kiểm tra phụ thuộc lúc chạy khi API tiến hóa
+# Java 9+: Limits of Static Scanning and Runtime Dependency Testing During API Evolution
 
-## 1. Vì sao cần cả quét tĩnh lẫn kiểm thử lúc chạy?
+## 1. Why Are Both Static Scanning and Runtime Testing Needed?
 
-Khi nâng phiên bản JDK, thay thư viện hoặc tạo runtime image tối giản, ứng dụng Java có thể **biên dịch được** và các công cụ phân tích báo **không có phụ thuộc bất thường**, nhưng vẫn lỗi khi khởi động một tính năng cụ thể. Lý do quan trọng: **phụ thuộc thể hiện trực tiếp trong bytecode** không bao phủ mọi **phụ thuộc chỉ được quyết định khi chạy**.
+When upgrading JDK versions, swapping libraries, or building minimal runtime images, a Java application may **compile cleanly** and analysis tools may report **no abnormal dependencies**, yet still fail when starting a specific feature. A key reason: **dependencies directly visible in bytecode** do not cover all **dependencies resolved only at runtime**.
 
-Hai câu hỏi phải được kiểm tra độc lập:
+Two questions must be tested independently:
 
-1. **Quét tĩnh:** những class, package, module và Java SE API nào được mã đã biên dịch tham chiếu trực tiếp? Có API được đánh dấu deprecated hoặc deprecated for removal? Có tham chiếu đến JDK internals?
-2. **Kiểm tra runtime:** trên đúng JVM, classpath, module path, plugin, driver, cấu hình và runtime image sản phẩm, những type/provider và thao tác mà chức năng thực sự cần có tìm thấy, nạp, liên kết và chạy thành công hay không?
+1. **Static scan:** Which classes, packages, modules, and Java SE APIs are directly referenced by compiled code? Are any APIs marked deprecated or deprecated for removal? Are there references to JDK internals?
+2. **Runtime verification:** On the actual JVM, classpath, module path, plugins, drivers, configuration, and production runtime image, are the types, providers, and operations that the feature actually requires found, loaded, linked, and executed successfully?
 
-Trong bối cảnh **Tiến hóa API** của Java 9+, ta thường dùng **`jdeprscan`**, **`jdeps`**, kiểm tra build bằng `javac` và **chạy test trên runtime mục tiêu**. Các công cụ này vẫn có mặt trong JDK hiện hành và bổ trợ nhau.
+In the context of Java 9+ **API Evolution**, we commonly use **`jdeprscan`**, **`jdeps`**, `javac` build checks, and **testing on the target runtime**. These tools remain present in current JDKs and complement each other.
 
-> **Quét tĩnh sạch không đồng nghĩa ứng dụng chạy được trong mọi môi trường.** Ngược lại, một lần chạy thử thành công cũng không chứng minh tất cả nhánh tùy chọn đều hoạt động. Cần kết hợp quét artifact thực tế với kiểm thử đúng những môi trường và đường đi mà sản phẩm hỗ trợ.
+> **A clean static scan does not mean the application runs in every environment.** Conversely, a single successful test run does not prove all optional branches work. You must combine scanning actual artifacts with testing the exact environments and execution paths the product supports.
 
-## 2. Ba lớp kiểm tra và trách nhiệm của từng lớp
+## 2. Three Verification Layers and Their Responsibilities
 
-| Lớp | Công cụ hoặc kỹ thuật | Phát hiện tốt | Không bảo đảm |
+| Layer | Tools or Techniques | Detects Well | Does Not Guarantee |
 |---|---|---|---|
-| **API deprecation** | `jdeprscan`, cảnh báo `javac -Xlint:deprecation` | Lời gọi trực tiếp đến Java SE API deprecated mà tool biết; ưu tiên API có `forRemoval=true`. | Không bao quát mọi thư viện bên thứ ba, class tải động hoặc toàn bộ hành vi ứng dụng. |
-| **Phụ thuộc bytecode/module** | `jdeps`, `module-info.java`, build dependency graph | Tham chiếu class/package/module tĩnh, một số dependency bị thiếu, tham chiếu đến JDK internals. | Không tìm chắc chắn mọi class được gọi qua chuỗi, reflection, ServiceLoader, plugin hay native library. |
-| **Khả năng chạy thực tế** | Smoke/integration/contract tests trên JDK và runtime image cuối | Lỗi load/link, provider thiếu, quyền truy cập module, khác biệt thư viện và hành vi trên nhánh được chạy. | Không chứng minh các nhánh chưa thử đã đúng. |
+| **API deprecation** | `jdeprscan`, `javac -Xlint:deprecation` warnings | Direct calls to deprecated Java SE APIs known to the tool; prioritizes `forRemoval=true` APIs. | Does not cover all third-party libraries, dynamically loaded classes, or overall app behavior. |
+| **Bytecode/module dependencies** | `jdeps`, `module-info.java`, build dependency graph | Static class/package/module references, some missing dependencies, references to JDK internals. | Cannot reliably find classes loaded via strings, reflection, `ServiceLoader`, plugins, or native libraries. |
+| **Actual runtime viability** | Smoke/integration/contract tests on the final JDK and runtime image | Load/link errors, missing providers, module access failures, library differences, and behavior on exercised paths. | Does not prove untested branches are correct. |
 
-**`jdeprscan` không phải `jdeps`:** `jdeprscan` quét **cách dùng API Java SE deprecated**; `jdeps` lập **đồ thị phụ thuộc class/module tĩnh**. Một dự án thường cần cả hai khi nâng JDK.
+**`jdeprscan` is not `jdeps`:** `jdeprscan` scans **deprecated Java SE API usage**; `jdeps` builds a **static class/module dependency graph**. A project usually needs both when upgrading JDKs.
 
-## 3. Quét API deprecated bằng `jdeprscan`
+## 3. Scanning Deprecated APIs with `jdeprscan`
 
-`jdeprscan` được giới thiệu trong JDK 9 và vẫn là công cụ phân tích tĩnh hiện hành. Nó đọc class file, thư mục chứa class hoặc JAR. Ví dụ, sau khi build:
+`jdeprscan` was introduced in JDK 9 and remains a current static analysis tool. It reads class files, class directories, or JARs. For example, after building:
 
 ~~~bash
 jdeprscan build/classes
@@ -33,70 +33,70 @@ jdeprscan app.jar
 jdeprscan --for-removal app.jar
 ~~~
 
-- `jdeprscan app.jar` tìm lời gọi trực tiếp từ bytecode đến **Java SE API deprecated** được tool nhận diện.
-- `--for-removal` lọc nhóm API có nguy cơ bị xóa ở một phiên bản tương lai. **Deprecated** không đồng nghĩa API đã bị xóa ngay; mức độ ưu tiên sửa còn tùy trạng thái API và kế hoạch nâng JDK.
-- Dùng `--class-path` để cung cấp các thư viện cần cho quá trình phân tích. Nếu tool báo `cannot find class ...`, phải xử lý dependency thiếu trong lần quét; không được suy ra rằng các class đã quét hoàn toàn an toàn.
-- `--release` chọn bộ dữ liệu deprecation theo Java SE release **được chính phiên bản tool hỗ trợ**. Không nhầm với `javac --release` (biên dịch cho Java target). Kiểm tra `jdeprscan --help` trên JDK đang dùng vì phạm vi version được chấp nhận thay đổi.
+- `jdeprscan app.jar` finds direct bytecode calls to **deprecated Java SE APIs** recognized by the tool.
+- `--for-removal` filters for APIs at risk of removal in a future release. **Deprecated** does not mean an API has already been removed immediately; remediation priority depends on API status and JDK upgrade plans.
+- Use `--class-path` to supply libraries needed for analysis. If the tool reports `cannot find class ...`, resolve the missing dependency in the scan pass; never infer that scanned classes are completely safe.
+- `--release` selects the deprecation dataset for a Java SE release **supported by that tool version itself**. Do not confuse it with `javac --release` (compiling for a Java target). Check `jdeprscan --help` on the JDK in use because the accepted version range changes.
 
-**Giới hạn quan trọng của `jdeprscan`:**
+**Important limitations of `jdeprscan`:**
 
-1. Nó chỉ báo **deprecation của Java SE API**, không tổng hợp mọi `@Deprecated` trong các thư viện Maven/Gradle.
-2. Nó phân tích **các artifact được cung cấp**; một JAR/plugin không đưa vào scan có thể bị bỏ sót.
-3. Tên class/member lấy từ config, reflection, script hoặc runtime code generation **không phải lúc nào trở thành tham chiếu bytecode trực tiếp**.
-4. Không dùng tool để chứng minh không có lỗi binary compatibility, không có behavior change hoặc không có phụ thuộc runtime khác.
+1. It only reports **Java SE API deprecations**, not all `@Deprecated` markers across Maven/Gradle libraries.
+2. It analyzes **the provided artifacts**; a JAR/plugin omitted from the scan can be missed.
+3. Class/member names read from configuration, reflection, scripts, or runtime code generation **do not always become direct bytecode references**.
+4. Do not use the tool to prove the absence of binary compatibility issues, behavior changes, or other runtime dependencies.
 
-Để phát hiện cảnh báo ngay trong source hiện có, compiler vẫn hữu ích:
+To catch warnings right inside current source code, the compiler remains essential:
 
 ~~~bash
 javac -Xlint:deprecation MyApp.java
 javac --release 17 MyApp.java
 ~~~
 
-`-Xlint:deprecation` yêu cầu thông báo chi tiết về việc dùng API deprecated trong mã nguồn mà compiler xử lý. `--release 17` kiểm tra khả năng biên dịch với API và class file target của Java 17. Hai lệnh có **nhiệm vụ khác nhau**; biên dịch thành công vẫn cần runtime test.
+`-Xlint:deprecation` requests detailed notices for deprecated API usage in source files processed by the compiler. `--release 17` checks compilation against Java 17 APIs and class-file targets. The two flags serve **different roles**; successful compilation still requires runtime tests.
 
-## 4. Phân tích phụ thuộc bằng `jdeps`
+## 4. Analyzing Dependencies with `jdeps`
 
-`jdeps` là công cụ JDK đọc class/JAR và xác định **phụ thuộc tĩnh**. Những lệnh phù hợp khi rà soát bản build:
+`jdeps` is a JDK tool that reads classes/JARs and identifies **static dependencies**. Useful commands when auditing builds:
 
 ~~~bash
-# Danh sách module rút gọn theo tham chiếu tĩnh:
+# Concise module list based on static references:
 jdeps --print-module-deps app.jar
 
-# Xem quan hệ giữa các class:
+# Inspect class-level relationships:
 jdeps -verbose:class app.jar
 
-# Tìm dependency chưa phân giải được từ artifact được quét:
+# Find unresolved dependencies from the scanned artifact:
 jdeps --missing-deps app.jar
 
-# Tìm tham chiếu tĩnh tới API nội bộ của JDK:
+# Find static references to JDK internal APIs:
 jdeps --jdk-internals app.jar
 ~~~
 
-Với ứng dụng có JAR ngoài, phải cấp đúng `--class-path`/`--module-path`. Với **multi-release JAR**, chọn `--multi-release 17` (hoặc phiên bản mục tiêu) để phân tích đúng biến thể class. `--ignore-missing-deps` chỉ bảo tool bỏ qua phụ thuộc thiếu trong tình huống nhất định; **nó không sửa dependency và không phát hiện class động**.
+For applications with external JARs, supply the proper `--class-path`/`--module-path`. For **multi-release JARs**, pass `--multi-release 17` (or the target version) to analyze the right class variants. `--ignore-missing-deps` only tells the tool to skip missing dependencies in certain situations; **it does not fix dependencies and cannot discover dynamic classes**.
 
-`--print-module-deps` hữu ích để đưa ra một tập module **ban đầu** khi đóng gói runtime qua `jlink`. Nhưng danh sách có thể chưa bao gồm module chỉ được nạp khi chạy bằng reflection, ServiceLoader, plugin hoặc cấu hình. **Không sử dụng danh sách đó như bằng chứng duy nhất rằng custom runtime image đã đủ module.**
+`--print-module-deps` is useful for deriving an **initial** module set when packaging a runtime with `jlink`. However, that list may omit modules loaded only at runtime via reflection, `ServiceLoader`, plugins, or configuration. **Never use that output as sole proof that a custom runtime image contains every required module.**
 
-### 4.1. Ví dụ đối chiếu trực tiếp và gián tiếp
+### 4.1. Comparing Direct vs. Indirect References
 
 ~~~java
-// Có tham chiếu kiểu trực tiếp tới API java.sql:
+// Direct type reference to the java.sql API:
 java.sql.DriverManager.getDrivers();
 ~~~
 
-Nếu bytecode chứa lời gọi kiểu trên, `jdeps` có thể suy ra module `java.sql`.
+If bytecode contains a call like the one above, `jdeps` can infer the `java.sql` module.
 
 ~~~java
-// Tên class chỉ là String, được tìm khi chạy:
+// The class name is just a String, looked up at runtime:
 Class.forName("java.sql.DriverManager");
 ~~~
 
-Ở ví dụ thứ hai, chuỗi `"java.sql.DriverManager"` **không tạo ra class reference tĩnh** đến `java.sql.DriverManager` trong bytecode theo cách `jdeps` phân tích. Nó có thể chỉ báo `java.base`, mặc dù đường chạy sẽ cần class thuộc `java.sql`. Đây là giới hạn của mô hình phân tích bytecode, không phải lỗi Java.
+In the second example, the string `"java.sql.DriverManager"` **does not create a static class reference** to `java.sql.DriverManager` in bytecode in the way `jdeps` analyzes it. It may report only `java.base`, even though that execution path will require a class from `java.sql`. This is a limitation of the bytecode analysis model, not a Java bug.
 
-## 5. Demo Java 17+ thực chạy: `jdeps` bỏ sót module được nạp động
+## 5. Runnable Java 17+ Demo: `jdeps` Misses a Dynamically Loaded Module
 
-Đây là chương trình **độc lập, biên dịch được**, dùng API còn được hỗ trợ hiện nay. Nó không dùng API đã bị loại bỏ hay deprecated để tạo lỗi.
+This is a **standalone, compilable program** using currently supported APIs. It does not rely on removed or deprecated APIs to produce a failure.
 
-Tạo tệp **`RuntimeDependencyProbe.java`**:
+Create the file **`RuntimeDependencyProbe.java`**:
 
 ~~~java
 public final class RuntimeDependencyProbe {
@@ -113,107 +113,107 @@ public final class RuntimeDependencyProbe {
 }
 ~~~
 
-### Bước A — Biên dịch và xem các module mà `jdeps` phát hiện
+### Step A — Compile and Inspect Modules Detected by `jdeps`
 
-Chạy trong thư mục chứa file nguồn trên:
+Run inside the directory containing the source file:
 
 ~~~bash
 javac --release 17 RuntimeDependencyProbe.java
 jdeps --print-module-deps RuntimeDependencyProbe.class
 ~~~
 
-Đầu ra từ riêng `jdeps` đã được xác minh trên **OpenJDK 24**:
+Output from `jdeps` alone verified on **OpenJDK 24**:
 
 ~~~text
 java.base
 ~~~
 
-Nguyên nhân: bytecode trực tiếp dùng `String`, `Class`, `System` và `ClassNotFoundException` thuộc module `java.base`. Tên `"java.sql.DriverManager"` chỉ là giá trị string sẽ được giải nghĩa tại runtime.
+Reason: bytecode directly uses `String`, `Class`, `System`, and `ClassNotFoundException` from module `java.base`. The name `"java.sql.DriverManager"` is only a string literal resolved at runtime.
 
-### Bước B — Chạy với JDK đầy đủ
+### Step B — Run on a Full JDK
 
 ~~~bash
 java -cp . RuntimeDependencyProbe
 ~~~
 
-Trên JDK 24 đầy đủ, stdout là:
+On a full JDK 24, stdout is:
 
 ~~~text
 Runtime: java.sql.DriverManager
 ~~~
 
-Điều này xác nhận đường thử vừa chạy **tìm thấy class**; nó chưa kết nối tới database hay xác nhận JDBC driver cụ thể.
+This confirms the exercised path **located the class**; it has not yet connected to a database or verified a specific JDBC driver.
 
-### Bước C — Giới hạn module quan sát được khi chạy
+### Step C — Restrict Observable Modules at Runtime
 
 ~~~bash
 java --limit-modules java.base -cp . RuntimeDependencyProbe
 ~~~
 
-Khi chỉ cho phép module `java.base`, stdout đã kiểm chứng:
+When only module `java.base` is permitted, verified stdout is:
 
 ~~~text
 Runtime: missing java.sql.DriverManager
 ~~~
 
-`--limit-modules java.base` là **tham số Java launcher để kiểm thử khả năng nhìn thấy module**, không phải thao tác xóa module khỏi JDK đang cài đặt. Class `java.sql.DriverManager` không thể được nạp trong cấu hình bị giới hạn nên `Class.forName` ném `ClassNotFoundException`, chương trình bắt ngoại lệ để in thông báo.
+`--limit-modules java.base` is a **Java launcher flag for testing module visibility**, not an operation that deletes modules from the installed JDK. `java.sql.DriverManager` cannot be loaded under that restricted configuration, so `Class.forName` throws `ClassNotFoundException`, and the program catches it to print the message.
 
-### Ý nghĩa của thí nghiệm
+### Meaning of the Experiment
 
-| Lượt kiểm tra | Kết quả | Kết luận chính xác |
+| Check | Result | Accurate Conclusion |
 |---|---|---|
-| Quét bytecode bằng `jdeps` | `java.base` | Công cụ thấy phụ thuộc **tĩnh** vào `java.base`. |
-| Chạy trên JDK đầy đủ | `Runtime: java.sql.DriverManager` | Nhánh thực thi này nạp được `java.sql.DriverManager` ở môi trường đó. |
-| Chạy với `--limit-modules java.base` | `Runtime: missing java.sql.DriverManager` | Nhánh thực thi có **phụ thuộc động** mà kết quả `jdeps` không thể hiện. |
+| Bytecode scan with `jdeps` | `java.base` | The tool observes a **static** dependency on `java.base`. |
+| Run on full JDK | `Runtime: java.sql.DriverManager` | This execution branch can load `java.sql.DriverManager` in that environment. |
+| Run with `--limit-modules java.base` | `Runtime: missing java.sql.DriverManager` | The execution branch has a **dynamic dependency** not reflected in `jdeps` output. |
 
-Một custom image được tạo bằng `jlink` mà thiếu module `java.sql` có thể gặp hiện tượng tương tự. Vì vậy khi đóng gói image, cần tổng hợp các module do **reflection/config/provider** yêu cầu và chạy smoke test trên **chính image cuối**, thay vì chỉ tin vào graph quét tĩnh.
+A custom image created with `jlink` that omits the `java.sql` module can exhibit the exact same behavior. Therefore, when packaging an image, gather modules required by **reflection/config/providers** and run smoke tests on **the final image itself**, rather than trusting only the static scan graph.
 
-## 6. Những phụ thuộc tĩnh thường không thấy đầy đủ
+## 6. Dependencies Commonly Missed by Static Scans
 
-### Reflection và tên được tính khi chạy
+### Reflection and Runtime-Computed Names
 
-Các dạng như `Class.forName(classNameFromConfig)`, `ClassLoader.loadClass(...)`, reflection gọi member theo tên hoặc plugin chọn theo properties có thể nạp những class không xuất hiện dưới dạng tham chiếu tĩnh. Một string literal đôi khi có thể được công cụ phân tích chuyên dụng dò thấy, nhưng **`jdeps` không cam kết suy luận tất cả tên class từ string/config hoặc logic chương trình**.
+Patterns like `Class.forName(classNameFromConfig)`, `ClassLoader.loadClass(...)`, reflective member invocation by name, or plugins selected via properties can load classes that never appear as static references. Specialized analyzers can sometimes spot string literals, but **`jdeps` makes no promise to infer all class names from strings, configs, or program logic**.
 
-### `ServiceLoader` và provider module
+### `ServiceLoader` and Provider Modules
 
-Mã có thể chỉ tham chiếu **service interface**, còn provider implementation được tìm khi chạy qua `ServiceLoader`, `META-INF/services` hoặc `provides ... with ...` trong module descriptor. Nếu module/JAR của provider không được đóng gói, ứng dụng có thể không tìm thấy dịch vụ hoặc gặp `ServiceConfigurationError`.
+Code may reference only a **service interface**, while provider implementations are discovered at runtime via `ServiceLoader`, `META-INF/services`, or `provides ... with ...` in module descriptors. If the provider module/JAR is left out of packaging, the application may fail to locate the service or throw `ServiceConfigurationError`.
 
-`jlink --bind-services` có thể hỗ trợ thêm provider module cùng phụ thuộc vào runtime image khi phù hợp, nhưng vẫn cần chạy kiểm thử tìm/chọn **đúng provider** mà ứng dụng sử dụng. Không phải mọi plugin được lấy từ thư mục ngoài đều tự được giải quyết bởi `jlink`.
+`jlink --bind-services` can help pull service provider modules and their dependencies into a runtime image when appropriate, yet you must still test finding and selecting **the exact provider** the application uses. Not every plugin loaded from an external directory is automatically resolved by `jlink`.
 
-### Driver, native library và cấu hình
+### Drivers, Native Libraries, and Configuration
 
-Một JDBC driver chỉ có trong runtime classpath, native library dùng bởi JNI/FFM, resource bundle, file cấu hình hoặc plugin tùy từng môi trường có thể không nằm trong đồ thị class dependency tĩnh. Quét thành công không chứng minh rằng driver cấu hình đúng hay thư viện native tương thích với hệ điều hành/kiến trúc đang deploy.
+A JDBC driver present only on the runtime classpath, native libraries used by JNI/FFM, resource bundles, configuration files, or environment-specific plugins may not appear in the static class dependency graph. A passing scan does not prove drivers are configured properly or native libraries match the target OS/architecture.
 
-### Runtime image và module encapsulation
+### Runtime Images and Module Encapsulation
 
-Có module chưa chắc đã có **quyền truy cập** mọi thành phần. JPMS phân biệt module có mặt, đọc được, package được `exports` và mức mở `opens` cho deep reflection. Trên JDK 17+ strong encapsulation của các API JDK nội bộ được thực thi chặt hơn mặc định; các framework cũ truy cập member nội bộ có thể gặp `InaccessibleObjectException` dù class vẫn tồn tại.
+Having a module present does not guarantee **access permissions** to all its members. JPMS distinguishes a module being present, readable, packages being `exports`ed, and packages being `opens` for deep reflection. On JDK 17+, strong encapsulation of internal JDK APIs is strictly enforced by default; older frameworks accessing internal members can hit `InaccessibleObjectException` even though the class exists.
 
-`jdeps --jdk-internals` có thể phát hiện **tham chiếu tĩnh** tới JDK internals, nhưng không chứng minh mọi đường reflection đều hợp lệ. Ưu tiên API public được hỗ trợ, khai báo `opens` có phạm vi rõ khi thực sự cần; tránh mở hàng loạt package chỉ để che lỗi nâng JDK.
+`jdeps --jdk-internals` can detect **static references** to JDK internals, but it does not prove every reflection path is permitted. Prefer supported public APIs, declare narrowly scoped `opens` only when genuinely necessary, and avoid opening broad sets of packages merely to mask JDK upgrade errors.
 
-## 7. Phân loại các lỗi runtime cần thử
+## 7. Classifying Runtime Failures to Test For
 
-| Triệu chứng | Ý nghĩa điển hình | Cách xác minh |
+| Symptom | Typical Meaning | How to Verify |
 |---|---|---|
-| `ClassNotFoundException` | Code tìm class theo tên nhưng runtime/classloader không thấy. | Kiểm tra tên type, JAR, module path và môi trường chạy nhánh đó. |
-| `NoClassDefFoundError` | JVM cần class đã tham chiếu nhưng không nạp/khởi tạo được theo trạng thái hiện tại. | Kiểm tra cause, dependency bắc cầu, class initialization, runtime classpath. |
-| `NoSuchMethodError` / `NoSuchFieldError` | Bytecode được biên dịch với member khác với class ở runtime; thường là lệch phiên bản dependency. | So sánh version dependency khi compile và khi deploy; thử gọi method thật. |
-| `InaccessibleObjectException` | Reflection bị từ chối do quyền truy cập member/package/module. | Kiểm tra `module-info.java`, package opens và API thay thế. |
-| `ServiceConfigurationError` | Provider thiếu, service descriptor lỗi hoặc provider không khởi tạo được. | Thử `ServiceLoader` với đúng classloader/module layer, kiểm tra metadata và JAR. |
-| `UnsatisfiedLinkError` | Không tìm được native library hoặc ABI/kiến trúc không khớp. | Kiểm tra image OS/architecture, đường tìm thư viện và cách package. |
-| Không báo lỗi nhưng plugin bị mất | Không có provider được tìm hoặc feature flag không bật. | Assert số lượng/provider identity, chạy test theo profile. |
-| Chạy được nhưng xử lý dữ liệu khác trước | Thay đổi behavior/default của API hoặc môi trường không gây linkage error. | Regression/contract tests với dữ liệu thực tế và phiên bản JDK mục tiêu. |
+| `ClassNotFoundException` | Code looked up a class by name, but the runtime/classloader could not find it. | Check type name, JARs, module path, and the runtime environment for that branch. |
+| `NoClassDefFoundError` | JVM needed a referenced class but could not load/initialize it in the current state. | Check the cause, transitive dependencies, class initialization, and runtime classpath. |
+| `NoSuchMethodError` / `NoSuchFieldError` | Bytecode was compiled against a different member than the class loaded at runtime; usually a dependency version mismatch. | Compare compile-time vs. deploy-time dependency versions; exercise the actual method call. |
+| `InaccessibleObjectException` | Reflection was denied due to member/package/module access rules. | Check `module-info.java`, package `opens`, and replacement APIs. |
+| `ServiceConfigurationError` | Missing provider, malformed service descriptor, or provider initialization failure. | Test `ServiceLoader` under the exact classloader/module layer; inspect metadata and JARs. |
+| `UnsatisfiedLinkError` | Native library not found or ABI/architecture mismatch. | Check image OS/architecture, library search paths, and packaging. |
+| No error thrown, yet plugin missing | No provider discovered or feature flag disabled. | Assert provider count/identity and run profile-specific tests. |
+| Runs without crashing, yet processes data differently | API behavior/default change without linkage error. | Regression/contract tests using realistic data on the target JDK version. |
 
-Không nên coi tất cả lỗi này chỉ xuất hiện từ Java 9: chúng là những rủi ro vẫn hiện hữu trên JDK hiện hành khi API và cách đóng gói ứng dụng thay đổi.
+Do not assume these failures began with Java 9: they remain real risks on modern JDKs whenever APIs and application packaging evolve.
 
-## 8. Quy trình kiểm tra thực tế trước khi phát hành
+## 8. Practical Pre-Release Verification Workflow
 
-### 8.1. Chốt đúng artifact và cấu hình
+### 8.1. Pin Exact Artifacts and Configuration
 
-Ghi rõ bản JDK, hệ điều hành, kiến trúc CPU, JAR/module sẽ deploy, bản dependency trực tiếp và bắc cầu, launcher flags, classpath/module path, runtime image, plugin và driver. Nếu CI build khác production, dùng **artifact sản phẩm cuối** để kiểm tra lại.
+Record the JDK version, OS, CPU architecture, deployed JARs/modules, direct and transitive dependencies, launcher flags, classpath/module path, runtime image, plugins, and drivers. If the CI build environment differs from production, verify using **the final production artifact**.
 
-### 8.2. Quét static theo đúng phạm vi
+### 8.2. Run Static Scans with Proper Scope
 
-Chạy `jdeprscan` để tìm Java SE API deprecated và `jdeps` để thấy phụ thuộc tĩnh. Quét cả những JAR quan trọng, không chỉ app JAR. Nếu tool báo thiếu class cần cho phân tích, sửa classpath/module path và chạy lại; đừng lạm dụng `--ignore-missing-deps`.
+Run `jdeprscan` to locate deprecated Java SE APIs and `jdeps` to inspect static dependencies. Scan all significant JARs, not just the main app JAR. If the tool reports missing classes needed for analysis, fix the classpath/module path and rerun; do not abuse `--ignore-missing-deps`.
 
 ~~~bash
 jdeprscan app.jar
@@ -224,16 +224,16 @@ jdeps --missing-deps app.jar
 jdeps --jdk-internals app.jar
 ~~~
 
-Nếu có multi-release JAR, dùng `jdeps --multi-release` theo runtime mục tiêu. Để xem API của phiên bản Java cụ thể, dùng tài liệu Java SE hiện tại và các ghi chú migration; `jdeprscan` không phải một hệ thống kiểm tra toàn bộ hành vi phần mềm.
+If using multi-release JARs, pass `jdeps --multi-release` matching the target runtime. To inspect APIs for a specific Java release, consult current Java SE documentation and migration notes; `jdeprscan` is not a comprehensive software behavior verifier.
 
-### 8.3. Liệt kê các phụ thuộc chỉ xuất hiện lúc chạy
+### 8.3. Inventory Runtime-Only Dependencies
 
-Đọc cấu hình plugin, SPI providers, reflection/classloader, JDBC drivers, native libraries, resource files, feature flags và profile. Với mỗi phụ thuộc quan trọng, quyết định test runtime nào phải chạy và điều gì là kết quả mong đợi.
+Review plugin configurations, SPI providers, reflection/classloaders, JDBC drivers, native libraries, resource files, feature flags, and profiles. For each critical dependency, decide which runtime test must run and what the expected outcome is.
 
-Có thể dùng phép kiểm tra class hiện diện mà **không chủ động khởi tạo nó**:
+You can test class presence **without eagerly initializing it**:
 
 ~~~java
-// Đoạn minh họa trong phương thức Java; cần bắt/throws ClassNotFoundException.
+// Illustrative snippet inside a Java method; must catch/declare ClassNotFoundException.
 Class<?> type = Class.forName(
         "java.sql.DriverManager",
         false,
@@ -241,77 +241,77 @@ Class<?> type = Class.forName(
 System.out.println(type.getName());
 ~~~
 
-Tham số `false` tránh **khởi tạo class trong lời gọi này**, nhưng vẫn có thể có thao tác nạp/liên kết; đây chỉ là phép thử **tìm type**, không đảm bảo constructor/method/driver/service chạy được. Test chức năng thực tế mới xác nhận chuỗi phụ thuộc đầy đủ.
+Passing `false` avoids **initializing the class during this call**, though loading/linking may still occur; this only probes **type lookup**, not whether constructors, methods, drivers, or services work. Real functional tests verify the complete dependency chain.
 
-### 8.4. Kiểm thử trên môi trường đúng như production
+### 8.4. Test in a Production-Like Environment
 
-- Chạy **smoke test khởi động** bằng JDK/runtime image cuối cùng.
-- Chạy **integration tests** qua chức năng thực tế: kết nối database, tìm SPI provider, reflection, plugin loading, native library.
-- Chạy các profile và feature flag tùy chọn, kể cả nhánh có dependency riêng và nhánh fallback khi dependency không tồn tại.
-- Kiểm tra module access, logging, lỗi security policy, classpath/module-path và quyền file.
-- Khi đổi version library, chạy test API contract để phát hiện thay đổi behavior hoặc binary signature; không chỉ kiểm tra class có tồn tại.
+- Run a **startup smoke test** using the final JDK/runtime image.
+- Run **integration tests** exercising real features: database connections, SPI provider discovery, reflection, plugin loading, and native libraries.
+- Exercise optional profiles and feature flags, including branches with dedicated dependencies and fallback branches when dependencies are absent.
+- Check module access, logging, security policy errors, classpath/module-path, and file permissions.
+- When changing library versions, run API contract tests to catch behavioral or binary signature changes, rather than merely checking class existence.
 
-Ghi kết quả theo **artifact + runtime + profile + test case**. Một nhánh chưa test phải được ghi rõ là chưa xác minh, thay vì gọi toàn bộ sản phẩm “đã kiểm tra runtime”.
+Record results by **artifact + runtime + profile + test case**. Any untested branch must be marked unverified instead of declaring the entire product "runtime verified."
 
-## 9. Bốn tình huống thường gặp khi API tiến hóa
+## 9. Four Common Scenarios During API Evolution
 
-**Tình huống A — Runtime image thiếu module.** Một plugin chỉ gọi `Class.forName("java.sql.DriverManager")` khi bật profile database. `jdeps` báo `java.base` nên image tạo ra thiếu `java.sql`. Test trên image này phát hiện ngay lỗi. Cách sửa: đưa module và JDBC driver phù hợp vào deployment, chạy lại nhánh kết nối thực.
+**Scenario A — Runtime image missing a module.** A plugin calls `Class.forName("java.sql.DriverManager")` only when the database profile is enabled. `jdeps` reports `java.base`, so the generated image omits `java.sql`. Testing on that image immediately surfaces the error. Fix: include the required module and JDBC driver in the deployment, and rerun the live connection path.
 
-**Tình huống B — Dependency dùng Java SE API deprecated.** Ứng dụng chính được compile mới, nhưng một thư viện JAR có sẵn vẫn dùng API deprecated for removal. `jdeprscan` trên JAR đó giúp xác định nguy cơ; cập nhật/thay thư viện trước khi nâng JDK và chạy test chức năng liên quan.
+**Scenario B — Dependency uses a deprecated Java SE API.** The main application is freshly compiled, but an existing library JAR still calls an API deprecated for removal. Running `jdeprscan` on that JAR identifies the risk; update/replace the library before upgrading the JDK and run the corresponding functional tests.
 
-**Tình huống C — Service provider bị thiếu.** Code compile với một SPI interface nhưng provider module không được đưa vào runtime image hoặc classpath. `jdeps` không thể kết luận một provider động sẽ tồn tại. Test `ServiceLoader` và thao tác qua provider, kiểm tra module/JAR đăng ký dịch vụ rồi đóng gói lại.
+**Scenario C — Missing service provider.** Code compiles against an SPI interface, yet the provider module is omitted from the runtime image or classpath. `jdeps` cannot prove a dynamic provider will be present. Test `ServiceLoader` and operations through the provider, verify service registration in the module/JAR, and repackage.
 
-**Tình huống D — Reflection bị hạn chế.** Một framework tìm được type nhưng truy cập private member của JDK class bị từ chối trên JDK mới do strong encapsulation. Giải pháp bền vững là thay bằng API được hỗ trợ, chỉnh thiết kế module hoặc nâng thư viện framework; dùng tùy chọn mở package chỉ khi cần và đã đánh giá phạm vi.
+**Scenario D — Restricted reflection.** A framework resolves a type, yet accessing private members of a JDK class is denied on a newer JDK due to strong encapsulation. The sustainable fix is migrating to supported APIs, adjusting module design, or upgrading the framework library; use package-opening flags only when necessary and with scoped review.
 
-## 10. Những ngộ nhận cần tránh
+## 10. Misconceptions to Avoid
 
-1. **“Không có kết quả `jdeprscan` là không còn dependency nguy hiểm.”** Sai: nó tập trung vào Java SE API deprecated, không quét tất cả dependency và hành vi.
-2. **“`jdeps --print-module-deps` trả `java.base` nghĩa app chắc chắn chỉ cần `java.base`.”** Sai khi có reflection/ServiceLoader/config. Thí nghiệm `java.sql` chứng minh.
-3. **“`--ignore-missing-deps` đã sửa class thiếu.”** Sai: đó là tùy chọn phân tích, không thay đổi runtime.
-4. **“Dùng `javac --release 17` thì JDK 17+ bất kỳ đều chạy được.”** Sai: còn module, dependency, native library, chính sách và tương thích binary.
-5. **“Tìm được class bằng reflection nghĩa mọi method đều gọi được.”** Sai: còn member signature, initialization, module access và dependency bắc cầu.
-6. **“`jdeprscan` tìm mọi API deprecated của third-party.”** Sai: nó kiểm tra tập Java SE API được hỗ trợ bởi tool.
-7. **“Tạo image bằng `jlink` với module `jdeps` liệt kê là đủ.”** Chỉ đúng nếu đã xử lý đầy đủ các phụ thuộc động/provider cần thiết và xác minh runtime.
-8. **“Một lần main chạy được chứng minh mọi plugin hoạt động.”** Sai: chỉ những nhánh đã được kích hoạt mới được kiểm tra.
-9. **“Mọi lỗi do thiếu class.”** Sai: còn mismatch method/field, lỗi service, reflection access và behavior thay đổi.
-10. **“Quét tĩnh thay thế kiểm thử runtime.”** Sai: hai phương pháp xử lý những nguy cơ khác nhau và cần dùng cùng nhau.
+1. **"Clean `jdeprscan` output means no risky dependencies remain."** False: it focuses on deprecated Java SE APIs, not all dependencies or behaviors.
+2. **"`jdeps --print-module-deps` returning `java.base` means the app definitely needs only `java.base`."** False when reflection, `ServiceLoader`, or config loading is used. The `java.sql` experiment proves it.
+3. **"`--ignore-missing-deps` fixed the missing classes."** False: that is an analysis flag and changes nothing at runtime.
+4. **"Using `javac --release 17` means any JDK 17+ will run it."** False: modules, dependencies, native libraries, policies, and binary compatibility still matter.
+5. **"Finding a class via reflection means every method can be called."** False: member signatures, initialization, module access, and transitive dependencies still apply.
+6. **"`jdeprscan` detects all third-party deprecated APIs."** False: it checks the Java SE API set supported by the tool.
+7. **"Building an image with `jlink` using the modules `jdeps` listed is enough."** True only once all dynamic/provider dependencies are accounted for and verified at runtime.
+8. **"One successful `main` run proves all plugins work."** False: only the executed branches were tested.
+9. **"All runtime errors are missing classes."** False: method/field mismatches, service errors, reflection access, and behavioral changes also occur.
+10. **"Static scanning replaces runtime testing."** False: the two address different risks and must be used together.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1.** `jdeps --print-module-deps` chỉ báo `java.base` nhưng code có `Class.forName("java.sql.DriverManager")`. Có chắc xóa `java.sql` khỏi runtime image an toàn không?
+**1.** `jdeps --print-module-deps` reports only `java.base`, yet the code contains `Class.forName("java.sql.DriverManager")`. Is it guaranteed safe to exclude `java.sql` from the runtime image?
 
-**Đáp án:** Không. Đây là phụ thuộc động mà `jdeps` không suy ra qua string. Phải kiểm thử nhánh đó trên runtime image cuối.
+**Answer:** No. That is a dynamic dependency `jdeps` does not infer from the string. You must test that branch on the final runtime image.
 
-**2.** `jdeprscan app.jar` không có cảnh báo. Có đảm bảo các thư viện Maven không dùng API deprecated không?
+**2.** `jdeprscan app.jar` emits no warnings. Does that guarantee Maven libraries do not use deprecated APIs?
 
-**Đáp án:** Không. Công cụ báo deprecated **Java SE API**, không tổng hợp deprecation của mọi thư viện ngoài.
+**Answer:** No. The tool reports deprecated **Java SE APIs**, not deprecations across all external libraries.
 
-**3.** Lệnh nào tìm phụ thuộc tĩnh vào API JDK nội bộ?
+**3.** Which command finds static dependencies on internal JDK APIs?
 
-**Đáp án:** `jdeps --jdk-internals app.jar`, kết hợp kiểm tra reflection và runtime tests.
+**Answer:** `jdeps --jdk-internals app.jar`, combined with reflection reviews and runtime tests.
 
-**4.** `ClassNotFoundException` khác `NoSuchMethodError` ở đâu?
+**4.** How does `ClassNotFoundException` differ from `NoSuchMethodError`?
 
-**Đáp án:** Một trường hợp không tìm thấy type khi tải class theo tên; trường hợp kia JVM tìm được type nhưng không có member mà bytecode yêu cầu, thường vì khác bản thư viện.
+**Answer:** One occurs when a type cannot be found while loading a class by name; the other occurs when the JVM finds the type, yet a member required by bytecode is absent, usually due to a library version mismatch.
 
-**5.** `javac --release 17` có kiểm tra tài nguyên runtime được đóng gói trong image không?
+**5.** Does `javac --release 17` verify runtime resources packaged inside an image?
 
-**Đáp án:** Không. `--release` tập trung kiểm tra nguồn và API mục tiêu; image, driver và plugin phải được kiểm tra riêng khi chạy.
+**Answer:** No. `--release` checks source and target APIs; images, drivers, and plugins must be verified separately at runtime.
 
-**6.** Có nên chỉ chạy smoke test với cấu hình mặc định?
+**6.** Should you run only a default-configuration smoke test?
 
-**Đáp án:** Không, nếu sản phẩm có các profile/feature flag kích hoạt provider hoặc module riêng. Chạy các nhánh thực sự được hỗ trợ và ghi rõ nhánh chưa kiểm tra.
+**Answer:** No, if the product has profiles or feature flags that activate distinct providers or modules. Exercise the actually supported branches and clearly note any untested ones.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java SE 26 — `jdeprscan`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeprscan.html): phạm vi scan bytecode/JAR, `--for-removal`, `--class-path` và các giới hạn Java SE deprecation.
-- [Java SE 26 — `jdeps`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): phụ thuộc tĩnh, `--print-module-deps`, `--missing-deps`, `--jdk-internals`, multi-release JAR.
-- [Java SE 26 — công cụ `java`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `--limit-modules` và các tùy chọn JPMS runtime.
-- [Java SE 26 — công cụ `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--release` và cảnh báo compiler.
-- [Java SE 26 — `Class.forName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): nạp class theo tên.
-- [Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): dịch vụ và provider được phát hiện động.
-- [Java SE 26 — `jlink`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): tạo runtime image và tùy chọn `--bind-services`.
-- [Java SE 26 — Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html): module system, class loader và strong encapsulation.
-- [Java SE 26 — Deprecated API](https://docs.oracle.com/en/java/javase/26/docs/api/deprecated-list.html): tình trạng API Java SE bị deprecated.
+- [Java SE 26 — `jdeprscan`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeprscan.html): bytecode/JAR scanning scope, `--for-removal`, `--class-path`, and Java SE deprecation limits.
+- [Java SE 26 — `jdeps`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): static dependencies, `--print-module-deps`, `--missing-deps`, `--jdk-internals`, multi-release JARs.
+- [Java SE 26 — `java` tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `--limit-modules` and JPMS runtime options.
+- [Java SE 26 — `javac` tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--release` and compiler warnings.
+- [Java SE 26 — `Class.forName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): loading classes by name.
+- [Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): dynamically discovered services and providers.
+- [Java SE 26 — `jlink`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): creating runtime images and the `--bind-services` option.
+- [Java SE 26 — Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html): module system, class loaders, and strong encapsulation.
+- [Java SE 26 — Deprecated API](https://docs.oracle.com/en/java/javase/26/docs/api/deprecated-list.html): deprecation status of Java SE APIs.
 
-**Ghi nhớ:** `jdeprscan` trả lời **API Java SE nào đã deprecated?**; `jdeps` trả lời **bytecode tham chiếu tĩnh tới đâu?**; còn **kiểm thử trên runtime thực tế** mới đánh giá được lớp phụ thuộc động và hành vi khi các nhánh ứng dụng thực sự chạy.
+**Key takeaway:** `jdeprscan` answers **which Java SE APIs are deprecated?**; `jdeps` answers **what does bytecode statically reference?**; and **testing on the actual runtime** evaluates dynamic dependencies and behavior when application branches actually run.

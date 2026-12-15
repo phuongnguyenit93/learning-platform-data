@@ -1,42 +1,42 @@
-# Mở ServerSocketChannel bằng protocol family UNIX
+# Opening ServerSocketChannel with the UNIX Protocol Family
 
-Java 16 hoàn thiện hỗ trợ Unix-domain socket channels thông qua JEP 380. Ở phía server, API trung tâm là **ServerSocketChannel**. Để mở server channel cho Unix-domain socket, cần truyền **StandardProtocolFamily.UNIX** vào factory method **open(ProtocolFamily)**. Sau khi mở, channel chưa được bind; server phải gắn nó với một **UnixDomainSocketAddress** trước khi nhận kết nối.
+Java 16 finalized support for Unix-domain socket channels through JEP 380. On the server side, the central API is **ServerSocketChannel**. To open a server channel for a Unix-domain socket, pass **StandardProtocolFamily.UNIX** to the **open(ProtocolFamily)** factory method. Once opened, the channel is unbound; the server must bind it to a **UnixDomainSocketAddress** before accepting connections.
 
-Unix-domain socket phù hợp cho giao tiếp giữa các tiến trình trên cùng host. Nó dùng pathname trong filesystem thay cho IP address và port. Bài học này tập trung vào cách mở server channel, bind địa chỉ, nhận kết nối, chọn blocking hoặc non-blocking mode, cấu hình backlog và socket options, cùng các giới hạn vận hành cần hiểu khi triển khai.
+Unix-domain sockets are well suited for communication between processes on the same host. They use a pathname in the filesystem instead of an IP address and port. This lesson focuses on opening a server channel, binding an address, accepting connections, choosing blocking or non-blocking mode, configuring backlog and socket options, and the operational limits to understand when deploying.
 
-## 1. ServerSocketChannel là gì?
+## 1. What Is ServerSocketChannel?
 
-**ServerSocketChannel** là selectable channel dành cho socket lắng nghe kết nối. API này thuộc package **java.nio.channels** và có thể làm việc với socket Internet hoặc Unix-domain socket tùy protocol family được chọn khi mở channel.
+**ServerSocketChannel** is a selectable channel for stream-oriented listening sockets. This API resides in the **java.nio.channels** package and can work with Internet sockets or Unix-domain sockets depending on the protocol family selected when opening the channel.
 
-Một server channel có vòng đời cơ bản:
+A server channel has a basic lifecycle:
 
-1. Mở channel với protocol family phù hợp.
-2. Bind channel vào địa chỉ local.
-3. Chấp nhận kết nối bằng **accept()**.
-4. Đọc và ghi dữ liệu qua **SocketChannel** được trả về.
-5. Đóng channel khi server dừng.
+1. Open the channel with the appropriate protocol family.
+2. Bind the channel to a local address.
+3. Accept connections using **accept()**.
+4. Read and write data via the returned **SocketChannel**.
+5. Close the channel when the server stops.
 
-Với Unix-domain socket, địa chỉ local là **UnixDomainSocketAddress**. Địa chỉ chứa pathname mà hệ điều hành dùng để tạo endpoint socket trong filesystem.
+With Unix-domain sockets, the local address is **UnixDomainSocketAddress**. The address contains a pathname that the operating system uses to create the socket endpoint in the filesystem.
 
-Cần phân biệt hai factory method:
+Distinguish the two factory methods:
 
 ~~~java
 ServerSocketChannel.open();
 ~~~
 
-Mở server channel cho Internet protocol socket theo mặc định.
+Opens a server channel for an Internet protocol socket by default.
 
 ~~~java
 ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 ~~~
 
-Mở server channel cho Unix-domain socket. Đây là dạng cần dùng khi muốn bind vào **UnixDomainSocketAddress**.
+Opens a server channel for a Unix-domain socket. This is the form required when binding to a **UnixDomainSocketAddress**.
 
-Không thể mở channel Internet mặc định rồi truyền địa chỉ Unix vào bind. Protocol family được chọn khi tạo channel.
+You cannot open a default Internet channel and then pass a Unix address to `bind`. The protocol family is chosen when the channel is created.
 
-## 2. Mở server channel với StandardProtocolFamily.UNIX
+## 2. Opening a Server Channel with StandardProtocolFamily.UNIX
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~java
 import java.io.IOException;
@@ -54,16 +54,16 @@ public class UnixServer {
 }
 ~~~
 
-**StandardProtocolFamily.UNIX** xác định loại socket mà channel sẽ sử dụng. Hằng số này và hỗ trợ Unix-domain socket channels được cung cấp trong Java 16.
+**StandardProtocolFamily.UNIX** specifies the socket type the channel will use. This constant and Unix-domain socket channel support were delivered in Java 16.
 
-Phương thức **open(ProtocolFamily)** có từ Java 15, nhưng Unix-domain socket channels được chuẩn hóa trong Java 16. Khi chạy trên một runtime hoặc nền tảng không hỗ trợ protocol family được yêu cầu, JVM có thể ném **UnsupportedOperationException**.
+The **open(ProtocolFamily)** method existed since Java 15, while Unix-domain socket channels were standardized in Java 16. When running on a runtime or platform that does not support the requested protocol family, the JVM may throw **UnsupportedOperationException**.
 
-Các lỗi có thể gặp khi mở channel:
+Errors that can occur when opening the channel:
 
-- **UnsupportedOperationException:** protocol family UNIX không được provider hoặc nền tảng hỗ trợ.
-- **IOException:** lỗi I/O khi tạo channel.
+- **UnsupportedOperationException:** the UNIX protocol family is not supported by the provider or platform.
+- **IOException:** an I/O error occurred while creating the channel.
 
-Nên xử lý khả năng không hỗ trợ trong ứng dụng cần chạy trên nhiều nền tảng:
+Handle lack of support in applications that must run across multiple platforms:
 
 ~~~java
 ServerSocketChannel server;
@@ -78,13 +78,13 @@ try {
 }
 ~~~
 
-Ví dụ này chuyển lỗi hỗ trợ nền tảng thành lỗi cấu hình rõ ràng ở tầng ứng dụng. Nếu ứng dụng có phương án giao tiếp khác, có thể chọn fallback ở tầng cấu hình.
+This example translates a platform-support error into a clear application-layer configuration error. If the application has an alternative communication mechanism, it can choose a fallback at the configuration layer.
 
-## 3. Channel mới mở chưa được bind
+## 3. A Newly Opened Channel Is Unbound
 
-Sau khi gọi **open(StandardProtocolFamily.UNIX)**, channel ở trạng thái open nhưng chưa gắn với địa chỉ local. Không thể gọi **accept()** để nhận kết nối trước khi bind.
+After calling **open(StandardProtocolFamily.UNIX)**, the channel is open but not yet bound to a local address. You cannot call **accept()** to receive connections before binding.
 
-Ví dụ bind vào một pathname:
+Example binding to a pathname:
 
 ~~~java
 import java.io.IOException;
@@ -105,26 +105,26 @@ public class UnixServer {
             server.bind(address);
             System.out.println("Listening at " + address);
 
-            // Server có thể gọi accept() sau khi bind thành công.
+            // The server can call accept() after binding succeeds.
         }
     }
 }
 ~~~
 
-Thứ tự quan trọng là:
+The important sequence is:
 
-- Chọn protocol family **UNIX** khi mở channel.
-- Tạo địa chỉ bằng **UnixDomainSocketAddress**.
-- Gọi **bind(address)**.
-- Chỉ sau khi bind thành công mới bắt đầu accept.
+- Choose the **UNIX** protocol family when opening the channel.
+- Create the address using **UnixDomainSocketAddress**.
+- Call **bind(address)**.
+- Only after binding succeeds, begin accepting connections.
 
-Nếu gọi **accept()** khi channel chưa bind, API ném **NotYetBoundException**.
+If **accept()** is called on an unbound channel, the API throws **NotYetBoundException**.
 
-## 4. Chuẩn bị pathname trước khi bind
+## 4. Preparing the Pathname Before Binding
 
-Khi bind Unix-domain socket vào pathname, hệ điều hành tạo một socket file tương ứng. Thư mục cha phải tồn tại và process cần có quyền filesystem phù hợp.
+When binding a Unix-domain socket to a pathname, the operating system creates a corresponding socket file. The parent directory must exist and the process needs appropriate filesystem permissions.
 
-Có thể chuẩn bị thư mục trước khi bind:
+You can prepare the directory before binding:
 
 ~~~java
 import java.nio.file.Files;
@@ -134,15 +134,15 @@ Path socketPath = Path.of("/run/order-service/orders.sock");
 Files.createDirectories(socketPath.getParent());
 ~~~
 
-**Files.createDirectories()** tạo các thư mục cha còn thiếu. Nó không tạo socket file; socket file chỉ được tạo khi channel bind thành công.
+**Files.createDirectories()** creates missing parent directories. It does not create the socket file; the socket file is created only when the channel binds successfully.
 
-Trước khi bind, cần kiểm tra pathname đã được sử dụng hay còn socket file cũ. Không nên xóa mù một file cùng tên vì nó có thể thuộc một server đang chạy. Quy trình cleanup phải xác minh instance sở hữu socket đã dừng và pathname thuộc ứng dụng hiện tại.
+Before binding, check whether the pathname is already in use or an old socket file remains. Do not blindly delete a file with the same name, as it may belong to a running server. Cleanup procedures must verify that the owning instance has stopped and the pathname belongs to the current application.
 
-Pathname Unix-domain socket có giới hạn độ dài phụ thuộc nền tảng và implementation. Giới hạn được kiểm tra khi bind, không phải khi tạo **UnixDomainSocketAddress**. Hãy giữ path ngắn và tránh phụ thuộc vào một giới hạn byte cố định trên mọi hệ điều hành.
+Unix-domain socket pathnames have platform- and implementation-dependent length limits. The limit is checked at bind time, not when creating **UnixDomainSocketAddress**. Keep paths short and avoid relying on a fixed byte limit across all operating systems.
 
-## 5. Bind với backlog
+## 5. Binding with a Backlog
 
-Có hai overload thường dùng:
+There are two commonly used overloads:
 
 ~~~java
 server.bind(address);
@@ -152,51 +152,51 @@ server.bind(address);
 server.bind(address, 100);
 ~~~
 
-Overload thứ nhất tương đương với gọi **bind(address, 0)**. Overload thứ hai cho phép chỉ định **backlog**, tức số kết nối đang chờ được accept tối đa theo cách diễn giải của implementation.
+The first overload is equivalent to calling **bind(address, 0)**. The second overload lets you specify the **backlog**, meaning the maximum number of pending connections waiting to be accepted as interpreted by the implementation.
 
-Backlog không phải số client đồng thời mà server có thể xử lý. Nó liên quan tới hàng đợi kết nối chưa được ứng dụng accept. Server vẫn cần gọi **accept()** và xử lý các channel đã được chấp nhận.
+Backlog is not the number of concurrent clients the server can process. It relates to the queue of connections not yet accepted by the application. The server still needs to call **accept()** and handle the accepted channels.
 
-Ý nghĩa chính xác của backlog phụ thuộc hệ điều hành và implementation:
+Exact backlog semantics depend on the OS and implementation:
 
-- Hệ điều hành có thể giới hạn giá trị tối đa.
-- Implementation có thể điều chỉnh giá trị yêu cầu.
-- Giá trị 0 hoặc âm dùng backlog mặc định của implementation.
-- Không nên xem backlog là bảo đảm về số lượng kết nối sẽ được xếp hàng chính xác.
+- The operating system may cap the maximum value.
+- The implementation may adjust the requested value.
+- A value of 0 or negative uses the implementation's default backlog.
+- Do not treat backlog as a guarantee of the exact number of connections that will be queued.
 
-Ví dụ:
+Example:
 
 ~~~java
 server.bind(address, 128);
 ~~~
 
-Giá trị 128 là cấu hình yêu cầu cho hàng đợi pending connection. Cần đo và điều chỉnh theo mô hình tải, khả năng accept và khả năng xử lý request của ứng dụng.
+The value 128 is a requested configuration for the pending connection queue. Measure and tune it based on load patterns, accept rate, and the application's request-processing capacity.
 
-## 6. Nhận kết nối bằng accept()
+## 6. Accepting Connections with accept()
 
-Sau khi bind, gọi **accept()** để nhận kết nối từ client:
+After binding, call **accept()** to receive a connection from a client:
 
 ~~~java
 SocketChannel client = server.accept();
 ~~~
 
-Giá trị trả về là **SocketChannel**, đại diện cho kết nối đã được chấp nhận. Server đọc và ghi dữ liệu qua channel này.
+The return value is a **SocketChannel** representing the accepted connection. The server reads and writes data through this channel.
 
-Trong blocking mode (chế độ mặc định):
+In blocking mode (the default):
 
-- Nếu chưa có kết nối đang chờ, **accept()** sẽ block cho tới khi có kết nối hoặc xảy ra lỗi.
-- Khi có kết nối, phương thức trả về SocketChannel mới.
-- SocketChannel được trả về ở blocking mode, kể cả khi server channel đang ở non-blocking mode.
+- If no connection is pending, **accept()** blocks until a connection arrives or an error occurs.
+- When a client connects, the method returns a new SocketChannel.
+- The returned SocketChannel is in blocking mode, even if the server channel is in non-blocking mode.
 
-Trong non-blocking mode:
+In non-blocking mode:
 
-- **accept()** trả về **null** ngay nếu chưa có kết nối đang chờ.
-- Vòng lặp không nên quay liên tục vô hạn để kiểm tra null; hãy dùng **Selector** để chờ sự kiện accept.
+- **accept()** returns **null** immediately if no connection is pending.
+- Loops should not spin endlessly checking for null; use a **Selector** to wait for accept events.
 
-ServerSocketChannel chỉ hỗ trợ thao tác **SelectionKey.OP_ACCEPT** trong Selector.
+ServerSocketChannel supports only the **SelectionKey.OP_ACCEPT** operation in a Selector.
 
-## 7. Ví dụ server echo ở blocking mode
+## 7. Example Blocking-Mode Echo Server
 
-Ví dụ sau nhận từng client, đọc dữ liệu và gửi lại đúng các byte đã nhận. Nó minh họa vòng đời channel và cách xử lý ByteBuffer; framing của giao thức ứng dụng cần được thiết kế riêng.
+The example below accepts one client at a time, reads data, and sends back the exact bytes received. It illustrates channel lifecycle and ByteBuffer handling; application protocol framing should be designed separately.
 
 ~~~java
 import java.io.IOException;
@@ -243,28 +243,28 @@ public class UnixEchoServer {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Tạo thư mục cha cho socket path.
-2. Tạo **UnixDomainSocketAddress**.
-3. Mở **ServerSocketChannel** với protocol family **UNIX**.
-4. Bind địa chỉ với backlog 64.
-5. Chờ client bằng **accept()**.
-6. Đọc dữ liệu vào ByteBuffer.
-7. Gọi **flip()** để chuyển buffer sang chế độ đọc.
-8. Gửi lại toàn bộ byte còn lại; vòng lặp write xử lý trường hợp một lần write chưa ghi hết.
-9. Gọi **clear()** để tái sử dụng buffer cho lần đọc tiếp theo.
-10. Đóng client channel sau khi client kết thúc kết nối.
+1. Create the parent directory for the socket path.
+2. Create the **UnixDomainSocketAddress**.
+3. Open **ServerSocketChannel** with the **UNIX** protocol family.
+4. Bind the address with a backlog of 64.
+5. Wait for a client with **accept()**.
+6. Read data into the ByteBuffer.
+7. Call **flip()** to switch the buffer to read mode.
+8. Send back all remaining bytes; the write loop handles partial writes where one write does not send everything.
+9. Call **clear()** to reuse the buffer for the next read.
+10. Close the client channel after the client ends the connection.
 
-Ví dụ xử lý một client tại một thời điểm. Trong server thực tế, có thể dispatch client channel sang worker pool hoặc dùng Selector để phục vụ nhiều kết nối. Cần giới hạn số worker và quản lý thời gian chờ để tránh client chậm giữ tài nguyên vô hạn.
+The example handles one client at a time. In a real server, you can dispatch the client channel to a worker pool or use a Selector to serve multiple connections. Bound the number of workers and manage timeouts to prevent slow clients from holding resources indefinitely.
 
-Socket file có thể vẫn còn sau khi server channel đóng. Ví dụ trên không tự động xóa socket path khi shutdown; ứng dụng production cần cleanup có kiểm tra quyền sở hữu và tránh xóa file của instance khác.
+The socket file may still exist after the server channel closes. The example above does not automatically delete the socket path on shutdown; production applications need cleanup that checks ownership and avoids deleting another instance's file.
 
-## 8. Dùng Selector với non-blocking server
+## 8. Using Selector with a Non-Blocking Server
 
-**ServerSocketChannel** là selectable channel, nên có thể đăng ký với **Selector**. Trong non-blocking mode, **accept()** trả về null khi chưa có kết nối. Selector giúp thread chờ sự kiện thay vì polling liên tục.
+**ServerSocketChannel** is a selectable channel, so it can register with a **Selector**. In non-blocking mode, **accept()** returns null when no connection is ready. Selector lets a thread wait for events instead of polling continuously.
 
-Khung thiết lập:
+Setup skeleton:
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -290,7 +290,7 @@ server.bind(
 server.register(selector, SelectionKey.OP_ACCEPT);
 ~~~
 
-Vòng lặp event có thể nhận kết nối như sau:
+The event loop can accept connections as follows:
 
 ~~~java
 while (true) {
@@ -317,27 +317,27 @@ while (true) {
 }
 ~~~
 
-Đây là phần minh họa bước accept và đăng ký channel. Server hoàn chỉnh cần bổ sung xử lý **OP_READ**, ghi dữ liệu, đóng key khi client disconnect và xử lý lỗi I/O.
+This snippet illustrates the accept and channel registration step. A complete server needs to add **OP_READ** handling, writing data, closing keys when clients disconnect, and handling I/O errors.
 
-Lưu ý:
+Notes:
 
-- Server channel phải được cấu hình non-blocking trước khi đăng ký với Selector.
-- SocketChannel được trả về từ **accept()** ban đầu ở blocking mode; nếu muốn đăng ký nó với Selector, phải gọi **configureBlocking(false)** trước.
-- Không đăng ký một channel đang ở blocking mode với Selector.
-- Luôn loại bỏ key khỏi selected-key set sau khi xử lý để tránh xử lý lại cùng sự kiện ngoài ý muốn.
+- The server channel must be configured as non-blocking before registering with a Selector.
+- A SocketChannel returned from **accept()** starts in blocking mode; if you want to register it with a Selector, call **configureBlocking(false)** first.
+- Never register a channel that is in blocking mode with a Selector.
+- Always remove the key from the selected-key set after processing to avoid re-processing the same event unintentionally.
 
-## 9. Socket options cho Unix-domain server
+## 9. Socket Options for Unix-Domain Servers
 
-Socket options được cấu hình bằng **setOption()** và có thể kiểm tra bằng **supportedOptions()**.
+Socket options are configured with **setOption()** and can be inspected via **supportedOptions()**.
 
-Với ServerSocketChannel cho Internet protocol socket, các option chuẩn gồm **SO_RCVBUF** và **SO_REUSEADDR**. Với Unix-domain server socket trong Java 16, option chuẩn được liệt kê là:
+For Internet protocol ServerSocketChannels, standard options include **SO_RCVBUF** and **SO_REUSEADDR**. For Unix-domain server sockets in Java 16, the listed standard option is:
 
-| Option | Hỗ trợ trên Unix-domain ServerSocketChannel | Ý nghĩa |
+| Option | Supported on Unix-domain ServerSocketChannel | Meaning |
 | --- | --- | --- |
-| **SO_RCVBUF** | Có | Kích thước receive buffer của socket |
-| **SO_REUSEADDR** | Không được liệt kê là option chuẩn được hỗ trợ | Không nên giả định có thể bật như TCP server |
+| **SO_RCVBUF** | Yes | Size of the socket's receive buffer |
+| **SO_REUSEADDR** | Not listed as a standard supported option | Do not assume it can be enabled like a TCP server |
 
-Ví dụ cấu hình receive buffer:
+Example configuring the receive buffer:
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -363,7 +363,7 @@ try (ServerSocketChannel server =
 }
 ~~~
 
-Giá trị hệ điều hành thực sự áp dụng có thể khác giá trị yêu cầu do giới hạn nền tảng. Nếu ứng dụng cần kiểm tra khả năng hỗ trợ trước khi cấu hình, dùng:
+The actual value applied by the operating system may differ from the requested value due to platform limits. If the application needs to check support before configuring, use:
 
 ~~~java
 if (server.supportedOptions().contains(StandardSocketOptions.SO_RCVBUF)) {
@@ -371,34 +371,34 @@ if (server.supportedOptions().contains(StandardSocketOptions.SO_RCVBUF)) {
 }
 ~~~
 
-Các option bổ sung có thể được implementation hỗ trợ. Hãy kiểm tra **supportedOptions()** trên runtime đích thay vì giả định mọi option của TCP đều dùng được với Unix-domain socket.
+Additional options may be supported by an implementation. Check **supportedOptions()** on the target runtime rather than assuming every TCP option works with Unix-domain sockets.
 
-## 10. Không dùng ServerSocket adapter cho Unix-domain channel
+## 10. Do Not Use the ServerSocket Adapter for Unix-Domain Channels
 
-**ServerSocketChannel.socket()** trả về đối tượng **ServerSocket** tương ứng với channel Internet protocol. Với Unix-domain server channel, phương thức này ném **UnsupportedOperationException** vì **java.net.ServerSocket** không phải adapter cho Unix-domain socket.
+**ServerSocketChannel.socket()** returns a **ServerSocket** object corresponding to an Internet protocol channel. For a Unix-domain server channel, this method throws **UnsupportedOperationException** because **java.net.ServerSocket** is not an adapter for Unix-domain sockets.
 
-Ví dụ sau không phù hợp:
+The following example is inappropriate:
 
 ~~~java
 ServerSocketChannel server =
     ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 
-// Không dùng server.socket() cho Unix-domain socket
+// Do not use server.socket() for Unix-domain sockets
 ~~~
 
-Hãy dùng trực tiếp các API của channel:
+Use the channel APIs directly instead:
 
-- **bind(UnixDomainSocketAddress)** để lắng nghe.
-- **accept()** để nhận kết nối.
-- **SocketChannel.read(ByteBuffer)** để đọc.
-- **SocketChannel.write(ByteBuffer)** để ghi.
-- **close()** để giải phóng channel.
+- **bind(UnixDomainSocketAddress)** to listen.
+- **accept()** to accept connections.
+- **SocketChannel.read(ByteBuffer)** to read.
+- **SocketChannel.write(ByteBuffer)** to write.
+- **close()** to release the channel.
 
-Cách này giữ đúng mô hình NIO và protocol family đã chọn.
+This stays consistent with the NIO model and chosen protocol family.
 
-## 11. Tự gán địa chỉ bằng bind(null)
+## 11. Automatic Address Assignment with bind(null)
 
-Server có thể yêu cầu hệ điều hành tự gán pathname:
+A server can ask the operating system to assign a pathname automatically:
 
 ~~~java
 try (ServerSocketChannel server =
@@ -413,67 +413,67 @@ try (ServerSocketChannel server =
 }
 ~~~
 
-Khi bind với null, implementation tạo một socket file duy nhất trong thư mục tạm của hệ thống. Có thể lấy địa chỉ thực tế bằng **getLocalAddress()**.
+When binding with null, the implementation creates a unique socket file in the system temporary directory. You can retrieve the actual address with **getLocalAddress()**.
 
-Địa chỉ tự gán hữu ích khi server không cần một pathname cố định. Nếu client khác phải kết nối, server cần công bố path đã được gán bằng một cơ chế phù hợp, chẳng hạn file cấu hình runtime hoặc service discovery nội bộ.
+An automatically assigned address is useful when the server does not require a fixed pathname. If other clients must connect, the server needs to advertise the assigned path via an appropriate mechanism, such as a runtime config file or internal service discovery.
 
-Socket file tự gán cũng tồn tại sau khi channel đóng và cần được dọn dẹp theo quy tắc ownership. Không giả định hệ điều hành tự xóa file khi process kết thúc.
+An automatically assigned socket file also persists after the channel closes and must be cleaned up according to ownership rules. Do not assume the OS automatically deletes the file when the process terminates.
 
-## 12. Vòng đời socket file và cleanup
+## 12. Socket File Lifecycle and Cleanup
 
-Khác với TCP port, Unix-domain socket pathname gắn với một file trong filesystem. Khi bind thành công, file socket được tạo. Sau khi channel đóng, file có thể vẫn tồn tại.
+Unlike a TCP port, a Unix-domain socket pathname is tied to a file in the filesystem. Upon successful bind, the socket file is created. After the channel closes, the file may remain.
 
-Trước khi bind lại cùng pathname, cần xóa file socket cũ. Nhưng không được xóa chỉ dựa trên việc file đang tồn tại: nó có thể thuộc một process đang chạy khác.
+Before re-binding the same pathname, the old socket file must be deleted. Yet you must not delete it solely because the file exists: it might belong to another running process.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Chọn thư mục socket có quyền truy cập giới hạn cho service.
-2. Khi startup, xác định instance hiện tại có quyền sở hữu pathname hay không.
-3. Nếu path đã tồn tại, xác minh socket cũ không còn được instance đang chạy sử dụng.
-4. Chỉ xóa stale socket khi chắc chắn thuộc instance đã dừng.
-5. Bind channel.
-6. Khi shutdown, đóng server channel và cleanup path do instance sở hữu.
+1. Choose a socket directory with access restricted to the service.
+2. At startup, determine whether the current instance owns the pathname.
+3. If the path already exists, verify the old socket is no longer in use by an active instance.
+4. Only delete a stale socket when certain it belongs to a stopped instance.
+5. Bind the channel.
+6. On shutdown, close the server channel and clean up the instance-owned path.
 
-Không dùng **Files.deleteIfExists(socketPath)** một cách mù quáng trong startup. Nếu xóa nhầm socket file của server đang chạy, client mới có thể không kết nối được tới pathname dự kiến.
+Do not blindly call **Files.deleteIfExists(socketPath)** during startup. Accidentally deleting a running server's socket file can prevent new clients from connecting to the expected pathname.
 
-## 13. Lỗi thường gặp khi mở và bind server channel
+## 13. Common Errors When Opening and Binding a Server Channel
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| **UnsupportedOperationException** khi open UNIX | Runtime hoặc provider không hỗ trợ protocol family UNIX | Kiểm tra runtime và nền tảng; cung cấp fallback nếu cần |
-| **NotYetBoundException** khi accept | Channel chưa bind thành công | Gọi bind trước accept |
-| **AlreadyBoundException** | Channel đã bind rồi | Không bind lần hai trên cùng channel |
-| **UnsupportedAddressTypeException** | Địa chỉ không tương thích protocol family | Dùng UnixDomainSocketAddress với channel UNIX |
-| **IOException** khi bind | Thư mục cha không tồn tại, quyền không đủ, path quá dài hoặc socket path đã được sử dụng | Kiểm tra filesystem, quyền và socket file cũ |
-| **accept()** block quá lâu | Server đang ở blocking mode và chưa có client | Dùng Selector/non-blocking hoặc quản lý timeout ở kiến trúc ứng dụng |
-| **accept()** trả null | Server ở non-blocking mode và chưa có kết nối chờ | Chờ Selector thay vì polling liên tục |
-| Không đăng ký được accepted channel vào Selector | Accepted SocketChannel vẫn ở blocking mode | Gọi configureBlocking(false) trước register |
-| **setOption()** ném UnsupportedOperationException | Option không được channel hỗ trợ | Kiểm tra supportedOptions() trước |
-| **socket()** ném UnsupportedOperationException | Unix-domain channel không có ServerSocket adapter | Dùng trực tiếp ServerSocketChannel API |
+| **UnsupportedOperationException** when opening UNIX | Runtime or provider does not support the UNIX protocol family | Check runtime and platform; provide fallback if needed |
+| **NotYetBoundException** on accept | Channel has not bound successfully yet | Call bind before accept |
+| **AlreadyBoundException** | Channel is already bound | Do not bind a second time on the same channel |
+| **UnsupportedAddressTypeException** | Address incompatible with protocol family | Use UnixDomainSocketAddress with UNIX channels |
+| **IOException** on bind | Parent directory missing, insufficient permissions, path too long, or socket path already in use | Check filesystem, permissions, and old socket files |
+| **accept()** blocks for a long time | Server is in blocking mode and no client has connected yet | Use Selector/non-blocking or manage timeouts in application architecture |
+| **accept()** returns null | Server is in non-blocking mode and no connection is pending | Wait on Selector instead of continuous polling |
+| Cannot register accepted channel with Selector | Accepted SocketChannel is still in blocking mode | Call configureBlocking(false) before register |
+| **setOption()** throws UnsupportedOperationException | Option is not supported by the channel | Check supportedOptions() first |
+| **socket()** throws UnsupportedOperationException | Unix-domain channels have no ServerSocket adapter | Use the ServerSocketChannel API directly |
 
-## 14. Quy trình triển khai thực tế
+## 14. Practical Implementation Workflow
 
-Khi xây dựng Unix-domain server trong Java 16 hoặc mới hơn, có thể đi theo các bước:
+When building a Unix-domain server in Java 16 or newer, you can follow these steps:
 
-1. Xác nhận runtime và nền tảng hỗ trợ protocol family **UNIX**.
-2. Chọn pathname ngắn, tuyệt đối và nằm trong thư mục có quyền truy cập phù hợp.
-3. Chuẩn bị thư mục cha và kiểm tra socket file cũ theo ownership.
-4. Mở channel bằng **ServerSocketChannel.open(StandardProtocolFamily.UNIX)**.
-5. Cấu hình các socket option được hỗ trợ nếu có yêu cầu cụ thể.
-6. Bind bằng **UnixDomainSocketAddress** và backlog phù hợp.
-7. Chọn blocking accept loop hoặc non-blocking Selector theo mô hình tải.
-8. Xử lý từng client bằng **SocketChannel**, quản lý ByteBuffer và giới hạn tài nguyên.
-9. Đóng client channel và server channel đúng vòng đời.
-10. Cleanup socket file do ứng dụng sở hữu sau khi server dừng.
-11. Kiểm thử trên các nền tảng triển khai thực tế, vì giới hạn path và khả năng hỗ trợ phụ thuộc hệ điều hành.
+1. Verify that the runtime and platform support the **UNIX** protocol family.
+2. Choose a short, absolute pathname inside a directory with proper access permissions.
+3. Prepare the parent directory and check any old socket file by ownership.
+4. Open the channel via **ServerSocketChannel.open(StandardProtocolFamily.UNIX)**.
+5. Configure supported socket options if specific requirements exist.
+6. Bind with a **UnixDomainSocketAddress** and appropriate backlog.
+7. Choose a blocking accept loop or non-blocking Selector based on the load model.
+8. Handle each client via **SocketChannel**, managing ByteBuffers and resource limits.
+9. Close client channels and the server channel cleanly per lifecycle.
+10. Clean up the application-owned socket file after the server stops.
+11. Test on actual deployment platforms, because path limits and support depend on the operating system.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Để mở Unix-domain server trong Java 16, dùng **ServerSocketChannel.open(StandardProtocolFamily.UNIX)**. Channel mới mở chưa được bind; cần gọi **bind(UnixDomainSocketAddress)** trước khi accept. **accept()** trả về SocketChannel để đọc và ghi dữ liệu, còn Selector có thể được dùng khi server hoạt động ở non-blocking mode.
+To open a Unix-domain server in Java 16, use **ServerSocketChannel.open(StandardProtocolFamily.UNIX)**. A newly opened channel is unbound; call **bind(UnixDomainSocketAddress)** before accepting. **accept()** returns a SocketChannel for reading and writing data, and a Selector can be used when the server operates in non-blocking mode.
 
-Backlog chỉ là gợi ý về hàng đợi pending connection với semantics phụ thuộc implementation. Unix-domain server channel hỗ trợ **SO_RCVBUF** trong danh sách option chuẩn của Java 16; không nên giả định các TCP option như **SO_REUSEADDR** áp dụng được. Bind tạo socket file và file này có thể tồn tại sau khi channel đóng, vì vậy cleanup phải kiểm tra ownership trước khi xóa.
+Backlog is merely a hint for the pending connection queue with implementation-dependent semantics. Unix-domain server channels support **SO_RCVBUF** in Java 16's standard option list; do not assume TCP options like **SO_REUSEADDR** apply. Binding creates a socket file that may persist after the channel closes, so cleanup must verify ownership before deletion.
 
-## Tài liệu tham khảo
+## References
 
 - [ServerSocketChannel — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ServerSocketChannel.html)
 - [ServerSocketChannel — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html)
@@ -482,4 +482,3 @@ Backlog chỉ là gợi ý về hàng đợi pending connection với semantics 
 - [SocketChannel — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [StandardProtocolFamily — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/StandardProtocolFamily.html)
 - [StandardSocketOptions — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/StandardSocketOptions.html)
-

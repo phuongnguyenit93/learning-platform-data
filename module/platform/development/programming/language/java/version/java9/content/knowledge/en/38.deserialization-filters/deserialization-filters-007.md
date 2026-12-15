@@ -1,198 +1,198 @@
-# Mẫu lọc tên lớp, package, mô-đun và giới hạn tài nguyên khi giải tuần tự Java
+# Filter Patterns for Class Names, Packages, Modules, and Resource Limits in Java Deserialization
 
-## Mục tiêu
+## Objectives
 
-Trong nhánh **Lọc giải tuần tự**, Java 9 giới thiệu **Serialization Filtering** thông qua **ObjectInputFilter** để kiểm tra dữ liệu trong quá trình giải tuần tự. Bộ lọc có thể quyết định lớp nào được phép, lớp nào bị từ chối và giới hạn độ phức tạp của object graph.
+In the **Deserialization Filtering** branch, Java 9 introduces **Serialization Filtering** through **ObjectInputFilter** to inspect data during deserialization. A filter can decide which classes are permitted, which classes are rejected, and cap the complexity of the object graph.
 
-Bài này tập trung vào cú pháp pattern cho tên lớp, package, mô-đun và bốn giới hạn tài nguyên: **maxdepth**, **maxrefs**, **maxbytes**, **maxarray**. Trọng tâm là viết allow-list có thứ tự đúng, hiểu kết quả **ALLOWED / REJECTED / UNDECIDED**, áp dụng filter cho từng stream hoặc toàn JVM và tránh nhầm pattern filter với một cơ chế bảo vệ toàn diện.
+This lesson focuses on pattern syntax for class names, packages, modules, and the four resource limits: **maxdepth**, **maxrefs**, **maxbytes**, and **maxarray**. The emphasis is on writing properly ordered allowlists, understanding **ALLOWED / REJECTED / UNDECIDED** outcomes, applying filters per stream or JVM-wide, and avoiding mistaking pattern filters for a comprehensive security mechanism.
 
-## 1. ObjectInputFilter hoạt động ở đâu?
+## 1. Where Does ObjectInputFilter Operate?
 
-Khi đọc đối tượng bằng **ObjectInputStream**, dữ liệu serialized được giải mã thành object graph. Nếu nguồn dữ liệu không đáng tin cậy, graph có thể chứa lớp không mong muốn, mảng quá lớn hoặc cấu trúc lồng nhau quá sâu.
+When reading objects with **ObjectInputStream**, serialized data is decoded into an object graph. If the data source is untrusted, the graph may contain unwanted classes, oversized arrays, or overly deep nested structures.
 
-**ObjectInputFilter** cho phép kiểm tra thông tin trong quá trình này. Filter có thể được gọi khi runtime xử lý lớp, mảng hoặc các chỉ số về graph. Thông tin được cung cấp qua **ObjectInputFilter.FilterInfo**:
+**ObjectInputFilter** lets you inspect information during this process. The filter can be invoked when the runtime processes classes, arrays, or graph metrics. Information is supplied via **ObjectInputFilter.FilterInfo**:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| **serialClass()** | Lớp đang được kiểm tra; có thể là **null** ở lần kiểm tra chỉ cung cấp chỉ số graph |
-| **arrayLength()** | Độ dài mảng; **-1** nếu lần kiểm tra hiện tại không phải mảng |
-| **depth()** | Độ sâu hiện tại của object graph |
-| **references()** | Số reference đã được tính trong graph |
-| **streamBytes()** | Số byte đã được đọc từ stream |
+| **serialClass()** | The class being checked; may be **null** on checks that only supply graph metrics |
+| **arrayLength()** | Array length; **-1** if the current check is not for an array |
+| **depth()** | Current depth of the object graph |
+| **references()** | Number of references counted in the graph |
+| **streamBytes()** | Number of bytes read from the stream |
 
-Filter trả về một trong ba trạng thái:
+The filter returns one of three statuses:
 
-- **ALLOWED**: filter cho phép đối tượng hoặc trạng thái đang kiểm tra.
-- **REJECTED**: từ chối; ObjectInputStream dừng giải tuần tự và ném **InvalidClassException**.
-- **UNDECIDED**: filter không đưa ra quyết định cho lần kiểm tra đó. Đây không phải một lệnh từ chối.
+- **ALLOWED**: the filter permits the object or state being checked.
+- **REJECTED**: rejected; `ObjectInputStream` stops deserialization and throws **InvalidClassException**.
+- **UNDECIDED**: the filter makes no decision for that check. This is not a rejection command.
 
-Pattern filter không tự động bật chỉ vì ứng dụng dùng ObjectInputStream. Cần cấu hình filter qua system property, security property, API toàn JVM hoặc API cho từng stream.
+Pattern filters are not enabled automatically just because an application uses `ObjectInputStream`. You must configure a filter via a system property, security property, JVM-wide API, or per-stream API.
 
-## 2. Cấu trúc chuỗi pattern
+## 2. Pattern String Structure
 
-Pattern filter là một chuỗi gồm nhiều phần, phân tách bằng dấu chấm phẩy. Một phần có thể là pattern tên lớp, package, mô-đun hoặc giới hạn tài nguyên.
+A filter pattern is a multi-part string separated by semicolons. Each part can be a class name pattern, package, module, or resource limit.
 
-Ví dụ:
+Example:
 
 ```text
 maxdepth=20;maxrefs=500;maxbytes=100000;maxarray=1000;example.dto.**;java.base/java.util.*;!*
 ```
 
-Các quy tắc cú pháp cần nhớ:
+Syntax rules to remember:
 
-1. Dùng dấu chấm phẩy để phân tách từng pattern.
-2. Khoảng trắng là một phần của pattern và có ý nghĩa. Tránh chèn khoảng trắng thừa quanh tên lớp hoặc dấu bằng.
-3. Các giới hạn được kiểm tra trước quy tắc tên lớp, bất kể vị trí của chúng trong chuỗi. Đặt giới hạn ở đầu chuỗi giúp người đọc nhận ra thứ tự này.
-4. Các pattern lớp được xét từ trái sang phải; **pattern lớp đầu tiên khớp** sẽ quyết định **ALLOWED** hoặc **REJECTED**.
-5. Nếu một giới hạn xuất hiện nhiều lần, giá trị cuối cùng được dùng.
-6. Giá trị giới hạn phải là số nguyên không âm có thể phân tích thành **long**. Tên giới hạn không hợp lệ, giá trị âm hoặc pattern sai cú pháp khiến **createFilter()** ném **IllegalArgumentException**.
+1. Use a semicolon to separate each pattern.
+2. Whitespace is part of a pattern and is significant. Avoid inserting extra spaces around class names or equals signs.
+3. Limits are checked before class name rules, regardless of their position in the string. Placing limits at the beginning of the string helps readers recognize this order.
+4. Class patterns are evaluated from left to right; the **first matching class pattern** decides **ALLOWED** or **REJECTED**.
+5. If a limit appears multiple times, the last value is used.
+6. Limit values must be non-negative integers parseable as **long**. Invalid limit names, negative values, or malformed patterns cause **createFilter()** to throw **IllegalArgumentException**.
 
-Không nên coi chuỗi pattern như một biểu thức chính quy. Đây là cú pháp riêng với quy tắc wildcard và thứ tự khớp được xác định.
+Do not treat a pattern string like a regular expression. It is a dedicated syntax with defined wildcard rules and matching order.
 
-## 3. Pattern cho tên lớp và package
+## 3. Patterns for Class Names and Packages
 
-Tên lớp được so khớp theo tên mà **Class.getName()** trả về.
+Class names are matched against the name returned by **Class.getName()**.
 
-| Pattern | Phạm vi khớp |
+| Pattern | Match Scope |
 |---|---|
-| `com.example.dto.Record` | Chỉ lớp có tên chính xác này |
-| `com.example.dto.*` | Các lớp trực tiếp trong package `com.example.dto` |
-| `com.example.dto.**` | Các lớp trong package `com.example.dto` và mọi subpackage |
-| `text*` | Tên lớp bắt đầu bằng tiền tố `text` |
-| `*` | Mọi tên lớp |
+| `com.example.dto.Record` | Only the class with this exact name |
+| `com.example.dto.*` | Classes directly in the `com.example.dto` package |
+| `com.example.dto.**` | Classes in the `com.example.dto` package and all subpackages |
+| `text*` | Class names starting with the prefix `text` |
+| `*` | Every class name |
 
-Sự khác biệt giữa `.*` và `.**` rất quan trọng:
+The distinction between `.*` and `.**` is crucial:
 
-- `com.example.dto.*` khớp `com.example.dto.Record`.
-- `com.example.dto.*` không khớp `com.example.dto.internal.Record`.
-- `com.example.dto.**` khớp cả hai lớp trên.
+- `com.example.dto.*` matches `com.example.dto.Record`.
+- `com.example.dto.*` does not match `com.example.dto.internal.Record`.
+- `com.example.dto.**` matches both classes above.
 
-Wildcard `*` ở cuối pattern cũng có thể dùng cho tiền tố tên lớp, ví dụ `com.example.dto.Dto*`. Pattern này dựa trên tên lớp, không phải tên file hoặc đường dẫn package tùy ý.
+A trailing `*` wildcard can also be used for class name prefixes, such as `com.example.dto.Dto*`. This pattern is based on class names, not file names or arbitrary package paths.
 
-### Dấu ! để từ chối
+### The ! Prefix for Rejection
 
-Đặt dấu `!` ở đầu pattern để từ chối lớp khớp với phần còn lại:
+Place `!` at the start of a pattern to reject classes matching the remainder:
 
 ```text
 !com.example.dto.internal.**
 ```
 
-Pattern trên từ chối các lớp thuộc package `com.example.dto.internal` và các subpackage của nó.
+The pattern above rejects classes in the `com.example.dto.internal` package and its subpackages.
 
-### Thứ tự pattern quyết định kết quả
+### Pattern Order Determines the Outcome
 
-Pattern lớp đầu tiên khớp sẽ thắng. Vì vậy, đặt ngoại lệ từ chối trước pattern cho phép rộng:
+The first matching class pattern wins. Therefore, place rejection exceptions before broad allow patterns:
 
 ```text
 !com.example.dto.internal.**;com.example.dto.**;!*
 ```
 
-Kết quả:
+Result:
 
-- Lớp trong `com.example.dto.internal` bị từ chối.
-- Lớp khác trong `com.example.dto` được cho phép.
-- Lớp không khớp các pattern trước bị từ chối bởi `!*`.
+- Classes in `com.example.dto.internal` are rejected.
+- Other classes in `com.example.dto` are allowed.
+- Classes not matching earlier patterns are rejected by `!*`.
 
-Nếu đảo thứ tự thành `com.example.dto.**;!com.example.dto.internal.**;!*`, pattern cho phép rộng sẽ khớp trước. Ngoại lệ từ chối phía sau không còn cơ hội được xét.
+If you reverse the order to `com.example.dto.**;!com.example.dto.internal.**;!*`, the broad allow pattern matches first. The subsequent rejection exception never gets a chance to be evaluated.
 
-## 4. Pattern theo mô-đun
+## 4. Module Patterns
 
-Có thể giới hạn pattern theo tên mô-đun bằng cú pháp:
+Patterns can be restricted by module name using the syntax:
 
 ```text
 module-name/class-pattern
 ```
 
-Phần trước dấu gạch chéo là tên mô-đun; phần sau là pattern tên lớp. Mô-đun phải khớp với **Class.getModule().getName()** của lớp, sau đó phần tên lớp mới được so khớp.
+The part before the slash is the module name; the part after is the class name pattern. The module must match the class's **Class.getModule().getName()**, and then the class name part is matched.
 
-Ví dụ:
+Examples:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `java.base/java.util.ArrayList` | Chỉ `ArrayList` trong mô-đun `java.base` |
-| `java.base/java.util.*` | Các lớp trực tiếp trong package `java.util` thuộc `java.base` |
-| `java.base/java.util.**` | Package `java.util` và các subpackage trong `java.base` |
-| `java.base/*` | Mọi lớp thuộc mô-đun `java.base` |
+| `java.base/java.util.ArrayList` | Only `ArrayList` in the `java.base` module |
+| `java.base/java.util.*` | Classes directly in the `java.util` package belonging to `java.base` |
+| `java.base/java.util.**` | The `java.util` package and subpackages in `java.base` |
+| `java.base/*` | All classes belonging to the `java.base` module |
 
-Không có dấu gạch chéo thì tên mô-đun không được so sánh. Pattern `java.util.*` vì thế chỉ xét tên package/lớp, bất kể mô-đun chứa lớp.
+Without a slash, the module name is not compared. Therefore, the pattern `java.util.*` inspects only the package/class name, regardless of which module contains the class.
 
-Tên mô-đun không phải tên package. Ví dụ, `java.base` là tên mô-đun nền tảng; `java.util` là package. Pattern `java.base/java.util.*` kết hợp cả hai điều kiện.
+A module name is not a package name. For instance, `java.base` is the platform module name; `java.util` is a package. The pattern `java.base/java.util.*` combines both conditions.
 
-Nếu pattern có dấu gạch chéo nhưng thiếu tên mô-đun hoặc thiếu phần tên lớp phía sau, pattern không hợp lệ. Lớp trong unnamed module không có tên mô-đun để khớp với một module prefix cụ thể.
+If a pattern contains a slash but is missing the module name or missing the trailing class name part, the pattern is invalid. Classes in an unnamed module have no module name to match against a specific module prefix.
 
-## 5. Mảng được so khớp theo kiểu phần tử
+## 5. Arrays Are Matched by Element Type
 
-Khi **serialClass()** là kiểu mảng, pattern tên lớp được so khớp theo **kiểu phần tử**, không theo tên kiểu mảng. Mảng nhiều chiều cũng được xử lý theo kiểu phần tử cuối cùng.
+When **serialClass()** is an array type, class name patterns are matched against the **element type**, not the array type name. Multidimensional arrays are also evaluated against their innermost element type.
 
-Ví dụ:
+Examples:
 
-- `com.example.dto.Record[]` được xét theo lớp `com.example.dto.Record`.
-- `com.example.dto.Record[][]` cũng được xét theo lớp `com.example.dto.Record`.
-- Pattern `com.example.dto.**` có thể khớp các mảng chứa kiểu phần tử thuộc package đó.
+- `com.example.dto.Record[]` is evaluated as class `com.example.dto.Record`.
+- `com.example.dto.Record[][]` is also evaluated as class `com.example.dto.Record`.
+- The pattern `com.example.dto.**` can match arrays containing element types from that package.
 
-Độ dài mảng được kiểm soát riêng bằng **maxarray**. Pattern tên lớp và giới hạn độ dài mảng giải quyết hai câu hỏi khác nhau: kiểu phần tử có được phép không, và mảng có quá lớn không.
+Array length is controlled separately via **maxarray**. Class name patterns and array length limits answer two different questions: whether the element type is allowed, and whether the array is too large.
 
-## 6. Bốn giới hạn tài nguyên
+## 6. The Four Resource Limits
 
-Các giới hạn là pattern dạng `name=value`. Giá trị là số nguyên không âm.
+Limits are patterns of the form `name=value`. Values are non-negative integers.
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 |---|---|
-| `maxdepth=20` | Độ sâu tối đa của object graph |
-| `maxrefs=500` | Số reference tối đa được tính trong graph |
-| `maxbytes=100000` | Số byte tối đa đã đọc từ stream |
-| `maxarray=1000` | Độ dài tối đa của một mảng |
+| `maxdepth=20` | Maximum depth of the object graph |
+| `maxrefs=500` | Maximum number of references counted in the graph |
+| `maxbytes=100000` | Maximum number of bytes read from the stream |
+| `maxarray=1000` | Maximum length of a single array |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```text
 maxdepth=20;maxrefs=500;maxbytes=100000;maxarray=1000
 ```
 
-Nếu bất kỳ giới hạn nào bị vượt, pattern filter trả về **REJECTED**. Các giới hạn được kiểm tra trước pattern lớp, nên lớp nằm trong allow-list vẫn bị từ chối khi graph vượt ngưỡng.
+If any limit is exceeded, the pattern filter returns **REJECTED**. Limits are checked before class patterns, so even a class on the allowlist is rejected if the graph exceeds a threshold.
 
-### Ý nghĩa và giới hạn của từng ngưỡng
+### Meaning and Scope of Each Threshold
 
-**maxdepth** giúp hạn chế graph lồng nhau quá sâu. Nó hữu ích khi dữ liệu có thể tạo cấu trúc đệ quy hoặc chuỗi tham chiếu dài.
+**maxdepth** helps restrict overly deep nested graphs. It is useful when data can create recursive structures or long reference chains.
 
-**maxrefs** giới hạn số reference trong graph. Nó giúp kiểm soát graph có quá nhiều liên kết hoặc quá nhiều đối tượng được tham chiếu, kể cả khi độ sâu không lớn.
+**maxrefs** limits the number of references in the graph. It helps control graphs with too many links or too many referenced objects, even when depth is small.
 
-**maxbytes** giới hạn lượng byte được đọc từ stream. Nó giúp tránh xử lý một luồng serialized quá lớn.
+**maxbytes** limits the amount of bytes read from the stream. It helps avoid processing an excessively large serialized stream.
 
-**maxarray** giới hạn chiều dài từng mảng. Nó không phải tổng dung lượng của mọi mảng cộng lại; nhiều mảng nhỏ vẫn có thể có tổng kích thước đáng kể.
+**maxarray** limits the length of each individual array. It is not the combined total size of all arrays; many small arrays can still have a significant aggregate size.
 
-Các giá trị ví dụ chỉ là ngưỡng minh họa. Hãy đo kích thước graph bình thường của ứng dụng và chọn giới hạn có khoảng an toàn phù hợp. Ngưỡng quá thấp có thể từ chối dữ liệu hợp lệ; ngưỡng quá cao giảm tác dụng bảo vệ.
+The example values are illustrative thresholds only. Measure normal graph sizes in your application and pick limits with an appropriate safety margin. Thresholds that are too low may reject valid data; thresholds that are too high reduce protective value.
 
-## 7. Kết hợp allow-list, deny-list và catch-all
+## 7. Combining Allowlist, Denylist, and Catch-All
 
-Với dữ liệu đầu vào không đáng tin cậy, nên ưu tiên **allow-list**: chỉ liệt kê những lớp mà use case thực sự cần.
+For untrusted input data, prefer an **allowlist**: list only the classes that the use case genuinely requires.
 
-Ví dụ:
+Example:
 
 ```text
 maxdepth=20;maxrefs=500;maxbytes=100000;maxarray=1000;!com.example.dto.internal.**;com.example.dto.**;java.base/java.lang.*;java.base/java.util.*;!*
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Giới hạn độ sâu, số reference, số byte và độ dài mảng.
-2. Từ chối package nội bộ nhạy cảm trước khi cho phép package DTO rộng hơn.
-3. Cho phép các lớp DTO và một số lớp nền tảng cần cho graph.
-4. Từ chối mọi lớp không khớp bằng `!*`.
+1. Limit depth, reference count, bytes, and array length.
+2. Reject the sensitive internal package before allowing the broader DTO package.
+3. Allow DTO classes and certain core platform classes needed for the graph.
+4. Reject all unmatched classes using `!*`.
 
-`!*` là điểm quan trọng của allow-list nghiêm ngặt. Nếu bỏ pattern này, lớp không khớp các pattern khác thường nhận trạng thái **UNDECIDED**, nghĩa là filter không đưa ra quyết định từ chối.
+`!*` is the key element of a strict allowlist. If you omit this pattern, classes not matching other patterns typically receive the **UNDECIDED** status, meaning the filter makes no decision to reject.
 
-Không nên dùng một allow-list mẫu mà không kiểm tra graph thật. Một DTO có thể chứa String, wrapper, collection hoặc kiểu hỗ trợ khác; từng kiểu cần thiết phải được cân nhắc rõ ràng.
+Do not use a sample allowlist without inspecting the actual graph. A DTO might contain `String`, wrappers, collections, or other supporting types; each required type must be explicitly considered.
 
-### Khi nào dùng deny-list?
+### When to Use a Denylist?
 
-Deny-list hữu ích để chặn một lớp hoặc package đã được xác định là không nên xuất hiện. Tuy nhiên, deny-list đơn thuần không bảo đảm an toàn: pattern khớp tên lớp cụ thể, không tự áp dụng cho mọi lớp con hoặc mọi kiểu triển khai interface của lớp đó.
+A denylist is useful for blocking a specific class or package known not to belong. However, a standalone denylist does not guarantee safety: patterns match specific class names and do not automatically apply to every subclass or every implementation of an interface.
 
-Nếu có thể, hãy xác định tập lớp hợp lệ của từng điểm nhận dữ liệu và dùng allow-list. Deny-list nên là lớp bảo vệ bổ sung cho các trường hợp đã biết.
+Whenever possible, determine the valid class set for each data-receiving point and use an allowlist. A denylist should serve as an extra protective layer for known cases.
 
-## 8. Cấu hình filter cho một stream
+## 8. Configuring a Filter for a Stream
 
-Dùng **ObjectInputFilter.Config.createFilter(String)** để tạo filter từ pattern. Sau đó gắn filter vào ObjectInputStream trước khi đọc đối tượng:
+Use **ObjectInputFilter.Config.createFilter(String)** to build a filter from a pattern. Then attach the filter to `ObjectInputStream` before reading objects:
 
 ```java
 ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
@@ -210,42 +210,42 @@ try (ObjectInputStream input = new ObjectInputStream(source)) {
 }
 ```
 
-Filter gắn với stream đó. Đây là lựa chọn phù hợp khi mỗi điểm nhận dữ liệu có tập lớp và giới hạn tài nguyên riêng.
+The filter attaches to that stream. This is the right option when each data-receiving endpoint has its own class set and resource limits.
 
-### Cấu hình toàn JVM
+### JVM-Wide Configuration
 
-Có thể đặt filter toàn JVM bằng system property:
+A JVM-wide filter can be set using a system property:
 
 ```bash
 java -Djdk.serialFilter="maxdepth=20;maxrefs=500;maxbytes=100000;maxarray=1000;com.example.dto.**;!*" com.example.Main
 ```
 
-Hoặc cấu hình qua **ObjectInputFilter.Config.setSerialFilter(filter)** trước khi ứng dụng tạo ObjectInputStream. Filter toàn JVM ảnh hưởng đến các luồng giải tuần tự trong tiến trình; cần kiểm kê các use case để tránh một policy chung quá chặt hoặc quá rộng.
+Or configured via **ObjectInputFilter.Config.setSerialFilter(filter)** before the application creates any `ObjectInputStream`. The JVM-wide filter affects deserialization streams in the process; inventory use cases to avoid a shared policy that is either too strict or too broad.
 
-**jdk.serialFilter** cũng có thể được cấu hình như Security Property trong file cấu hình bảo mật của runtime. System Property có thể ghi đè giá trị Security Property.
+**jdk.serialFilter** can also be configured as a Security Property in the runtime's security configuration file. The System Property can override the Security Property value.
 
-Không nên đợi tới lúc ứng dụng đã tạo các ObjectInputStream rồi mới cài đặt filter toàn JVM. Hãy cấu hình ở giai đoạn khởi động.
+Do not wait until the application has already created `ObjectInputStream` instances before installing the JVM-wide filter. Configure it during startup.
 
-## 9. Filter factory và filter theo ngữ cảnh từ Java 17
+## 9. Filter Factory and Context-Specific Filters Since Java 17
 
-Từ Java 17, **JEP 415** bổ sung filter factory để chọn hoặc kết hợp filter theo ngữ cảnh cho từng hoạt động giải tuần tự.
+Starting in Java 17, **JEP 415** adds filter factories to select or combine context-specific filters for each deserialization operation.
 
-Điều này hữu ích khi một tiến trình có nhiều thành phần nhận dữ liệu với các yêu cầu khác nhau. Ví dụ, một endpoint chỉ nhận DTO đơn giản, còn một thành phần nội bộ cần collection và kiểu dữ liệu phong phú hơn.
+This is useful when a single process has multiple data-receiving components with different requirements. For example, one endpoint accepts only simple DTOs, while an internal component needs richer collections and data types.
 
-Filter factory có thể xem thông tin ngữ cảnh sẵn có của ứng dụng, sau đó chọn filter phù hợp cho ObjectInputStream. Factory được cấu hình qua **ObjectInputFilter.Config.setSerialFilterFactory()** hoặc property tương ứng.
+The filter factory can inspect available application context and then choose an appropriate filter for `ObjectInputStream`. The factory is configured via **ObjectInputFilter.Config.setSerialFilterFactory()** or the corresponding property.
 
-Cần phân biệt:
+Keep the distinction clear:
 
-- **Java 9 / JEP 290** cung cấp ObjectInputFilter, pattern filter và filter gắn với ObjectInputStream hoặc toàn JVM.
-- **Java 17 / JEP 415** bổ sung cơ chế filter factory để chọn filter theo từng ngữ cảnh.
+- **Java 9 / JEP 290** provides `ObjectInputFilter`, pattern filters, and filters attached to an `ObjectInputStream` or JVM-wide.
+- **Java 17 / JEP 415** adds the filter factory mechanism to choose filters per context.
 
-Filter factory không làm pattern trở nên tự động an toàn. Policy của từng ngữ cảnh vẫn phải xác định allow-list và resource limit phù hợp.
+A filter factory does not make a pattern automatically safe. Each context's policy must still specify an appropriate allowlist and resource limits.
 
-## 10. Filter tùy chỉnh và trạng thái UNDECIDED
+## 10. Custom Filters and the UNDECIDED Status
 
-Pattern filter phù hợp với quy tắc theo tên lớp và giới hạn số liệu. Nếu cần kiểm tra logic phức tạp hơn, có thể triển khai **ObjectInputFilter** và đọc **FilterInfo**.
+Pattern filters suit rules based on class names and numeric limits. When more complex logic checks are needed, implement **ObjectInputFilter** and read **FilterInfo**.
 
-Ví dụ khung kiểm tra:
+Skeleton check example:
 
 ```java
 ObjectInputFilter filter = info -> {
@@ -270,17 +270,17 @@ ObjectInputFilter filter = info -> {
 };
 ```
 
-Đây là khung minh họa; ứng dụng phải thay **TransferRecord** bằng kiểu thực tế và xử lý thêm các kiểu cần thiết trong graph.
+This is an illustrative skeleton; an application must replace **TransferRecord** with its actual type and handle additional types needed in the graph.
 
-**serialClass()** có thể là **null**, vì một số lần gọi filter chỉ cung cấp thông tin về độ sâu, reference hoặc số byte. **arrayLength()** bằng **-1** khi không kiểm tra mảng. Vì vậy, không được gọi phương thức trên serialClass trước khi kiểm tra null.
+**serialClass()** can be **null**, because some filter calls only supply information about depth, references, or byte count. **arrayLength()** equals **-1** when not checking an array. Therefore, do not call methods on `serialClass` before checking for null.
 
-Khi filter không đủ thông tin để quyết định, **UNDECIDED** có nghĩa là nhường quyết định cho cơ chế filter khác hoặc bước xử lý tiếp theo. Nếu mục tiêu là allow-list nghiêm ngặt, lớp không được liệt kê phải bị từ chối thay vì để UNDECIDED.
+When the filter lacks sufficient information to decide, **UNDECIDED** means deferring the decision to another filter mechanism or the next step. If the goal is a strict allowlist, unlisted classes must be rejected rather than left `UNDECIDED`.
 
-## 11. Ví dụ Java hoàn chỉnh: kiểm tra pattern và giới hạn
+## 11. Complete Java Example: Testing Patterns and Limits
 
-Chương trình sau kiểm tra package, module, wildcard, thứ tự pattern và bốn giới hạn. Nó tạo **FilterInfo** mẫu để kiểm tra trực tiếp kết quả của pattern filter, không đọc dữ liệu serialized từ bên ngoài.
+The following program tests packages, modules, wildcards, pattern order, and the four limits. It creates sample **FilterInfo** instances to directly verify pattern filter results without reading external serialized data.
 
-Tạo tệp **FilterPatternDemo.java**:
+Create the file **FilterPatternDemo.java**:
 
 ```java
 package example.dto;
@@ -401,14 +401,14 @@ public class FilterPatternDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```bash
 javac --release 17 -Xlint:all -d out FilterPatternDemo.java
 java -cp out example.dto.FilterPatternDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 DTO package: ALLOWED
@@ -427,38 +427,38 @@ array length limit: REJECTED
 null class still checks limits: REJECTED
 ```
 
-Ví dụ xác nhận các pattern được áp dụng theo đúng thứ tự. **java.util.*** cho phép lớp trong package **java.util** nhưng không cho phép lớp thuộc **java.util.concurrent**; **!* ** từ chối lớp không nằm trong allow-list. Các kiểm tra tài nguyên được thực hiện ngay cả khi serialClass là null.
+The example confirms that patterns are applied in the exact order. **java.util.*** allows classes in the **java.util** package but does not allow classes belonging to **java.util.concurrent**; **!* ** rejects classes not on the allowlist. Resource checks are performed even when `serialClass` is `null`.
 
-## 12. Giới hạn bảo vệ và lỗi thường gặp
+## 12. Protection Limits and Common Mistakes
 
-Serialization filtering là một lớp phòng vệ quan trọng, nhưng không thay thế xác thực dữ liệu, kiểm tra nghiệp vụ hoặc thiết kế giao thức an toàn.
+Serialization filtering is an important defensive layer, but it does not replace data validation, business checks, or secure protocol design.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- Pattern lớp so khớp tên lớp, không kiểm tra supertype hoặc interface mà lớp triển khai.
-- Từ chối một lớp không tự động từ chối mọi subclass của lớp đó.
-- Pattern filter không có trạng thái để quyết định dựa trên các object đã đọc trước đó.
-- Pattern filter không thể đặt giới hạn array khác nhau tùy tên lớp; **maxarray** áp dụng như một ngưỡng chung.
-- Filter không kiểm tra giá trị trường hoặc tính hợp lệ nghiệp vụ của object.
-- Lớp được allow vẫn có thể chứa logic giải tuần tự riêng; cho phép lớp không đồng nghĩa dữ liệu của nó đã được xác thực.
+- Class patterns match class names; they do not inspect supertypes or interfaces that a class implements.
+- Rejecting a class does not automatically reject every subclass of that class.
+- Pattern filters are stateless and cannot make decisions based on previously read objects.
+- Pattern filters cannot set different array limits depending on class name; **maxarray** applies as a single common threshold.
+- Filters do not inspect field values or the business validity of an object.
+- An allowed class can still contain custom deserialization logic; allowing a class does not mean its data is validated.
 
-Lỗi thường gặp:
+Common mistakes:
 
-1. **Chỉ dùng deny-list**: có thể bỏ sót lớp nguy hiểm chưa được liệt kê. Ưu tiên allow-list theo từng use case.
-2. **Đặt !* trước allow-list**: pattern đầu tiên khớp sẽ thắng, nên mọi lớp bị từ chối trước khi tới rule cho phép.
-3. **Đặt deny exception sau package allow rộng**: lớp đã khớp rule allow sẽ không đi tiếp đến rule deny phía sau.
-4. **Nhầm .* với .****: một pattern chỉ khớp package trực tiếp, pattern kia bao gồm subpackage.
-5. **Nhầm package với module**: dùng module/package-pattern khi muốn giới hạn cả hai.
-6. **Quên !* trong allow-list nghiêm ngặt**: lớp không khớp có thể trả UNDECIDED, không phải REJECTED.
-7. **Cho rằng giới hạn chỉ áp dụng cho lớp bị từ chối**: resource limit được kiểm tra trước pattern lớp và có thể từ chối cả lớp nằm trong allow-list.
-8. **Bỏ qua arrayLength**: một graph ít lớp nhưng có mảng khổng lồ vẫn có thể tiêu thụ nhiều bộ nhớ.
-9. **Coi ALLOWED là xác nhận toàn bộ object hợp lệ**: filter chỉ quyết định theo policy của nó; ứng dụng vẫn phải kiểm tra dữ liệu và quy tắc nghiệp vụ.
-10. **Giả định filter đã bật mặc định**: phải cấu hình filter rõ ràng ở JVM hoặc ObjectInputStream.
+1. **Using only a denylist**: dangerous unlisted classes can be missed. Prefer use-case-specific allowlists.
+2. **Placing !* before the allowlist**: the first matching pattern wins, so every class is rejected before reaching allow rules.
+3. **Placing a deny exception after a broad package allow**: classes already matching the allow rule will not proceed to the subsequent deny rule.
+4. **Confusing .* with .****: one pattern matches only the direct package, while the other includes subpackages.
+5. **Confusing packages with modules**: use `module/package-pattern` when you want to restrict both.
+6. **Forgetting !* in a strict allowlist**: unmatched classes can return `UNDECIDED` instead of `REJECTED`.
+7. **Assuming limits apply only to rejected classes**: resource limits are checked before class patterns and can reject even classes on the allowlist.
+8. **Ignoring arrayLength**: a graph with few classes but huge arrays can still consume a lot of memory.
+9. **Treating ALLOWED as confirmation that the entire object is valid**: the filter only decides according to its policy; the application must still check data and business rules.
+10. **Assuming filters are enabled by default**: you must explicitly configure a filter on the JVM or `ObjectInputStream`.
 
-Với dữ liệu đến từ nguồn không đáng tin cậy, chỉ giải tuần tự khi thật sự cần tương thích với Java Serialization. Hãy dùng allow-list hẹp, đặt resource limit theo graph hợp lệ và cân nhắc định dạng trao đổi dữ liệu ít rủi ro hơn cho API mới.
+For data coming from untrusted sources, deserialize only when compatibility with Java Serialization is genuinely required. Use narrow allowlists, set resource limits based on valid graphs, and consider lower-risk data interchange formats for new APIs.
 
-## Kết luận
+## Conclusion
 
-Pattern filter của ObjectInputFilter cho phép kết hợp tên lớp, package, mô-đun và giới hạn tài nguyên trong một chuỗi. Dùng **module/class-pattern** để ràng buộc mô-đun; dùng **.* ** cho package trực tiếp và **.**** cho cả subpackage; dùng **!** để từ chối; đặt các ngoại lệ trước rule cho phép rộng và thêm **!* ** để tạo allow-list nghiêm ngặt.
+`ObjectInputFilter` pattern filters let you combine class names, packages, modules, and resource limits in a single string. Use **module/class-pattern** to constrain modules; use **.* ** for direct packages and **.**** for subpackages too; use **!** to reject; place exceptions before broad allow rules; and add **!* ** to create a strict allowlist.
 
-Bốn giới hạn **maxdepth**, **maxrefs**, **maxbytes** và **maxarray** kiểm soát độ sâu, số reference, lượng byte đã đọc và chiều dài mảng. Chúng được kiểm tra trước rule lớp. Hãy cấu hình filter cho đúng stream hoặc toàn JVM, hiểu trạng thái **UNDECIDED**, và kết hợp filtering với xác thực dữ liệu cùng policy riêng cho từng ngữ cảnh.
+The four limits **maxdepth**, **maxrefs**, **maxbytes**, and **maxarray** control depth, reference count, bytes read, and array length. They are checked before class rules. Configure filters for the appropriate stream or JVM-wide, understand the **UNDECIDED** status, and pair filtering with data validation and context-specific policies.

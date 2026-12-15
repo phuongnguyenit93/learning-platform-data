@@ -1,49 +1,49 @@
-# Tên suy ra và thuộc tính `Automatic-Module-Name`
+# Derived Names and the `Automatic-Module-Name` Attribute
 
-Khi một JAR chưa có `module-info.class` được đặt trên module path, JPMS có thể coi JAR đó là một automatic module. Mô-đun này cần một tên để các named module khác khai báo `requires`. Tên có thể được lấy từ thuộc tính manifest `Automatic-Module-Name`; nếu thuộc tính không có, JDK suy ra tên từ tên tệp JAR.
+When a JAR without `module-info.class` is placed on the module path, JPMS can treat that JAR as an automatic module. This module needs a name so other named modules can declare `requires`. The name can come from the `Automatic-Module-Name` manifest attribute; if the attribute is absent, the JDK derives a name from the JAR file name.
 
-`Automatic-Module-Name` vẫn được JDK hiện hành hỗ trợ. Đây là cách hữu ích để một thư viện chưa thể cung cấp module descriptor vẫn có tên mô-đun ổn định cho ứng dụng modular. Thuộc tính này chỉ xác định tên; nó không biến JAR thành explicit module và không thay thế `module-info.java`.
+`Automatic-Module-Name` remains supported by current JDKs. It is a useful way for a library that cannot yet provide a module descriptor to still offer a stable module name for modular applications. This attribute only specifies the name; it does not turn the JAR into an explicit module and does not replace `module-info.java`.
 
-## 1. Ba trường hợp xác định tên mô-đun
+## 1. Three cases for determining the module name
 
-JPMS xác định tên theo thứ tự sau:
+JPMS determines the name in the following order:
 
-1. **JAR có `module-info.class`:** tên trong module descriptor là tên mô-đun. Đây là explicit module.
-2. **JAR chưa có `module-info.class` nhưng manifest có `Automatic-Module-Name`:** giá trị thuộc tính là tên automatic module.
-3. **Không có cả descriptor lẫn thuộc tính:** JDK suy ra tên từ tên tệp JAR.
+1. **JAR has `module-info.class`:** the name in the module descriptor is the module name. This is an explicit module.
+2. **JAR lacks `module-info.class` but the manifest has `Automatic-Module-Name`:** the attribute value is the automatic module name.
+3. **Neither descriptor nor attribute is present:** the JDK derives the name from the JAR file name.
 
-Trường hợp thứ hai và thứ ba đều tạo automatic module khi JAR được đặt trên module path. Chỉ thêm `Automatic-Module-Name` không tạo ra các khai báo `requires`, `exports`, `opens`, `uses` hay `provides` như một module descriptor đầy đủ.
+The second and third cases both create an automatic module when the JAR is placed on the module path. Adding `Automatic-Module-Name` alone does not produce `requires`, `exports`, `opens`, `uses`, or `provides` declarations like a full module descriptor.
 
-## 2. Cách JDK suy ra tên từ tên tệp JAR
+## 2. How the JDK derives a name from the JAR file name
 
-JDK chuẩn hóa tên tệp để tạo một tên mô-đun hợp lệ. Quy tắc thực tế gồm các bước chính:
+The JDK normalizes the file name to produce a valid module name. In practice, the rules include these key steps:
 
-1. Bỏ phần mở rộng `.jar`.
-2. Nếu tên có hậu tố phiên bản dạng `-` theo sau bởi chuỗi bắt đầu bằng chữ số và dấu chấm hoặc kết thúc tên, tách hậu tố đó làm phiên bản mô-đun.
-3. Thay các ký tự không phải chữ hoặc số bằng dấu chấm.
-4. Gộp các dấu chấm liên tiếp thành một dấu chấm và bỏ dấu chấm ở đầu/cuối.
-5. Tên thu được vẫn phải gồm các thành phần hợp lệ theo quy tắc định danh Java; nếu không, JDK không thể tạo automatic module.
+1. Remove the `.jar` extension.
+2. If the name has a version suffix consisting of `-` followed by a sequence starting with a digit and a dot or the end of the name, separate that suffix as the module version.
+3. Replace non-alphanumeric characters with dots.
+4. Collapse consecutive dots into a single dot and strip leading/trailing dots.
+5. The resulting name must still consist of valid Java identifier components; otherwise, the JDK cannot create an automatic module.
 
-Ví dụ được kiểm tra bằng `jar --describe-module` trên JDK 24:
+Examples verified using `jar --describe-module` on JDK 24:
 
-| Tên tệp JAR | Tên automatic module | Phiên bản mô-đun |
+| JAR File Name | Automatic Module Name | Module Version |
 | --- | --- | --- |
 | `alpha-utils-1.2.3.jar` | `alpha.utils` | `1.2.3` |
 | `my_library-2.0.jar` | `my.library` | `2.0` |
 | `foo..bar-3.4.jar` | `foo.bar` | `3.4` |
 | `foo-1.2.3-SNAPSHOT.jar` | `foo` | `1.2.3-SNAPSHOT` |
 
-Phiên bản được hiển thị riêng, ví dụ `alpha.utils@1.2.3 automatic`; phần `@1.2.3` không thuộc tên mô-đun mà consumer dùng trong `requires`.
+The version is displayed separately, for example `alpha.utils@1.2.3 automatic`; the `@1.2.3` part is not part of the module name that consumers use in `requires`.
 
-### Tên tệp không phải lúc nào cũng tạo được tên mô-đun hợp lệ
+### File names do not always yield a valid module name
 
-Chuẩn hóa dấu phân cách không sửa được mọi tên không hợp lệ. Ví dụ `123-widget-1.0.jar` có thể tạo thành thành phần `123`, bắt đầu bằng chữ số; `foo-1x.jar` có thể tạo thành thành phần `1x`. JDK từ chối các tên này khi suy ra module descriptor.
+Normalizing separators cannot fix every invalid name. For instance, `123-widget-1.0.jar` can produce a component `123`, starting with a digit; `foo-1x.jar` can produce a component `1x`. The JDK rejects such names when deriving a module descriptor.
 
-Tên JAR còn có thể thay đổi theo classifier, cách đóng gói hoặc quy ước build. Nếu consumer dựa vào tên suy ra, đổi tên artifact có thể vô tình đổi tên mô-đun và làm hỏng dòng `requires` của ứng dụng.
+JAR names can also vary by classifier, packaging method, or build conventions. If consumers rely on a derived name, renaming an artifact can accidentally change the module name and break the application's `requires` statement.
 
-## 3. Dùng `Automatic-Module-Name` để giữ tên ổn định
+## 3. Using `Automatic-Module-Name` to keep the name stable
 
-Đặt thuộc tính `Automatic-Module-Name` trong phần main attributes của manifest:
+Place the `Automatic-Module-Name` attribute in the main attributes section of the manifest:
 
 **`MANIFEST.MF`**
 
@@ -53,9 +53,9 @@ Automatic-Module-Name: com.example.codec
 
 ```
 
-Giá trị phải là tên mô-đun hợp lệ. Nên dùng tên ổn định theo quy ước reverse-domain, chẳng hạn `com.example.codec`; không đưa phiên bản phát hành hoặc hậu tố `.jar` vào giá trị.
+The value must be a valid module name. Use a stable reverse-domain name such as `com.example.codec`; do not include the release version or the `.jar` suffix in the value.
 
-Giả sử artifact có tên `codec-5.2.jar` nhưng manifest khai báo `Automatic-Module-Name: com.example.codec`. JDK dùng `com.example.codec` làm tên mô-đun. Phiên bản `5.2` vẫn có thể được suy ra từ tên tệp và hiển thị riêng trong descriptor:
+Suppose the artifact is named `codec-5.2.jar` while the manifest declares `Automatic-Module-Name: com.example.codec`. The JDK uses `com.example.codec` as the module name. The version `5.2` can still be derived from the file name and displayed separately in the descriptor:
 
 ```text
 No module descriptor found. Derived automatic module.
@@ -65,11 +65,11 @@ requires java.base mandated
 contains com.example.codec
 ```
 
-Điểm quan trọng: thuộc tính manifest giữ ổn định tên mô-đun khi tên artifact thay đổi; nó không xóa thông tin phiên bản có thể suy ra từ tên JAR.
+Key point: the manifest attribute keeps the module name stable when the artifact name changes; it does not remove version metadata that can be derived from the JAR name.
 
-## 4. Ví dụ: ứng dụng named module dùng JAR có `Automatic-Module-Name`
+## 4. Example: named module application using a JAR with `Automatic-Module-Name`
 
-Ví dụ tạo một thư viện chưa có `module-info.java`, đặt tên mô-đun bằng manifest và dùng thư viện từ một named module.
+This example creates a library without `module-info.java`, sets its module name via the manifest, and uses the library from a named module.
 
 **`library-src/com/example/codec/Codec.java`**
 
@@ -83,7 +83,7 @@ public final class Codec {
 }
 ```
 
-Biên dịch thư viện và đóng gói JAR:
+Compile the library and package the JAR:
 
 ```powershell
 New-Item -ItemType Directory -Force lib-classes, lib | Out-Null
@@ -113,13 +113,13 @@ public class Main {
 }
 ```
 
-Kiểm tra tên mô-đun được nhận diện:
+Check the recognized module name:
 
 ```powershell
 jar --describe-module --file lib/codec-5.2.jar
 ```
 
-Biên dịch và chạy consumer trên Windows PowerShell:
+Compile and run the consumer on Windows PowerShell:
 
 ```powershell
 javac --release 17 --module-path lib/codec-5.2.jar --module-source-path consumer-src -d out -m com.example.consumer
@@ -132,57 +132,57 @@ STDOUT:
 encoded:hello
 ```
 
-Consumer dùng `requires com.example.codec`, tức tên lấy từ manifest. Consumer không cần biết artifact hiện tại tên `codec-5.2.jar`; cũng không cần đặt `requires` theo tên package hoặc tên class.
+The consumer uses `requires com.example.codec`, the name taken from the manifest. The consumer does not need to know that the artifact is currently named `codec-5.2.jar`, nor does it base `requires` on a package name or class name.
 
-## 5. Xác minh tên bằng công cụ JDK
+## 5. Verifying the name with JDK tools
 
-`jar --describe-module` là cách trực tiếp để xem JDK nhận diện JAR như thế nào:
+`jar --describe-module` is the direct way to see how the JDK recognizes a JAR:
 
 ```powershell
 jar --describe-module --file lib/codec-5.2.jar
 ```
 
-Với automatic module, kết quả bắt đầu bằng `No module descriptor found. Derived automatic module.` rồi hiển thị tên, phiên bản nếu có, modifier `automatic` và các package được chứa.
+For an automatic module, the output begins with `No module descriptor found. Derived automatic module.` followed by the name, version if present, the `automatic` modifier, and the contained packages.
 
-Nếu JAR có module descriptor tường minh, công cụ hiển thị tên lấy từ `module-info.class`. Thử nghiệm với một JAR có `module-info.class` và manifest đặt tên khác cho thấy tên explicit trong descriptor được dùng; `Automatic-Module-Name` không ghi đè tên đó.
+If a JAR has an explicit module descriptor, the tool displays the name taken from `module-info.class`. Testing with a JAR containing both `module-info.class` and a manifest specifying a different name shows that the explicit name in the descriptor is used; `Automatic-Module-Name` does not override it.
 
-Vì vậy, khi đổi thư viện từ automatic module sang explicit module, tên trong `module-info.java` nên giữ đúng tên `Automatic-Module-Name` đã phát hành trước đó. Đổi tên ở bước này sẽ buộc mọi consumer sửa `requires` và có thể gây lỗi resolve.
+Therefore, when transitioning a library from an automatic module to an explicit module, the name in `module-info.java` should retain the exact `Automatic-Module-Name` previously published. Changing the name at this step forces all consumers to modify `requires` and can cause resolution errors.
 
-## 6. Automatic module có phạm vi truy cập rộng
+## 6. Automatic modules have broad access scope
 
-Automatic module là cơ chế tương thích khi đưa JAR chưa modular hóa lên module path. Trong cấu hình JPMS, automatic module đọc các mô-đun khác và export tất cả package của chính nó. Điều này giúp thư viện cũ dễ được dùng từ named module mà chưa phải khai báo ngay toàn bộ ranh giới.
+An automatic module is a compatibility mechanism when placing an unmodularized JAR on the module path. In a JPMS configuration, an automatic module reads other modules and exports all of its own packages. This makes it easy for legacy libraries to be used from named modules without immediately declaring full boundaries.
 
-Phạm vi rộng này cũng có nghĩa automatic module chưa cung cấp mức đóng gói mạnh như explicit module. Consumer có thể vô tình phụ thuộc vào package nội bộ mà thư viện chưa công bố như API. Khi thư viện bổ sung `module-info.class` và chỉ export package công khai, những truy cập trước đó có thể không còn biên dịch hoặc không còn được phép.
+This broad scope also means an automatic module does not provide the strong encapsulation of an explicit module. Consumers may accidentally depend on internal packages that the library never intended as API. When the library adds `module-info.class` and exports only public packages, those prior accesses may no longer compile or be permitted.
 
-`Automatic-Module-Name` không thu hẹp các quyền này. Nó chỉ ổn định danh tính mô-đun; việc khai báo dependency và ranh giới package vẫn cần module descriptor tường minh.
+`Automatic-Module-Name` does not narrow these permissions. It only stabilizes module identity; declaring dependencies and package boundaries still requires an explicit module descriptor.
 
-## 7. Khi nào nên dùng và lộ trình chuyển đổi
+## 7. When to use and migration path
 
-- **Dùng `Automatic-Module-Name`** khi duy trì thư viện JAR chưa thể phát hành `module-info.class` nhưng muốn consumer trên module path có một tên ổn định.
-- **Dùng tên reverse-domain cố định** và giữ nguyên tên qua các phiên bản tương thích; tên này là một phần hợp đồng mà consumer tham chiếu trong `requires`.
-- **Kiểm tra bằng `jar --describe-module`** sau mỗi lần đóng gói để phát hiện tên suy ra ngoài dự kiến, sai manifest hoặc phiên bản được nhận diện khác dự tính.
-- **Thử consumer trên module path** thay vì chỉ kiểm tra chạy trên classpath. Classpath đặt JAR vào unnamed module; `Automatic-Module-Name` không biến classpath thành named module.
-- **Chuyển sang explicit module khi sẵn sàng:** thêm `module-info.java`, khai báo `requires`, `exports`, `uses` và `provides` đúng nhu cầu; giữ tên module descriptor khớp tên automatic đã công bố.
+- **Use `Automatic-Module-Name`** when maintaining a JAR library that cannot yet ship `module-info.class`, while wanting consumers on the module path to have a stable name.
+- **Use a fixed reverse-domain name** and preserve it across compatible releases; this name is part of the contract that consumers reference in `requires`.
+- **Check with `jar --describe-module`** after every packaging run to catch unexpected derived names, malformed manifests, or unexpected detected versions.
+- **Test consumers on the module path** rather than only testing execution on the classpath. The classpath places the JAR in the unnamed module; `Automatic-Module-Name` does not turn the classpath into named modules.
+- **Migrate to an explicit module when ready:** add `module-info.java`, declare `requires`, `exports`, `uses`, and `provides` as needed; keep the module descriptor name matching the published automatic name.
 
-Không nên coi tên suy ra từ filename là hợp đồng dài hạn cho thư viện được phát hành rộng rãi. Một thay đổi quy ước đặt tên artifact có thể đổi module name dù mã nguồn và package không đổi. Với thư viện đang trong giai đoạn chuyển tiếp, `Automatic-Module-Name` tránh sự phụ thuộc đó; explicit module descriptor là bước hoàn thiện ranh giới JPMS.
+A file-derived name should not be treated as a long-term contract for widely published libraries. A change in artifact naming conventions can change the module name even when source code and packages are unchanged. For libraries in transition, `Automatic-Module-Name` avoids that coupling; an explicit module descriptor completes the JPMS boundaries.
 
-## 8. Lỗi thường gặp
+## 8. Common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `module not found` khi consumer `requires` | Tên trong `requires` không trùng tên JDK nhận diện, JAR thiếu trên module path hoặc manifest không được đóng gói đúng. | Chạy `jar --describe-module`, kiểm tra manifest và module path. |
-| Tên mô-đun thay đổi sau khi nâng phiên bản | Tên được suy ra từ filename và quy ước artifact đã thay đổi. | Phát hành `Automatic-Module-Name` ổn định hoặc module descriptor explicit. |
-| `Invalid module name` | Filename sau chuẩn hóa tạo thành thành phần không phải định danh Java hợp lệ. | Đổi filename phù hợp hoặc khai báo `Automatic-Module-Name` hợp lệ. |
-| Manifest có thuộc tính nhưng tên vẫn khác | JAR có `module-info.class`, hoặc manifest attribute không nằm trong main section/không có trong artifact thực tế. | Kiểm tra JAR đã đóng gói và chạy `jar --describe-module`. |
-| Chạy được trên classpath nhưng không resolve trên module path | Classpath và module path có quy tắc mô-đun khác nhau; automatic module chỉ được tạo khi JAR được xử lý trên module path. | Kiểm tra lại module path, tên mô-đun và descriptor. |
+| `module not found` when consumer uses `requires` | Name in `requires` does not match what the JDK recognizes, JAR is missing from the module path, or the manifest was not packaged properly. | Run `jar --describe-module`, inspect the manifest and module path. |
+| Module name changes after version bump | Name was derived from the file name and artifact naming conventions changed. | Publish a stable `Automatic-Module-Name` or an explicit module descriptor. |
+| `Invalid module name` | Normalized file name yields a component that is not a valid Java identifier. | Rename the artifact appropriately or declare a valid `Automatic-Module-Name`. |
+| Manifest has the attribute, yet the name differs | JAR contains `module-info.class`, or the manifest attribute is not in the main section / missing from the final artifact. | Inspect the packaged JAR and run `jar --describe-module`. |
+| Works on classpath but fails to resolve on module path | Classpath and module path follow different module rules; automatic modules are only created when the JAR is processed on the module path. | Re-check the module path, module name, and descriptor. |
 
-## 9. Checklist phát hành thư viện
+## 9. Library release checklist
 
-1. Chọn một tên mô-đun ổn định, hợp lệ và theo reverse-domain.
-2. Đặt `Automatic-Module-Name` trong main section của manifest nếu JAR chưa có `module-info.class`.
-3. Kiểm tra artifact đã đóng gói bằng `jar --describe-module`.
-4. Biên dịch một consumer named module với `requires` đúng tên và chạy thử trên module path.
-5. Không đổi tên mô-đun đã phát hành nếu không có kế hoạch tương thích cho consumer.
-6. Khi phát hành explicit module descriptor, giữ tên descriptor khớp tên automatic đã công bố và kiểm thử lại các package được export.
+1. Choose a stable, valid, reverse-domain module name.
+2. Put `Automatic-Module-Name` in the main section of the manifest if the JAR does not yet have `module-info.class`.
+3. Verify the packaged artifact using `jar --describe-module`.
+4. Compile a named module consumer with `requires` matching the exact name and run it on the module path.
+5. Do not change a published module name without a compatibility plan for consumers.
+6. When releasing an explicit module descriptor, keep the descriptor name matching the published automatic name and re-test exported packages.
 
-Tên mô-đun là danh tính mà các mô-đun khác dùng trong `requires`. Tên suy ra từ filename thuận tiện cho việc chuyển tiếp nhưng phụ thuộc vào cách đặt tên artifact. `Automatic-Module-Name` cung cấp tên ổn định cho JAR chưa modular hóa; khi thư viện sẵn sàng, `module-info.class` sẽ xác định rõ dependency và ranh giới truy cập.
+A module name is the identity other modules use in `requires`. A file-derived name is convenient for transition but depends on artifact naming. `Automatic-Module-Name` provides a stable name for an unmodularized JAR; when the library is ready, `module-info.class` explicitly defines dependencies and access boundaries.

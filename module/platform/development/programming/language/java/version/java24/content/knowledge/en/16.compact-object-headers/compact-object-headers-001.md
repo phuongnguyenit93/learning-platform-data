@@ -1,76 +1,76 @@
-# JEP 450: Compact Object Headers — từ experimental trong Java 24 đến mặc định trên JDK mới
+# JEP 450: Compact Object Headers — From Experimental in Java 24 to Default in Newer JDKs
 
-> **Chương:** Object header nhỏ gọn  
-> **Module:** `JAVA_VERSION_JAVA24` — khảo sát các cải tiến Java 24 còn có giá trị khi phát triển trên JDK mới, đồng thời phân biệt tính năng chuẩn, thử nghiệm và các cấu hình phụ thuộc phiên bản.  
-> **Thời điểm cập nhật:** 29/11/2026. **JEP 450 là tính năng HotSpot *experimental* ở JDK 24**, nhưng đó là **trạng thái lịch sử**, không phải tình trạng hiện hành: **JEP 519 đưa Compact Object Headers thành product feature ở JDK 25**, còn **JEP 534 bật mặc định trong JDK 27**. Bài học giải thích JEP 450 và hướng dẫn áp dụng phù hợp với từng JDK, không khuyến nghị bật cờ experimental của JDK 24 để triển khai ứng dụng mới.
+> **Chapter:** Compact Object Headers  
+> **Module:** `JAVA_VERSION_JAVA24` — examines Java 24 improvements that remain valuable when developing on newer JDKs, while distinguishing standard features, experimental features, and version-dependent configurations.  
+> **Last updated:** November 29, 2026. **JEP 450 is an *experimental* HotSpot feature in JDK 24**, but that is its **historical status**, not the current state: **JEP 519 promoted Compact Object Headers to a product feature in JDK 25**, and **JEP 534 enabled it by default in JDK 27**. This lesson explains JEP 450 and guides appropriate adoption for each JDK version, without recommending enabling the JDK 24 experimental flag for deploying new applications.
 
-## 1. JEP 450 giải quyết vấn đề gì?
+## 1. What Problem Does JEP 450 Solve?
 
-Hầu hết đối tượng Java đều có phần **header** nằm trước vùng dữ liệu các field. Trên HotSpot 64-bit, header truyền thống cung cấp thông tin phục vụ JVM như:
+Most Java objects have a **header** preceding the field data area. On 64-bit HotSpot, the traditional header provides information used by the JVM such as:
 
-- **Mark word**: một số bit trạng thái dành cho hash định danh, khóa đồng bộ, tuổi đối tượng và GC.
-- **Class pointer (Klass pointer)**: thông tin để JVM xác định loại đối tượng và truy cập metadata của class.
-- **Mảng** còn cần lưu **độ dài**, và mọi đối tượng còn chịu quy tắc **alignment/padding**.
+- **Mark word**: status bits for identity hash code, synchronization locking, object age, and GC.
+- **Class pointer (Klass pointer)**: information for the JVM to identify the object's type and access class metadata.
+- **Arrays** also need to store their **length**, and all objects are subject to **alignment/padding** rules.
 
-Trong cách bố trí thường gặp trên HotSpot 64-bit với compressed class pointers, mark word chiếm **8 byte**, còn compressed class pointer chiếm **4 byte**. Như vậy, trước khi tính các field, header của đối tượng thông thường chiếm **12 byte (96 bit)**. Khi không sử dụng compressed class pointer trong bố trí cũ, header có thể là **16 byte (128 bit)**.
+In the common layout on 64-bit HotSpot with compressed class pointers, the mark word occupies **8 bytes**, and the compressed class pointer occupies **4 bytes**. Thus, before counting fields, an ordinary object's header occupies **12 bytes (96 bits)**. When compressed class pointers are not used in the legacy layout, the header can be **16 bytes (128 bits)**.
 
-Những đối tượng rất nhỏ như node của cây, wrapper, bản ghi giao dịch, DTO, các entry trong collection hoặc đối tượng ngắn sống lâu có thể chứa lượng metadata tương đối lớn so với payload. Nếu ứng dụng giữ hàng triệu đối tượng, giảm vài byte trên mỗi đối tượng có thể cải thiện:
+Very small objects such as tree nodes, wrappers, transaction records, DTOs, collection entries, or short-lived/long-lived small objects can contain a relatively large amount of metadata compared to their payload. If an application retains millions of objects, reducing each object by a few bytes can improve:
 
-1. **Live heap footprint** — lượng bộ nhớ của các đối tượng đang sống.
-2. **Data locality** — khả năng nhiều đối tượng nằm gần nhau trong bộ nhớ/cache CPU.
-3. **GC pressure** — tổng lượng dữ liệu GC phải theo dõi hoặc di chuyển trong một số workload.
-4. **Deployment density** — số instance có thể đặt trên một host/container với ngân sách bộ nhớ giới hạn.
+1. **Live heap footprint** — the amount of memory occupied by live objects.
+2. **Data locality** — the likelihood that more objects sit close together in memory/CPU cache.
+3. **GC pressure** — the total amount of data GC must track or move in certain workloads.
+4. **Deployment density** — the number of instances that can fit on a host/container within a limited memory budget.
 
-**JEP 450** thử nghiệm cách nén header về **8 byte (64 bit)** trên HotSpot 64-bit. Nhờ giảm header, một số đối tượng cũng giảm **tổng kích thước đã căn chỉnh**; nhưng **không phải mọi đối tượng sẽ nhỏ hơn đúng 4 hoặc 8 byte**, vì padding và kích thước payload có thể hấp thụ toàn bộ lợi ích.
+**JEP 450** experimented with compressing the header down to **8 bytes (64 bits)** on 64-bit HotSpot. By shrinking the header, some objects also reduce their **aligned total size**; however, **not every object will shrink by exactly 4 or 8 bytes**, because padding and payload size can absorb all of the savings.
 
-**Phạm vi:** Đây là thay đổi về **bố trí object trong JVM**, không phải cú pháp Java, API thư viện, một GC mới hoặc cơ chế AOT. Source code thông thường không cần viết lại chỉ vì dùng compact header. Chi tiết byte và cờ bên dưới là đặc thù của **HotSpot/JDK phiên bản tương ứng** chứ không phải cam kết bố trí bộ nhớ của Java Language Specification.
+**Scope:** This is a change to **object layout in the JVM**, not Java syntax, a library API, a new GC, or an AOT mechanism. Ordinary source code does not need to be rewritten just to use compact headers. The byte counts and flags below are specific to the corresponding **HotSpot/JDK version**, not a memory layout guarantee of the Java Language Specification.
 
-## 2. Lịch sử cần biết để tránh cấu hình đã lỗi thời
+## 2. History to Know to Avoid Outdated Configurations
 
-| Phiên bản JDK | Trạng thái Compact Object Headers | Mặc định HotSpot | Cách điều khiển phù hợp |
+| JDK Version | Compact Object Headers Status | HotSpot Default | Appropriate Control |
 |---|---|---|---|
-| **JDK 24** | [JEP 450](https://openjdk.org/jeps/450) — **experimental** | **Tắt** | Thử nghiệm có kiểm soát với `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders`. |
-| **JDK 25** | [JEP 519](https://openjdk.org/jeps/519) — **product feature**, không còn experimental | **Tắt** | Có thể bật bằng `-XX:+UseCompactObjectHeaders` **không cần** `UnlockExperimentalVMOptions`. |
-| **JDK 26** | Tiếp tục là **product feature** | **Tắt** | Opt-in với `-XX:+UseCompactObjectHeaders` nếu benchmark và kiểm thử tương thích đạt yêu cầu. |
-| **JDK 27** | [JEP 534](https://openjdk.org/jeps/534) — **bật mặc định** | **Bật** | **Không cần cờ bật**. Có thể tạm tắt bằng `-XX:-UseCompactObjectHeaders` để điều tra regression; lối tắt này được dự kiến deprecate/gỡ trong tương lai. |
+| **JDK 24** | [JEP 450](https://openjdk.org/jeps/450) — **experimental** | **Off** | Controlled experimentation with `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders`. |
+| **JDK 25** | [JEP 519](https://openjdk.org/jeps/519) — **product feature**, no longer experimental | **Off** | Can be enabled with `-XX:+UseCompactObjectHeaders` **without** `UnlockExperimentalVMOptions`. |
+| **JDK 26** | Continues as a **product feature** | **Off** | Opt-in with `-XX:+UseCompactObjectHeaders` if benchmarks and compatibility tests pass requirements. |
+| **JDK 27** | [JEP 534](https://openjdk.org/jeps/534) — **enabled by default** | **On** | **No enabling flag needed**. Can be temporarily disabled with `-XX:-UseCompactObjectHeaders` to investigate regressions; this opt-out is scheduled for future deprecation/removal. |
 
-Đây là một trong những khác biệt quan trọng nhất khi học Java 24 theo tài liệu hiện nay: **cụm từ “experimental” trong tên JEP 450 là mô tả đúng của năm 2025, nhưng không còn là kết luận về JDK 27**. Cũng không được nhầm **experimental VM flag** với **preview language feature**: Compact Object Headers không yêu cầu `--enable-preview` hoặc `javac --release 24` để kích hoạt.
+This is one of the most important distinctions when learning Java 24 from current documentation: **the word "experimental" in JEP 450's title was an accurate description in 2025, but is no longer the conclusion for JDK 27**. Nor should an **experimental VM flag** be confused with a **preview language feature**: Compact Object Headers do not require `--enable-preview` or `javac --release 24` to activate.
 
-Tham chiếu xác nhận: [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) và [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
+Verification references: [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html), and [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
 
-## 3. Compact header thu nhỏ object bằng cơ chế nào?
+## 3. How Does Compact Header Shrink Objects?
 
-### 3.1. So sánh sơ đồ bố trí thông thường
+### 3.1. Comparing Common Layout Diagrams
 
 ```text
-HotSpot 64-bit, layout cũ thường gặp (compressed class pointers)
+64-bit HotSpot, common legacy layout (compressed class pointers)
 ┌─────────────────────────────┬──────────────────┬─────────────────┐
 │ Mark word                   │ Klass pointer    │ Fields / padding│
 │ 8 bytes                     │ 4 bytes          │ ...             │
 └─────────────────────────────┴──────────────────┴─────────────────┘
           Header: 12 bytes (96 bits)
 
-HotSpot 64-bit, compact object header
+64-bit HotSpot, compact object header
 ┌────────────────────────────────────────────────┬─────────────────┐
-│ Mark word kết hợp class information             │ Fields / padding│
-│ 8 bytes (64 bits)                               │ ...             │
+│ Mark word combined with class information      │ Fields / padding│
+│ 8 bytes (64 bits)                              │ ...             │
 └────────────────────────────────────────────────┴─────────────────┘
           Header: 8 bytes (64 bits)
 ```
 
-Về ý tưởng, các bit vốn chưa được dùng trong mark word được tận dụng để mã hóa một **class pointer nén hơn**, thay vì để pointer đó ở một word riêng. Cách triển khai của JEP 450/JEP 519 có các thành phần logic:
+Conceptually, unused bits in the mark word are repurposed to encode a **more compact class pointer**, rather than placing that pointer in a separate word. The JEP 450/JEP 519 implementation contains the following logical components:
 
-| Thành phần trong compact header | Vai trò |
+| Component in Compact Header | Role |
 |---|---|
-| **Narrow Klass / class information** | Xác định metadata class; dùng mã hóa nén, không lưu con trỏ 64-bit đầy đủ cho từng đối tượng. |
-| **Identity hash information** | Duy trì cơ chế identity hash code mà Java cần; `System.identityHashCode(obj)` không bị bỏ đi. |
-| **Lock state bits** | Biểu diễn trạng thái phục vụ monitor/locking; không làm biến mất ngữ nghĩa `synchronized`. |
-| **GC age / forwarding information** | Phục vụ thu gom bộ nhớ và di chuyển object; cách mã hóa thay đổi để class information không bị mất. |
-| **Reserved bits** | Chừa không gian cho các phát triển JVM về sau. |
+| **Narrow Klass / class information** | Identifies class metadata; uses compressed encoding rather than storing a full 64-bit pointer per object. |
+| **Identity hash information** | Preserves the identity hash code mechanism Java requires; `System.identityHashCode(obj)` is not removed. |
+| **Lock state bits** | Represents state for monitors/locking; does not eliminate `synchronized` semantics. |
+| **GC age / forwarding information** | Supports garbage collection and object relocation; encoding is adjusted so class information is not lost. |
+| **Reserved bits** | Reserves space for future JVM developments. |
 
-Các JEP ban đầu mô tả **22 bit class information**, cho phép biểu diễn gần **4 triệu class** đang được nạp; đây là một giới hạn thực tế cần chú ý với hệ thống sinh số lượng class cực lớn. Không nên viết mã thao tác trực tiếp vào từng bit trong Java application; vị trí bit là chi tiết HotSpot có thể thay đổi khi JVM tiếp tục phát triển.
+The initial JEPs describe **22 bits of class information**, allowing representation of nearly **4 million loaded classes**; this is a practical limit to watch out for in systems that dynamically generate an extremely large number of classes. You should not write code in a Java application that manipulates individual bits directly; bit positions are HotSpot implementation details that may change as the JVM evolves.
 
-### 3.2. Identity hash và khóa đồng bộ vẫn hoạt động
+### 3.2. Identity Hash and Synchronization Locks Still Work
 
 ```java
 Object monitor = new Object();
@@ -79,135 +79,135 @@ int first = System.identityHashCode(monitor);
 synchronized (monitor) {
     int second = System.identityHashCode(monitor);
     if (first != second) {
-        throw new AssertionError("Identity hash thay đổi");
+        throw new AssertionError("Identity hash changed");
     }
 }
 ```
 
-Mã này dùng **API Java chuẩn**, hoạt động ở cả hai chế độ object header. Compact header phải giữ các bảo đảm ngôn ngữ/JVM liên quan đến identity và đồng bộ. Thay đổi chi tiết cách lưu metadata **không** cho phép ứng dụng suy ra địa chỉ heap, class metadata hoặc trạng thái lock bằng cách đọc một offset cố định.
+This code uses **standard Java APIs** and works in both object header modes. Compact headers must preserve language/JVM guarantees related to identity and synchronization. Changing the internal metadata storage details does **not** allow applications to infer heap addresses, class metadata, or lock state by reading at a fixed offset.
 
-### 3.3. Phân biệt header, payload và alignment
+### 3.3. Distinguishing Header, Payload, and Alignment
 
-Giảm 12 byte xuống 8 byte là **giảm header**, không tự động là **giảm 4 byte trên mọi instance**. Ví dụ minh họa cho 64-bit HotSpot căn chỉnh đối tượng theo 8 byte:
+Reducing 12 bytes to 8 bytes is a **header reduction**, not automatically a **4-byte reduction per instance**. Illustrative examples for 64-bit HotSpot with 8-byte object alignment:
 
-| Dạng đối tượng | Layout cũ có thể chiếm | Compact header có thể chiếm | Tại sao? |
+| Object Shape | Legacy Layout May Occupy | Compact Header May Occupy | Why? |
 |---|---:|---:|---|
-| `new Object()` | 16 B | 8 B | Không có field, layout cũ cần 4 B padding sau header 12 B. |
-| Đối tượng có hai field `int` | 24 B | 16 B | Payload 8 B; tổng trước khi căn chỉnh là 20 B so với 16 B. |
-| Đối tượng bao một `long` | 24 B | 16 B | Header thu nhỏ giúp payload 8 B nằm vừa 16 B. |
-| Đối tượng bao một `int` | 16 B | 16 B | 12+4 và 8+4 đều được làm tròn về 16 B với alignment 8. |
-| Một mảng nhỏ | **Tùy số phần tử** | **Tùy số phần tử** | Ngoài header còn có length, payload và padding; đôi khi tổng không đổi. |
+| `new Object()` | 16 B | 8 B | With no fields, legacy layout needs 4 B padding after the 12 B header. |
+| Object with two `int` fields | 24 B | 16 B | 8 B payload; pre-alignment total is 20 B vs. 16 B. |
+| Object wrapping one `long` | 24 B | 16 B | Smaller header lets the 8 B payload fit inside 16 B. |
+| Object wrapping one `int` | 16 B | 16 B | Both 12+4 and 8+4 round up to 16 B with 8-byte alignment. |
+| A small array | **Depends on element count** | **Depends on element count** | Besides header, there is length, payload, and padding; sometimes the total is unchanged. |
 
-**Các số là ví dụ phụ thuộc bố trí HotSpot, kiến trúc và alignment**, không phải cam kết chung cho mọi bản Java. Với một lớp cụ thể có nhiều field, JVM có thể đặt field theo thứ tự khác giả định trực giác; kích thước còn bị ảnh hưởng bởi superclass, reference compression, kiểu mảng và `-XX:ObjectAlignmentInBytes`. **Đo đúng process** thay vì nhân số lượng object với “tiết kiệm 4 byte” rồi tuyên bố đã giảm được toàn bộ số đó.
+**These numbers are examples dependent on HotSpot layout, architecture, and alignment**, not a universal guarantee across all Java builds. For a specific class with multiple fields, the JVM may order fields differently from intuitive assumptions; size is also affected by superclasses, reference compression, array types, and `-XX:ObjectAlignmentInBytes`. **Measure the actual process** rather than multiplying the object count by "4 bytes saved" and claiming that entire total was saved.
 
-## 4. JDK 24: bật tính năng experimental để kiểm thử lịch sử
+## 4. JDK 24: Enabling the Experimental Feature for Historical Testing
 
-### 4.1. Cú pháp đúng ở JDK 24
+### 4.1. Correct Syntax on JDK 24
 
 ```bash
-# Chỉ với HotSpot JDK 24 có hỗ trợ JEP 450.
+# Only on HotSpot JDK 24 builds supporting JEP 450.
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version
 ```
 
-**Vì sao cần cả hai cờ?** Ở JDK 24, `UseCompactObjectHeaders` được đăng ký là *experimental VM option*, nên HotSpot từ chối cho bật nếu chưa unlock. Đặt `-XX:+UnlockExperimentalVMOptions` **trước** `-XX:+UseCompactObjectHeaders` để tránh lỗi do thứ tự xử lý options.
+**Why are both flags needed?** In JDK 24, `UseCompactObjectHeaders` is registered as an *experimental VM option*, so HotSpot refuses to enable it unless unlocked first. Place `-XX:+UnlockExperimentalVMOptions` **before** `-XX:+UseCompactObjectHeaders` to avoid option-ordering errors.
 
-Ví dụ chạy ứng dụng đã biên dịch:
+Example running a compiled application:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders \
      -Xms512m -Xmx512m -jar my-service.jar
 ```
 
-Dòng `my-service.jar` chỉ là placeholder cho JAR ứng dụng có Main-Class. Dấu `\` ở cuối dòng là cú pháp nối lệnh trong **shell POSIX**; khi chạy bằng PowerShell, viết thành một dòng hoặc dùng cú pháp xuống dòng của PowerShell. Các cờ `-Xms/-Xmx` ở đây chỉ để minh họa giữ cùng giới hạn heap giữa các lượt benchmark; chọn giới hạn phù hợp ứng dụng thực tế.
+`my-service.jar` is just a placeholder for an application JAR with a Main-Class. The trailing `\` is line-continuation syntax in **POSIX shells**; when running in PowerShell, write it on a single line or use PowerShell's line-continuation syntax. The `-Xms/-Xmx` flags here only illustrate keeping the same heap limits across benchmark runs; choose limits suitable for the actual application.
 
-**Không nên triển khai hệ thống mới trên JDK 24 chỉ để dùng experimental compact headers.** Trên JDK 25–26, tính năng đã thành product flag; trên JDK 27, nó được bật mặc định.
+**Do not deploy new systems on JDK 24 solely to use experimental compact headers.** On JDK 25–26, the feature is a product flag; on JDK 27, it is enabled by default.
 
-### 4.2. Một giới hạn lịch sử về CDS trên Oracle JDK 24
+### 4.2. A Historical Limitation Regarding CDS on Oracle JDK 24
 
-Trong **Oracle JDK 24**, các CDS archives chuẩn dành riêng cho compact headers **không được đóng gói sẵn** trong bản JDK phát hành. Release notes JDK 24 mô tả cách tạo archive riêng bằng:
+In **Oracle JDK 24**, standard CDS archives specifically built for compact headers are **not pre-packaged** in the JDK distribution. The JDK 24 release notes describe creating your own archive with:
 
 ```bash
-# Thông tin DI TRÚ LỊCH SỬ cho JDK 24, không phải hướng dẫn chung JDK 27.
+# HISTORICAL MIGRATION information for JDK 24, not general JDK 27 guidance.
 java -Xshare:dump -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders
 ```
 
-Lệnh này có thể cần quyền ghi vào vị trí archive của bản JDK và còn phụ thuộc cách phân phối JDK. Trên JDK 25, các bản build có hỗ trợ có thể mang thêm `classes_coh.jsa`; JDK 27 đã điều chỉnh CDS để phù hợp chế độ **compact headers bật mặc định**. **Không sao chép hướng dẫn tự dựng archive JDK 24 sang JDK 27**; nên dùng archives đi kèm runtime hoặc cơ chế tạo custom archive theo tài liệu JDK hiện hành.
+This command may require write permissions to the JDK installation's archive location and also depends on the JDK distribution. On JDK 25, supported builds may include `classes_coh.jsa`; JDK 27 adjusted CDS to match **compact headers enabled by default**. **Do not copy the JDK 24 manual archive generation instructions to JDK 27**; use the archives shipped with the runtime or the custom archive creation mechanism per current JDK documentation.
 
-CDS/AOT cache và Compact Object Headers là các tối ưu **khác nhau nhưng có thể tương tác**. Chọn header layout phải phù hợp archive/runtime; không chỉ nhìn startup time để kết luận Compact Object Headers nhanh/chậm khi cùng lúc CDS bị tắt.
+CDS/AOT cache and Compact Object Headers are **distinct optimizations that can interact**. The chosen header layout must match the archive/runtime; do not look solely at startup time to conclude Compact Object Headers are faster/slower when CDS happens to be disabled at the same time.
 
-## 5. JDK 25–26: product flag, opt-in có kiểm soát
+## 5. JDK 25–26: Product Flag, Controlled Opt-In
 
-JEP 519 chuyển Compact Object Headers thành **product feature** của HotSpot. Từ JDK 25, không cần unlock experimental:
+JEP 519 promoted Compact Object Headers to a HotSpot **product feature**. Starting in JDK 25, unlocking experimental options is unnecessary:
 
 ```bash
-# JDK 25 hoặc JDK 26: mặc định tắt; bật để benchmark trước khi triển khai.
+# JDK 25 or JDK 26: off by default; enable to benchmark before deployment.
 java -XX:+UseCompactObjectHeaders -jar my-service.jar
 ```
 
-Nếu cần đối chiếu:
+If an A/B comparison is needed:
 
 ```bash
-# Baseline JDK 25/26
+# JDK 25/26 Baseline
 java -XX:-UseCompactObjectHeaders -jar my-service.jar
 
-# Thử nghiệm JDK 25/26
+# JDK 25/26 Experiment
 java -XX:+UseCompactObjectHeaders -jar my-service.jar
 ```
 
-Hai lượt phải dùng **cùng JDK build, binary ứng dụng, GC, heap, CPU, workload và giới hạn container**. Trên JDK 25/26, chỉ thêm một cờ là cách thử nghiệm đã được hỗ trợ; không nên cố bật `UnlockExperimentalVMOptions` nếu mục tiêu duy nhất là Compact Object Headers vì điều đó phản ánh cấu hình lỗi thời của JDK 24.
+Both runs must use **the same JDK build, application binary, GC, heap, CPU, workload, and container limits**. On JDK 25/26, adding just the single flag is the supported testing approach; do not keep passing `UnlockExperimentalVMOptions` if Compact Object Headers is the only target, as that reflects outdated JDK 24 configuration.
 
-Sự thay đổi từ experimental sang product **không** có nghĩa tính năng sẽ tự được bật ở Java 25/26. Theo release notes, default ở các bản này vẫn **OFF**. Việc JDK 27 chuyển default sang ON cần được xem như một thay đổi khi di trú.
+Moving from experimental to product does **not** mean the feature turns on automatically in Java 25/26. According to release notes, the default in these versions remains **OFF**. JDK 27 flipping the default to ON should be treated as a migration change.
 
-## 6. JDK 27: Compact Object Headers đã bật mặc định
+## 6. JDK 27: Compact Object Headers Enabled by Default
 
-Theo [JEP 534](https://openjdk.org/jeps/534) và Oracle Release Notes tháng 9/2026, HotSpot 64-bit trên **JDK 27 bật Compact Object Headers mặc định**. Vì thế với ứng dụng bình thường:
+According to [JEP 534](https://openjdk.org/jeps/534) and the September 2026 Oracle Release Notes, 64-bit HotSpot on **JDK 27 enables Compact Object Headers by default**. Therefore, for normal applications:
 
 ```bash
-# Không thêm flag gì: compact headers là mặc định trên HotSpot JDK 27.
+# No flags needed: compact headers are the default on HotSpot JDK 27.
 java -jar my-service.jar
 ```
 
-Khi cần khoanh vùng lỗi tương thích hoặc regression:
+When isolating compatibility issues or regressions:
 
 ```bash
-# JDK 27: tạm tắt compact object headers để so sánh.
+# JDK 27: temporarily disable compact object headers for comparison.
 java -XX:-UseCompactObjectHeaders -jar my-service.jar
 ```
 
-**Cảnh báo vòng đời cờ:** `-XX:-UseCompactObjectHeaders` là **lối thoát tạm thời**, đang được dự kiến deprecate và gỡ ở release sau. Nếu hệ thống chỉ đúng khi tắt compact headers, phải **sửa thư viện/agent dùng layout giả định**, không giữ cờ opt-out làm “giải pháp vĩnh viễn”.
+**Flag lifecycle warning:** `-XX:-UseCompactObjectHeaders` is a **temporary escape hatch**, slated for deprecation and removal in a future release. If a system only works correctly with compact headers disabled, you must **fix the library/agent making layout assumptions**, rather than keeping the opt-out flag as a "permanent solution".
 
-### 6.1. Một cờ không nên mang từ JDK cũ lên JDK 27
+### 6.1. A Flag Not to Carry Over from Older JDKs to JDK 27
 
-Oracle JDK 27 đã đánh dấu `UseCompressedClassPointers` là **obsolete**: nếu dùng `-XX:+UseCompressedClassPointers` hoặc `-XX:-UseCompressedClassPointers` trong command line, JVM báo option bị bỏ qua. Từ JDK 27, JVM luôn dùng class pointers nén bên trong object. Vì vậy:
+Oracle JDK 27 marked `UseCompressedClassPointers` as **obsolete**: if `-XX:+UseCompressedClassPointers` or `-XX:-UseCompressedClassPointers` is passed on the command line, the JVM reports that the option is ignored. As of JDK 27, the JVM always uses compressed class pointers inside objects. Therefore:
 
-- **Không** khuyên người học tắt `UseCompressedClassPointers` để “tắt compact header” — trên JDK 27 thao tác đó **không hiệu lực**.
-- Khi cần A/B, dùng đúng `-XX:-UseCompactObjectHeaders` trên JDK 27 (chỉ trong thời gian cần khoanh vùng lỗi).
-- Loại bỏ các cờ `UseCompressedClassPointers` khỏi startup templates cũ; xem cảnh báo của launcher sau nâng JDK.
-- `UseCompressedOops` là **cờ khác** (nén object references); không đánh đồng hai cờ hoặc assume một cờ thay thế cờ kia.
+- **Do not** advise learners to disable `UseCompressedClassPointers` to "disable compact headers" — on JDK 27 that action has **no effect**.
+- When A/B testing is needed, use `-XX:-UseCompactObjectHeaders` on JDK 27 (only while isolating issues).
+- Remove `UseCompressedClassPointers` flags from legacy startup templates; watch for launcher warnings after upgrading the JDK.
+- `UseCompressedOops` is a **different flag** (compressing object references); do not conflate the two flags or assume one replaces the other.
 
-### 6.2. Kiểm tra cờ thực tế thay vì suy đoán JDK
+### 6.2. Checking Actual Flags Instead of Guessing from the JDK
 
-Trên máy có nhiều JDK, lệnh `java` có thể trỏ vào runtime khác phiên bản mong muốn. Kiểm tra:
+On machines with multiple JDKs, the `java` command may point to a different runtime than expected. Verify with:
 
 ```bash
 java -version
 java -XX:+PrintFlagsFinal -version 2>&1 | grep UseCompactObjectHeaders
 ```
 
-Trên **PowerShell** dùng:
+On **PowerShell**, use:
 
 ```powershell
 java -version
 java -XX:+PrintFlagsFinal -version 2>&1 | Select-String UseCompactObjectHeaders
 ```
 
-Kết quả thường chứa một dòng với giá trị `true` hoặc `false`. Trường hợp `false` trên JDK 27 đòi hỏi kiểm tra cả tùy chọn từ launcher, biến môi trường như `JAVA_TOOL_OPTIONS`, custom runtime image và bản JDK vendor. Nếu cần biết trạng thái của một **process đang chạy**, phải kiểm tra đúng tiến trình và JVM flags của nó; chạy một lệnh `java -version` mới trong shell **không chứng minh** process production đang dùng cùng flags.
+The output typically contains a line with `true` or `false`. Seeing `false` on JDK 27 warrants checking launcher options, environment variables such as `JAVA_TOOL_OPTIONS`, custom runtime images, and the JDK vendor build. If you need to know the state of a **running process**, inspect that exact process and its JVM flags; running a fresh `java -version` in a shell **does not prove** the production process is using the same flags.
 
-## 7. Đo kích thước object thực tế bằng Java Instrumentation
+## 7. Measuring Actual Object Size with Java Instrumentation
 
-Không có API Java thuần nào bảo đảm cho biết kích thước memory layout chính xác của từng object trên mọi JVM. Nhưng Java Instrumentation API có `Instrumentation.getObjectSize(Object)` để lấy một **ước lượng kích thước riêng của object** theo implementation hiện hành. API này **không** cộng dung lượng các object được tham chiếu; cũng không phải phép đo tổng heap đang dùng. Tuy nhiên, nó hữu ích khi đối chiếu layout giữa hai chế độ trong cùng JDK.
+There is no pure Java API that guarantees reporting the exact memory layout size of every object across all JVMs. However, the Java Instrumentation API provides `Instrumentation.getObjectSize(Object)` to obtain an **implementation-specific approximation of an object's own size**. This API does **not** add the sizes of referenced objects, nor does it measure total heap in use. Nevertheless, it is useful for comparing layouts between the two modes on the same JDK.
 
-### 7.1. Agent đo shallow object size
+### 7.1. Agent for Measuring Shallow Object Size
 
 File `SizeAgent.java`:
 
@@ -225,7 +225,7 @@ public final class SizeAgent {
         var current = instrumentation;
         if (current == null) {
             throw new IllegalStateException(
-                    "Chạy với -javaagent:size-agent.jar");
+                    "Run with -javaagent:size-agent.jar");
         }
         return current.getObjectSize(object);
     }
@@ -253,7 +253,7 @@ public final class HeaderSizeDemo {
 }
 ```
 
-Tạo file `agent.mf` (có **dòng trống cuối file**):
+Create `agent.mf` (with a **trailing blank line at the end of the file**):
 
 ```text
 Manifest-Version: 1.0
@@ -261,38 +261,38 @@ Premain-Class: SizeAgent
 
 ```
 
-Biên dịch và tạo agent JAR, với JDK 24+:
+Compile and package the agent JAR on JDK 24+:
 
 ```bash
 javac --release 24 -d out SizeAgent.java HeaderSizeDemo.java
 jar --create --file size-agent.jar --manifest agent.mf -C out SizeAgent.class
 ```
 
-Sau đó dùng **cùng một agent và cùng các class đã biên dịch** cho hai kiểu header:
+Then run **the same agent and compiled classes** under both header modes:
 
 ```bash
-# JDK 25/26: baseline không compact
+# JDK 25/26: non-compact baseline
 java -XX:-UseCompactObjectHeaders -javaagent:size-agent.jar -cp out HeaderSizeDemo
 
 # JDK 25/26: compact object headers ON
 java -XX:+UseCompactObjectHeaders -javaagent:size-agent.jar -cp out HeaderSizeDemo
 
-# JDK 27: mặc định compact ON
+# JDK 27: compact ON by default
 java -javaagent:size-agent.jar -cp out HeaderSizeDemo
 
-# JDK 27: chỉ để A/B/chẩn đoán, tạm tắt compact
+# JDK 27: for A/B testing or diagnostics only, temporarily disable compact
 java -XX:-UseCompactObjectHeaders -javaagent:size-agent.jar -cp out HeaderSizeDemo
 ```
 
-Với JDK 24, câu lệnh tương ứng để **bật** là:
+For JDK 24, the corresponding command to **enable** it is:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -javaagent:size-agent.jar -cp out HeaderSizeDemo
 ```
 
-Kết quả minh họa của một 64-bit HotSpot với alignment 8 byte có thể gần như sau:
+Illustrative output on a 64-bit HotSpot with 8-byte alignment might look close to:
 
-| Đối tượng | Header truyền thống | Header compact |
+| Object | Traditional Header | Compact Header |
 |---|---:|---:|
 | `new Object()` | 16 B | 8 B |
 | `Pair(int,int)` | 24 B | 16 B |
@@ -300,211 +300,211 @@ Kết quả minh họa của một 64-bit HotSpot với alignment 8 byte có th�
 | `Integer.valueOf(1000)` | 16 B | 16 B |
 | `new long[1]` | 24 B | 24 B |
 
-**Không giả định mỗi máy trả về đúng bảng này.** `getObjectSize` là API trả về giá trị **ước lượng theo implementation**, và kết quả có thể thay đổi khi chỉnh alignment, JVM, class layout, kiến trúc hoặc options. Quan trọng hơn, `getObjectSize` đo **shallow size của object**, không có các object mà field tham chiếu tới, không gồm overhead của allocator/GC và không phản ánh mọi khía cạnh RSS.
+**Do not assume every machine returns this exact table.** `getObjectSize` returns an **implementation-specific approximation**, and results can vary with alignment settings, JVM, class layout, architecture, or options. More importantly, `getObjectSize` measures an object's **shallow size**, excluding objects referenced by its fields, allocator/GC overhead, and many aspects of RSS.
 
-**Vì sao dùng agent thay vì `Unsafe`?** Agent dùng API công khai `java.instrument` để quan sát kích thước, tránh tự truy cập địa chỉ hoặc một trường header thông qua internal API. Nếu cần xem thứ tự field và padding chi tiết, có thể dùng công cụ **OpenJDK JOL (Java Object Layout)** đã cập nhật cho JDK tương ứng; JOL là công cụ chẩn đoán **bên ngoài** ứng dụng, không phải thư viện `java.base` hoặc nghĩa vụ phụ thuộc ở production.
+**Why use an agent instead of `Unsafe`?** The agent uses the public `java.instrument` API to observe size, avoiding direct address reads or reading header fields through internal APIs. If you need to inspect detailed field ordering and padding, you can use **OpenJDK JOL (Java Object Layout)** updated for the target JDK; JOL is an **external** diagnostic tool, not a `java.base` library or production dependency.
 
-## 8. Đo heap và GC: một object nhỏ hơn chưa chứng minh ứng dụng nhanh hơn
+## 8. Measuring Heap and GC: Smaller Objects Do Not Prove Faster Applications
 
-Để quyết định áp dụng Compact Object Headers, cần biết **mẫu dữ liệu của ứng dụng**. Ví dụ:
+To decide whether to apply Compact Object Headers, you need to know your **application's data profile**. For example:
 
-- Hệ thống giữ hàng triệu node, entity, wrapper, entry của `Map` hoặc đối tượng ngắn: tổng chi phí header có thể lớn.
-- Ứng dụng chủ yếu giữ một vài `byte[]` / `int[]` rất lớn: tỷ lệ header trên payload nhỏ, nên tác động tổng thể có thể không đáng kể.
-- Ứng dụng phân bổ rất nhiều đối tượng nhưng thoát cực nhanh: phải đo allocation/GC thực, không chỉ kích thước các object mẫu.
-- Hệ thống bị nghẽn do DB/network: giảm header có thể giảm bộ nhớ nhưng **không tự giải quyết** bottleneck latency.
+- Systems holding millions of nodes, entities, wrappers, `Map` entries, or short-lived/small objects: total header overhead can be significant.
+- Applications primarily holding a few very large `byte[]` / `int[]` arrays: the header-to-payload ratio is tiny, so the overall impact may be negligible.
+- Applications allocating many objects that die very quickly: actual allocation/GC behavior must be measured, not just sample object sizes.
+- Systems bottlenecked on DB/network: shrinking headers may reduce memory usage, but **will not by itself solve** latency bottlenecks.
 
-### 8.1. Metric cần lưu
+### 8.1. Metrics to Record
 
-| Chỉ số | Cách đo gợi ý | Vì sao phải đo? |
+| Metric | Suggested Measurement Method | Why Measure It? |
 |---|---|---|
-| **Live heap sau warm-up** | JFR/heap analysis hoặc metrics GC trên cùng workload | Kiểm chứng tổng object sống nhỏ hơn bao nhiêu; không nhầm với phần trăm giảm header. |
-| **Peak RSS và container memory** | OS/container metrics, cgroups | RSS chứa heap lẫn native memory, stacks, code cache; không kỳ vọng tỉ lệ giống shallow object size. |
-| **GC pause p95/p99** | GC logs/JFR | Ít bộ nhớ hơn không đồng nghĩa mọi pause ngắn hơn; tùy collector. |
-| **Allocation rate và throughput** | JFR allocation events/benchmark | Tìm đánh đổi CPU do header access, allocation và GC. |
-| **Request p50/p95/p99** | Load test cùng traffic, warm-up, concurrency | Phát hiện hồi quy hiệu năng dù heap nhỏ hơn. |
-| **Startup/readiness** | Đo nhiều lần, lưu thông tin CDS/archive | CDS có thể khác giữa hai chế độ, ảnh hưởng nhận xét về startup. |
-| **Số class đã nạp** | Class loading metrics và tooling JVM | Hệ thống sinh class động cực lớn cần lưu ý giới hạn ~4 triệu class của dạng header này. |
+| **Live heap after warm-up** | JFR/heap analysis or GC metrics under the same workload | Verifies how much smaller live objects actually are; avoid confusing this with the header reduction percentage. |
+| **Peak RSS and container memory** | OS/container metrics, cgroups | RSS includes heap plus native memory, stacks, and code cache; do not expect the same ratio as shallow object size. |
+| **GC pause p95/p99** | GC logs/JFR | Less memory does not mean every pause is shorter; depends on the collector. |
+| **Allocation rate and throughput** | JFR allocation events/benchmark | Identifies CPU trade-offs from header access, allocation, and GC. |
+| **Request p50/p95/p99** | Load test with identical traffic, warm-up, concurrency | Detects performance regressions even when the heap is smaller. |
+| **Startup/readiness** | Measure multiple times, note CDS/archive details | CDS may differ between modes, affecting startup observations. |
+| **Loaded class count** | Class loading metrics and JVM tooling | Systems generating massive numbers of dynamic classes must watch the ~4 million class limit of this header format. |
 
-### 8.2. Quy trình benchmark có kiểm soát
+### 8.2. Controlled Benchmarking Process
 
-1. **Cố định môi trường:** JDK vendor và build, JVM architecture, GC, `-Xms`/`-Xmx`, `ObjectAlignmentInBytes`, dependencies, traffic, CPU/memory container.
-2. **Đo baseline:** chạy không dùng compact header trong **cùng release JDK**; trên JDK 25–27 dùng `-XX:-UseCompactObjectHeaders`.
-3. **Đo compact:** chạy với `-XX:+UseCompactObjectHeaders` trên JDK 25/26 hoặc mặc định JDK 27, chỉ thay đúng biến header layout.
-4. **Làm nóng ứng dụng như nhau:** bỏ warm-up theo cùng tiêu chí, lặp lại nhiều lần và ghi sai số.
-5. **So sánh heap, RSS, pause, throughput, latency**, tránh chỉ dựa vào số byte của `new Object()`.
-6. **Kiểm tra tương thích:** chạy test với framework, native agent, monitoring, code generator và class loader thực.
-7. **Tổng kết lợi ích và rủi ro:** mức tiết kiệm phụ thuộc tỷ lệ object nhỏ, không hứa hẹn “20% nhanh hơn” cho mọi dịch vụ.
+1. **Fix the environment:** JDK vendor and build, JVM architecture, GC, `-Xms`/`-Xmx`, `ObjectAlignmentInBytes`, dependencies, traffic, container CPU/memory.
+2. **Measure baseline:** run without compact headers on the **same JDK release**; on JDK 25–27 use `-XX:-UseCompactObjectHeaders`.
+3. **Measure compact:** run with `-XX:+UseCompactObjectHeaders` on JDK 25/26 or default on JDK 27, changing only the header layout variable.
+4. **Warm up identically:** discard warm-up using the same criteria, repeat multiple times, and record variance.
+5. **Compare heap, RSS, pauses, throughput, and latency**, avoiding relying solely on the byte count of `new Object()`.
+6. **Verify compatibility:** run tests with real frameworks, native agents, monitoring, code generators, and class loaders.
+7. **Summarize benefits and risks:** savings depend on the proportion of small objects; do not promise "20% faster" for every service.
 
-Tùy workload, nghiên cứu/JEP đã ghi nhận lợi ích giảm footprint đáng kể ở những heap nhiều object. Nhưng **đây không phải SLA hay mức giảm universal**. Một trường hợp field/padding bị căn chỉnh vẫn giữ nguyên kích thước object, và tổng RSS của service có thể chịu các thành phần native lớn.
+Depending on the workload, studies and JEPs have recorded substantial footprint reductions on object-dense heaps. However, **this is neither an SLA nor a universal reduction rate**. Certain field/padding alignments keep object sizes unchanged, and a service's total RSS may be dominated by large native components.
 
-## 9. Những trường hợp cần kiểm tra tương thích đặc biệt
+## 9. Special Compatibility Cases to Check
 
-### 9.1. `sun.misc.Unsafe`, offset cứng và native agent
+### 9.1. `sun.misc.Unsafe`, Hard-Coded Offsets, and Native Agents
 
-Một số code cũ giả định:
+Some legacy code assumes:
 
 ```java
-// MẪU SAI: giả định field đầu tiên luôn bắt đầu tại offset cố định.
+// ANTI-PATTERN: assumes the first field always starts at a fixed offset.
 // long value = UNSAFE.getLong(object, 16L);
 ```
 
-Khi header thay đổi, giả định **“field ở offset 12/16 byte”** có thể không còn đúng. Hệ quả nghiêm trọng có thể gồm đọc sai giá trị, lỗi intermittent hoặc crash. Cần đánh giá:
+When the header changes, the assumption that **"the field is at offset 12/16 bytes"** may no longer hold. Severe consequences can include reading corrupted values, intermittent bugs, or crashes. Evaluate:
 
-- Code native/JNI, APM/profiler hoặc JVM TI extension đọc raw memory của object.
-- Thư viện serialization/proxy/ORM có đường code dùng `Unsafe.objectFieldOffset` hoặc giữ cache offset không tương thích.
-- Framework dùng internal API để suy luận kích thước/class pointer/mark word.
-- Công cụ heap introspection, debugger, crash dump analyzer và memory agent gắn chặt với HotSpot layout.
+- Native/JNI code, APMs/profilers, or JVM TI extensions reading raw object memory.
+- Serialization/proxy/ORM libraries with code paths using `Unsafe.objectFieldOffset` or caching incompatible offsets.
+- Frameworks using internal APIs to infer object size, class pointers, or mark words.
+- Heap introspection tools, debuggers, crash dump analyzers, and memory agents tightly coupled to HotSpot layout.
 
-**Phân biệt quan trọng:** Không phải mọi cách dùng `Unsafe.objectFieldOffset(field)` đều sai; rủi ro đến từ **offset hard-code**, giả định layout ổn định hoặc sử dụng offset thu được dưới runtime khác. Ưu tiên public APIs, reflection/VarHandle phù hợp và phiên bản thư viện đã kiểm thử với JDK đích.
+**Important distinction:** Not every use of `Unsafe.objectFieldOffset(field)` is wrong; the risk comes from **hard-coded offsets**, assuming a static layout, or reusing offsets obtained under a different runtime. Prefer public APIs, appropriate reflection/`VarHandle`, and library versions tested against the target JDK.
 
-### 9.2. Đồng bộ `synchronized` và `System.identityHashCode`
+### 9.2. `synchronized` Synchronization and `System.identityHashCode`
 
-Khi compact header hoạt động, JVM vẫn phải hỗ trợ:
+With compact headers active, the JVM must still support:
 
-- `synchronized` trên đối tượng bình thường, contention và monitor enter/exit;
-- `Object.wait()/notify()/notifyAll()` theo hợp đồng JVM;
-- `System.identityHashCode(Object)` và các trường hợp object vừa có hash, vừa được khóa;
-- GC di chuyển object và cập nhật metadata.
+- `synchronized` on ordinary objects, contention, and monitor enter/exit;
+- `Object.wait()/notify()/notifyAll()` according to the JVM contract;
+- `System.identityHashCode(Object)` and cases where an object is both hashed and locked;
+- GC relocating objects and updating metadata.
 
-Đây là những đường code nên có trong regression tests, nhất là khi ứng dụng dùng nhiều locks, virtual threads hoặc thư viện concurrent. Đừng viết tay giải mã mark word trong Java để “đọc lock state”, vì đây không phải giao diện được JLS/JVMS bảo đảm cho ứng dụng.
+These code paths should be covered in regression tests, especially when the application uses heavy locking, virtual threads, or concurrency libraries. Never hand-roll mark word decoding in Java to "read lock state", as it is not an interface guaranteed to applications by the JLS/JVMS.
 
-### 9.3. GC, CDS, AOT và container
+### 9.3. GC, CDS, AOT, and Containers
 
-Compact Object Headers là thay đổi **layout**, không phải thuật toán GC. Nó có thể được dùng với các collector mà phiên bản HotSpot tương ứng hỗ trợ, nhưng thành phần GC vẫn quyết định pause, throughput và cách di chuyển object. G1, ZGC hoặc Shenandoah có các đặc trưng khác nhau; **benchmark bằng collector thực tế**.
+Compact Object Headers is a **layout** change, not a GC algorithm. It can be used with collectors supported by the corresponding HotSpot version, but the GC component still governs pauses, throughput, and object relocation. G1, ZGC, or Shenandoah have different characteristics; **benchmark with the actual collector**.
 
-Các tính năng khác trong module Java 24 như **AOT class loading/linking (JEP 483)**, **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)** và **virtual threads** là các khả năng **độc lập**. Chúng có thể gián tiếp thay đổi lượng class, object hoặc tiến trình startup của ứng dụng, nhưng không cần sửa cú pháp Java để “cho phép compact header”.
+Other features in the Java 24 module such as **AOT class loading/linking (JEP 483)**, **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, and **virtual threads** are **independent** capabilities. They may indirectly change class counts, object counts, or application startup, but Java syntax does not need changes to "allow compact headers".
 
-Khi chạy trong container, cần đo **heap + non-heap + native memory**. Ngay cả nếu live heap nhỏ hơn, cấu hình `-Xmx` và giới hạn cgroup không tự giảm theo; muốn tăng mật độ deployment phải kiểm tra memory headroom, GC behavior và SLA.
+When running in containers, measure **heap + non-heap + native memory**. Even if live heap is smaller, `-Xmx` and cgroup limits do not automatically shrink; increasing deployment density requires checking memory headroom, GC behavior, and SLAs.
 
-## 10. Checklist nâng JDK 24 → 25/26 → 27
+## 10. Upgrade Checklist: JDK 24 → 25/26 → 27
 
-| Việc cần làm | JDK 24 → 25/26 | JDK 25/26 → 27 |
+| Task | JDK 24 → 25/26 | JDK 25/26 → 27 |
 |---|---|---|
-| Cờ khởi động | Nếu cần COH, thay cặp experimental bằng **`-XX:+UseCompactObjectHeaders`**. | Xóa cờ bật không cần thiết (feature mặc định ON); cân nhắc `-XX:-UseCompactObjectHeaders` **chỉ để chẩn đoán ngắn hạn**. |
-| Trạng thái sản phẩm | Chuyển từ thử nghiệm sang product feature, vẫn OFF mặc định. | Tính năng mặc định ON theo JEP 534. |
-| Compressed class pointer | Kiểm tra code/flag cũ, tránh giả định pointer field cố định. | Bỏ cờ `UseCompressedClassPointers` vì đã obsolete. |
-| CDS archives | Không mang archive được tạo thủ công từ JDK 24 sang JDK mới. | Dùng archive phù hợp JDK 27 và layout mặc định; không sao chép archive giữa releases. |
-| Tooling | Cập nhật JOL, profilers, agents, JNI/Unsafe-dependent libraries. | Kiểm thử lại do COH đã bật mặc định kể cả khi bạn không cấu hình. |
-| Tính đúng đắn | Unit/integration/soak tests với hash/locking/GC. | Tương tự; bổ sung test source cũ có offset cứng. |
-| Hiệu năng | Benchmark cùng JDK và workload có/không COH. | Lưu baseline non-compact cho chẩn đoán; đo startup, heap, GC và p95/p99. |
-| Triển khai | Opt-in theo từng nhóm máy/canary nếu có ích. | Canary bản upgrade, có rollback về JVM/JDK cũ hoặc tắt flag **tạm thời** khi điều tra. |
+| Startup flags | If COH is needed, replace the experimental pair with **`-XX:+UseCompactObjectHeaders`**. | Remove unnecessary enabling flag (default ON); consider `-XX:-UseCompactObjectHeaders` **only for short-term diagnostics**. |
+| Product status | Promoted from experimental to product feature, still OFF by default. | Enabled by default ON per JEP 534. |
+| Compressed class pointer | Audit legacy code/flags; avoid assuming fixed pointer fields. | Remove `UseCompressedClassPointers` flag as it is obsolete. |
+| CDS archives | Do not carry manually generated JDK 24 archives to newer JDKs. | Use archives matching JDK 27 and the default layout; do not copy archives across releases. |
+| Tooling | Update JOL, profilers, agents, and JNI/Unsafe-dependent libraries. | Retest since COH is enabled by default even without explicit configuration. |
+| Correctness | Unit/integration/soak tests covering hashing/locking/GC. | Same; add tests for legacy code containing hard-coded offsets. |
+| Performance | Benchmark same JDK and workload with/without COH. | Keep a non-compact baseline for diagnostics; measure startup, heap, GC, and p95/p99. |
+| Rollout | Opt-in per host group/canary if beneficial. | Canary the upgrade, keeping rollback to prior JVM/JDK or **temporary** flag opt-out while investigating. |
 
-**Lưu ý:** Tắt compact header trên JDK 27 để so sánh không phải là một chiến lược dài hạn, vì option được dự kiến loại bỏ trong tương lai. Nếu gặp thư viện phụ thuộc vào raw object layout, cần cập nhật hoặc thay thư viện.
+**Note:** Disabling compact headers on JDK 27 for comparison is not a long-term strategy, as the option is slated for future removal. If a library depends on raw object layout, update or replace the library.
 
-### 10.1. Quy trình canary
+### 10.1. Canary Rollout Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định bản JDK đích và runtime vendor"] --> B["Rà soát Unsafe/JNI/agents và CDS"]
+    A["Identify target JDK version and runtime vendor"] --> B["Audit Unsafe/JNI/agents and CDS"]
     B --> C["Build + unit/integration tests"]
-    C --> D["So sánh header ON/OFF trên cùng JVM"]
-    D --> E{"Có regression hoặc lỗi?"}
-    E -->|"Có"| F["Khoanh vùng native tool, field offsets, locking, GC"]
-    F --> G["Cập nhật code/tool và chạy lại"]
-    E -->|"Không"| H["Canary traffic thực có giám sát"]
+    C --> D["Compare header ON/OFF on the same JVM"]
+    D --> E{"Any regression or bug?"}
+    E -->|"Yes"| F["Isolate native tools, field offsets, locking, GC"]
+    F --> G["Update code/tools and rerun"]
+    E -->|"No"| H["Canary real traffic with monitoring"]
     G --> D
-    H --> I{"Heap, RSS, pause, p99 đạt mục tiêu?"}
-    I -->|"Có"| J["Tăng dần rollout"]
-    I -->|"Không"| F
+    H --> I{"Do heap, RSS, pauses, p99 meet targets?"}
+    I -->|"Yes"| J["Gradually expand rollout"]
+    I -->|"No"| F
 ```
 
-Quy trình trên nhằm tránh hai thái cực: **bỏ qua một cải tiến mặc định có thể giảm footprint**, hoặc **bật tính năng rồi mặc định kết quả luôn nhanh hơn**. Lợi ích phải được đo và ghi nhận theo metric của dịch vụ.
+This workflow avoids two extremes: **ignoring a default improvement that can reduce footprint**, or **enabling the feature and assuming everything automatically runs faster**. Benefits must be measured and recorded against the service's metrics.
 
-## 11. Những câu hỏi thường gặp
+## 11. Frequently Asked Questions
 
-### 11.1. Bật Compact Object Headers có cần sửa source Java không?
+### 11.1. Does Enabling Compact Object Headers Require Modifying Java Source Code?
 
-**Thông thường không.** JVM thay đổi header, không đổi Java object model, cách truy cập field trong mã nguồn hay yêu cầu biên dịch của `javac`. Ngoại lệ thực tế là code/native tool dựa vào internal object layout, hard-coded field offsets hoặc cấu trúc mark word. Đó là điểm cần rà soát và sửa, không phải thay đổi ngôn ngữ Java.
+**Normally no.** The JVM changes the header, not the Java object model, how fields are accessed in source code, or `javac` compilation requirements. Practical exceptions are code or native tools relying on internal object layout, hard-coded field offsets, or mark word structure. Those are points to audit and fix, not Java language changes.
 
-### 11.2. JEP 450 có phải preview feature và cần `--enable-preview` không?
+### 11.2. Is JEP 450 a Preview Feature Requiring `--enable-preview`?
 
-**Không.** Ở JDK 24 nó là **HotSpot experimental VM feature** dùng `UnlockExperimentalVMOptions`. `--enable-preview` kích hoạt các tính năng *ngôn ngữ/VM preview* tương ứng của compiler/runtime; không có tác dụng bật compact headers. Đến JDK 25, COH là product feature và đến JDK 27 thì bật mặc định.
+**No.** In JDK 24 it is an **experimental HotSpot VM feature** using `UnlockExperimentalVMOptions`. `--enable-preview` enables *preview language/VM features* in the compiler/runtime; it does not enable compact headers. By JDK 25, COH is a product feature, and by JDK 27 it is enabled by default.
 
-### 11.3. Có phải mọi object nhỏ hơn 4 byte?
+### 11.3. Is Every Object 4 Bytes Smaller?
 
-**Không.** Đây là mức giảm **header thường gặp từ 12 B xuống 8 B**, còn kích thước object đã căn chỉnh phụ thuộc field, array length và padding. Ví dụ đối tượng chứa một `int` có thể vẫn chiếm 16 B ở cả hai chế độ; đối tượng rỗng có thể từ 16 B xuống 8 B.
+**No.** That is the reduction of the **common header from 12 B to 8 B**, whereas aligned object size depends on fields, array length, and padding. For example, an object holding a single `int` may remain 16 B in both modes; an empty object may drop from 16 B to 8 B.
 
-### 11.4. Object có còn identity hash và monitor không?
+### 11.4. Do Objects Still Have Identity Hash and Monitors?
 
-**Có.** `System.identityHashCode`, `synchronized` và monitor semantics vẫn phải được JVM bảo đảm. Cách biểu diễn metadata khác đi không thay đổi hợp đồng lập trình Java thông thường.
+**Yes.** `System.identityHashCode`, `synchronized`, and monitor semantics must still be guaranteed by the JVM. Changing the internal metadata representation does not alter the ordinary Java programming contract.
 
-### 11.5. Có thể dùng cùng cờ cho JDK 24, 25 và 27 không?
+### 11.5. Can the Same Flags Be Used Across JDK 24, 25, and 27?
 
-**Không nên.** JDK 24 đòi hỏi unlock experimental; JDK 25/26 dùng product flag; JDK 27 **mặc định bật**, chỉ nên tắt tạm để chẩn đoán. Mang nguyên launcher cũ dễ gây warning, lỗi hoặc duy trì phương án không còn phù hợp.
+**Should not.** JDK 24 requires unlocking experimental options; JDK 25/26 use the product flag; JDK 27 **enables it by default**, and should only disable it temporarily for diagnostics. Carrying over old launcher scripts unchanged easily causes warnings, errors, or perpetuates outdated workarounds.
 
-### 11.6. Việc tăng số lượng class động có ảnh hưởng không?
+### 11.6. Does Increasing Dynamic Class Counts Have an Impact?
 
-**Có thể.** Compact header sử dụng mã hóa nén class pointer với giới hạn biểu diễn gần **4 triệu class**. Phần lớn ứng dụng không tiến gần mức này, nhưng hệ thống sinh hàng triệu class loader/hidden classes cần kiểm soát số class đang tồn tại và test thực tế.
+**Potentially.** Compact headers use compressed class pointer encoding with a representation limit of nearly **4 million classes**. Most applications do not approach this limit, but systems generating millions of class loaders or hidden classes need to monitor live class counts and test realistically.
 
-### 11.7. Compact Object Headers và AOT cache có giống nhau không?
+### 11.7. Are Compact Object Headers and AOT Cache the Same Thing?
 
-**Không.** COH thay đổi **metadata per-object** trong heap; AOT cache tối ưu **công việc khởi động/nạp-liên kết**. Cả hai có thể tác động tới performance, nhưng kiểm thử riêng và chú ý khả năng tương thích CDS/AOT artifacts với header layout/JDK.
+**No.** COH changes **per-object metadata** in the heap; AOT cache optimizes **startup/class loading-linking work**. Both can affect performance, so test them separately and watch CDS/AOT artifact compatibility with the header layout and JDK.
 
-## 12. Bảng lỗi và chẩn đoán
+## 12. Error and Diagnostics Reference Table
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `Unrecognized VM option 'UseCompactObjectHeaders'` | JVM quá cũ, bản vendor không hỗ trợ hoặc sai option. | Xem `java -version`, chọn HotSpot JDK 24+ được hỗ trợ và kiểm tra cờ thực tế. |
-| VM báo option là experimental | Bật COH trên JDK 24 mà chưa unlock. | Chỉ cho môi trường JDK 24 lịch sử: đặt `-XX:+UnlockExperimentalVMOptions` trước `-XX:+UseCompactObjectHeaders`. |
-| Bật cờ trên JDK 25 nhưng footprint không đổi đáng kể | Nhiều object bị padding hấp thụ, hoặc heap bị chi phối bởi arrays/off-heap. | Đo shallow sizes + live heap, phân tích histogram và workload thực tế. |
-| JDK 27 giảm footprint dù không có cờ | **Đúng hành vi mới** do JEP 534. | Ghi nhận COH mặc định, benchmark trên cùng runtime nếu muốn xác nhận. |
-| JDK 27 cảnh báo `UseCompressedClassPointers` bị bỏ qua | Flag đã obsolete trong JDK 27. | Gỡ flag khỏi launcher. Để test COH OFF dùng `-XX:-UseCompactObjectHeaders` tạm thời. |
-| Test dùng `Unsafe` bắt đầu đọc sai field | Code giả định offset/mark word cố định. | Sửa để không phụ thuộc layout; cập nhật framework/agent và kiểm tra field offsets. |
-| Agent native/JVM crash chỉ khi COH ON | Tool giả định header cũ hoặc không hỗ trợ JDK mới. | Dừng rollout, update agent/JDK, tái hiện trên môi trường cô lập và báo vendor. |
-| Startup chậm khi thử COH ở JDK 24 | CDS archive phù hợp không đi kèm JDK 24 Oracle. | Nhận diện đây là giới hạn lịch sử; không suy ra COH làm startup chậm. Dùng runtime hiện hành hoặc kiểm tra CDS rõ ràng. |
-| GC p99 tăng dù heap giảm | Workload/collector/heap sizing chịu đánh đổi khác. | Benchmark cùng GC, target latency, heap/container limits; không đánh giá chỉ từ size object. |
-| `Class loading` lỗi khi sinh số class cực lớn | Đạt giới hạn biểu diễn class index hoặc áp lực metaspace/class loader khác. | Giảm class generation, cập nhật tooling, kiểm thử giới hạn và cân nhắc thiết kế. |
+| `Unrecognized VM option 'UseCompactObjectHeaders'` | JVM too old, unsupported vendor build, or typo in option. | Check `java -version`, select a supported HotSpot JDK 24+ build, and verify actual flags. |
+| VM reports option is experimental | Enabling COH on JDK 24 without unlocking. | Only for historical JDK 24 environments: place `-XX:+UnlockExperimentalVMOptions` before `-XX:+UseCompactObjectHeaders`. |
+| Flag enabled on JDK 25 but footprint barely changes | Many objects absorbed by padding, or heap dominated by arrays/off-heap. | Measure shallow sizes + live heap; analyze class histograms and real workloads. |
+| JDK 27 reduces footprint even without flags | **Expected new behavior** per JEP 534. | Note that COH is default; benchmark on the same runtime if verification is needed. |
+| JDK 27 warns `UseCompressedClassPointers` is ignored | Flag became obsolete in JDK 27. | Remove flag from launchers. To test COH OFF, temporarily use `-XX:-UseCompactObjectHeaders`. |
+| Tests using `Unsafe` start reading wrong fields | Code assumes fixed offsets/mark word layout. | Fix code to avoid layout dependencies; update frameworks/agents and verify field offsets. |
+| Native/JVM agent crashes only when COH is ON | Tool assumes legacy header or lacks support for newer JDKs. | Halt rollout, update agent/JDK, reproduce in an isolated environment, and report to vendor. |
+| Slow startup when testing COH on JDK 24 | Matching CDS archive not bundled with Oracle JDK 24. | Recognize this as a historical limitation; do not conclude COH slows startup. Use a current runtime or explicitly inspect CDS. |
+| GC p99 increases despite smaller heap | Workload/collector/heap sizing experiences different trade-offs. | Benchmark with the same GC, latency targets, and heap/container limits; do not judge solely from object size. |
+| `Class loading` errors when generating massive class counts | Hitting class index representation limit or other metaspace/classloader pressure. | Reduce class generation, update tooling, stress-test limits, and reconsider design. |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Tính toán header:** Một đối tượng có 2 field `int`, căn chỉnh 8 byte. So sánh kích thước nếu header 12 B và 8 B. **Gợi ý:** 12 + 8 = 20 B làm tròn thành 24 B; 8 + 8 = 16 B.
+**Exercise 1 — Header Calculation:** An object has 2 `int` fields with 8-byte alignment. Compare its size with a 12 B header versus an 8 B header. **Hint:** 12 + 8 = 20 B rounds up to 24 B; 8 + 8 = 16 B.
 
-**Bài 2 — Tại sao không phải đối tượng nào cũng giảm?** Một đối tượng có một field `int`. Trước: 12 + 4 = 16 B; sau: 8 + 4 = 12 B rồi căn chỉnh thành 16 B. Hãy giải thích vai trò của padding và lý do không được nhân 4 byte với tổng số object rồi kết luận đúng về heap.
+**Exercise 2 — Why Don't All Objects Shrink?** An object has one `int` field. Before: 12 + 4 = 16 B; after: 8 + 4 = 12 B, which aligns to 16 B. Explain the role of padding and why you cannot multiply 4 bytes by the total number of objects to determine heap savings accurately.
 
-**Bài 3 — Di trú launcher:** Cho:
+**Exercise 3 — Launcher Migration:** Given:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -jar app.jar
 ```
 
-Hãy viết lệnh nên dùng để thử nghiệm trên JDK 25, và lệnh production mặc định trên JDK 27. **Gợi ý:** JDK 25 chỉ cần `-XX:+UseCompactObjectHeaders`; JDK 27 không cần cờ bật.
+Write the command to use for testing on JDK 25, and the default production command on JDK 27. **Hint:** JDK 25 only needs `-XX:+UseCompactObjectHeaders`; JDK 27 needs no enabling flag.
 
-**Bài 4 — Đo object size:** Dùng `SizeAgent` và `HeaderSizeDemo` trên JDK 25/26 với flag ON/OFF. So sánh `Object`, `Pair`, `Long`, `Integer` và mảng. Giải thích vì sao API chỉ đo shallow size và vì sao không phải số đo RSS.
+**Exercise 4 — Measuring Object Size:** Use `SizeAgent` and `HeaderSizeDemo` on JDK 25/26 with the flag ON/OFF. Compare `Object`, `Pair`, `Long`, `Integer`, and arrays. Explain why the API only measures shallow size and why it is not an RSS measurement.
 
-**Bài 5 — Kiểm soát native dependency:** Tìm code dùng `Unsafe.getLong(obj, fixedOffset)`, cached field offsets, JNI, JVM TI hoặc native profiler. Giải thích những giả định có thể sai với compact headers và đề xuất test trước rollout trên JDK 27.
+**Exercise 5 — Auditing Native Dependencies:** Locate code using `Unsafe.getLong(obj, fixedOffset)`, cached field offsets, JNI, JVM TI, or native profilers. Explain which assumptions may break with compact headers and propose tests before rolling out on JDK 27.
 
-**Bài 6 — Thiết kế benchmark:** Lập một kế hoạch đo p50/p95/p99 latency, live heap, peak RSS, GC pauses và throughput cho cùng build app trên JDK 27 với header ON/OFF. Nêu cách giữ cố định GC, heap, startup/CDS và warm-up; nêu kết luận nào có thể và không thể rút ra.
+**Exercise 6 — Designing a Benchmark:** Create a plan to measure p50/p95/p99 latency, live heap, peak RSS, GC pauses, and throughput for the same app build on JDK 27 with headers ON/OFF. Specify how to hold GC, heap, startup/CDS, and warm-up constant; state which conclusions can and cannot be drawn.
 
-**Bài 7 — Phân biệt tính năng:** So sánh Compact Object Headers với `Stream.gather(...)`, virtual threads và AOT cache: API Java source nào cần sửa? Cơ chế nào chủ yếu tác động layout, nạp/liên kết, đồng thời hay biến đổi pipeline?
+**Exercise 7 — Distinguishing Features:** Compare Compact Object Headers with `Stream.gather(...)`, virtual threads, and AOT cache: which require Java source API changes? Which mechanisms primarily affect object layout, loading/linking, concurrency, or pipeline transformations?
 
-## 14. Quyết định sử dụng trong dự án hiện tại
+## 14. Adoption Decisions in Current Projects
 
-| Dự án | Lựa chọn hợp lý |
+| Project | Reasonable Choice |
 |---|---|
-| Ứng dụng mới trên JDK 27 / HotSpot | **Giữ mặc định** COH ON; monitor heap và hiệu năng, rà soát native tooling. |
-| Ứng dụng JDK 25/26, nhiều object nhỏ | Thử `-XX:+UseCompactObjectHeaders` trên môi trường benchmark/canary, rollout nếu thực sự có ích và tương thích. |
-| Ứng dụng JDK 24 đang phải duy trì | Hiểu JEP 450/experimental flag để chẩn đoán; ưu tiên **nâng JDK** hơn là bật tính năng experimental trên bản cũ. |
-| Công cụ lưu object bằng memory offsets hoặc agent native | Cập nhật library/vendor, viết test layout-independent và kiểm tra trên JDK 27; không giữ cờ tắt COH lâu dài. |
-| Ứng dụng có chủ yếu mảng lớn/off-heap | Có thể có lợi ích rất nhỏ; quyết định bằng đo heap và RSS thực. |
-| Dịch vụ dùng CDS/AOT và muốn giảm startup | Kiểm chứng **đồng thời** header mode, CDS archive và JVM version; COH không tự thay thế tuning startup. |
+| New application on JDK 27 / HotSpot | **Keep default** COH ON; monitor heap and performance, audit native tooling. |
+| JDK 25/26 application with many small objects | Test `-XX:+UseCompactObjectHeaders` in benchmark/canary environments; roll out if genuinely beneficial and compatible. |
+| Legacy JDK 24 application under maintenance | Understand JEP 450/experimental flags for diagnostics; prioritize **upgrading the JDK** over enabling experimental features on an old release. |
+| Tools storing objects via memory offsets or native agents | Update libraries/vendors, write layout-independent tests, and verify on JDK 27; do not keep COH-disabling flags long-term. |
+| Applications with mostly large arrays/off-heap data | Likely very small benefit; decide based on actual heap and RSS measurements. |
+| Services using CDS/AOT aiming to reduce startup | Verify header mode, CDS archive, and JVM version **together**; COH does not replace startup tuning. |
 
-Nội dung JEP 450 vẫn có giá trị để hiểu **vì sao JDK 27 dùng header 8 byte**. Nhưng khi viết tài liệu cấu hình **hôm nay**, phải nêu rõ chuyển tiếp **experimental (24) → product opt-in (25–26) → default ON (27)**, thay vì chỉ dạy cờ thử nghiệm của JDK 24 như một best practice chung.
+JEP 450 remains valuable for understanding **why JDK 27 uses an 8-byte header**. However, when writing configuration documentation **today**, you must clearly highlight the transition **experimental (24) → product opt-in (25–26) → default ON (27)**, rather than teaching the JDK 24 experimental flag as a general best practice.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-1. [OpenJDK — JEP 450: Compact Object Headers (Experimental)](https://openjdk.org/jeps/450) — thiết kế layout 64-bit và trạng thái experimental ở JDK 24.
-2. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — ghi nhận giảm header 96/128 xuống 64 bit và cặp cờ experimental.
-3. [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — cách bật COH và lưu ý riêng về CDS archives ở JDK 24.
-4. [OpenJDK — JEP 519: Compact Object Headers](https://openjdk.org/jeps/519) — thành product feature trên JDK 25.
-5. [Oracle JDK 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — xác nhận feature không còn experimental.
-6. [Oracle JDK 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — `UseCompactObjectHeaders` là product option, OFF mặc định, CDS archives hỗ trợ.
-7. [OpenJDK — JEP 534: Compact Object Headers by Default](https://openjdk.org/jeps/534) — mặc định ON trên JDK 27.
-8. [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — header 64-bit là mặc định.
-9. [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — cờ tạm tắt COH và việc `UseCompressedClassPointers` trở thành obsolete.
+1. [OpenJDK — JEP 450: Compact Object Headers (Experimental)](https://openjdk.org/jeps/450) — 64-bit layout design and experimental status in JDK 24.
+2. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — notes header reduction from 96/128 to 64 bits and the experimental flag pair.
+3. [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — enabling COH and specific notes on CDS archives in JDK 24.
+4. [OpenJDK — JEP 519: Compact Object Headers](https://openjdk.org/jeps/519) — becomes a product feature in JDK 25.
+5. [Oracle JDK 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — confirms the feature is no longer experimental.
+6. [Oracle JDK 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — `UseCompactObjectHeaders` as a product option, OFF by default, CDS archives supported.
+7. [OpenJDK — JEP 534: Compact Object Headers by Default](https://openjdk.org/jeps/534) — default ON in JDK 27.
+8. [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — 64-bit header as default.
+9. [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — temporary flag to disable COH and `UseCompressedClassPointers` becoming obsolete.
 10. [Oracle JDK 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XX:-UseCompactObjectHeaders`, `ObjectAlignmentInBytes`, `UseCompressedOops`.
-11. [Oracle JDK 27 — GC Tuning, Other Considerations](https://docs.oracle.com/en/java/javase/27/gctuning/other-considerations.html) — tác động tới heap và giới hạn số class.
-12. [Oracle Java SE 27 — `Instrumentation.getObjectSize`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/Instrumentation.html#getObjectSize(java.lang.Object)) — phép đo ước lượng shallow object size.
-13. [OpenJDK — JOL (Java Object Layout)](https://openjdk.org/projects/code-tools/jol/) — công cụ phân tích layout và padding của object.
-14. [Inside.java — JDK 27 Runtime Updates](https://inside.java/2026/09/12/jdk-27-runtime-updates/) — xác nhận Compact Object Headers trở thành mặc định.
+11. [Oracle JDK 27 — GC Tuning, Other Considerations](https://docs.oracle.com/en/java/javase/27/gctuning/other-considerations.html) — impact on heap and class count limits.
+12. [Oracle Java SE 27 — `Instrumentation.getObjectSize`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/Instrumentation.html#getObjectSize(java.lang.Object)) — measuring approximate shallow object size.
+13. [OpenJDK — JOL (Java Object Layout)](https://openjdk.org/projects/code-tools/jol/) — tool for analyzing object layout and padding.
+14. [Inside.java — JDK 27 Runtime Updates](https://inside.java/2026/09/12/jdk-27-runtime-updates/) — confirms Compact Object Headers becoming default.
 
-> **Giới hạn:** Các con số kích thước trong bài mang tính minh họa cho HotSpot 64-bit và alignment thường gặp, không phải đặc tả bố trí đối tượng của mọi JVM. Đo trên môi trường chạy thực tế và kiểm tra đầy đủ tương thích native/agent trước rollout. Đây là sản phẩm viết nội dung STEP 4, chưa qua vòng Content QA/benchmark chuyên môn của các bước sau.
+> **Limitations:** Size figures in this lesson are illustrative for 64-bit HotSpot with common alignment, not an object layout specification for every JVM. Measure on your actual runtime environment and thoroughly check native/agent compatibility before rollout. This is a STEP 4 content draft, prior to subsequent Content QA and expert benchmarking passes.

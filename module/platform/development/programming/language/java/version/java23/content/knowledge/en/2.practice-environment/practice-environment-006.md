@@ -1,41 +1,41 @@
-# Tổ chức mã nguồn, tài nguyên, dữ liệu mẫu và lệnh chạy
+# Organizing Source Code, Resources, Sample Data, and Run Commands
 
-> **Chương:** Môi trường thực hành — module **JAVA_VERSION_JAVA23**. Bài học thiết lập một dự án Java có cấu trúc rõ ràng: tách mã nguồn, tài nguyên, dữ liệu kiểm thử, kết quả biên dịch và tệp JAR. Trọng tâm là các công cụ Java 23 và những quy ước vẫn dùng tốt trên các JDK mới, đặc biệt `javac --release`, classpath, Javadoc Markdown và quy trình chạy/đóng gói.
+> **Chapter:** Practice Environment — module **JAVA_VERSION_JAVA23**. This lesson sets up a cleanly structured Java project separating source code, resources, test data, compilation outputs, and JAR files. The focus is on Java 23 tooling and conventions that continue to work well on modern JDKs—especially `javac --release`, classpaths, Markdown Javadoc, and build/packaging workflows.
 
-**Tính cập nhật (29/11/2026):** Những API/công cụ được thực hành đã **ổn định và vẫn áp dụng trên JDK 23–27**; Javadoc Markdown kiểu `///` được chuẩn hóa từ Java 23 (JEP 467). Bài không sử dụng các tính năng preview hoặc API đã legacy. Khi xây ứng dụng mới, ưu tiên JDK được vendor hỗ trợ; đặt `--release 23` **chỉ khi thực sự cần giữ mức ngôn ngữ và API Java 23**. Không dùng JDK 23 đã hết chu kỳ cập nhật công khai như một lựa chọn production mặc định.
+**Currency note (29/11/2026):** The APIs and tools practiced here are **stable and remain valid across JDK 23–27**; `///` Markdown Javadoc was standardized in Java 23 (JEP 467). This lesson uses no preview features or legacy APIs. When creating new applications, prefer a vendor-supported JDK; set `--release 23` **only when you genuinely need to maintain Java 23's language and API floor**. Do not treat JDK 23—which has ended its regular public update cycle—as a default production choice.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Java source, compiled classes, main resources, test sources, test fixtures và build artifacts.
-2. Tạo dự án theo quy ước `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources`.
-3. Tổ chức Java package tương ứng đường dẫn file và chạy class bằng tên đầy đủ.
-4. Biên dịch bằng `javac --release 23 -d ...` và kiểm tra class-file version.
-5. Chạy ứng dụng bằng `java -cp ...` trên Linux/macOS và Windows với dấu phân tách classpath đúng.
-6. Đọc UTF-8 CSV trong classpath và JAR bằng `Class.getResourceAsStream`.
-7. Xây dựng dữ liệu mẫu, kiểm tra schema và thông báo lỗi khi thiếu tài nguyên.
-8. Viết smoke test không phụ thuộc thư viện ngoài, dùng fixture khác dữ liệu sản phẩm.
-9. Đóng gói executable JAR có main class và resource cần thiết, không đóng test fixtures.
-10. Sinh Javadoc Markdown bằng `javadoc` JDK 23+.
-11. Phân biệt chạy trực tiếp một file source với việc build một dự án nhiều file.
-12. Thiết kế CI, xác minh runtime tối thiểu và xử lý lỗi classpath, encoding, JDK version.
+1. Distinguish Java sources, compiled classes, main resources, test sources, test fixtures, and build artifacts.
+2. Structure a project following the `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources` conventions.
+3. Align Java packages with file paths and run classes by fully qualified name.
+4. Compile with `javac --release 23 -d ...` and verify the class-file version.
+5. Run applications via `java -cp ...` on Linux/macOS and Windows using the proper classpath separator.
+6. Read UTF-8 CSV data from the classpath and inside a JAR using `Class.getResourceAsStream`.
+7. Create sample datasets, validate schemas, and report clear errors when resources are missing.
+8. Write dependency-free smoke tests using fixtures isolated from production data.
+9. Package an executable JAR containing the main class and required resources without bundling test fixtures.
+10. Generate Markdown Javadoc with JDK 23+ `javadoc`.
+11. Contrast running a single source file directly with building a multi-file project.
+12. Design CI checks, verify the minimum runtime, and troubleshoot classpath, encoding, and JDK version errors.
 
-**Điều kiện:** JDK 23 hoặc mới hơn, có `java`, `javac`, `jar` và `javadoc`; shell Bash hoặc PowerShell. Ví dụ dùng API đã final trên Java 23, không yêu cầu `--enable-preview` hoặc dependencies bên thứ ba.
+**Prerequisites:** JDK 23 or newer with `java`, `javac`, `jar`, and `javadoc`; Bash or PowerShell. Examples use finalized Java 23 APIs and require neither `--enable-preview` nor third-party dependencies.
 
-## 2. Source, resource và dữ liệu ngoài JAR khác nhau như thế nào?
+## 2. How Sources, Resources, and External Data Differ
 
-| Thành phần | Đường dẫn ví dụ | Ý nghĩa |
+| Component | Example Path | Purpose |
 |---|---|---|
-| Production source | `src/main/java/lab/Main.java` | Mã Java thực, biên dịch thành `.class` |
-| Main resource | `src/main/resources/data/orders.csv` | Được thêm vào classpath/JAR để chương trình đọc |
-| Test source | `src/test/java/lab/SmokeTest.java` | Code kiểm thử, không phát hành cùng sản phẩm |
-| Test resource | `src/test/resources/data/orders-small.csv` | Fixture chỉ dùng ở CI/test |
-| Build output | `build/classes/main`, `build/classes/test` | Tệp có thể sinh lại, không commit |
-| Executable JAR | `build/java23-lab.jar` | Artifact có manifest, code và main resources |
-| External input | File upload, dữ liệu từ mount hoặc database | Có vòng đời và quyền truy cập ngoài JAR |
+| Production source | `src/main/java/lab/Main.java` | Application Java code, compiled to `.class` |
+| Main resource | `src/main/resources/data/orders.csv` | Placed on classpath/JAR for the program to read |
+| Test source | `src/test/java/lab/SmokeTest.java` | Test code, never shipped with the product |
+| Test resource | `src/test/resources/data/orders-small.csv` | Fixture used only during tests/CI |
+| Build output | `build/classes/main`, `build/classes/test` | Regenerable outputs, never committed |
+| Executable JAR | `build/java23-lab.jar` | Packaged artifact with manifest, classes, and main resources |
+| External input | Uploaded files, mounted files, or databases | Independent lifecycle and access permissions outside the JAR |
 
-Một lỗi điển hình là `new File("src/main/resources/data/orders.csv")` chạy được ở IDE nhưng không chạy được khi phát hành JAR: working directory có thể khác và source tree không còn. Với dữ liệu đóng trong JAR, dùng **resource stream**, không dùng filesystem path giả định.
+A classic bug is `new File("src/main/resources/data/orders.csv")`, which works inside an IDE yet breaks when shipped as a JAR: the working directory may differ and the source tree no longer exists. For data bundled in a JAR, use a **resource stream**, never an assumed filesystem path.
 
 ~~~mermaid
 flowchart TD
@@ -43,7 +43,7 @@ flowchart TD
     B --> C["build/classes/main"]
     R["src/main/resources"] --> D["Classpath / JAR"]
     C --> D
-    D --> E["java -cp hoặc java -jar"]
+    D --> E["java -cp or java -jar"]
     T["src/test/java"] --> U["build/classes/test"]
     V["src/test/resources"] --> W["Test classpath"]
     U --> W
@@ -51,7 +51,7 @@ flowchart TD
     W --> X["lab.SmokeTest"]
 ~~~
 
-## 3. Cây thư mục thực hành
+## 3. Practice Directory Tree
 
 ~~~text
 java23-lab/
@@ -72,7 +72,7 @@ java23-lab/
 │       └── resources/
 │           └── data/
 │               └── orders-small.csv
-└── build/                     # Kết quả sinh khi build
+└── build/                     # Generated during build
     ├── classes/
     │   ├── main/
     │   └── test/
@@ -80,17 +80,17 @@ java23-lab/
     └── java23-lab.jar
 ~~~
 
-Đây là quy ước phổ biến của Maven/Gradle, nhưng vẫn phù hợp nếu học bằng `javac` thuần. File `src/main/java/lab/Main.java` có dòng `package lab;`; kết quả là `build/classes/main/lab/Main.class` và khi chạy gọi tên **`lab.Main`**.
+This follows the standard Maven/Gradle layout, yet works equally well when learning with plain `javac`. `src/main/java/lab/Main.java` declares `package lab;`, producing `build/classes/main/lab/Main.class` and running under the name **`lab.Main`**.
 
-**Không gộp test fixtures với main resources.** Dữ liệu test chỉ cần trong test runtime classpath, trong khi sản phẩm chỉ cần những resource thật sự được đóng gói. Thư mục `build` nên có thể xóa và tạo lại.
+**Never merge test fixtures into main resources.** Test data belongs only on the test runtime classpath, whereas the deliverable should include only genuine application resources. The `build` directory should always be safely deletable and regenerable.
 
-### Lưu ý về package
+### Note on Packages
 
-Trong dự án thật, có thể tách thành `lab.model`, `lab.service`, `lab.io` khi cần. Không tạo nhiều lớp/package rỗng chỉ để có cấu trúc đẹp. Package name ảnh hưởng cách Java tìm class; resource lookup có quy tắc riêng, giải thích ở mục 6.
+In real projects, you may split packages into `lab.model`, `lab.service`, and `lab.io` as needed. Do not create empty classes or packages just to look tidy. Package names govern how Java locates classes; resource lookup follows its own rules, explained in Section 6.
 
-## 4. Đề bài end-to-end: đọc đơn hàng từ CSV
+## 4. End-to-End Task: Reading Orders from CSV
 
-Tạo một chương trình in số lượng đơn hàng và tổng giá trị những đơn có trạng thái `PAID`. Dữ liệu là giả lập; sử dụng `BigDecimal` để cộng số thập phân chính xác.
+Build a program that prints the order count and the total amount of orders whose status is `PAID`. The data is synthetic; use `BigDecimal` for exact decimal addition.
 
 | ID | Amount | Status |
 |---|---:|---|
@@ -99,7 +99,7 @@ Tạo một chương trình in số lượng đơn hàng và tổng giá trị n
 | O-1003 | 49.25 | PAID |
 | O-1004 | 231.00 | PAID |
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 records=4
@@ -107,7 +107,7 @@ paid=3
 paid_total=405.75
 ~~~
 
-Cấu trúc luồng dữ liệu:
+Data flow structure:
 
 ~~~mermaid
 flowchart LR
@@ -119,11 +119,11 @@ flowchart LR
     F --> G["BigDecimal total"]
 ~~~
 
-**Giới hạn có chủ đích:** CSV ở đây có ba cột đơn giản và không có quoted fields chứa dấu phẩy. Parser dùng `split(",", -1)` để tập trung vào môi trường Java. Với CSV phức tạp, cần thư viện parser phù hợp và test quoting/escaping/newlines.
+**Intentional scope limit:** The CSV here has three simple columns with no quoted fields containing commas. The parser uses `split(",", -1)` to keep the focus on the Java environment. For complex CSVs, use a dedicated parser library and test quoting, escaping, and embedded newlines.
 
-## 5. Main resource: src/main/resources/data/orders.csv
+## 5. Main Resource: src/main/resources/data/orders.csv
 
-Tạo file UTF-8 không BOM:
+Create a UTF-8 file without BOM:
 
 ~~~csv
 order_id,amount,status
@@ -133,17 +133,17 @@ O-1003,49.25,PAID
 O-1004,231.00,PAID
 ~~~
 
-Hợp đồng:
+Contract:
 
-- Header phải đúng `order_id,amount,status`.
-- `order_id` không được rỗng.
-- `amount` parse thành `BigDecimal`, không âm và dùng dấu thập phân `.`.
-- `status` là `PAID` hoặc `PENDING`.
-- Dòng rỗng được bỏ qua; sai số cột hoặc sai dữ liệu gây `IOException` có số dòng.
-- Tệp được lưu UTF-8; không dựa vào encoding mặc định của hệ điều hành.
-- Không commit dữ liệu nhạy cảm hoặc secrets vào resources vì người nhận JAR có thể trích xuất chúng.
+- Header must match `order_id,amount,status`.
+- `order_id` must be non-blank.
+- `amount` parses as a non-negative `BigDecimal` using `.` as the decimal separator.
+- `status` is `PAID` or `PENDING`.
+- Blank lines are skipped; wrong column counts or malformed values throw `IOException` with the line number.
+- The file is saved as UTF-8; do not rely on the OS default encoding.
+- Never commit sensitive data or secrets into resources, because anyone receiving the JAR can extract them.
 
-## 6. Mã đầy đủ: src/main/java/lab/Main.java
+## 6. Complete Code: src/main/java/lab/Main.java
 
 ~~~java
 package lab;
@@ -159,11 +159,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/// Ứng dụng thực hành **Java 23**.
+/// **Java 23** practice application.
 ///
-/// - Đọc CSV từ *classpath*.
-/// - Kiểm tra schema.
-/// - Tính tổng bằng BigDecimal.
+/// - Reads CSV from the *classpath*.
+/// - Validates the schema.
+/// - Computes totals using BigDecimal.
 public final class Main {
 
     private Main() {
@@ -185,11 +185,11 @@ public final class Main {
         }
     }
 
-    /// Đọc resource UTF-8 từ gốc classpath.
+    /// Reads a UTF-8 resource from the classpath root.
     ///
-    /// @param resource tên tài nguyên bắt đầu bằng dấu gạch chéo
-    /// @return các đơn hàng đã được kiểm tra
-    /// @throws IOException nếu thiếu resource hoặc dữ liệu sai
+    /// @param resource resource path starting with a forward slash
+    /// @return validated orders
+    /// @throws IOException if the resource is missing or data is invalid
     static List<Order> readOrders(String resource) throws IOException {
         if (resource == null || !resource.startsWith("/")) {
             throw new IllegalArgumentException(
@@ -262,47 +262,47 @@ public final class Main {
 }
 ~~~
 
-### Những điểm cần hiểu
+### Key Points to Understand
 
-1. `package lab` quyết định tên class `lab.Main` và thư mục `lab/` trong output.
-2. `record` đã chuẩn từ Java 16, `BigDecimal` và `try-with-resources` là API ổn định.
-3. `Class.getResourceAsStream("/data/orders.csv")` tìm từ classpath root, không từ working directory.
-4. API trả `null` nếu thiếu resource; code chuyển thành `FileNotFoundException` dễ chẩn đoán.
-5. `StandardCharsets.UTF_8` chỉ định mã hóa file CSV; `javac -encoding UTF-8` chỉ định encoding source Java.
-6. Reader được đóng bởi try-with-resources dù parsing gặp ngoại lệ.
-7. `List.copyOf` trả danh sách không thay đổi để tránh làm hỏng dữ liệu sau parse.
-8. `///` là cú pháp Javadoc Markdown **đã chuẩn hóa từ Java 23** (JEP 467).
-9. Không có tính năng preview trong ví dụ, vì vậy không cần `--enable-preview`.
+1. `package lab` determines both the class name `lab.Main` and the `lab/` directory in the output.
+2. `record` has been standard since Java 16; `BigDecimal` and `try-with-resources` are stable APIs.
+3. `Class.getResourceAsStream("/data/orders.csv")` searches from the classpath root, not the working directory.
+4. The API returns `null` when a resource is missing; the code converts that into a diagnostic `FileNotFoundException`.
+5. `StandardCharsets.UTF_8` specifies the CSV file's encoding; `javac -encoding UTF-8` specifies the Java source file's encoding.
+6. The reader is closed by try-with-resources even if parsing throws an exception.
+7. `List.copyOf` returns an unmodifiable list to prevent post-parse mutation bugs.
+8. `///` is Markdown Javadoc syntax **standardized in Java 23** (JEP 467).
+9. No preview feature is used here, so `--enable-preview` is unnecessary.
 
-**Không xem parser này là hệ thống thanh toán.** Dữ liệu production cần thêm kiểm tra uniqueness, decimal scale/rounding, số lượng dòng tối đa, kiểm tra tiền tệ và chính sách dữ liệu sai.
+**Do not treat this parser as a production payment system.** Production data needs uniqueness checks, decimal scale/rounding rules, max row limits, currency validation, and error-handling policies.
 
-## 7. Tên resource và đường dẫn filesystem không giống nhau
+## 7. Resource Names and Filesystem Paths Are Not the Same
 
 ~~~text
-Trong repository:
+In the repository:
 src/main/resources/data/orders.csv
 
-Tên trên classpath:
+Name on the classpath:
 data/orders.csv
 
-Khi đọc qua Class:
+When reading via Class:
 Main.class.getResourceAsStream("/data/orders.csv")
 ~~~
 
-| Cách truy cập | Ý nghĩa |
+| Access Pattern | Meaning |
 |---|---|
-| `Main.class.getResourceAsStream("/data/orders.csv")` | Tìm từ classpath root |
-| `Main.class.getResourceAsStream("data/orders.csv")` | Tìm tương đối theo package: `lab/data/orders.csv` |
-| `new File("src/main/resources/data/orders.csv")` | Đọc đường dẫn tương đối **working directory**, không an toàn khi đóng JAR |
-| `Files.newBufferedReader(Path, UTF_8)` | Đọc file bên ngoài JAR |
+| `Main.class.getResourceAsStream("/data/orders.csv")` | Resolves from the classpath root |
+| `Main.class.getResourceAsStream("data/orders.csv")` | Resolves relative to the package: `lab/data/orders.csv` |
+| `new File("src/main/resources/data/orders.csv")` | Reads relative to the **working directory**; unsafe when packaged in a JAR |
+| `Files.newBufferedReader(Path, UTF_8)` | Reads an external file outside the JAR |
 
-Khi resource nằm trong JAR, URL của nó có thể bắt đầu bằng `jar:`. Không giả định `Path.of(url.toURI())` sẽ biến nó thành một file OS bình thường. **Đọc bằng InputStream** nếu đó là bundled resource.
+When a resource lives inside a JAR, its URL typically starts with `jar:`. Never assume `Path.of(url.toURI())` turns it into a normal OS file. **Read via `InputStream`** whenever it is a bundled resource.
 
-Trong **named module**, resource lookup chịu thêm quy tắc đóng gói module/encapsulation. Ví dụ này cố ý dùng **classpath (unnamed module)** để tập trung vào môi trường đầu tiên.
+In a **named module**, resource lookup is also subject to module encapsulation rules. This example intentionally uses the **classpath (unnamed module)** to keep the initial environment focused.
 
-## 8. Dữ liệu kiểm thử: src/test/resources/data/orders-small.csv
+## 8. Test Data: src/test/resources/data/orders-small.csv
 
-Tạo file:
+Create the file:
 
 ~~~csv
 order_id,amount,status
@@ -310,13 +310,13 @@ T-001,10.00,PAID
 T-002,2.50,PENDING
 ~~~
 
-Kết quả kỳ vọng: **2 bản ghi**, trong đó **1 PAID**, tổng PAID là **10.00**. Dữ liệu test khác resource sản phẩm để dễ phát hiện test classpath bị cấu hình sai.
+Expected totals: **2 records**, **1 PAID**, PAID total **10.00**. The test dataset intentionally differs from the main resource so a misconfigured test classpath stands out immediately.
 
-Không copy dữ liệu người dùng thật hoặc thông tin nhạy cảm vào fixture. Với hệ thống thật, bổ sung các fixture cho header sai, amount âm, status sai, BOM, Unicode và file quá lớn.
+Never copy real user data or sensitive information into test fixtures. In production systems, add fixtures covering malformed headers, negative amounts, invalid statuses, BOMs, Unicode, and oversized files.
 
-## 9. Mã test: src/test/java/lab/SmokeTest.java
+## 9. Test Code: src/test/java/lab/SmokeTest.java
 
-Đây là test độc lập dùng `main` và `AssertionError`, không cần JUnit:
+This is a standalone test using `main` and `AssertionError`, without needing JUnit:
 
 ~~~java
 package lab;
@@ -360,19 +360,19 @@ public final class SmokeTest {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 SMOKE TEST PASSED
 ~~~
 
-`Main.readOrders`, `Main.paidTotal` và `Main.Order` là package-private; test cùng `package lab` nên gọi được. Khi dự án mở rộng, có thể tách parser vào một service class và sử dụng testing framework.
+`Main.readOrders`, `Main.paidTotal`, and `Main.Order` are package-private, so tests in the same `package lab` can call them directly. As a project grows, extract the parser into a dedicated service class and adopt a testing framework.
 
-**Không dùng `assert` làm kiểm tra duy nhất** nếu không chắc bật JVM `-ea`. Từ khóa `assert` bị tắt mặc định; `throw new AssertionError` như ví dụ trên luôn thực hiện kiểm tra.
+**Do not rely solely on Java's `assert` keyword** unless you are certain `-ea` is enabled on the JVM. `assert` is disabled by default, whereas `throw new AssertionError` in the example above always runs.
 
-## 10. Lệnh build và chạy trên Bash/Linux/macOS
+## 10. Build and Run Commands on Bash/Linux/macOS
 
-Từ thư mục `java23-lab/`:
+From the `java23-lab/` directory:
 
 ~~~bash
 java --version
@@ -382,7 +382,7 @@ javac --help
 mkdir -p build/classes/main build/classes/test
 ~~~
 
-### Biên dịch production source
+### Compiling Production Source
 
 ~~~bash
 javac --release 23 -encoding UTF-8 \
@@ -390,15 +390,15 @@ javac --release 23 -encoding UTF-8 \
   src/main/java/lab/Main.java
 ~~~
 
-`javac -d` tạo class files theo package nhưng **không tự copy CSV** từ `src/main/resources`. Vì vậy lúc chạy phải thêm resource root vào classpath.
+`javac -d` writes class files into package folders, **but does not automatically copy CSV files** from `src/main/resources`. Therefore, you must add the resource root to the classpath when running.
 
-### Chạy ứng dụng
+### Running the Application
 
 ~~~bash
 java -cp "build/classes/main:src/main/resources" lab.Main
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 records=4
@@ -406,9 +406,9 @@ paid=3
 paid_total=405.75
 ~~~
 
-Dấu `:` dùng để phân tách classpath entries trên Linux/macOS.
+The colon `:` separates classpath entries on Linux/macOS.
 
-### Biên dịch và chạy smoke test
+### Compiling and Running the Smoke Test
 
 ~~~bash
 javac --release 23 -encoding UTF-8 \
@@ -420,11 +420,11 @@ java -cp "build/classes/test:build/classes/main:src/test/resources:src/main/reso
   lab.SmokeTest
 ~~~
 
-`src/test/resources` chỉ có trong test runtime classpath. Mỗi `Stream`, resource reader và file handler của chương trình có vòng đời riêng; không copy fixture vào main JAR.
+`src/test/resources` appears only on the test runtime classpath. Every `Stream`, resource reader, and file handle in the program has its own lifecycle; never copy test fixtures into the main JAR.
 
-## 11. Lệnh tương ứng trên Windows PowerShell
+## 11. Equivalent Commands on Windows PowerShell
 
-Trên Windows, classpath entries dùng dấu **`;`**, không dùng `:`.
+On Windows, classpath entries are separated by **`;`**, never `:`.
 
 ~~~powershell
 java --version
@@ -445,15 +445,15 @@ java -cp "build/classes/test;build/classes/main;src/test/resources;src/main/reso
 if ($LASTEXITCODE -ne 0) { throw "Smoke test failed" }
 ~~~
 
-Các lệnh viết một dòng để tránh lỗi cú pháp nối dòng của PowerShell. Phần `$LASTEXITCODE` kiểm tra exit status của công cụ Java bên ngoài shell; khi mã test ném `AssertionError`, lệnh sẽ trả nonzero để CI dừng.
+Commands are written on single lines to avoid PowerShell line-continuation syntax errors. Checking `$LASTEXITCODE` inspects the exit status of external Java tools; when the test throws `AssertionError`, the command exits non-zero so CI stops.
 
-## 12. Đóng gói executable JAR có tài nguyên
+## 12. Packaging an Executable JAR with Resources
 
-Khi chạy từ compiled class, ví dụ sử dụng `src/main/resources` trực tiếp trên classpath. Nhưng khi phát hành, ta cần một artifact chứa **cả bytecode lẫn dữ liệu mặc định** để không phụ thuộc source tree.
+When running compiled classes directly, the examples put `src/main/resources` on the classpath. When distributing an application, however, you need a single artifact holding **both bytecode and default data** so it no longer depends on the source tree.
 
-### 12.1. Tạo JAR
+### 12.1. Creating the JAR
 
-Trên Bash:
+On Bash:
 
 ~~~bash
 jar --create --file build/java23-lab.jar --main-class lab.Main \
@@ -461,32 +461,32 @@ jar --create --file build/java23-lab.jar --main-class lab.Main \
   -C src/main/resources .
 ~~~
 
-Trên PowerShell (một dòng):
+On PowerShell (single line):
 
 ~~~powershell
 jar --create --file build/java23-lab.jar --main-class lab.Main -C build/classes/main . -C src/main/resources .
 ~~~
 
-Các tùy chọn:
+Options explained:
 
-| Thành phần | Vai trò |
+| Option | Role |
 |---|---|
-| `--create` | Tạo JAR mới |
-| `--file build/java23-lab.jar` | Chọn đường dẫn output |
-| `--main-class lab.Main` | Tạo manifest với entry point |
-| `-C build/classes/main .` | Đưa toàn bộ compiled main classes vào JAR |
-| `-C src/main/resources .` | Đưa resources vào **gốc** archive |
-| Không có test path | Không đóng test classes/fixtures vào production JAR |
+| `--create` | Create a new JAR |
+| `--file build/java23-lab.jar` | Specify the output file path |
+| `--main-class lab.Main` | Generate manifest with the entry point |
+| `-C build/classes/main .` | Package all compiled main classes into the JAR |
+| `-C src/main/resources .` | Place resources at the **root** of the archive |
+| No test paths | Exclude test classes and fixtures from the production JAR |
 
-**Không đóng mỗi `Main.class`:** `Main.java` có nested record và enum, nên compiler còn tạo `Main$Order.class` và `Main$Status.class`. Đóng cả thư mục build/classes/main sẽ giữ đủ dependencies nội bộ.
+**Do not package only `Main.class`:** `Main.java` declares a nested record and enum, so the compiler also emits `Main$Order.class` and `Main$Status.class`. Packaging the entire `build/classes/main` tree preserves all internal class dependencies.
 
-### 12.2. Kiểm chứng archive
+### 12.2. Inspecting the Archive
 
 ~~~shell
 jar --list --file build/java23-lab.jar
 ~~~
 
-Các entry cần xuất hiện (thứ tự không nhất thiết giống):
+Expected entries (order may vary):
 
 ~~~text
 META-INF/
@@ -499,15 +499,15 @@ data/
 data/orders.csv
 ~~~
 
-**Không** mong đợi `data/orders-small.csv` hoặc `lab/SmokeTest.class` có trong production JAR. Nếu có, quy trình build đã đưa test input vào artifact sai phạm vi.
+**Do not** expect `data/orders-small.csv` or `lab/SmokeTest.class` inside the production JAR. If they appear, your build process included test inputs in the wrong artifact scope.
 
-### 12.3. Chạy sản phẩm
+### 12.3. Running the Packaged Artifact
 
 ~~~shell
 java -jar build/java23-lab.jar
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 records=4
@@ -515,49 +515,49 @@ paid=3
 paid_total=405.75
 ~~~
 
-Giờ chương trình đọc `data/orders.csv` **bên trong JAR** bằng `getResourceAsStream`. Không cần giữ `src/main/resources` khi copy JAR sang môi trường triển khai.
+The program now reads `data/orders.csv` **from inside the JAR** via `getResourceAsStream`. There is no need to copy `src/main/resources` to the deployment host alongside the JAR.
 
-### 12.4. Khác biệt giữa -jar và -cp
+### 12.4. Difference Between -jar and -cp
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 |---|---|
-| `java -cp "build/classes/main:src/main/resources" lab.Main` | Đọc classes/resources từ hai directories, trên Linux/macOS |
-| `java -cp "build/classes/main;src/main/resources" lab.Main` | Tương đương trên Windows |
-| `java -jar build/java23-lab.jar` | Launcher tìm entry point trong manifest JAR |
-| `java lab.Main` | Chỉ chạy được nếu default classpath tình cờ chứa `lab/Main.class` |
+| `java -cp "build/classes/main:src/main/resources" lab.Main` | Reads classes and resources from two directories on Linux/macOS |
+| `java -cp "build/classes/main;src/main/resources" lab.Main` | Equivalent command on Windows |
+| `java -jar build/java23-lab.jar` | Launcher reads the entry point from the JAR manifest |
+| `java lab.Main` | Works only if the default classpath happens to contain `lab/Main.class` |
 
-Khi dùng `-jar`, launcher dùng JAR đã chỉ định làm nguồn user classes; không giả định `java -cp helper.jar -jar app.jar` tự thêm dependency ngoài vào classpath của ứng dụng. Nếu dự án có thư viện ngoài, hãy dùng cơ chế distribution/manifest/build packaging phù hợp và kiểm thử JAR **thật**.
+When `-jar` is specified, the launcher treats that JAR as the source of user classes; do not assume `java -cp helper.jar -jar app.jar` automatically adds external dependencies to the classpath. If your project relies on third-party libraries, use proper distribution/manifest/build packaging and test the **real** JAR.
 
-## 13. Chạy từ working directory khác
+## 13. Running from a Different Working Directory
 
-Một lợi ích của bundled resource là **classpath lookup không phụ thuộc thư mục hiện tại**.
+A key benefit of bundled resources is that **classpath lookup does not depend on the current working directory**.
 
-Ví dụ thao tác từ thư mục khác (đường dẫn chỉ để minh họa):
+Example invocation from another directory (path is illustrative):
 
 ~~~text
 java -jar /home/developer/java23-lab/build/java23-lab.jar
 ~~~
 
-Chương trình vẫn đọc được `/data/orders.csv` trong archive. Nhưng file mà ứng dụng tự mở bằng `Path.of("orders.csv")` vẫn phụ thuộc working directory; không được đánh đồng hai kiểu truy cập.
+The program still finds `/data/orders.csv` inside the archive. By contrast, files opened via `Path.of("orders.csv")` still depend on the working directory; never conflate the two access modes.
 
-### Xử lý resource trùng tên
+### Handling Duplicate Resource Names
 
-Nếu hai classpath entries cùng chứa `data/orders.csv`, việc lookup có thể lấy phiên bản nằm **trước** trong thứ tự tìm kiếm. Giảm nguy cơ:
+If two classpath entries both contain `data/orders.csv`, lookup typically resolves the copy appearing **earlier** in the search order. Reduce collision risk:
 
-- Dùng namespace tách biệt như `data/orders.csv` và `fixtures/orders-small.csv`.
-- Không đưa `src/test/resources` vào production classpath.
-- Kiểm tra nội dung JAR bằng `jar --list`.
-- Khi chẩn đoán, có thể dùng `Main.class.getResource("/data/orders.csv")` để xác nhận URL đang trỏ tới đâu, nhưng không đưa URL/tên file nhạy cảm vào log công khai.
+- Use distinct namespaces such as `data/orders.csv` and `fixtures/orders-small.csv`.
+- Never place `src/test/resources` on the production classpath.
+- Inspect JAR contents with `jar --list`.
+- During diagnostics, `Main.class.getResource("/data/orders.csv")` reveals the resolved URL, though avoid logging sensitive file paths or URLs publicly.
 
-### Không thể ghi ngược vào tài nguyên trong JAR
+### JAR Resources Are Read-Only
 
-JAR resource nên được coi là **read-only input** tại runtime. Nếu nghiệp vụ cần ghi, cập nhật hoặc lưu trạng thái, dùng directory ngoài JAR, database hoặc object storage. Đừng lấy `src/main/resources` làm thư mục mutable để ghi khi deploy.
+Treat JAR resources as **read-only inputs** at runtime. If business logic must write, update, or persist state, use an external directory, database, or object storage. Never treat `src/main/resources` as a mutable write location in deployment.
 
-## 14. Đọc external file bằng Files, không bằng classpath
+## 14. Reading External Files with Files, Not the Classpath
 
-Nếu file CSV đến từ người vận hành hoặc được mount vào container, nó **không phải bundled resource**.
+If a CSV file comes from an operator or is mounted into a container, it is **not a bundled resource**.
 
-Ví dụ một đoạn mã đặt trong method nhận `String fileName`:
+Example snippet placed inside a method receiving `String fileName`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -575,20 +575,20 @@ try (BufferedReader reader =
 }
 ~~~
 
-Đoạn mã này **không biên dịch độc lập** khi đặt ngoài class/method; mục đích là minh họa cách đọc external input.
+This snippet **does not compile standalone** outside a class/method; it illustrates reading external input.
 
-| Dữ liệu | Dùng API | Đặc điểm |
+| Data Source | API to Use | Characteristics |
 |---|---|---|
-| Resource trong JAR | `Class.getResourceAsStream` | Đóng cùng ứng dụng, classpath name |
-| File trên OS | `Files.newBufferedReader(Path, UTF_8)` | Quyền OS, absolute/relative path |
-| Dữ liệu upload của user | Storage API có validation | Không được tin file name/contents |
-| Database/queue | Client/API chuyên dụng | Có connection, transaction và timeout |
+| Resource inside JAR | `Class.getResourceAsStream` | Bundled with app, classpath-relative name |
+| File on OS | `Files.newBufferedReader(Path, UTF_8)` | OS permissions, absolute/relative path |
+| User-uploaded data | Storage API with validation | Never trust supplied filename or contents |
+| Database/queue | Dedicated client/API | Connections, transactions, and timeouts |
 
-**Lưu ý bảo mật:** `Path.normalize()` không tự chặn symlink hoặc traversal ra ngoài thư mục cho phép. Với input không tin cậy cần giới hạn root path, xác thực quyền, đặt quotas và kiểm tra kiểu dữ liệu. Không đưa secrets, private keys, tokens hay thông tin cá nhân thật vào `src/main/resources` hoặc fixtures.
+**Security note:** `Path.normalize()` alone does not prevent symlink escapes or path traversal outside an allowed directory. For untrusted input, enforce a canonical root directory check, validate permissions, apply quotas, and validate content types. Never put secrets, private keys, tokens, or real PII into `src/main/resources` or fixtures.
 
-## 15. Source-file mode: hữu ích nhưng không thay thế project build
+## 15. Source-File Mode: Handy, Not a Replacement for Project Builds
 
-JDK cho phép chạy một file nguồn nhỏ trực tiếp. Tạo file `Hello.java`:
+The JDK lets you run a small single-file program directly. Create `Hello.java`:
 
 ~~~java
 public class Hello {
@@ -599,87 +599,87 @@ public class Hello {
 }
 ~~~
 
-Chạy:
+Run it:
 
 ~~~shell
 java Hello.java
 ~~~
 
-Đây là cách thử nhanh được hỗ trợ, không cần tự gọi `javac` trước. Tuy nhiên:
+This is a supported shortcut that avoids invoking `javac` manually first. However:
 
-- Cần phân biệt **source-file launch** với chạy compiled class `java lab.Main`.
-- Không suy ra source-file mode tự đóng gói resources/test fixtures hoặc xuất JAR.
-- Khi nhiều package, dependencies và annotation processors, quy trình build cần điều phối rõ.
-- Không mặc định `java src/main/java/lab/Main.java` tự thấy `src/main/resources` khi classpath chưa có root tài nguyên.
-- Các cải tiến mới của source-file mode ở JDK sau Java 23 không nên được áp vào giả định khi chạy JDK 23.
+- Distinguish **source-file launch** from running compiled classes via `java lab.Main`.
+- Do not assume source-file mode packages resources, test fixtures, or JARs.
+- With multiple packages, dependencies, and annotation processors, an explicit build pipeline is required.
+- Do not assume `java src/main/java/lab/Main.java` automatically includes `src/main/resources` on the classpath when no resource root is configured.
+- Do not project newer post-Java 23 source-file mode enhancements onto JDK 23 expectations.
 
-**Quy tắc:** `java Hello.java` phù hợp một ví dụ nhỏ; `javac -d` + `java -cp` + `jar` phù hợp bài tổ chức source/resources/test và artifact.
+**Rule:** `java Hello.java` fits small single-file experiments; `javac -d` + `java -cp` + `jar` fits organizing sources, resources, tests, and packaged artifacts.
 
-## 16. Javadoc Markdown: tính năng ổn định từ Java 23
+## 16. Markdown Javadoc: Stable Feature Since Java 23
 
-**JEP 467** đưa cú pháp bình luận tài liệu ba dấu gạch chéo vào công cụ Javadoc:
+**JEP 467** brought triple-slash documentation comments into the Javadoc tool:
 
 ~~~java
-/// Chuẩn hóa chuỗi theo **quy tắc đơn giản**.
+/// Normalizes a string using a **simple rule**.
 ///
-/// - Xóa khoảng trắng ở đầu.
-/// - Xóa khoảng trắng ở cuối.
+/// - Trims leading whitespace.
+/// - Trims trailing whitespace.
 ///
-/// @param value chuỗi cần chuẩn hóa
-/// @return chuỗi sau chuẩn hóa
+/// @param value the string to normalize
+/// @return the normalized string
 public static String normalize(String value) {
     return value.strip();
 }
 ~~~
 
-Đây là một method minh họa cần đặt trong class, không phải tệp chạy độc lập.
+This is an illustrative method to place inside a class, not a standalone executable file.
 
-Trong `Main.java`, các comment `///` được viết trước class và method. Dùng **JDK 23 trở lên** để render:
+In `Main.java`, `///` comments precede the class and method. Use **JDK 23 or newer** to render them:
 
 ~~~bash
 javadoc -encoding UTF-8 -d build/docs -sourcepath src/main/java lab
 ~~~
 
-PowerShell dùng cùng lệnh một dòng:
+PowerShell uses the same single-line command:
 
 ~~~powershell
 javadoc -encoding UTF-8 -d build/docs -sourcepath src/main/java lab
 ~~~
 
-Kết quả là HTML trong `build/docs`, **không phải classpath resource**. Javadoc Markdown hỗ trợ CommonMark trong documentation comments; đây không phải tính năng preview và không yêu cầu `--enable-preview`.
+The output is HTML in `build/docs`, **not a classpath resource**. Markdown Javadoc supports CommonMark inside documentation comments; it is not a preview feature and requires no `--enable-preview`.
 
-### Javadoc output không phải runtime resource
+### Javadoc Output Is Not a Runtime Resource
 
-| Loại | Ví dụ | Vai trò |
+| Item | Example | Role |
 |---|---|---|
-| Javadoc Markdown | `///` trong source | API docs |
-| README | `README.md` | Hướng dẫn dùng/build |
-| Generated docs | `build/docs` | HTML để xem/công bố |
-| Bundle resource | `src/main/resources/data/orders.csv` | File được app đọc khi chạy |
-| Test fixture | `src/test/resources/data/orders-small.csv` | Input cho test |
+| Markdown Javadoc | `///` in source | API documentation |
+| README | `README.md` | Usage/build guide |
+| Generated docs | `build/docs` | HTML for viewing/publishing |
+| Bundled resource | `src/main/resources/data/orders.csv` | File read by the app at runtime |
+| Test fixture | `src/test/resources/data/orders-small.csv` | Test input |
 
-Nếu dùng file `package-info.java` hoặc `doc-files/*.md` để mở rộng tài liệu package, phải theo quy tắc của Javadoc tool, không trộn nhầm vào runtime resources.
+When using `package-info.java` or `doc-files/*.md` to expand package documentation, follow Javadoc tool conventions and never mix them into runtime resources.
 
-### --release khác version của javadoc
+### --release Differs from javadoc Version
 
-`javac --release 23` giới hạn cú pháp/classfile/API Java 23 khi biên dịch. Nó **không tự thay thế** phiên bản `javadoc` dùng để render. Nếu một build chạy compiler JDK 25 và doclet cũ, kết quả tài liệu có thể khác kỳ vọng; hãy kiểm tra cả `javac --version` và `javadoc --version`.
+`javac --release 23` restricts syntax, classfiles, and APIs at compile time. It **does not change** the `javadoc` binary used to render documentation. If a build runs a JDK 25 compiler alongside an older doclet, documentation output can differ from expectations; verify both `javac --version` and `javadoc --version`.
 
-## 17. Maven và Gradle: tự động hóa khi dự án mở rộng
+## 17. Maven and Gradle: Automating as the Project Grows
 
-Các build tools thường sử dụng cấu trúc `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources` tương tự ví dụ.
+Build tools adopt the same `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources` conventions shown here.
 
-| Công việc | Làm bằng JDK thuần | Maven/Gradle |
+| Task | Pure JDK Commands | Maven/Gradle |
 |---|---|---|
-| Biên dịch | `javac --release -d` | Compiler plugin/task |
-| Sao chép resources | Thêm root vào classpath/JAR | Process resources |
-| Test | Tạo test classpath thủ công | Test framework/tasks |
-| Đóng gói JAR | `jar --create` | Packaging task/plugin |
+| Compile | `javac --release -d` | Compiler plugin/task |
+| Copy resources | Add roots to classpath/JAR | Process resources phase/task |
+| Test | Build test classpath manually | Test framework/tasks |
+| Package JAR | `jar --create` | Packaging task/plugin |
 | Javadoc | `javadoc -d` | Documentation task |
-| Dependencies | Tự khai báo classpath JARs | Dependency management |
+| Dependencies | Declare classpath JARs manually | Dependency management |
 
 ### Maven
 
-Một fragment trong `pom.xml`:
+A `pom.xml` snippet:
 
 ~~~xml
 <properties>
@@ -688,7 +688,7 @@ Một fragment trong `pom.xml`:
 </properties>
 ~~~
 
-Theo Maven Standard Directory Layout, resources được build lifecycle xử lý theo convention. Nhưng `mvn package` **không tự bảo đảm** JAR chứa tất cả transitive dependencies hoặc đã có manifest `Main-Class` để chạy bằng `java -jar`. Phải thiết lập packaging thích hợp rồi thử artifact thực tế.
+Under Maven's Standard Directory Layout, resources are processed by convention during the lifecycle. However, `mvn package` **does not automatically ensure** the JAR embeds transitive dependencies or a `Main-Class` manifest attribute for `java -jar`. Configure packaging plugins appropriately and test the resulting artifact.
 
 ### Gradle Kotlin DSL
 
@@ -709,22 +709,22 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ở đây **compiler toolchain JDK 25** biên dịch cho **Java 23**. `options.release` chọn language/API/class target, không quyết định JDK mà test/prod dùng để chạy. Nếu ứng dụng mới chỉ hỗ trợ JDK 25 LTS, có thể đặt target 25. Không giữ release 23 chỉ vì tên môn học.
+Here a **JDK 25 compiler toolchain** compiles for **Java 23**. `options.release` sets the language/API/class target, not the JDK used by tests or production. If a new application targets only JDK 25 LTS, set target 25 rather than keeping release 23 just because of the course module name.
 
-## 18. Tái lập môi trường: README và .gitignore
+## 18. Environment Reproducibility: README and .gitignore
 
-README nên nêu:
+The README should document:
 
-1. JDK tối thiểu, JDK compiler và cách kiểm tra versions.
-2. Cây thư mục source/resources/test và entry point `lab.Main`.
-3. Lệnh Bash/PowerShell để compile, main run, smoke test, JAR package.
-4. Kết quả kỳ vọng: `records=4`, `paid_total=405.75`, `SMOKE TEST PASSED`.
-5. Giới hạn parser CSV và cách đặt resource paths.
-6. Quy tắc không đưa secrets/production data vào JAR.
-7. Cách kiểm tra archive entries, Javadoc và runtime version.
-8. Lưu ý Java 23 Javadoc Markdown là **final**, không bật preview.
+1. Minimum JDK, compiler JDK, and how to check versions.
+2. Source/resource/test layout and entry point `lab.Main`.
+3. Bash/PowerShell commands to compile, run main, run smoke test, and package the JAR.
+4. Expected outputs: `records=4`, `paid_total=405.75`, `SMOKE TEST PASSED`.
+5. CSV parser limitations and resource path conventions.
+6. Policy against placing secrets or production data into JARs.
+7. How to inspect archive entries, Javadoc, and runtime versions.
+8. Reminder that Java 23 Markdown Javadoc is **final** and needs no preview flag.
 
-Gợi ý `.gitignore`:
+Suggested `.gitignore`:
 
 ~~~gitignore
 /build/
@@ -735,9 +735,9 @@ Gợi ý `.gitignore`:
 .DS_Store
 ~~~
 
-**Không ignore `src/main/resources` hoặc `src/test/resources`**: chúng chứa inputs cần version-control để mọi máy và CI có cùng dữ liệu thử nghiệm. Tránh xóa nhầm source khi dọn build output: xác minh working directory và phạm vi xóa, hoặc dùng task `clean` của build tool.
+**Never ignore `src/main/resources` or `src/test/resources`**: they contain version-controlled inputs required so every machine and CI runner shares identical test data. Avoid accidentally deleting sources when cleaning build outputs: verify your working directory and target paths, or use the build tool's `clean` task.
 
-## 19. Ma trận kiểm tra tương thích Java 23–27
+## 19. Java 23–27 Compatibility Verification Matrix
 
 ~~~shell
 java --version
@@ -746,13 +746,13 @@ javac --help
 javap -verbose build/classes/main/lab/Main.class
 ~~~
 
-Khi biên dịch bằng `--release 23`, metadata của `Main.class` phải có:
+When compiled with `--release 23`, `Main.class` metadata must show:
 
 ~~~text
 major version: 67
 ~~~
 
-| Java target | Class-file major |
+| Java Target | Class-File Major |
 |---|---:|
 | Java 17 | 61 |
 | Java 21 | 65 |
@@ -761,107 +761,107 @@ major version: 67
 | Java 25 | 69 |
 | Java 27 | 71 |
 
-**Điều `--release` làm:** giới hạn ngôn ngữ, classfile và Java platform API mà source được phép dùng. **Điều nó không làm:** tự bảo đảm các dependencies bên thứ ba, JNI/native libraries, runtime images, reflection và security providers hoạt động trên JDK tối thiểu.
+**What `--release` does:** constrains the syntax, class-file target, and Java platform APIs available to source code. **What it does not do:** automatically guarantee third-party dependencies, JNI/native libraries, custom runtime images, reflection, or security providers work on the minimum JDK.
 
-Một dự án phải chạy trên JDK 21 thì nên đặt `--release 21`; nếu chỉ chạy trên JDK 25 hoặc 27, chọn tương ứng với compatibility floor thật sự. Khi hướng tới triển khai production năm 2026, tránh cam kết hỗ trợ JDK 23 nếu không còn khả năng cập nhật và kiểm thử phiên bản đó.
+A project required to run on JDK 21 should set `--release 21`; if targeting only JDK 25 or 27, match the true compatibility floor. For production deployments in 2026, avoid committing to JDK 23 support if you cannot patch and test that release.
 
-## 20. CI: từ source đến artifact có thể kiểm chứng
+## 20. CI: From Source to Verifiable Artifact
 
 ~~~mermaid
 flowchart TD
-    A["Checkout đúng commit"] --> B["Chọn và kiểm tra JDK"]
+    A["Checkout exact commit"] --> B["Select and verify JDK"]
     B --> C["Compile main --release 23"]
     C --> D["Run main + resource root"]
     D --> E["Compile/run SmokeTest + fixture"]
-    E --> F["Đóng JAR có main resources"]
-    F --> G["jar --list và java -jar"]
-    G --> H["Kiểm exit code, output, artifact"]
-    H --> I["Test trên runtime đã cam kết hỗ trợ"]
-    I --> J["Publish nếu tất cả gate đạt"]
+    E --> F["Package JAR with main resources"]
+    F --> G["jar --list and java -jar"]
+    G --> H["Check exit code, output, artifact"]
+    H --> I["Test on committed supported runtimes"]
+    I --> J["Publish if all gates pass"]
 ~~~
 
-| Gate | Điều phải xác nhận |
+| Gate | What Must Be Verified |
 |---|---|
-| Compilation | `javac --release 23` thành công và class-file major phù hợp |
-| Main smoke | Output `records=4`, `paid=3`, `paid_total=405.75` |
-| Test smoke | `SMOKE TEST PASSED`; thiếu resource bị phát hiện |
-| Packaging | Manifest có main class, `data/orders.csv` tồn tại trong JAR |
-| Test isolation | `orders-small.csv` và `SmokeTest.class` không nằm trong JAR sản phẩm |
-| Artifact smoke | `java -jar` chạy tốt khi không có source tree |
-| Runtime compatibility | Artifact và dependencies chạy được trên các JDK thật sự hỗ trợ |
-| Security | Không đóng secrets, PII, logs nhạy cảm hoặc test credentials trong archive |
+| Compilation | `javac --release 23` succeeds and class-file major matches |
+| Main smoke | Outputs `records=4`, `paid=3`, `paid_total=405.75` |
+| Test smoke | `SMOKE TEST PASSED`; missing resource is detected |
+| Packaging | Manifest has main class; `data/orders.csv` exists inside JAR |
+| Test isolation | `orders-small.csv` and `SmokeTest.class` are absent from the production JAR |
+| Artifact smoke | `java -jar` succeeds without access to the source tree |
+| Runtime compatibility | Artifact and dependencies run cleanly on every supported JDK |
+| Security | No secrets, PII, sensitive logs, or test credentials inside the archive |
 
-**Không chỉ chạy `java -cp` rồi tuyên bố JAR đúng.** Lỗi resource bị bỏ sót thường chỉ xuất hiện ở `java -jar`, vì IDE và lệnh phát triển đã thêm `src/main/resources` vào classpath.
+**Never run only `java -cp` and declare the JAR valid.** Omitted resources frequently show up only under `java -jar`, because IDEs and dev commands add `src/main/resources` to the classpath directly.
 
-Khi lưu báo cáo CI, ghi **JDK vendor/build**, OS, architecture, target `--release`, checksum/provenance của artifact, test status. Không in toàn bộ environment nếu có token hoặc mật khẩu.
+In CI reports, log the **JDK vendor/build**, OS, architecture, `--release` target, artifact checksum/provenance, and test status. Never dump the full environment if tokens or passwords are present.
 
-## 21. Troubleshooting thường gặp
+## 21. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `error: release version 23 not supported` | Compiler cũ hơn Java 23 hoặc không hỗ trợ target | Dùng `javac --version` và `javac --help` để chọn toolchain |
-| `Could not find or load main class lab.Main` | Sai classpath, package hoặc chưa compile | Dùng `-d` và tên đầy đủ `lab.Main` |
-| `ClassNotFoundException` | Class hoặc dependency không có trên classpath | Kiểm directory/JAR và command |
-| `Missing classpath resource: /data/orders.csv` | Bỏ quên root `src/main/resources` | Thêm root vào classpath hoặc đóng resource vào JAR |
-| Main chạy ở IDE nhưng JAR lỗi | IDE tự thêm resource path, JAR không chứa file | Chạy `jar --list`, sửa lệnh `-C` |
-| `no main manifest attribute` | JAR thiếu entry point | Tạo bằng `--main-class lab.Main` |
-| `NoClassDefFoundError: Main$Order` | JAR thiếu nested record class | Đóng toàn bộ `build/classes/main` |
-| Test không tìm thấy `orders-small.csv` | Thiếu test resource root trên classpath | Thêm `src/test/resources` |
-| CSV header không hợp lệ dù nhìn giống nhau | BOM, encoding hoặc whitespace ẩn | Dùng UTF-8 không BOM và schema chính xác |
-| `Invalid CSV data at line ...` | Amount/status không đúng hợp đồng | Kiểm row được báo, sửa fixture hoặc parser |
-| `NoSuchMethodError` khi chạy bản JDK thấp | API/dependency không tương thích runtime | Kiểm `--release` và dependencies |
-| `UnsupportedClassVersionError` | Bytecode mới hơn JVM | Biên dịch target thấp hơn hoặc nâng JVM |
-| Dấu `:` trong classpath Windows | Separator sai hệ điều hành | Dùng dấu `;` |
-| Dấu `;` trong classpath Unix | Separator sai hệ điều hành | Dùng dấu `:` |
-| Resource bị đọc nhầm bản | Các classpath entries có file cùng tên | Tránh collisions, kiểm URL lookup |
-| `javadoc` không hiểu `///` | Javadoc tool quá cũ | Dùng JDK 23+ |
-| File hoạt động local nhưng lỗi server | Dùng đường dẫn tương đối tới `src` | Dùng classpath resource hoặc external file được cấu hình đúng |
-| Dữ liệu trong JAR không thay đổi | JAR resource là bản đóng gói bất biến | Dùng external storage cho dữ liệu mutable |
+| `error: release version 23 not supported` | Compiler older than Java 23 or lacks target support | Check `javac --version` and `javac --help`; pick a suitable toolchain |
+| `Could not find or load main class lab.Main` | Wrong classpath, package, or uncompiled | Use `-d` and the fully qualified name `lab.Main` |
+| `ClassNotFoundException` | Class or dependency missing from classpath | Verify directories/JARs and command flags |
+| `Missing classpath resource: /data/orders.csv` | Omitted `src/main/resources` root | Add resource root to classpath or package into JAR |
+| Main works in IDE, fails in JAR | IDE adds resource path automatically; JAR missed file | Inspect with `jar --list`; fix `-C` option |
+| `no main manifest attribute` | JAR lacks an entry point | Package with `--main-class lab.Main` |
+| `NoClassDefFoundError: Main$Order` | JAR missing nested record class | Package the entire `build/classes/main` directory |
+| Test cannot find `orders-small.csv` | Missing test resource root on test classpath | Add `src/test/resources` |
+| CSV header invalid despite looking right | BOM, encoding mismatch, or hidden whitespace | Save as UTF-8 without BOM matching the exact schema |
+| `Invalid CSV data at line ...` | Amount or status violates contract | Inspect reported line; fix fixture or parser |
+| `NoSuchMethodError` on older JDK | API/dependency incompatible with runtime | Check `--release` and dependencies |
+| `UnsupportedClassVersionError` | Bytecode newer than JVM | Compile for a lower target or upgrade the JVM |
+| Colon `:` in Windows classpath | Wrong OS separator | Use semicolon `;` |
+| Semicolon `;` in Unix classpath | Wrong OS separator | Use colon `:` |
+| Wrong version of resource loaded | Multiple classpath entries share the same resource name | Avoid collisions; inspect lookup URL |
+| `javadoc` fails to parse `///` | `javadoc` tool is too old | Use JDK 23+ |
+| Works locally, fails on server | Relative path into `src` used | Use classpath resource or properly configured external file |
+| Data inside JAR cannot be updated | Bundled JAR resources are immutable | Use external storage for mutable data |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-1. **Tái tạo cây thư mục** ở mục 3 và giải thích vì sao main/test resources tách biệt.
-2. **Đổi package** `lab` thành `demo.orders`, sửa đường dẫn và tên class khi chạy.
-3. **Thay đổi dataset:** thêm một đơn `PAID`, tính lại số lượng/tổng trước khi chạy.
-4. **Kiểm schema:** cố ý đổi header CSV, đọc lỗi và trả về thông báo dễ hiểu.
-5. **Validation:** thêm amount âm, status lạ và dòng thiếu cột; test số dòng báo lỗi.
-6. **Unicode:** dùng ID có ký tự tiếng Việt, lưu UTF-8 và giải thích sự khác biệt giữa source/data encodings.
-7. **Classpath:** chạy main thiếu resource root; xác định tại sao class vẫn load được mà CSV không tìm thấy.
-8. **Cross-OS:** viết lệnh `java -cp` đúng trên Bash và PowerShell.
-9. **Test fixture:** tăng dữ liệu `orders-small.csv`, sửa assertions và tránh dùng dữ liệu thật.
-10. **Đóng gói:** tạo JAR thiếu main resources, chạy lỗi rồi sửa và xác nhận `data/orders.csv`.
-11. **Nested class:** kiểm `Main$Order.class` và `Main$Status.class` có trong JAR.
-12. **Không đóng test:** chứng minh `orders-small.csv` và `SmokeTest.class` không xuất hiện trong production archive.
-13. **Đổi working directory:** chạy JAR bằng absolute path, giải thích vì sao resource lookup vẫn đúng.
-14. **Resource collision:** tạo hai resource trùng path trong test và mô tả nguy cơ classpath order.
-15. **Javadoc:** thêm một comment `///` Markdown, sinh HTML bằng `javadoc` JDK 23+.
-16. **Source-file mode:** chạy `java Hello.java`, so với quy trình compile + package.
-17. **External input:** viết method đọc `Path` có giới hạn allowed root và encoding UTF-8.
-18. **Maven:** dùng `maven.compiler.release=23` để tái lập structure và kiểm output resources.
-19. **Gradle:** chọn JDK toolchain hiện hành và `options.release=23`, chứng minh compile target khác runtime.
-20. **Classfile:** dùng `javap -verbose` xác minh major 67 của Java 23.
-21. **CI:** tạo pipeline kiểm compile, main, test, JAR contents và chạy artifact độc lập.
-22. **Bảo mật:** phân tích vì sao không commit secrets/PII và vì sao `Path.normalize()` chưa đủ để chặn symlink traversal.
-23. **Tính cập nhật:** phân loại Javadoc Markdown (final từ 23) và các Java 23 preview features; giải thích vì sao bài này không cần `--enable-preview`.
+1. **Recreate the directory tree** from Section 3 and explain why main and test resources are kept separate.
+2. **Rename package** `lab` to `demo.orders`, updating directory paths and the runtime class name.
+3. **Modify dataset:** add another `PAID` order and calculate the expected count and total before running.
+4. **Schema check:** deliberately alter the CSV header, observe the error, and confirm a clear diagnostic is returned.
+5. **Validation:** add a negative amount, an unknown status, and a short row; verify reported line numbers.
+6. **Unicode:** use an ID with Vietnamese characters, save as UTF-8, and explain the difference between source and data encodings.
+7. **Classpath:** run Main without the resource root; explain why the class loads while the CSV cannot be found.
+8. **Cross-OS:** write valid `java -cp` commands for both Bash and PowerShell.
+9. **Test fixture:** expand `orders-small.csv`, update assertions, and avoid real user data.
+10. **Packaging:** build a JAR omitting main resources, observe the failure, then fix it and confirm `data/orders.csv`.
+11. **Nested classes:** verify `Main$Order.class` and `Main$Status.class` are inside the JAR.
+12. **Exclude tests:** prove `orders-small.csv` and `SmokeTest.class` do not appear in the production archive.
+13. **Change working directory:** run the JAR by absolute path from another folder and explain why resource lookup still works.
+14. **Resource collision:** place two colliding resources on the test classpath and describe the classpath-order risk.
+15. **Javadoc:** add a `///` Markdown comment and generate HTML with JDK 23+ `javadoc`.
+16. **Source-file mode:** run `java Hello.java` and compare it against the compile + package workflow.
+17. **External input:** write a method reading a `Path` that enforces an allowed root directory and UTF-8 encoding.
+18. **Maven:** configure `maven.compiler.release=23` to mirror the structure and inspect packaged resources.
+19. **Gradle:** use a current JDK toolchain with `options.release=23` and explain why compile target differs from runtime.
+20. **Classfile:** use `javap -verbose` to verify Java 23's major 67.
+21. **CI:** build a pipeline checking compile, main run, test run, JAR contents, and standalone artifact execution.
+22. **Security:** analyze why secrets/PII must never be committed and why `Path.normalize()` alone does not block symlink traversal.
+23. **Currency:** classify Markdown Javadoc (final since 23) versus Java 23 preview features, and explain why this lesson needs no `--enable-preview`.
 
-**Tiêu chí hoàn thành:** Bạn có một dự án Java 23 tách source/resources/fixtures, biên dịch bằng `--release 23`, chạy đúng ở `java -cp` và `java -jar`, kiểm tra JAR chỉ chứa main classes/resources, xác minh kết quả fixture và hiểu Javadoc Markdown là tính năng đã ổn định.
+**Completion criteria:** You have a Java 23 project separating sources, resources, and fixtures, compiled with `--release 23`, running cleanly via both `java -cp` and `java -jar`, with a verified JAR containing only main classes/resources, passing fixture checks, and clear understanding that Markdown Javadoc is a stable feature.
 
-## 23. Tài liệu tham khảo chính thức và còn giá trị
+## 23. Official and Valuable References
 
 1. Oracle, [`javac` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release`, `-d`, `--class-path`.
-2. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — công cụ vẫn hỗ trợ biên dịch cho các release trước theo giới hạn compiler.
-3. Oracle, [`java` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — `-cp`, `-jar` và source-file mode.
-4. Oracle, [`java` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — classpath separator theo OS và launcher.
-5. Oracle, [`jar` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/jar.html) — `--create`, `--main-class`, `--list` và `-C`.
-6. Oracle, [`Class.getResourceAsStream` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Class.html) — resource lookup tương đối/tuyệt đối.
-7. Oracle, [`Module.getResourceAsStream` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Module.html) — giới hạn resource khi dùng named modules.
-8. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — Javadoc Markdown final từ JDK 23.
-9. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — cú pháp `///` và CommonMark.
-10. Oracle, [`javadoc` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — sinh HTML API docs.
-11. Apache Maven, [Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout) — cấu trúc `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources`.
-12. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — nguyên lý `--release`.
-13. Oracle, [`BigDecimal` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/math/BigDecimal.html) — số học thập phân.
-14. Oracle, [`Files` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/nio/file/Files.html) — đọc external files với encoding rõ.
-15. Oracle, [`javap` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javap.html) — kiểm class-file version.
+2. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — compiler still supports compiling for earlier releases within compiler limits.
+3. Oracle, [`java` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — `-cp`, `-jar`, and source-file mode.
+4. Oracle, [`java` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — OS-specific classpath separators and launcher.
+5. Oracle, [`jar` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/jar.html) — `--create`, `--main-class`, `--list`, and `-C`.
+6. Oracle, [`Class.getResourceAsStream` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Class.html) — relative and absolute resource lookup.
+7. Oracle, [`Module.getResourceAsStream` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Module.html) — resource encapsulation rules in named modules.
+8. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — Markdown Javadoc final since JDK 23.
+9. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — `///` syntax and CommonMark.
+10. Oracle, [`javadoc` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — generating HTML API docs.
+11. Apache Maven, [Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout) — `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources` layout.
+12. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — design of `--release`.
+13. Oracle, [`BigDecimal` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/math/BigDecimal.html) — exact decimal arithmetic.
+14. Oracle, [`Files` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/nio/file/Files.html) — reading external files with explicit encoding.
+15. Oracle, [`javap` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javap.html) — checking class-file version.
 
-> **Ghi nhớ:** Java source nằm ở `src/main/java`; resource cần chạy ở `src/main/resources`; tests/fixtures ở `src/test/java` và `src/test/resources`. `javac -d` **chỉ tạo class files**, không tự sao chép CSV. Khi chạy phải có **classes root và resource root** trên classpath, hoặc đóng cả hai vào executable JAR bằng `jar -C`. `Class.getResourceAsStream` giúp đọc tài nguyên ngay cả khi đã đóng trong JAR. **Javadoc Markdown kiểu `///` là tính năng chuẩn từ Java 23**, vẫn áp dụng trên JDK hiện hành.
+> **Remember:** Java sources live in `src/main/java`; runtime resources in `src/main/resources`; tests and fixtures in `src/test/java` and `src/test/resources`. `javac -d` **creates only class files** and does not copy CSV files automatically. When running, include **both the classes root and resource root** on the classpath, or package both into an executable JAR via `jar -C`. `Class.getResourceAsStream` reads bundled resources even from inside a JAR. **`///` Markdown Javadoc is a standard feature since Java 23** and remains applicable on modern JDKs.

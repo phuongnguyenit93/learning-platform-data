@@ -1,20 +1,20 @@
-# Mã nguồn, package và tài nguyên bên trong một mô-đun
+# Source Code, Packages, and Resources Inside a Module
 
-Trong JPMS (Java Platform Module System), một mô-đun có thể chứa nhiều package, các lớp Java và những tài nguyên đi kèm như tệp cấu hình, mẫu hoặc dữ liệu tĩnh. Mô-đun là đơn vị đóng gói và kiểm soát phụ thuộc; package là đơn vị tổ chức tên và phạm vi truy cập trong mã nguồn; tài nguyên là dữ liệu được đóng gói cùng mô-đun. Hiểu rõ ba phần này giúp thiết kế API công khai gọn, giữ phần triển khai nội bộ được đóng kín và đọc tài nguyên ổn định khi ứng dụng chạy từ mô-đun hoặc JAR.
+In JPMS (Java Platform Module System), a module can contain multiple packages, Java classes, and accompanying resources such as configuration files, templates, or static data. A module is the unit of packaging and dependency control; a package is the unit of name organization and access scope in source code; resources are data packaged alongside the module. Understanding these three parts helps design clean public APIs, keep internal implementations encapsulated, and read resources reliably when the application runs from exploded modules or JARs.
 
-## 1. Ba thành phần bên trong mô-đun
+## 1. Three Components Inside a Module
 
-- **Mã nguồn Java** là các tệp `.java` khai báo class, interface, enum, record và các kiểu khác. Mỗi tệp thường khai báo package ở đầu tệp.
-- **Package** gom các kiểu có liên quan vào một không gian tên. Package giúp tránh trùng tên, tổ chức mã và áp dụng quyền truy cập ở mức package.
-- **Tài nguyên** là tệp không phải mã Java, ví dụ `properties`, `json`, `xml`, mẫu HTML hoặc dữ liệu văn bản. Tài nguyên được lưu theo đường dẫn bên trong mô-đun và có thể được đóng gói vào đầu ra build hoặc JAR.
+- **Java source code** consists of `.java` files declaring classes, interfaces, enums, records, and other types. Each file typically declares a package at the top.
+- **Packages** group related types into a namespace. Packages help avoid name collisions, organize code, and apply package-level access control.
+- **Resources** are non-Java files, such as `properties`, `json`, `xml`, HTML templates, or text data. Resources are stored by path inside the module and can be packaged into the build output or JAR.
 
-Mỗi named module có một mô tả mô-đun ở `module-info.java`. Tệp này khai báo tên mô-đun và các quan hệ cần thiết như `requires`, `exports`, `opens`, `uses` hoặc `provides`. Nó không chứa class nghiệp vụ và không có khai báo package như tệp Java thông thường.
+Each named module has a module descriptor in `module-info.java`. This file declares the module name and required relationships such as `requires`, `exports`, `opens`, `uses`, or `provides`. It contains no business classes and has no `package` declaration like a regular Java file.
 
-Một mô-đun có thể chứa nhiều package. Tên package thường dùng tiền tố theo tên miền đảo ngược, chẳng hạn `com.example.greetings.api`, nhưng tên package và tên mô-đun là hai định danh riêng. Việc dùng cùng tiền tố giúp người đọc nhận ra các package thuộc cùng một mô-đun; JPMS không yêu cầu chúng phải giống nhau.
+A module can contain multiple packages. Package names typically use a reverse-domain prefix, such as `com.example.greetings.api`, but package names and module names are two separate identifiers. Using the same prefix helps readers recognize packages belonging to the same module; JPMS does not require them to match.
 
-## 2. Cấu trúc mã nguồn và vị trí của module-info.java
+## 2. Source Structure and the Location of module-info.java
 
-Với cấu trúc nguồn thường dùng trong Maven hoặc Gradle, một mô-đun có thể được tổ chức như sau:
+With the source layout commonly used in Maven or Gradle, a module can be organized as follows:
 
 ```text
 greetings/
@@ -40,29 +40,29 @@ greetings/
                             └── banner.txt
 ```
 
-Trong cấu trúc này:
+In this layout:
 
-- `module-info.java` nằm ở gốc source root `src/main/java`, cùng cấp với thư mục package `com`.
-- Đường dẫn thư mục thường phản ánh tên package. Ví dụ, `com/example/greetings/api/GreetingService.java` khai báo `package com.example.greetings.api;`.
-- `api` chứa các kiểu mà mô-đun muốn cung cấp cho mô-đun khác.
-- `internal` chứa chi tiết triển khai chỉ cần dùng bên trong mô-đun.
-- `app` chứa điểm khởi chạy hoặc phần điều phối của ví dụ.
-- `src/main/resources` chứa dữ liệu không phải mã Java. Khi build, công cụ build sao chép các tệp này vào đầu ra của mô-đun và giữ nguyên đường dẫn tương đối.
+- `module-info.java` sits at the root of the source root `src/main/java`, alongside the `com` package directory.
+- Directory paths usually mirror package names. For example, `com/example/greetings/api/GreetingService.java` declares `package com.example.greetings.api;`.
+- `api` contains types the module wants to provide to other modules.
+- `internal` contains implementation details needed only within the module.
+- `app` contains the entry point or orchestration part of the example.
+- `src/main/resources` contains non-Java data. During a build, the build tool copies these files to the module's output while preserving relative paths.
 
-Cấu trúc thư mục là quy ước của công cụ build và cách tổ chức dự án. Điều quan trọng đối với JPMS là các tệp Java được biên dịch thành một mô-đun có descriptor hợp lệ và các package được khai báo đúng. Tên thư mục không tự tạo ra package; câu lệnh `package` trong mã nguồn mới xác định tên package của kiểu.
+Directory structure is a convention of build tools and project organization. What matters to JPMS is that Java files are compiled into a module with a valid descriptor and properly declared packages. Directory names do not automatically create packages; the `package` statement in source code determines a type's package name.
 
-Một named module cần dùng package có tên. Không đặt class của mô-đun trong default package (package không có tên), vì kiểu trong default package không phù hợp với cấu trúc mô-đun có tên. Tên package phân biệt chữ hoa và chữ thường; hãy giữ cách viết nhất quán giữa khai báo, import và đường dẫn tài nguyên.
+A named module must use named packages. Do not place module classes in the default package (unnamed package), because types in the default package do not fit a named module structure. Package names are case-sensitive; keep spelling consistent across declarations, imports, and resource paths.
 
-## 3. Package và ranh giới API của mô-đun
+## 3. Packages and Module API Boundaries
 
-Package và mô-đun kiểm soát hai lớp truy cập khác nhau:
+Packages and modules control two different layers of access:
 
-1. Quy tắc truy cập của Java quyết định mã nào có thể dùng kiểu hoặc thành viên: `public`, `protected`, package-private và `private`.
-2. JPMS quyết định package nào của mô-đun được phép truy cập từ mô-đun khác thông qua `exports` hoặc được mở cho reflection thông qua `opens`.
+1. Java access rules determine which code can use a type or member: `public`, `protected`, package-private, and `private`.
+2. JPMS determines which packages of a module may be accessed from other modules via `exports` or opened for reflection via `opens`.
 
-Một kiểu `public` không tự động trở thành API của toàn ứng dụng. Nếu package chứa kiểu đó không được mô-đun xuất ra, mô-đun khác không thể sử dụng kiểu ấy qua ranh giới JPMS. Ngược lại, mã ở bên trong cùng mô-đun vẫn có thể dùng package nội bộ theo các quy tắc truy cập Java thông thường.
+A `public` type does not automatically become an application-wide API. If the package containing that type is not exported by the module, other modules cannot use that type across the JPMS boundary. Conversely, code inside the same module can still use internal packages under normal Java access rules.
 
-Ví dụ descriptor chỉ xuất package API:
+Example descriptor exporting only the API package:
 
 ```java
 module com.example.greetings {
@@ -70,9 +70,9 @@ module com.example.greetings {
 }
 ```
 
-Khai báo trên cho phép mô-đun khác đọc và sử dụng các kiểu `public` trong `com.example.greetings.api`, với điều kiện mô-đun tiêu thụ có khai báo phụ thuộc phù hợp. Package `com.example.greetings.internal` không được xuất nên phần triển khai trong đó không trở thành API công khai.
+The declaration above allows other modules to read and use `public` types in `com.example.greetings.api`, provided the consuming module declares the appropriate dependency. The `com.example.greetings.internal` package is not exported, so the implementation inside it does not become part of the public API.
 
-Mô-đun tiêu thụ có thể khai báo:
+A consuming module can declare:
 
 ```java
 module com.example.client {
@@ -80,9 +80,9 @@ module com.example.client {
 }
 ```
 
-Sau đó mã của client có thể import `com.example.greetings.api.GreetingService` hoặc `GreetingServices`. Client không thể import `com.example.greetings.internal.DefaultGreetingService` chỉ vì class triển khai được khai báo `public`; package `internal` chưa được xuất.
+Client code can then import `com.example.greetings.api.GreetingService` or `GreetingServices`. The client cannot import `com.example.greetings.internal.DefaultGreetingService` simply because the implementation class is declared `public`; the `internal` package has not been exported.
 
-Có thể dùng qualified export khi chỉ một số mô-đun được phép dùng API:
+A qualified export can be used when only specific modules are allowed to use an API:
 
 ```java
 module com.example.greetings {
@@ -90,21 +90,21 @@ module com.example.greetings {
 }
 ```
 
-Khi đó package được xuất có giới hạn cho mô-đun được nêu tên. Chỉ dùng cách này khi danh sách mô-đun tiêu thụ là một phần có chủ đích của thiết kế.
+The exported package is then restricted to the named module. Use this only when the list of consuming modules is an intentional part of the design.
 
-Một số nguyên tắc tổ chức package:
+Some principles for organizing packages:
 
-- Chỉ xuất những package tạo thành hợp đồng mà mô-đun cam kết hỗ trợ.
-- Để class triển khai, helper và chi tiết nội bộ trong package không xuất.
-- Không coi package con là package tự động được xuất. `exports com.example.greetings.api;` không xuất `com.example.greetings.api.internal`.
-- Không để nhiều named module cùng sở hữu một package name trong cùng cấu hình mô-đun. Split package gây xung đột khi phân giải mô-đun và làm ranh giới sở hữu package khó hiểu.
-- Giữ package theo trách nhiệm và API ổn định; không tạo package chỉ để chia nhỏ thư mục một cách hình thức.
+- Export only packages that form the contract the module commits to support.
+- Keep implementation classes, helpers, and internal details in unexported packages.
+- Do not assume subpackages are automatically exported. `exports com.example.greetings.api;` does not export `com.example.greetings.api.internal`.
+- Do not let multiple named modules own the same package name in the same module configuration. Split packages cause conflicts during module resolution and obscure package ownership boundaries.
+- Organize packages around stable responsibilities and APIs; do not create packages just to subdivide directories formally.
 
-## 4. Ví dụ hoàn chỉnh: API, triển khai nội bộ và tài nguyên
+## 4. Complete Example: API, Internal Implementation, and Resources
 
-Ví dụ sau tạo một named module `com.example.greetings`. Mô-đun xuất package API, giữ class triển khai trong package nội bộ và đọc một tệp văn bản được đóng gói cùng mô-đun.
+The following example creates a named module `com.example.greetings`. The module exports an API package, keeps the implementation class in an internal package, and reads a text file packaged with the module.
 
-Cấu trúc tệp cần có:
+Required file structure:
 
 ```text
 src/main/java/module-info.java
@@ -123,7 +123,7 @@ module com.example.greetings {
 }
 ```
 
-**Hợp đồng API `GreetingService.java`:**
+**API contract `GreetingService.java`:**
 
 ```java
 package com.example.greetings.api;
@@ -133,7 +133,7 @@ public interface GreetingService {
 }
 ```
 
-**Điểm tạo đối tượng công khai `GreetingServices.java`:**
+**Public creation entry point `GreetingServices.java`:**
 
 ```java
 package com.example.greetings.api;
@@ -151,9 +151,9 @@ public final class GreetingServices {
 }
 ```
 
-Factory nằm trong package API và trả về interface. Mã tiêu thụ chỉ cần biết hợp đồng `GreetingService`; nó không cần biết class triển khai cụ thể.
+The factory resides in the API package and returns the interface. Consuming code only needs to know the `GreetingService` contract; it does not need to know the concrete implementation class.
 
-**Triển khai nội bộ `DefaultGreetingService.java`:**
+**Internal implementation `DefaultGreetingService.java`:**
 
 ```java
 package com.example.greetings.internal;
@@ -169,9 +169,9 @@ public final class DefaultGreetingService implements GreetingService {
 }
 ```
 
-Class triển khai được khai báo `public` để có thể được sử dụng từ package khác bên trong cùng mô-đun. Package `internal` không được xuất, vì vậy mô-đun khác không thể phụ thuộc trực tiếp vào class này.
+The implementation class is declared `public` so it can be used from another package within the same module. The `internal` package is not exported, so other modules cannot depend directly on this class.
 
-**Điểm chạy và đọc tài nguyên `Main.java`:**
+**Entry point and resource reading `Main.java`:**
 
 ```java
 package com.example.greetings.app;
@@ -206,15 +206,15 @@ public final class Main {
 }
 ```
 
-**Nội dung `banner.txt`:**
+**Contents of `banner.txt`:**
 
 ```text
 Resources are packaged with the module.
 ```
 
-Vì `banner.txt` nằm cùng đường dẫn package với `Main`, lời gọi `Main.class.getResourceAsStream("banner.txt")` tìm tệp tương đối từ package `com.example.greetings.app`. Mã đang chạy bên trong chính mô-đun nên có thể đọc tài nguyên của package đó.
+Because `banner.txt` lies on the same package path as `Main`, the call `Main.class.getResourceAsStream("banner.txt")` locates the file relative to the `com.example.greetings.app` package. The code is running inside the module itself, so it can read resources in that package.
 
-Có thể biên dịch và chạy ví dụ bằng JDK 17 trở lên. Các lệnh dưới đây dùng PowerShell và giả định đang đứng tại thư mục dự án:
+You can compile and run the example using JDK 17 or later. The commands below use PowerShell and assume you are in the project directory:
 
 ```powershell
 javac -d out src/main/java/module-info.java src/main/java/com/example/greetings/api/GreetingService.java src/main/java/com/example/greetings/api/GreetingServices.java src/main/java/com/example/greetings/internal/DefaultGreetingService.java src/main/java/com/example/greetings/app/Main.java
@@ -223,59 +223,59 @@ Copy-Item src/main/resources/com/example/greetings/app/banner.txt out/com/exampl
 java --module-path out -m com.example.greetings/com.example.greetings.app.Main
 ```
 
-Lệnh `javac` biên dịch descriptor và các lớp vào `out`. Trình biên dịch không tự sao chép `banner.txt`, vì vậy lệnh `Copy-Item` đặt tài nguyên vào đúng đường dẫn trong đầu ra mô-đun. Khi chạy, `--module-path out` chỉ vị trí mô-đun và `-m` chỉ rõ mô-đun cùng class chứa phương thức `main`.
+The `javac` command compiles the descriptor and classes into `out`. The compiler does not automatically copy `banner.txt`, so `Copy-Item` places the resource at the corresponding path in the module output. At runtime, `--module-path out` points to the module location and `-m` specifies the module and the class containing the `main` method.
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Hello, JPMS!
 Resources are packaged with the module.
 ```
 
-## 5. Tài nguyên được lưu và truy cập như thế nào?
+## 5. How Are Resources Stored and Accessed?
 
-Tài nguyên không phải class và không được khai báo bằng câu lệnh `package`. Chúng được nhận diện bằng đường dẫn tương đối trong đầu ra mô-đun hoặc trong JAR. Ví dụ, tệp nguồn:
+Resources are not classes and do not have `package` declarations. They are identified by relative path in the module output or inside a JAR. For example, the source file:
 
 ```text
 src/main/resources/com/example/greetings/app/banner.txt
 ```
 
-được đặt trong đầu ra tại:
+is placed in the output at:
 
 ```text
 com/example/greetings/app/banner.txt
 ```
 
-Khi đóng gói thành modular JAR, đường dẫn này được giữ bên trong JAR cùng với các class và `module-info.class`. Vì vậy, không nên dựa vào đường dẫn tương đối của thư mục làm việc như `new File("banner.txt")`: cách đó phụ thuộc nơi tiến trình được khởi chạy và có thể hỏng khi ứng dụng chạy từ JAR.
+When packaged into a modular JAR, this path is preserved inside the JAR alongside the classes and `module-info.class`. Therefore, you should not rely on working-directory relative paths such as `new File("banner.txt")`: that approach depends on where the process is launched and can break when the application runs from a JAR.
 
-Hai cách viết phổ biến với `Class`:
+Two common idioms with `Class`:
 
 ```java
-// Đường dẫn tương đối từ package của lớp Main.
+// Relative path from the Main class's package.
 Main.class.getResourceAsStream("banner.txt");
 
-// Đường dẫn tuyệt đối từ gốc tài nguyên của mô-đun.
+// Absolute path from the module's resource root.
 Main.class.getResourceAsStream(
         "/com/example/greetings/app/banner.txt");
 ```
 
-Với `Class.getResourceAsStream`, đường dẫn không có dấu `/` ở đầu được hiểu tương đối từ package của class; đường dẫn có dấu `/` ở đầu được hiểu từ gốc tài nguyên. Hãy chọn một quy ước rõ ràng và giữ đường dẫn nhất quán với cấu trúc tài nguyên.
+With `Class.getResourceAsStream`, a path without a leading `/` is resolved relative to the class's package; a path with a leading `/` is resolved from the resource root. Choose a clear convention and keep paths consistent with the resource layout.
 
-Khi đọc bằng `InputStream`, nên:
+When reading via an `InputStream`, you should:
 
-- Kiểm tra kết quả `null` để phát hiện tệp không tồn tại hoặc không truy cập được.
-- Dùng `try-with-resources` để đóng stream.
-- Chỉ định charset, thường là `StandardCharsets.UTF_8`, khi chuyển byte thành văn bản.
-- Không giả định tài nguyên là một tệp vật lý có thể sửa trực tiếp. Khi chạy từ JAR, tài nguyên nằm trong archive; hãy đọc qua API tài nguyên.
+- Check for a `null` result to detect a missing or inaccessible file.
+- Use `try-with-resources` to close the stream.
+- Specify a charset, usually `StandardCharsets.UTF_8`, when converting bytes to text.
+- Do not assume the resource is a physical file that can be modified directly. When running from a JAR, the resource lives inside an archive; read it via resource APIs.
 
-### Quyền truy cập tài nguyên qua ranh giới mô-đun
+### Resource Access Across Module Boundaries
 
-`exports` và `opens` có mục đích khác nhau:
+`exports` and `opens` serve different purposes:
 
-- `exports` cho phép mô-đun khác truy cập các kiểu `public` trong package thông qua mã Java thông thường.
-- `opens` cho phép truy cập sâu bằng reflection tại runtime đối với package được mở. Quyền này cũng liên quan đến khả năng truy cập tài nguyên không phải class trong package từ mô-đun khác.
+- `exports` allows other modules to access `public` types in a package through ordinary Java code.
+- `opens` allows deep reflective access at runtime to the opened package. This permission also relates to accessing non-class resources inside a package from another module.
 
-Do đó, xuất một package không đồng nghĩa với việc mở package đó cho reflection hoặc làm mọi tài nguyên bên trong tự động truy cập được. Nếu một framework hoặc mô-đun khác thực sự cần truy cập reflection vào package cụ thể, hãy mở đúng package cho đúng mô-đun:
+Therefore, exporting a package does not mean opening that package for reflection or automatically making all resources inside accessible. If a framework or another module genuinely needs reflective access to a specific package, open the exact package to the exact module:
 
 ```java
 module com.example.greetings {
@@ -284,45 +284,45 @@ module com.example.greetings {
 }
 ```
 
-Ví dụ trên giả định package `com.example.greetings.model` tồn tại và mô-đun `com.example.json` là bên cần quyền reflection. Không thêm `opens` chỉ vì một package có class `public`; chỉ mở khi có nhu cầu runtime cụ thể. Mở toàn bộ mô-đun làm giảm mức đóng gói nên cần được cân nhắc kỹ.
+The example above assumes the `com.example.greetings.model` package exists and the `com.example.json` module needs reflection access. Do not add `opens` merely because a package has `public` classes; only open when there is a specific runtime need. Opening an entire module reduces encapsulation and should be considered carefully.
 
-## 6. Kiểm tra nội dung mô-đun sau khi build
+## 6. Inspecting Module Contents After Building
 
-Sau khi build hoặc đóng gói, có thể dùng công cụ JDK để kiểm tra artifact:
+After building or packaging, you can use JDK tools to inspect the artifact:
 
 ```powershell
 jar --describe-module --file build/libs/greetings.jar
 jar --list --file build/libs/greetings.jar
 ```
 
-- `jar --describe-module` hiển thị descriptor mà JDK nhận diện từ artifact, gồm tên mô-đun và các package được xuất.
-- `jar --list` hiển thị các entry trong archive. Có thể dùng nó để xác nhận `module-info.class`, class đã biên dịch và tài nguyên mong đợi đều được đóng gói.
+- `jar --describe-module` displays the descriptor recognized by the JDK from the artifact, including the module name and exported packages.
+- `jar --list` lists the entries in the archive. You can use it to confirm that `module-info.class`, compiled classes, and expected resources are packaged.
 
-Tên và vị trí JAR trong ví dụ phụ thuộc cấu hình build của dự án. Nếu build tool tạo thư mục đầu ra khác, thay đường dẫn cho đúng artifact thực tế.
+The JAR name and path in the example depend on your project's build configuration. If your build tool produces a different output directory, substitute the actual artifact path.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Mô-đun khác không import được class `public` | Package chứa class chưa được `exports` | Xuất đúng package API trong `module-info.java`, rồi kiểm tra mô-đun tiêu thụ có `requires` |
-| Client truy cập được interface nhưng không dùng được class triển khai | Package triển khai không được xuất | Đây thường là kết quả mong muốn; client dùng interface/factory công khai |
-| Reflection bị từ chối ở runtime | Package chưa được mở cho mô-đun cần reflection | Dùng `opens package.name to consumer.module;` khi thật sự cần |
-| `getResourceAsStream` trả về `null` | Sai đường dẫn, sai chữ hoa/thường, tài nguyên chưa được copy hoặc package bị đóng với caller bên ngoài | Kiểm tra entry trong output/JAR, đường dẫn tương đối và quyền mở package |
-| Chạy được trong IDE nhưng lỗi khi chạy JAR | Tài nguyên được đọc bằng đường dẫn filesystem phụ thuộc thư mục làm việc | Đọc bằng `Class.getResourceAsStream` hoặc API tài nguyên phù hợp |
-| Trình biên dịch báo package không tồn tại trong module | Khai báo package, đường dẫn nguồn hoặc descriptor không nhất quán | Kiểm tra câu lệnh `package`, vị trí source root và package được khai báo trong module |
-| Hai mô-đun xung đột package | Cùng một package name được đặt trong nhiều named module | Chọn một mô-đun sở hữu package và chuyển kiểu liên quan về đúng mô-đun |
+| Another module cannot import a `public` class | The package containing the class is not `exports`ed | Export the API package in `module-info.java`, then verify the consuming module has `requires` |
+| Client can access an interface but cannot use the implementation class | The implementation package is not exported | This is usually the intended result; the client uses the public interface/factory |
+| Reflection is denied at runtime | The package is not opened to the module needing reflection | Use `opens package.name to consumer.module;` when truly needed |
+| `getResourceAsStream` returns `null` | Wrong path, case mismatch, resource not copied, or package closed to external callers | Check entries in output/JAR, relative paths, and package `opens` permissions |
+| Works in IDE but fails when running JAR | Resource is read using a filesystem path dependent on the working directory | Read via `Class.getResourceAsStream` or appropriate resource APIs |
+| Compiler reports package does not exist in module | Inconsistent package declaration, source path, or descriptor | Check the `package` statement, source root location, and packages declared in the module |
+| Two modules have a package conflict | The same package name is placed in multiple named modules | Choose one module to own the package and move related types to that module |
 
-## 8. Checklist thiết kế
+## 8. Design Checklist
 
-Trước khi hoàn tất một mô-đun, hãy kiểm tra:
+Before finalizing a module, check:
 
-- `module-info.java` nằm ở gốc source root và khai báo đúng tên mô-đun.
-- Mỗi tệp Java khai báo package có tên phù hợp; không dùng default package.
-- Package API được xuất có chủ đích; package triển khai được giữ nội bộ.
-- Mô-đun tiêu thụ khai báo `requires` cho mô-đun mà nó sử dụng.
-- Chỉ dùng `opens` cho nhu cầu reflection hoặc truy cập tài nguyên runtime đã xác định.
-- Tài nguyên nằm trong source set tài nguyên và được build tool đưa vào artifact.
-- Mã đọc tài nguyên dùng đường dẫn trong module/JAR, kiểm tra trường hợp không tìm thấy và đóng stream.
-- Artifact sau build chứa descriptor, class và tài nguyên đúng vị trí.
+- `module-info.java` is at the source root and declares the right module name.
+- Every Java file declares an appropriate named package; no default package is used.
+- API packages are exported intentionally; implementation packages are kept internal.
+- Consuming modules declare `requires` for the modules they use.
+- `opens` is used only for identified reflection or runtime resource access needs.
+- Resources reside in the resources source set and are included in the artifact by the build tool.
+- Resource-reading code uses module/JAR paths, checks for missing resources, and closes streams.
+- The built artifact contains the descriptor, classes, and resources in the right locations.
 
-Một mô-đun được tổ chức tốt có package API nhỏ và ổn định, package triển khai được đóng kín, còn tài nguyên có đường dẫn rõ ràng và được đọc qua API phù hợp. Cách tổ chức đó giữ hợp đồng giữa các mô-đun dễ hiểu và giúp ứng dụng hoạt động nhất quán khi chạy từ thư mục build hoặc từ modular JAR.
+A well-organized module has a small and stable API package, encapsulated implementation packages, and resources with clear paths read via appropriate APIs. That organization keeps inter-module contracts easy to understand and helps the application behave consistently whether run from a build directory or from a modular JAR.

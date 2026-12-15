@@ -1,12 +1,12 @@
-# Ảnh hưởng của truy cập và cập nhật đến access-ordered LinkedHashMap
+# Effects of Accesses and Updates on Access-Ordered LinkedHashMap
 
-Trong Java 21, LinkedHashMap có thể duy trì encounter order theo thứ tự các entry được truy cập gần đây nhất. Chế độ này được gọi là access-order và được bật bằng constructor có tham số accessOrder = true. Mỗi lần một entry hiện có được truy cập bằng các phương thức phù hợp, entry đó được chuyển về cuối thứ tự; entry ở đầu là entry ít được truy cập gần đây nhất.
+In Java 21, LinkedHashMap can maintain encounter order according to the order in which entries were most recently accessed. This mode is called access-order and is enabled by the constructor with the parameter accessOrder = true. Whenever an existing entry is accessed using the appropriate methods, that entry is moved to the end of the order; the entry at the beginning is the least-recently accessed entry.
 
-Hành vi này hữu ích khi xây dựng cache kiểu LRU (Least Recently Used): khi cần loại bỏ một entry vì vượt giới hạn dung lượng, entry ở đầu map là ứng viên ít được dùng gần đây nhất. Để sử dụng đúng, cần phân biệt thao tác nào tạo access, thao tác nào chỉ đọc hoặc duyệt, và cách cập nhật mapping làm thay đổi encounter order.
+This behavior is useful when building an LRU (Least Recently Used) cache: when an entry needs to be evicted due to exceeding a capacity limit, the entry at the front of the map is the least-recently used candidate. To use it properly, you need to distinguish which operations generate an access, which operations only read or iterate, and how updating mappings alters the encounter order.
 
-## 1. Bật chế độ access-order
+## 1. Enabling Access-Order Mode
 
-LinkedHashMap có constructor nhận ba tham số: sức chứa ban đầu, load factor và cờ accessOrder.
+LinkedHashMap has a constructor taking three parameters: initial capacity, load factor, and the accessOrder flag.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -15,53 +15,53 @@ LinkedHashMap<String, Integer> cache =
         new LinkedHashMap<>(16, 0.75f, true);
 ~~~
 
-Tham số cuối quyết định cách duy trì encounter order:
+The last parameter determines how encounter order is maintained:
 
-| accessOrder | Cách duy trì thứ tự |
+| accessOrder | How order is maintained |
 |---|---|
-| false | Insertion-order: thứ tự chèn entry vào map |
-| true | Access-order: thứ tự truy cập, từ ít được truy cập gần đây nhất đến được truy cập gần đây nhất |
+| false | Insertion-order: the order in which entries were inserted into the map |
+| true | Access-order: the order of access, from least-recently accessed to most-recently accessed |
 
-Constructor không truyền accessOrder sử dụng insertion-order. Vì vậy, new LinkedHashMap<>() không tự tạo LRU map. Muốn có access-order, phải dùng constructor có tham số boolean và truyền true.
+Constructors that do not pass accessOrder use insertion-order. Therefore, new LinkedHashMap<>() does not automatically create an LRU map. To get access-order, you must use the constructor with the boolean parameter and pass true.
 
-Trong access-order mode, có thể hình dung thứ tự như sau:
+In access-order mode, the order can be visualized as follows:
 
 ~~~text
-eldest / ít được truy cập gần đây                 youngest / mới truy cập gần đây
+eldest / least recently accessed                  youngest / most recently accessed
              |                                                     |
              v                                                     v
            A=1  ->  B=2  ->  C=3  ->  D=4
 ~~~
 
-Khi entry B được truy cập, nó được chuyển về cuối:
+When entry B is accessed, it is moved to the end:
 
 ~~~text
-Trước:  A=1  ->  B=2  ->  C=3  ->  D=4
-Sau:    A=1  ->  C=3  ->  D=4  ->  B=2
+Before: A=1  ->  B=2  ->  C=3  ->  D=4
+After:  A=1  ->  C=3  ->  D=4  ->  B=2
 ~~~
 
-Map không sắp xếp theo key hoặc value. Encounter order thể hiện mức độ gần đây của các lần truy cập.
+The map does not sort by key or value. Encounter order represents the recency of accesses.
 
-## 2. Những thao tác nào tạo access?
+## 2. Which Operations Generate an Access?
 
-Java 21 quy định rõ các phương thức tạo access đến entry trong LinkedHashMap access-order. Nếu entry tương ứng tồn tại sau khi phương thức hoàn tất, access sẽ đưa entry đó về cuối encounter order.
+Java 21 clearly specifies the methods that generate an access to an entry in an access-order LinkedHashMap. If the corresponding entry exists after the method completes, the access moves that entry to the end of the encounter order.
 
-| Phương thức | Khi nào tạo access? |
+| Method | When does it generate an access? |
 |---|---|
-| get(key) | Khi tìm thấy mapping cho key |
-| getOrDefault(key, defaultValue) | Khi tìm thấy mapping cho key; key không tồn tại thì không có entry để chuyển |
-| put(key, value) | Entry tương ứng tồn tại sau lời gọi; cập nhật mapping hiện có sẽ đưa entry về cuối |
-| putIfAbsent(key, value) | Khi mapping tương ứng tồn tại sau lời gọi |
-| compute(key, function) | Khi mapping tương ứng tồn tại sau lời gọi |
-| computeIfAbsent(key, function) | Khi mapping tương ứng tồn tại sau lời gọi |
-| computeIfPresent(key, function) | Khi mapping tương ứng tồn tại sau lời gọi |
-| merge(key, value, function) | Khi mapping tương ứng tồn tại sau lời gọi |
-| replace(...) | Chỉ khi value thực sự được thay thế thành công |
-| putAll(map) | Tạo một access cho mỗi mapping được đưa vào, theo thứ tự iterator của entrySet() của map nguồn |
+| get(key) | When a mapping for the key is found |
+| getOrDefault(key, defaultValue) | When a mapping for the key is found; if the key does not exist, there is no entry to move |
+| put(key, value) | The corresponding entry exists after the call; updating an existing mapping moves the entry to the end |
+| putIfAbsent(key, value) | When the corresponding mapping exists after the call |
+| compute(key, function) | When the corresponding mapping exists after the call |
+| computeIfAbsent(key, function) | When the corresponding mapping exists after the call |
+| computeIfPresent(key, function) | When the corresponding mapping exists after the call |
+| merge(key, value, function) | When the corresponding mapping exists after the call |
+| replace(...) | Only when the value is actually replaced successfully |
+| putAll(map) | Generates one access for each inserted mapping, in the iterator order of the source map's entrySet() |
 
-Với các phương thức tính toán như compute hoặc merge, nếu thao tác làm mapping bị xóa hoặc không tạo ra mapping, sẽ không có entry còn tồn tại để được chuyển về cuối. Quy tắc cốt lõi là entry phải tồn tại sau khi lời gọi kết thúc.
+With computation methods such as compute or merge, if the operation removes the mapping or fails to create one, there is no remaining entry to move to the end. The core rule is that the entry must exist after the call finishes.
 
-Các thao tác truy cập không thành công, chẳng hạn get với key không có trong map, không thay đổi encounter order. Ví dụ:
+Unsuccessful access operations, such as get with a key not present in the map, do not alter the encounter order. Example:
 
 ~~~java
 LinkedHashMap<String, Integer> cache =
@@ -77,21 +77,21 @@ cache.get("missing");
 System.out.println(cache.keySet()); // [B, C, A]
 ~~~
 
-get("A") tìm thấy entry và chuyển nó về cuối. get("missing") không tìm thấy mapping, nên thứ tự không thay đổi.
+get("A") finds the entry and moves it to the end. get("missing") finds no mapping, so the order does not change.
 
-## 3. Phân biệt access với các thao tác chỉ quan sát
+## 3. Distinguishing Accesses from Observation-Only Operations
 
-Không phải mọi thao tác đọc đều làm thay đổi access-order. Những phương thức không được quy định là tạo access sẽ không chuyển entry về cuối.
+Not every read operation alters the access-order. Methods not specified as generating an access do not move entries to the end.
 
-Ví dụ, các thao tác sau không tạo access:
+For example, the following operations do not generate an access:
 
-- containsKey(key) và containsValue(value).
-- Duyệt keySet(), values() hoặc entrySet().
-- Lấy iterator hoặc spliterator từ các collection view.
-- Duyệt map bằng forEach.
-- Các thao tác trên collection view không truy cập entry theo nghĩa access-order của map.
+- containsKey(key) and containsValue(value).
+- Iterating over keySet(), values(), or entrySet().
+- Obtaining an iterator or spliterator from collection views.
+- Iterating over the map with forEach.
+- Operations on collection views do not access entries in the map's access-order sense.
 
-Ví dụ:
+Example:
 
 ~~~java
 LinkedHashMap<String, Integer> cache =
@@ -107,13 +107,13 @@ cache.keySet().contains("A");
 System.out.println(cache.keySet()); // [A, B, C]
 ~~~
 
-Các lệnh kiểm tra trên không làm A chuyển về cuối. Nếu chương trình cần cập nhật độ gần đây khi kiểm tra key, phải gọi một thao tác tạo access phù hợp, chẳng hạn get(key).
+The check statements above do not move A to the end. If the program needs to update recency when checking a key, it must call an appropriate access-generating operation, such as get(key).
 
-Không nên nhầm containsKey(key) với get(key): cả hai đều có thể xác định một key có tồn tại, nhưng chỉ get tạo access cho entry tìm thấy.
+Do not confuse containsKey(key) with get(key): both can determine whether a key exists, but only get generates an access for the found entry.
 
-## 4. Cập nhật value và vị trí entry
+## 4. Updating Values and Entry Positions
 
-Trong access-order mode, cập nhật một mapping có thể làm thay đổi vị trí entry ngay cả khi key không đổi.
+In access-order mode, updating a mapping can change the entry's position even when the key does not change.
 
 ~~~java
 LinkedHashMap<String, Integer> cache =
@@ -127,20 +127,20 @@ cache.put("A", 10);
 System.out.println(cache); // {B=2, C=3, A=10}
 ~~~
 
-put("A", 10) thay value của mapping A và tạo access đến entry đó. Kết quả là A chuyển về cuối. Map vẫn chỉ có một mapping cho key A.
+put("A", 10) replaces the value of mapping A and generates an access to that entry. As a result, A moves to the end. The map still has only one mapping for key A.
 
-Các phương thức replace có quy tắc cụ thể: chỉ một lần thay value thành công mới tạo access. Nếu key không tồn tại hoặc điều kiện so khớp old value không đúng, thứ tự không đổi.
+The replace methods have a specific rule: only a successful value replacement generates an access. If the key does not exist or the old value match condition is false, the order does not change.
 
 ~~~java
-cache.replace("B", 20);       // thay value và đưa B về cuối
-cache.replace("C", 999, 30);  // không thay nếu value hiện tại không phải 999
+cache.replace("B", 20);       // replaces value and moves B to the end
+cache.replace("C", 999, 30);  // does not replace if current value is not 999
 ~~~
 
-Lệnh đầu cập nhật mapping B nếu có và làm B thành entry được truy cập gần đây nhất. Lệnh thứ hai chỉ tạo access nếu mapping C có value cũ bằng 999 và được thay bằng 30; nếu điều kiện không đúng thì không có access.
+The first statement updates mapping B if present and makes B the most-recently accessed entry. The second statement only generates an access if mapping C had an old value equal to 999 and was replaced with 30; if the condition is false, no access occurs.
 
-### putIfAbsent và các phương thức compute
+### putIfAbsent and compute Methods
 
-Các phương thức cập nhật có điều kiện cũng tham gia quy tắc access-order. Khi entry tương ứng tồn tại sau khi lời gọi hoàn tất, nó được xem là đã truy cập.
+Conditional update methods also participate in access-order rules. When the corresponding entry exists after the call completes, it is considered accessed.
 
 ~~~java
 LinkedHashMap<String, Integer> cache =
@@ -156,13 +156,13 @@ cache.computeIfPresent("B", (key, value) -> value + 10);
 System.out.println(cache.keySet()); // [C, A, B]
 ~~~
 
-putIfAbsent không thay value của A vì key đã có mapping, nhưng entry đó vẫn được truy cập và chuyển về cuối. computeIfPresent cập nhật B và cũng chuyển B về cuối.
+putIfAbsent does not change the value of A because the key already has a mapping, yet that entry is still accessed and moved to the end. computeIfPresent updates B and also moves B to the end.
 
-Nếu hàm tính toán trả về null theo quy tắc của Map và mapping bị loại bỏ hoặc không được tạo, không có entry tương ứng để chuyển về cuối. Cần xem kết quả cuối của thao tác, không chỉ nhìn tên phương thức.
+If the remapping function returns null according to Map rules and the mapping is removed or not created, there is no corresponding entry to move to the end. You must look at the final outcome of the operation, not just the method name.
 
-## 5. putAll tạo access theo thứ tự map nguồn
+## 5. putAll Generates Accesses in Source Map Order
 
-putAll(source) tạo access cho từng mapping được đưa vào map đích. Thứ tự các access theo thứ tự mà iterator entrySet() của map nguồn cung cấp.
+putAll(source) generates an access for each mapping placed into the target map. The order of accesses follows the order provided by the source map's entrySet() iterator.
 
 ~~~java
 LinkedHashMap<String, Integer> cache =
@@ -180,13 +180,13 @@ cache.putAll(updates);
 System.out.println(cache); // {C=3, A=10, B=20}
 ~~~
 
-Map nguồn là LinkedHashMap insertion-order nên putAll xử lý A rồi B. Mỗi mapping được truy cập khi đưa vào map đích, khiến thứ tự cuối cùng là C, A, B.
+The source map is an insertion-order LinkedHashMap, so putAll processes A then B. Each mapping is accessed when placed into the target map, resulting in the final order C, A, B.
 
-Nếu map nguồn không có encounter order được đảm bảo, không nên dựa vào một thứ tự cụ thể của các access được tạo bởi putAll.
+If the source map does not have a guaranteed encounter order, you should not rely on a specific order of accesses generated by putAll.
 
-## 6. Những thao tác không phải access nhưng vẫn có thể thay đổi vị trí
+## 6. Operations That Are Not Accesses Yet Can Still Change Position
 
-Java 21 bổ sung putFirst và putLast qua SequencedMap. LinkedHashMap triển khai các phương thức này để đặt mapping tại vị trí được yêu cầu, kể cả khi map đang ở access-order mode.
+Java 21 adds putFirst and putLast via SequencedMap. LinkedHashMap implements these methods to place the mapping at the requested position, even when the map is in access-order mode.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -205,15 +205,15 @@ cache.putLast("A", 10);
 System.out.println(cache.keySet()); // [C, B, A]
 ~~~
 
-putFirst và putLast định vị mapping rõ ràng ở đầu hoặc cuối. Chúng không phải thao tác truy cập thông thường để chuyển entry về cuối theo access-order; vị trí được yêu cầu bởi chính phương thức quyết định vị trí sau lời gọi. Một lần get hoặc một access operation khác về sau vẫn có thể đưa entry đó về cuối.
+putFirst and putLast explicitly position a mapping at the beginning or end. They are not regular access operations that move an entry to the end by access-order; the position requested by the method itself determines the position after the call. A subsequent get or other access operation can still move that entry to the end later.
 
-Các phương thức đầu-cuối này hữu ích khi cần điều chỉnh thứ tự một cách chủ động. Chúng khác với put(key, value), vốn trong access-order mode tạo access đến mapping và đưa nó về cuối nếu mapping tồn tại sau lời gọi.
+These first-last methods are useful when you need to adjust order deliberately. They differ from put(key, value), which in access-order mode generates an access to the mapping and moves it to the end if the mapping exists after the call.
 
-## 7. Xây dựng LRU cache đơn giản
+## 7. Building a Simple LRU Cache
 
-Một LRU cache loại bỏ entry ít được truy cập gần đây nhất khi vượt quá dung lượng. LinkedHashMap access-order cung cấp thứ tự cần thiết: entry ở đầu là eldest và entry ở cuối là youngest.
+An LRU cache evicts the least-recently accessed entry when exceeding capacity. An access-order LinkedHashMap provides the required order: the entry at the front is the eldest and the entry at the back is the youngest.
 
-Có thể override removeEldestEntry để loại bỏ entry đầu sau khi thêm mapping mới:
+You can override removeEldestEntry to evict the first entry after inserting a new mapping:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -237,7 +237,7 @@ class LruCache<K, V> extends LinkedHashMap<K, V> {
 }
 ~~~
 
-Sử dụng cache:
+Using the cache:
 
 ~~~java
 LruCache<String, Integer> cache = new LruCache<>(3);
@@ -251,31 +251,31 @@ cache.put("D", 4);
 System.out.println(cache.keySet()); // [C, A, D]
 ~~~
 
-Diễn biến:
+Sequence of events:
 
-1. Sau ba lần put, thứ tự là A, B, C.
-2. get("A") đưa A về cuối: B, C, A.
-3. put("D", 4) thêm D ở cuối. Kích thước thành bốn, vượt giới hạn ba.
-4. removeEldestEntry trả true, nên entry đầu B bị loại bỏ. Thứ tự còn lại là C, A, D.
+1. After three puts, the order is A, B, C.
+2. get("A") moves A to the end: B, C, A.
+3. put("D", 4) adds D at the end. Size becomes four, exceeding the limit of three.
+4. removeEldestEntry returns true, so the first entry B is evicted. The remaining order is C, A, D.
 
-removeEldestEntry được gọi sau khi put hoặc putAll thêm mapping mới. Việc đọc entry bằng get chỉ cập nhật thứ tự, không tự gọi chính sách loại bỏ. Đây là ví dụ cache đơn giản cho một luồng hoặc môi trường đã có cơ chế đồng bộ thích hợp; bản thân LinkedHashMap không thread-safe.
+removeEldestEntry is invoked after put or putAll inserts a new mapping. Reading an entry with get only updates the order and does not itself trigger the eviction policy. This is a simple cache example for a single thread or an environment with appropriate synchronization; LinkedHashMap itself is not thread-safe.
 
-## 8. Ảnh hưởng đến iterator và fail-fast behavior
+## 8. Effects on Iterators and Fail-Fast Behavior
 
-Trong access-order mode, thao tác truy cập làm thay đổi encounter order là structural modification. Vì thế, một thao tác get có thể làm iterator đang hoạt động trở nên không hợp lệ, dù số lượng mapping không đổi.
+In access-order mode, an access operation that alters the encounter order is a structural modification. Therefore, a get operation can invalidate an active iterator, even though the number of mappings does not change.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 for (String key : cache.keySet()) {
-    Integer value = cache.get(key); // có thể thay đổi access order
+    Integer value = cache.get(key); // can alter access order
     System.out.println(key + "=" + value);
 }
 ~~~
 
-Nếu get(key) chuyển entry khỏi vị trí hiện tại, cấu trúc thứ tự bị thay đổi trong khi iterator đang duyệt. Iterator fail-fast có thể ném ConcurrentModificationException. Đây là hành vi phát hiện lỗi best-effort, không phải cơ chế đồng bộ hoặc bảo đảm phát hiện mọi sửa đổi.
+If get(key) moves an entry out of its current position, the ordering structure is modified while the iterator is traversing. The fail-fast iterator may throw ConcurrentModificationException. This is a best-effort bug-detection behavior, not a synchronization mechanism or a guarantee to detect every modification.
 
-Nếu chỉ cần đọc key và value trong lúc duyệt, hãy dùng entry nhận được từ iterator thay vì gọi get trên cùng map:
+If you only need to read keys and values during iteration, use the entries received from the iterator instead of calling get on the same map:
 
 ~~~java
 for (Map.Entry<String, Integer> entry : cache.entrySet()) {
@@ -283,55 +283,55 @@ for (Map.Entry<String, Integer> entry : cache.entrySet()) {
 }
 ~~~
 
-Thao tác duyệt entrySet() không tạo access cho backing map. Nếu cần truy cập một key để cập nhật độ gần đây, thực hiện get ngoài vòng duyệt hoặc thiết kế luồng xử lý để không sửa encounter order trong lúc iterator đang hoạt động.
+Iterating over entrySet() does not generate accesses on the backing map. If you need to access a key to update recency, perform get outside the iteration loop or design the processing flow so the encounter order is not modified while an iterator is active.
 
-## 9. Access-order và insertion-order khác nhau thế nào?
+## 9. How Do Access-Order and Insertion-Order Differ?
 
-| Hành vi | Insertion-order (false) | Access-order (true) |
+| Behavior | Insertion-order (false) | Access-order (true) |
 |---|---|---|
-| Entry mới được thêm | Xuất hiện cuối | Xuất hiện cuối |
-| get(key) thành công | Không đổi vị trí | Chuyển entry về cuối |
-| put với key đã có | Cập nhật value, giữ vị trí chèn | Cập nhật value và tạo access, chuyển về cuối |
-| containsKey(key) | Không đổi vị trí | Không đổi vị trí |
-| Duyệt collection view | Không đổi vị trí | Không đổi vị trí |
-| replace thành công | Giữ vị trí chèn | Tạo access và chuyển về cuối |
-| putFirst / putLast | Đặt vị trí theo yêu cầu | Đặt vị trí theo yêu cầu |
+| Newly added entry | Appears at the end | Appears at the end |
+| Successful get(key) | Position unchanged | Moves entry to the end |
+| put with existing key | Updates value, keeps insertion position | Updates value and generates access, moves to the end |
+| containsKey(key) | Position unchanged | Position unchanged |
+| Iterating collection views | Position unchanged | Position unchanged |
+| Successful replace | Keeps insertion position | Generates access and moves to the end |
+| putFirst / putLast | Places at requested position | Places at requested position |
 
-Với insertion-order, việc cập nhật value của mapping hiện có không làm thay đổi thứ tự chèn. Với access-order, các access operation được quy định sẽ thay đổi vị trí của entry. Vì vậy, hai chế độ phục vụ các mục đích khác nhau: insertion-order phù hợp khi cần giữ trình tự thêm dữ liệu; access-order phù hợp khi cần theo dõi mức độ gần đây của lần sử dụng.
+With insertion-order, updating the value of an existing mapping does not change the insertion order. With access-order, specified access operations change the entry's position. Consequently, the two modes serve different purposes: insertion-order is suitable when you need to preserve data insertion sequence; access-order is suitable when you need to track recency of use.
 
-## 10. Giới hạn và lưu ý khi thiết kế cache
+## 10. Limitations and Considerations When Designing a Cache
 
-**Không thread-safe.** LinkedHashMap không hỗ trợ truy cập và sửa đổi đồng thời một cách an toàn. Khi nhiều luồng dùng chung cache, cần đồng bộ hóa tất cả thao tác có thể ảnh hưởng đến map, bao gồm cả get trong access-order mode vì thao tác này có thể thay đổi thứ tự.
+**Not thread-safe.** LinkedHashMap does not safely support concurrent access and modification. When multiple threads share a cache, you must synchronize all operations that can affect the map, including get in access-order mode because that operation can alter the order.
 
-**Đừng duyệt và truy cập lại cùng map.** Gọi get trong lúc duyệt có thể thay đổi encounter order và làm iterator ném ConcurrentModificationException. Dùng Map.Entry từ iterator khi chỉ cần đọc dữ liệu.
+**Do not iterate and re-access the same map.** Calling get during iteration can change the encounter order and cause the iterator to throw ConcurrentModificationException. Use Map.Entry from the iterator when you only need to read data.
 
-**Chính sách dung lượng cần rõ ràng.** removeEldestEntry trong ví dụ loại bỏ entry khi số mapping vượt capacity. Ứng dụng thực tế có thể cần thêm thời gian hết hạn, giới hạn bộ nhớ, tải lại dữ liệu hoặc thống kê hit/miss; access-order chỉ giải quyết thứ tự gần đây, không cung cấp toàn bộ chính sách cache.
+**Capacity policy must be clear.** removeEldestEntry in the example evicts an entry when the number of mappings exceeds capacity. Real-world applications may also need expiration times, memory limits, data reloading, or hit/miss statistics; access-order only addresses recency ordering and does not provide a complete cache policy.
 
-**Không phải mọi thao tác đọc đều là access.** containsKey, containsValue và các collection view không cập nhật độ gần đây. Nếu logic cache cần tính một thao tác kiểm tra là lần sử dụng, hãy thực hiện một access operation thích hợp.
+**Not every read operation is an access.** containsKey, containsValue, and collection views do not update recency. If cache logic needs to count a lookup check as a usage, perform an appropriate access operation.
 
-**Không nhầm putFirst/putLast với access.** Hai phương thức này định vị mapping tường minh. Sau đó, một access operation thông thường có thể tiếp tục thay đổi vị trí của entry.
+**Do not confuse putFirst/putLast with accesses.** These two methods explicitly position a mapping. Afterward, a regular access operation can still change the entry's position.
 
-**Cẩn trọng với null.** LinkedHashMap cho phép null key và null value. get(key) trả về null có thể có nghĩa là không có mapping hoặc mapping hiện tại có value null; dùng containsKey(key) khi cần phân biệt. Lệnh get với key có mapping value null vẫn là access vì entry tồn tại.
+**Be careful with null.** LinkedHashMap permits null keys and null values. get(key) returning null could mean there is no mapping or the current mapping has a null value; use containsKey(key) when you need to distinguish them. A get call for a key mapped to a null value is still an access because the entry exists.
 
-## 11. Quy trình kiểm tra hành vi access-order
+## 11. Procedure for Verifying Access-Order Behavior
 
-Khi kiểm tra một LinkedHashMap dùng access-order, hãy thực hiện các bước sau:
+When testing a LinkedHashMap using access-order, follow these steps:
 
-1. Tạo map bằng constructor new LinkedHashMap<>(initialCapacity, loadFactor, true).
-2. Thêm một số mapping và ghi nhận encounter order ban đầu.
-3. Gọi get với key tồn tại, sau đó kiểm tra key đó chuyển về cuối.
-4. Gọi get với key không tồn tại và xác nhận thứ tự không đổi.
-5. Thử containsKey và duyệt collection view để xác nhận các thao tác này không tạo access.
-6. Thử put, putIfAbsent, compute, merge và replace thành công để quan sát quy tắc chuyển entry.
-7. Thử putFirst và putLast để phân biệt định vị tường minh với access.
-8. Nếu dùng LRU cache, thêm entry vượt giới hạn và xác nhận entry ở đầu bị loại bỏ.
-9. Tránh gọi access operation làm thay đổi thứ tự trong khi iterator đang hoạt động.
+1. Create the map with the constructor new LinkedHashMap<>(initialCapacity, loadFactor, true).
+2. Add several mappings and record the initial encounter order.
+3. Call get with an existing key, then verify that key moves to the end.
+4. Call get with a non-existent key and confirm the order does not change.
+5. Try containsKey and iterating over collection views to confirm these operations do not generate accesses.
+6. Try put, putIfAbsent, compute, merge, and successful replace to observe the entry movement rules.
+7. Try putFirst and putLast to distinguish explicit positioning from accesses.
+8. If using an LRU cache, add entries beyond the limit and confirm the entry at the front is evicted.
+9. Avoid calling access operations that alter order while an iterator is active.
 
-## Kết luận
+## Conclusion
 
-LinkedHashMap access-order sắp encounter order từ entry ít được truy cập gần đây nhất đến entry được truy cập gần đây nhất. Các phương thức như get, put, compute, merge và replace thành công có thể đưa entry về cuối; containsKey và thao tác duyệt view thì không. Hiểu rõ quy tắc này giúp xây dựng LRU cache, tránh thay đổi thứ tự ngoài ý muốn và tránh lỗi iterator khi truy cập map trong lúc duyệt.
+An access-order LinkedHashMap arranges encounter order from the least-recently accessed entry to the most-recently accessed entry. Methods such as get, put, compute, merge, and successful replace can move an entry to the end; containsKey and view iteration do not. Understanding these rules helps you build LRU caches, avoid unintended order changes, and prevent iterator failures when accessing the map during iteration.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html)
 - [Java SE 21 API — SequencedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html)

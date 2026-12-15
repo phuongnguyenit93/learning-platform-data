@@ -1,60 +1,60 @@
-# Kiểm chứng IP literal và getByAddress() để tránh kết luận sai rằng provider bị bỏ qua
+# Verifying IP Literals and getByAddress() to Avoid Falsely Concluding the Provider Was Bypassed
 
-## 1. Vấn đề: một đối tượng InetAddress chưa chắc đã có lần phân giải tên
+## 1. The Problem: An InetAddress Object Does Not Imply a Name Resolution Occurred
 
-Java 18 đưa vào **Internet-Address Resolution SPI** theo JEP 418. Trên JDK hiện đại, các thao tác phân giải hostname và địa chỉ thông qua `InetAddress` có thể được chuyển tới implementation của `InetAddressResolverProvider`.
+Java 18 introduced the **Internet-Address Resolution SPI** under JEP 418. On modern JDKs, hostname and address resolution operations via `InetAddress` can be routed to an `InetAddressResolverProvider` implementation.
 
-Khi viết test cho SPI, cần phân biệt hai việc:
+When writing tests for the SPI, distinguish two operations:
 
-- **Tạo đối tượng địa chỉ:** chương trình đã có một `InetAddress` biểu diễn một IP cụ thể.
-- **Phân giải tên hoặc địa chỉ:** `InetAddress` gọi system-wide resolver để chuyển hostname thành IP hoặc IP thành hostname.
+- **Constructing an address object:** the program already holds an `InetAddress` representing a specific IP.
+- **Resolving a name or address:** `InetAddress` invokes the system-wide resolver to translate a hostname to IPs or an IP to a hostname.
 
-Không phải API nào trả về `InetAddress` cũng cần gọi resolver. Nếu test dùng IP literal hoặc `getByAddress(...)`, việc bộ đếm `lookupByName` không tăng là hành vi đúng. Không thể từ đó kết luận provider chưa được cài hoặc JDK đã bỏ qua provider.
+Not every API returning an `InetAddress` needs to invoke the resolver. If a test uses an IP literal or `getByAddress(...)`, the `lookupByName` counter staying unchanged is the expected behavior. You cannot conclude from that that the provider is uninstalled or that the JDK ignored the provider.
 
-Bài này dùng provider thử nghiệm có bộ đếm forward/reverse, rồi so sánh các đường gọi sau:
+This lesson uses a test provider with forward/reverse counters and compares the following call paths:
 
-1. Hostname thật trong fixture qua `InetAddress.getByName`/`getAllByName`.
-2. IPv4 và IPv6 literal qua `getByName`/`getAllByName`.
-3. Byte IP thô qua `getByAddress(byte[])`.
-4. Hostname được gắn sẵn qua `getByAddress(String, byte[])`.
-5. Reverse lookup tường minh qua `getCanonicalHostName()`.
+1. A real fixture hostname via `InetAddress.getByName`/`getAllByName`.
+2. IPv4 and IPv6 literals via `getByName`/`getAllByName`.
+3. Raw IP bytes via `getByAddress(byte[])`.
+4. Pre-supplied hostname via `getByAddress(String, byte[])`.
+5. Explicit reverse lookup via `getCanonicalHostName()`.
 
-## 2. Ma trận API và hành vi resolver
+## 2. API and Resolver Behavior Matrix
 
-| API | Đầu vào | Có gọi `lookupByName`? | Có gọi `lookupByAddress`? |
+| API | Input | Calls `lookupByName`? | Calls `lookupByAddress`? |
 | --- | --- | --- | --- |
-| `InetAddress.getByName("node.qa.invalid")` | Hostname | Có, nếu cần phân giải và chưa có kết quả cache | Không |
-| `InetAddress.getAllByName("node.qa.invalid")` | Hostname | Có, nếu cần phân giải và chưa có kết quả cache | Không |
-| `InetAddress.getByName("192.0.2.42")` | IPv4 literal hợp lệ | Không | Không |
-| `InetAddress.getAllByName("2001:db8::42")` | IPv6 literal hợp lệ | Không | Không |
-| `InetAddress.getByAddress(byte[])` | Byte IP thô 4/16 byte | Không | Không; API không thực hiện reverse lookup |
-| `InetAddress.getByAddress(host, byte[])` | Hostname do caller cung cấp và byte IP | Không; không xác minh hostname | Không |
-| `address.getHostAddress()` | Đối tượng đã có IP | Không | Không |
-| `address.getCanonicalHostName()` | Đối tượng đã có IP | Không trực tiếp như một forward request ban đầu; resolver thực hiện reverse lookup | Có |
-| `address.getHostName()` | Đối tượng có hostname đã gắn | Không nếu hostname đã được ghi nhớ; nếu chưa có, thực hiện reverse lookup | Có khi cần reverse lookup |
+| `InetAddress.getByName("node.qa.invalid")` | Hostname | Yes, if resolution is needed and not cached | No |
+| `InetAddress.getAllByName("node.qa.invalid")` | Hostname | Yes, if resolution is needed and not cached | No |
+| `InetAddress.getByName("192.0.2.42")` | Valid IPv4 literal | No | No |
+| `InetAddress.getAllByName("2001:db8::42")` | Valid IPv6 literal | No | No |
+| `InetAddress.getByAddress(byte[])` | Raw 4/16-byte IP | No | No; API performs no reverse lookup |
+| `InetAddress.getByAddress(host, byte[])` | Caller-supplied hostname and IP bytes | No; does not verify hostname | No |
+| `address.getHostAddress()` | Existing IP object | No | No |
+| `address.getCanonicalHostName()` | Existing IP object | Not directly as an initial forward request; resolver performs reverse lookup | Yes |
+| `address.getHostName()` | Object with attached hostname | No if hostname is remembered; otherwise performs reverse lookup | Yes when reverse lookup is needed |
 
-Bảng trên mô tả đường đi khi cache không cung cấp sẵn kết quả. Với hostname thông thường, cache thành công/thất bại của `InetAddress` có thể khiến một lần gọi API không tạo thêm lần gọi resolver. Vì vậy, test đếm resolver phải chạy trong JVM mới và dùng hostname fixture chưa được tra cứu.
+The table above describes the path when the cache does not already supply a result. For normal hostnames, `InetAddress`'s positive/negative cache can prevent an API call from triggering another resolver call. Therefore, resolver-counting tests must run in a fresh JVM using previously unqueried fixture hostnames.
 
-### Hai chi tiết dễ nhầm
+### Two Easily Confused Details
 
-- `getByName` và `getAllByName` vẫn là API phân giải tên, nhưng khi đối số là **IP literal hợp lệ**, JDK chỉ kiểm tra cú pháp địa chỉ và tạo đối tượng từ literal. `InetAddressResolver.lookupByName` được định nghĩa để nhận hostname, không phải textual IP.
-- `getByAddress(byte[])` tạo đối tượng từ byte thô và không thực hiện reverse lookup. Muốn yêu cầu tìm hostname của IP đó, gọi `getCanonicalHostName()` hoặc `getHostName()` trên đối tượng không có hostname được gắn sẵn.
+- `getByName` and `getAllByName` are name resolution APIs, yet when the argument is a **valid IP literal**, the JDK only validates address syntax and builds the object from the literal. `InetAddressResolver.lookupByName` is defined to receive hostnames, not textual IPs.
+- `getByAddress(byte[])` constructs an object from raw bytes and performs no reverse lookup. To look up the hostname for that IP, call `getCanonicalHostName()` or `getHostName()` on an object that has no pre-attached hostname.
 
-## 3. Fixture và provider có bộ đếm
+## 3. Fixture and Provider with Counters
 
-Dữ liệu kiểm thử:
+Test data:
 
-| Mục đích | Giá trị |
+| Purpose | Value |
 | --- | --- |
-| Hostname kích hoạt forward lookup | `node.qa.invalid` |
-| Hostname được reverse resolver trả về | `reverse-node.qa.invalid` |
+| Hostname triggering forward lookup | `node.qa.invalid` |
+| Hostname returned by reverse resolver | `reverse-node.qa.invalid` |
 | IPv4 | `192.0.2.42` |
 | IPv6 | `2001:db8::42` |
-| IP hợp lệ nhưng không có reverse mapping | `192.0.2.99` |
+| Valid IP without reverse mapping | `192.0.2.99` |
 
-`.invalid`, `192.0.2.0/24` và `2001:db8::/32` dành cho tài liệu/kiểm thử. Bài không gửi gói tin đến các địa chỉ này và không phụ thuộc DNS công cộng.
+`.invalid`, `192.0.2.0/24`, and `2001:db8::/32` are reserved for documentation/testing. This lesson sends no packets to these addresses and does not depend on public DNS.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 inetaddress-literal-probe/
@@ -68,7 +68,7 @@ inetaddress-literal-probe/
 
 ### 3.1. Resolver
 
-Tạo `src/demo/literal/LiteralProbeResolver.java`:
+Create `src/demo/literal/LiteralProbeResolver.java`:
 
 ```java
 package demo.literal;
@@ -134,14 +134,14 @@ public final class LiteralProbeResolver implements InetAddressResolver {
             if (ipv6 != null) result.add(ipv6);
             if (ipv4 != null) result.add(ipv4);
         } else {
-            // Fixture giữ thứ tự nguồn IPv4 rồi IPv6 khi không ép ưu tiên.
+            // Fixture preserves source order IPv4 then IPv6 when unforced.
             if (ipv4 != null) result.add(ipv4);
             if (ipv6 != null) result.add(ipv6);
         }
 
         if (result.isEmpty()) {
             throw new UnknownHostException(
-                    "Policy không yêu cầu họ địa chỉ có trong fixture");
+                    "Policy did not request an address family present in fixture");
         }
 
         return result.stream();
@@ -152,7 +152,7 @@ public final class LiteralProbeResolver implements InetAddressResolver {
         Objects.requireNonNull(addr, "addr");
         if (addr.length != 4 && addr.length != 16) {
             throw new IllegalArgumentException(
-                    "Địa chỉ IP phải có 4 hoặc 16 byte");
+                    "IP address must contain 4 or 16 bytes");
         }
 
         publish("lookup.address.count", addressCount.incrementAndGet());
@@ -162,15 +162,15 @@ public final class LiteralProbeResolver implements InetAddressResolver {
         }
 
         throw new UnknownHostException(
-                "Không có hostname cho IP " + Arrays.toString(addr));
+                "No hostname for IP " + Arrays.toString(addr));
     }
 }
 ```
 
-Resolver chỉ tăng `lookup.name.count` khi `lookupByName` thực sự được gọi và chỉ tăng `lookup.address.count` khi `lookupByAddress` thực sự được gọi. Khi trả địa chỉ cho forward lookup, resolver dùng `InetAddress.getByAddress(host, bytes)` để tạo kết quả trực tiếp, tránh gọi phân giải lồng nhau.
-## 4. Đăng ký provider để quan sát lookup thật
+The resolver increments `lookup.name.count` only when `lookupByName` is actually called and `lookup.address.count` only when `lookupByAddress` is actually called. When returning addresses for forward lookups, it uses `InetAddress.getByAddress(host, bytes)` to construct results directly without nested resolution.
+## 4. Registering the Provider to Observe Real Lookups
 
-Tạo `src/demo/literal/LiteralProbeProvider.java`:
+Create `src/demo/literal/LiteralProbeProvider.java`:
 
 ```java
 package demo.literal;
@@ -200,23 +200,23 @@ public final class LiteralProbeProvider extends InetAddressResolverProvider {
 }
 ```
 
-Tạo service descriptor không có đuôi mở rộng:
+Create a service descriptor without a file extension:
 
 ```text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung:
+Contents:
 
 ```text
 demo.literal.LiteralProbeProvider
 ```
 
-Trong test, không tham chiếu `LiteralProbeProvider` trực tiếp. Provider được discovery qua descriptor khi `InetAddress` cần resolver hệ thống. Test chỉ đọc system properties bằng tên chuỗi, tránh tự khởi tạo provider trước lần lookup cần quan sát.
+In the test, do not reference `LiteralProbeProvider` directly. The provider is discovered via the descriptor when `InetAddress` needs the system-wide resolver. The test reads only system properties by string key, avoiding initializing the provider before the lookup being observed.
 
-## 5. Chương trình kiểm tra các đường gọi
+## 5. Program Checking the Call Paths
 
-Tạo `src/demo/literal/LiteralPathCheck.java`:
+Create `src/demo/literal/LiteralPathCheck.java`:
 
 ```java
 package demo.literal;
@@ -260,93 +260,93 @@ public final class LiteralPathCheck {
     private static void assertAddress(
             InetAddress address, Class<?> family, byte[] expected) {
         require(family.isInstance(address),
-                "Sai họ địa chỉ: " + address.getClass().getName());
+                "Wrong address family: " + address.getClass().getName());
         require(Arrays.equals(expected, address.getAddress()),
-                "Sai byte IP: " + address.getHostAddress());
+                "Wrong IP bytes: " + address.getHostAddress());
     }
 
     public static void main(String[] args) throws Exception {
-        // Bắt đầu trong JVM mới: chưa có provider hoặc lookup nào chạy.
+        // Start in a fresh JVM: no provider or lookup has run yet.
         require(property("provider.get.count") == null,
-                "Resolver đã được khởi tạo trước test");
+                "Resolver already initialized before test");
         require(count("lookup.name.count") == 0,
-                "Forward lookup đã chạy trước test");
+                "Forward lookup already ran before test");
         require(count("lookup.address.count") == 0,
-                "Reverse lookup đã chạy trước test");
+                "Reverse lookup already ran before test");
 
-        // A. Hostname fixture phải đi qua system-wide resolver.
+        // A. Fixture hostname must go through the system-wide resolver.
         InetAddress[] byName = InetAddress.getAllByName(NODE);
-        require(byName.length > 0, "Hostname fixture phải có địa chỉ");
+        require(byName.length > 0, "Fixture hostname must have addresses");
         require("true".equals(property("provider.constructed")),
-                "Provider constructor chưa chạy");
+                "Provider constructor did not run");
         require("1".equals(property("provider.get.count")),
-                "InetAddress chưa yêu cầu provider tạo resolver");
+                "InetAddress did not ask provider for resolver");
 
         int nameCountAfterHostname = count("lookup.name.count");
         require(nameCountAfterHostname >= 1,
-                "Hostname fixture chưa đi vào lookupByName");
+                "Fixture hostname did not reach lookupByName");
 
-        // B. IPv4/IPv6 literal được parse trực tiếp, không gọi lookupByName.
+        // B. IPv4/IPv6 literals are parsed directly without calling lookupByName.
         InetAddress ipv4Literal = InetAddress.getByName("192.0.2.42");
         assertAddress(ipv4Literal, Inet4Address.class, IPV4);
 
         InetAddress[] ipv4Literals = InetAddress.getAllByName("192.0.2.42");
-        require(ipv4Literals.length == 1, "IPv4 literal phải có một kết quả");
+        require(ipv4Literals.length == 1, "IPv4 literal must yield one result");
         assertAddress(ipv4Literals[0], Inet4Address.class, IPV4);
 
         InetAddress[] ipv6Literals = InetAddress.getAllByName("2001:db8::42");
-        require(ipv6Literals.length == 1, "IPv6 literal phải có một kết quả");
+        require(ipv6Literals.length == 1, "IPv6 literal must yield one result");
         assertAddress(ipv6Literals[0], Inet6Address.class, IPV6);
 
         require(count("lookup.name.count") == nameCountAfterHostname,
-                "IP literal đã làm tăng forward lookup");
+                "IP literal incremented forward lookup");
         require(count("lookup.address.count") == 0,
-                "IP literal không được tạo reverse lookup");
+                "IP literal must not trigger reverse lookup");
 
-        // C. Byte IP thô tạo InetAddress, không gọi reverse lookup.
+        // C. Raw IP bytes construct InetAddress without calling reverse lookup.
         InetAddress raw4 = InetAddress.getByAddress(IPV4);
         InetAddress raw6 = InetAddress.getByAddress(IPV6);
         assertAddress(raw4, Inet4Address.class, IPV4);
         assertAddress(raw6, Inet6Address.class, IPV6);
         require(count("lookup.name.count") == nameCountAfterHostname,
-                "getByAddress(byte[]) đã gọi forward lookup");
+                "getByAddress(byte[]) called forward lookup");
         require(count("lookup.address.count") == 0,
-                "getByAddress(byte[]) đã gọi reverse lookup");
+                "getByAddress(byte[]) called reverse lookup");
 
-        // D. Overload có host gắn hostname do caller cung cấp, không xác minh nó.
+        // D. Host overload attaches caller-supplied hostname without verifying it.
         InetAddress suppliedHost = InetAddress.getByAddress(UNVERIFIED, IPV4);
         require(UNVERIFIED.equals(suppliedHost.getHostName()),
-                "Hostname caller cung cấp phải được ghi nhớ");
+                "Caller-supplied hostname must be remembered");
         require(count("lookup.name.count") == nameCountAfterHostname,
-                "getByAddress(host, bytes) đã phân giải hostname");
+                "getByAddress(host, bytes) resolved hostname");
         require(count("lookup.address.count") == 0,
-                "getHostName trên đối tượng có tên gắn sẵn đã reverse lookup");
+                "getHostName on pre-named object triggered reverse lookup");
 
-        // E. Byte array sai độ dài bị getByAddress từ chối trực tiếp.
+        // E. Invalid byte-array length is rejected directly by getByAddress.
         try {
             InetAddress.getByAddress(new byte[3]);
-            throw new AssertionError("Byte array 3 phần tử phải bị từ chối");
+            throw new AssertionError("3-element byte array must be rejected");
         } catch (UnknownHostException expected) {
-            // Hợp đồng của InetAddress.getByAddress.
+            // Contract of InetAddress.getByAddress.
         }
         require(count("lookup.name.count") == nameCountAfterHostname,
-                "getByAddress byte sai độ dài đã gọi resolver");
+                "Invalid-length getByAddress called resolver");
         require(count("lookup.address.count") == 0,
-                "getByAddress byte sai độ dài đã gọi resolver");
+                "Invalid-length getByAddress called resolver");
 
-        // F. Chỉ getCanonicalHostName mới yêu cầu reverse lookup cho raw IP.
+        // F. Only getCanonicalHostName triggers reverse lookup for a raw IP.
         require(REVERSE_NODE.equals(raw4.getCanonicalHostName()),
-                "Sai reverse hostname IPv4");
+                "Wrong IPv4 reverse hostname");
         require(count("lookup.address.count") >= 1,
-                "Canonical lookup chưa đi qua lookupByAddress");
+                "Canonical lookup did not go through lookupByAddress");
 
-        // G. IP hợp lệ nhưng không có hostname: facade trả lại IP literal.
+        // G. Valid IP without hostname: facade returns IP literal.
         InetAddress unknown = InetAddress.getByAddress(UNKNOWN_IPV4);
         String canonicalUnknown = unknown.getCanonicalHostName();
         require(unknown.getHostAddress().equals(canonicalUnknown),
-                "Reverse lookup thất bại phải trả textual IP");
+                "Failed reverse lookup must return textual IP");
         require(count("lookup.address.count") >= 2,
-                "Địa chỉ không có hostname chưa đi qua reverse resolver");
+                "Unmapped address did not go through reverse resolver");
 
         System.out.println("PASS: hostname uses lookupByName");
         System.out.println("PASS: IPv4 and IPv6 literals bypass lookupByName");
@@ -362,14 +362,14 @@ public final class LiteralPathCheck {
 }
 ```
 
-Chương trình cố ý kích hoạt hostname fixture đầu tiên để xác nhận provider đã được cài. Sau đó nó mới đo các đường literal và byte thô. Nhờ vậy, bộ đếm không bị hiểu sai nếu provider chưa từng được khởi tạo.
-## 6. Biên dịch và chạy trên JDK 18+
+The program intentionally queries the fixture hostname first to confirm the provider is installed. Only afterward does it measure literal and raw-byte paths. That prevents counters from being misread if the provider had never been initialized.
+## 6. Compiling and Running on JDK 18+
 
-Mỗi lần chạy phải dùng một JVM mới để provider được discovery từ đầu và bộ đếm bắt đầu ở trạng thái rỗng.
+Each run must use a fresh JVM so the provider is discovered from scratch and counters start at zero.
 
 ### Windows PowerShell
 
-Từ thư mục `inetaddress-literal-probe`:
+From the `inetaddress-literal-probe` directory:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "out/META-INF/services" | Out-Null
@@ -391,9 +391,9 @@ printf '%s\n' 'demo.literal.LiteralProbeProvider' > out/META-INF/services/java.n
 java -cp out demo.literal.LiteralPathCheck
 ```
 
-Tệp descriptor được ghi UTF-8 không BOM. Tránh dùng cách ghi file có thể thêm BOM ngoài ý muốn; service configuration file được `ServiceLoader` đọc theo UTF-8.
+The descriptor file is written in UTF-8 without BOM. Avoid file-writing methods that might inadvertently add a BOM; `ServiceLoader` reads service configuration files as UTF-8.
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: hostname uses lookupByName
@@ -408,46 +408,46 @@ Forward lookup count: implementation-dependent, at least 1
 Reverse lookup count: at least 2
 ```
 
-Số forward lookup cuối cùng có thể lớn hơn một vì implementation có thể xác minh hostname reverse bằng một lần phân giải chiều thuận. Điều quan trọng của bài là các assertion chụp bộ đếm **trước reverse lookup**: IP literal và `getByAddress` không làm tăng `lookup.name.count` hoặc `lookup.address.count`.
-## 7. Đọc bộ đếm theo từng giai đoạn
+The final forward lookup count may exceed 1 because the implementation may verify the reverse hostname with a forward resolution. What matters in this lesson are the counter assertions captured **before the reverse lookup**: IP literals and `getByAddress` do not increment `lookup.name.count` or `lookup.address.count`.
+## 7. Reading Counters at Each Stage
 
-| Giai đoạn | `provider.get.count` | `lookup.name.count` | `lookup.address.count` |
+| Stage | `provider.get.count` | `lookup.name.count` | `lookup.address.count` |
 | --- | ---: | ---: | ---: |
-| JVM mới, chưa dùng `InetAddress` | Chưa có | 0 | 0 |
-| Gọi `getAllByName("node.qa.invalid")` | 1 | Tăng | 0 |
-| Gọi `getByName("192.0.2.42")` | 1 | Không đổi | 0 |
-| Gọi `getAllByName("2001:db8::42")` | 1 | Không đổi | 0 |
-| Gọi `getByAddress(byte[])` | 1 | Không đổi | 0 |
-| Gọi `getByAddress(host, bytes)` rồi `getHostName()` | 1 | Không đổi | 0 |
-| Gọi `getCanonicalHostName()` trên raw IP có mapping | 1 | Có thể tăng do xác minh forward | Tăng |
-| Gọi `getCanonicalHostName()` trên raw IP không có mapping | 1 | Thường không tăng nếu reverse thất bại ngay | Tăng |
+| Fresh JVM, `InetAddress` unused | Absent | 0 | 0 |
+| Call `getAllByName("node.qa.invalid")` | 1 | Increments | 0 |
+| Call `getByName("192.0.2.42")` | 1 | Unchanged | 0 |
+| Call `getAllByName("2001:db8::42")` | 1 | Unchanged | 0 |
+| Call `getByAddress(byte[])` | 1 | Unchanged | 0 |
+| Call `getByAddress(host, bytes)` then `getHostName()` | 1 | Unchanged | 0 |
+| Call `getCanonicalHostName()` on mapped raw IP | 1 | May increment due to forward confirmation | Increments |
+| Call `getCanonicalHostName()` on unmapped raw IP | 1 | Typically unchanged if reverse fails immediately | Increments |
 
-`provider.get.count` là dấu hiệu resolver đã được `InetAddress` yêu cầu từ provider. Nó không phải số lần lookup. `lookup.name.count` và `lookup.address.count` mới cho biết từng phương thức resolver có thực sự chạy.
+`provider.get.count` signals that `InetAddress` requested the resolver from the provider. It is not a lookup count. `lookup.name.count` and `lookup.address.count` indicate whether each resolver method actually ran.
 
-Một provider có thể đã được cài đặt từ lần hostname đầu tiên, sau đó các API tạo IP literal hoặc đối tượng từ byte thô không gọi resolver. Đây là kết quả mong đợi của API.
+A provider may already have been installed on the first hostname lookup, and subsequent APIs that parse IP literals or build objects from raw bytes do not call the resolver. That is the expected API behavior.
 
-## 8. Các trường hợp dễ tạo kết luận sai
+## 8. Cases That Commonly Lead to Wrong Conclusions
 
-### 8.1. Dùng IP literal để kiểm tra forward resolver
+### 8.1. Using an IP Literal to Test the Forward Resolver
 
-Sai mục tiêu:
+Wrong target:
 
 ```java
-// Đây là IP literal hợp lệ, không phải hostname fixture.
+// This is a valid IP literal, not a fixture hostname.
 InetAddress address = InetAddress.getByName("192.0.2.42");
 ```
 
-Lời gọi trên chỉ kiểm tra parser IP literal và tạo đối tượng. Muốn xác nhận `lookupByName` chạy, dùng hostname không phải IP literal, chẳng hạn `node.qa.invalid`, và kiểm tra counter.
+This call tests only the IP literal parser and object creation. To verify `lookupByName` runs, use a non-literal hostname such as `node.qa.invalid` and inspect the counter.
 
-### 8.2. Dùng getByAddress rồi chờ reverse counter tăng
+### 8.2. Calling getByAddress and Expecting the Reverse Counter to Increase
 
-`InetAddress.getByAddress(byte[])` chỉ tạo đối tượng từ byte IP. Javadoc ghi rõ phương thức này không thực hiện reverse lookup. Sau khi tạo đối tượng, `getHostAddress()` cũng chỉ định dạng byte IP thành chuỗi.
+`InetAddress.getByAddress(byte[])` only creates an object from IP bytes. The Javadoc explicitly states this method performs no reverse lookup. Afterward, `getHostAddress()` likewise only formats the IP bytes into a string.
 
-Muốn kiểm tra `lookupByAddress`, gọi `getCanonicalHostName()` hoặc `getHostName()` trên đối tượng được tạo từ byte thô và chưa có hostname được gắn sẵn.
+To test `lookupByAddress`, call `getCanonicalHostName()` or `getHostName()` on an object created from raw bytes without a pre-attached hostname.
 
-### 8.3. Gắn hostname vào đối tượng rồi gọi getHostName
+### 8.3. Attaching a Hostname to the Object and Calling getHostName
 
-`InetAddress.getByAddress(host, bytes)` nhận hostname do caller cung cấp. API này không dùng system-wide resolver để kiểm tra địa chỉ và cũng không xác minh hostname. Vì vậy:
+`InetAddress.getByAddress(host, bytes)` accepts a caller-supplied hostname. This API neither uses the system-wide resolver to check the address nor validates the hostname. Therefore:
 
 ```java
 InetAddress address = InetAddress.getByAddress(
@@ -455,62 +455,62 @@ InetAddress address = InetAddress.getByAddress(
         new byte[] {(byte) 192, 0, 2, 42});
 
 System.out.println(address.getHostName());
-// unverified.qa.invalid: tên caller đã cung cấp và được ghi nhớ.
+// unverified.qa.invalid: the name supplied by the caller and remembered.
 ```
 
-Kết quả trên không chứng minh hostname tồn tại trong DNS hoặc provider đã phân giải tên. Muốn reverse lookup thật, dùng đối tượng được tạo bằng `getByAddress(byte[])` và gọi `getCanonicalHostName()`.
+This output does not prove the hostname exists in DNS or that the provider resolved the name. For a real reverse lookup, create the object with `getByAddress(byte[])` and call `getCanonicalHostName()`.
 
-### 8.4. Nhầm getHostAddress với getHostName
+### 8.4. Confusing getHostAddress with getHostName
 
-- `getHostAddress()` trả chuỗi IP từ byte đã có; không cần tra cứu hostname.
-- `getHostName()` trả hostname đã gắn sẵn nếu đối tượng được tạo với hostname; nếu chưa có, nó có thể thực hiện reverse lookup.
-- `getCanonicalHostName()` yêu cầu system-wide resolver thực hiện reverse lookup và trả về IP dạng text nếu không tìm được tên.
+- `getHostAddress()` returns the IP string from existing bytes; no hostname lookup is needed.
+- `getHostName()` returns the pre-attached hostname if constructed with one; otherwise, it may perform a reverse lookup.
+- `getCanonicalHostName()` asks the system-wide resolver to perform a reverse lookup and returns the textual IP if no name is found.
 
-Vì vậy, khi kiểm tra reverse resolver, `getCanonicalHostName()` thể hiện ý định rõ ràng hơn.
+Consequently, when testing the reverse resolver, `getCanonicalHostName()` expresses intent more clearly.
 
-### 8.5. Dùng hostname null hoặc chuỗi rỗng
+### 8.5. Using a Null or Empty-String Hostname
 
-Theo hợp đồng `InetAddress`, `getByName(null)` và `getByName("")` trả về địa chỉ loopback. Đây là trường hợp đặc biệt, không phải hostname để kiểm tra provider. Hãy dùng một hostname fixture riêng.
+Per the `InetAddress` contract, `getByName(null)` and `getByName("")` return the loopback address. That is a special case, not a hostname for testing a provider. Use a dedicated fixture hostname.
 
-### 8.6. Dùng chuỗi IP sai định dạng làm ca hostname
+### 8.6. Using a Malformed IP String as a Hostname Case
 
-Chỉ IP literal **hợp lệ** mới được parser nhận diện và xử lý trực tiếp. Chuỗi giống IP nhưng sai cú pháp không phải fixture tốt để kiểm tra provider. Dùng hostname `.invalid` để tạo ca forward có chủ đích; dùng literal hợp lệ để kiểm tra đường parser.
+Only **valid** IP literals are recognized and handled directly by the parser. An IP-like string with invalid syntax is not a good fixture for testing a provider. Use `.invalid` hostnames for intentional forward cases; use valid literals to test the parser path.
 
-## 9. Phạm vi từng API và điều không thể suy ra
+## 9. Scope of Each API and What Cannot Be Inferred
 
-| Quan sát | Có thể kết luận | Không thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Be Concluded |
 | --- | --- | --- |
-| `getByName` trả IPv4 literal | Parser chấp nhận literal và tạo địa chỉ | Provider `lookupByName` đã chạy |
-| `getAllByName` trả IPv6 literal | Parser chấp nhận IPv6 literal | Resolver đã tìm IPv6 qua DNS |
-| `getByAddress(byte[])` trả đối tượng | Byte IP có độ dài hợp lệ và đối tượng được tạo | Có reverse hostname hoặc resolver đã chạy |
-| `getByAddress(host, bytes)` trả đối tượng | Đối tượng được tạo từ byte và hostname caller cung cấp | Hostname đã tồn tại hoặc ánh xạ tới byte IP |
-| `getCanonicalHostName()` trả hostname fixture | Reverse resolver đã cung cấp hostname có thể dùng được | Một DNS PTR record công cộng tồn tại |
-| `getCanonicalHostName()` trả IP literal | Resolver không cung cấp được hostname phù hợp | Provider chưa được cài đặt |
+| `getByName` returns IPv4 literal | Parser accepted literal and constructed address | Provider `lookupByName` ran |
+| `getAllByName` returns IPv6 literal | Parser accepted IPv6 literal | Resolver looked up IPv6 via DNS |
+| `getByAddress(byte[])` returns object | IP bytes have valid length and object was created | A reverse hostname exists or resolver ran |
+| `getByAddress(host, bytes)` returns object | Object constructed from bytes and caller-supplied hostname | Hostname exists or maps to those IP bytes |
+| `getCanonicalHostName()` returns fixture hostname | Reverse resolver supplied a usable hostname | A public DNS PTR record exists |
+| `getCanonicalHostName()` returns IP literal | Resolver could not provide a matching hostname | Provider is not installed |
 
-`lookupByAddress` là hợp đồng của resolver, không bắt buộc implementation phải truy vấn DNS PTR. Resolver có thể lấy hostname từ hosts file, cơ sở dữ liệu nội bộ hoặc service discovery. API `InetAddress` chỉ cung cấp facade cho thao tác reverse lookup.
+`lookupByAddress` is a resolver contract; implementations are not required to query DNS PTR records. A resolver can retrieve hostnames from a hosts file, internal database, or service discovery. The `InetAddress` API simply provides the facade for reverse lookups.
 
-## 10. Checklist và bài tập mở rộng
+## 10. Checklist and Extension Exercise
 
-- [ ] Hostname fixture đi qua `lookupByName` và làm counter tăng.
-- [ ] IPv4 literal hợp lệ không làm forward hoặc reverse counter tăng.
-- [ ] IPv6 literal hợp lệ không làm forward hoặc reverse counter tăng.
-- [ ] `getByAddress(byte[])` tạo đối tượng nhưng không gọi reverse resolver.
-- [ ] `getByAddress(host, bytes)` không xác minh hostname do caller cung cấp.
-- [ ] `getHostAddress()` chỉ trả textual IP.
-- [ ] `getHostName()` trên đối tượng có hostname gắn sẵn trả tên đã ghi nhớ.
-- [ ] `getCanonicalHostName()` trên đối tượng raw IP gọi reverse resolver.
-- [ ] IP không có reverse mapping làm facade trả textual IP.
-- [ ] Byte array sai độ dài bị `InetAddress.getByAddress` từ chối mà không gọi resolver.
-- [ ] Test chạy trong JVM mới và không dựa vào DNS công cộng.
+- [ ] Fixture hostname goes through `lookupByName` and increments the counter.
+- [ ] Valid IPv4 literal increments neither forward nor reverse counter.
+- [ ] Valid IPv6 literal increments neither forward nor reverse counter.
+- [ ] `getByAddress(byte[])` constructs an object without invoking the reverse resolver.
+- [ ] `getByAddress(host, bytes)` does not verify the caller-supplied hostname.
+- [ ] `getHostAddress()` returns only the textual IP.
+- [ ] `getHostName()` on an object with an attached hostname returns the remembered name.
+- [ ] `getCanonicalHostName()` on a raw IP object invokes the reverse resolver.
+- [ ] An IP without a reverse mapping makes the facade return the textual IP.
+- [ ] A wrong-length byte array is rejected by `InetAddress.getByAddress` without calling the resolver.
+- [ ] Tests run in a fresh JVM and do not depend on public DNS.
 
-**Bài tập:** Thêm một hostname fixture `alias.qa.invalid` ánh xạ tới cùng IP với `node.qa.invalid`. So sánh `InetAddress.getByName("alias.qa.invalid")`, `InetAddress.getByAddress("alias.qa.invalid", bytes)` và `InetAddress.getByAddress(bytes)`. Ghi lại forward/reverse counter và giải thích vì sao ba cách tạo đối tượng có nguồn hostname khác nhau.
+**Exercise:** Add a fixture hostname `alias.qa.invalid` mapped to the same IP as `node.qa.invalid`. Compare `InetAddress.getByName("alias.qa.invalid")`, `InetAddress.getByAddress("alias.qa.invalid", bytes)`, and `InetAddress.getByAddress(bytes)`. Record the forward/reverse counters and explain why the three object-creation paths have different hostname origins.
 
-**Tiêu chí hoàn thành:** Có thể phân biệt parser IP literal, tạo đối tượng từ byte thô, hostname được gắn sẵn và lookup thực sự qua system-wide resolver. Khi provider counter không tăng, có thể chỉ ra API nào đã tạo đối tượng mà không cần resolver và thiết kế lại test đúng mục tiêu.
+**Completion Criteria:** You can distinguish the IP literal parser, raw-byte object creation, pre-attached hostnames, and true lookups via the system-wide resolver. When provider counters do not increase, you can identify which API created the object without the resolver and redesign the test to target the right path.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu resolver SPI trong Java 18.
-- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): hợp đồng `getByName`, `getAllByName`, `getByAddress`, `getHostName`, `getCanonicalHostName` và IP literal.
-- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng `lookupByName` nhận hostname và `lookupByAddress` nhận byte IP.
-- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): cơ chế cài resolver cấp JVM.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): miền và dải IP dành riêng cho tài liệu/kiểm thử.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces the resolver SPI in Java 18.
+- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): contracts for `getByName`, `getAllByName`, `getByAddress`, `getHostName`, `getCanonicalHostName`, and IP literals.
+- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): contracts for `lookupByName` accepting hostnames and `lookupByAddress` accepting IP bytes.
+- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): JVM-wide resolver installation mechanism.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): domains and IP ranges reserved for documentation/testing.

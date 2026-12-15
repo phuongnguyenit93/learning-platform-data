@@ -1,18 +1,18 @@
-# AbstractMap.SimpleEntry và cập nhật value trong Java
+# AbstractMap.SimpleEntry and Updating Values in Java
 
-## 1. Vì sao cần SimpleEntry?
+## 1. Why Is SimpleEntry Needed?
 
-`java.util.AbstractMap.SimpleEntry<K, V>` là lớp lồng `static` của `AbstractMap`, triển khai `Map.Entry<K, V>`. Mỗi instance giữ một cặp khóa–giá trị. Giá trị có thể thay đổi bằng `setValue(V newValue)`, còn khóa không có setter. Lớp được bổ sung từ Java 6 và **vẫn được hỗ trợ trong Java hiện đại**, phù hợp khi cần một cặp khóa–giá trị độc lập có thể cập nhật.
+`java.util.AbstractMap.SimpleEntry<K, V>` is a `static` nested class of `AbstractMap` that implements `Map.Entry<K, V>`. Each instance holds a key–value pair. The value can be changed via `setValue(V newValue)`, whereas the key has no setter. The class was added in Java 6 and **remains supported in modern Java**, suitable when you need a standalone, updatable key–value pair.
 
-**Điểm cần phân biệt ngay:** `SimpleEntry` không có liên kết với bất kỳ `Map` nào, kể cả khi được tạo bằng constructor nhận `Map.Entry`. Sửa value của `SimpleEntry` không tự động cập nhật map nguồn. Ngược lại, sửa một entry đang được duyệt từ `map.entrySet()` có thể cập nhật trực tiếp map nếu implementation hỗ trợ.
+**Immediate distinction to make:** `SimpleEntry` has no link to any `Map`, even when constructed using the constructor accepting a `Map.Entry`. Modifying a `SimpleEntry`'s value does not automatically update the source map. Conversely, modifying an entry while iterating `map.entrySet()` can update the map directly if the implementation supports it.
 
-Mục tiêu của bài:
-- Tạo `SimpleEntry` với generic và dùng `getKey()`, `getValue()`, `setValue()`.
-- Biết chính xác giá trị trả về của `setValue` và những gì không thay đổi.
-- Phân biệt bản sao `SimpleEntry` với một entry từ map view.
-- Hiểu `equals`, `hashCode`, tính mutable, và chọn API hiện đại thích hợp.
+Lesson objectives:
+- Construct `SimpleEntry` with generics and use `getKey()`, `getValue()`, `setValue()`.
+- Know the exact return value of `setValue` and what does not change.
+- Distinguish a `SimpleEntry` copy from an entry belonging to a map view.
+- Understand `equals`, `hashCode`, mutability, and select appropriate modern APIs.
 
-## 2. API cần nắm
+## 2. API to Know
 
 ```java
 import java.util.AbstractMap;
@@ -22,23 +22,23 @@ Map.Entry<String, Integer> entry =
         new AbstractMap.SimpleEntry<>("threshold", 10);
 ```
 
-| Thành phần | Hành vi |
+| Member | Behavior |
 | --- | --- |
-| `SimpleEntry(K key, V value)` | Tạo một cặp độc lập từ key và value. |
-| `SimpleEntry(Map.Entry<? extends K, ? extends V> entry)` | Tạo bản sao của cặp key/value tại thời điểm gọi; không liên kết với map. |
-| `K getKey()` | Trả về key đã được giữ từ khi khởi tạo. |
-| `V getValue()` | Trả về value hiện tại của entry. |
-| `V setValue(V newValue)` | Thay value và **trả về value cũ**. |
-| `equals` / `hashCode` | So sánh theo key và value, tuân theo hợp đồng `Map.Entry`. |
-| `toString()` | Trả về chuỗi dễ đọc như `threshold=10`. |
+| `SimpleEntry(K key, V value)` | Creates an independent pair from key and value. |
+| `SimpleEntry(Map.Entry<? extends K, ? extends V> entry)` | Creates a copy of the key/value pair at call time; not linked to any map. |
+| `K getKey()` | Returns the key held since initialization. |
+| `V getValue()` | Returns the entry's current value. |
+| `V setValue(V newValue)` | Replaces the value and **returns the old value**. |
+| `equals` / `hashCode` | Compares by key and value, adhering to the `Map.Entry` contract. |
+| `toString()` | Returns a readable string such as `threshold=10`. |
 
-Lệnh `V old = entry.setValue(next);` có hai kết quả đồng thời: biến `old` giữ **giá trị trước cập nhật**, còn `entry.getValue()` trả **giá trị mới**. `setValue` không trả về entry và không sửa khóa. `K`, `V` là tham số generic, vì vậy dùng `Integer` thay cho kiểu nguyên thủy `int`.
+The statement `V old = entry.setValue(next);` has two simultaneous effects: `old` holds the **value before the update**, while `entry.getValue()` returns the **new value**. `setValue` does not return the entry and does not modify the key. `K` and `V` are generic type parameters, so use `Integer` instead of the primitive type `int`.
 
-`SimpleEntry` cho phép `null` ở key hoặc value; lời gọi `setValue(null)` cũng hợp lệ. Điều này không có nghĩa mọi loại `Map` đều chấp nhận `null`.
+`SimpleEntry` permits `null` for keys or values; calling `setValue(null)` is also valid. That does not mean every kind of `Map` accepts `null`.
 
-## 3. Ví dụ: cập nhật value và lấy giá trị cũ
+## 3. Example: Updating Value and Retrieving the Old Value
 
-Tạo file `SimpleEntryBasics.java`:
+Create file `SimpleEntryBasics.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -59,7 +59,7 @@ public class SimpleEntryBasics {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac SimpleEntryBasics.java
@@ -75,9 +75,9 @@ new=15
 key=quota
 ```
 
-Ban đầu cặp có value `10`; sau `setValue(15)`, entry chứa `15` nhưng biến `oldValue` chứa `10`. Key luôn là `"quota"` trong cả hai lần đọc.
+Initially the pair has value `10`; after `setValue(15)`, the entry holds `15` while `oldValue` holds `10`. The key stays `"quota"` across both reads.
 
-Trường hợp value cũ là `null`:
+Case where the old value is `null`:
 
 ```java
 AbstractMap.SimpleEntry<String, Integer> item =
@@ -86,13 +86,13 @@ Integer previous = item.setValue(0); // previous == null
 // item.getValue() == 0
 ```
 
-Đây là đoạn minh họa đặt trong một phương thức/JShell, không phải một lớp chương trình độc lập.
+This is an illustrative snippet meant inside a method or JShell, not a standalone program class.
 
-## 4. SimpleEntry không cập nhật Map nguồn
+## 4. SimpleEntry Does Not Update the Source Map
 
-### 4.1. Copy constructor tạo một entry tách biệt
+### 4.1. Copy Constructor Creates a Detached Entry
 
-Tạo file `DetachedEntryDemo.java`:
+Create file `DetachedEntryDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -130,15 +130,15 @@ map=10, entry=20
 map=30, entry=20
 ```
 
-Sửa `copy` không chạm đến `source`. Về sau `source.put("cpu", 30)` cũng không cập nhật `copy`. Constructor `SimpleEntry(existingEntry)` chỉ tạo **bản sao độc lập**.
+Modifying `copy` does not touch `source`. Later `source.put("cpu", 30)` does not update `copy` either. The `SimpleEntry(existingEntry)` constructor only creates an **independent copy**.
 
-Lưu ý bản sao là **shallow copy**: Java sao chép tham chiếu đến key/value, không clone sâu nội dung của các đối tượng. Nếu value là object có trạng thái mutable, bản sao và map có thể cùng trỏ tới object đó. *Thay value bằng `setValue`* khác với *thay đổi nội dung của object value hiện có*.
+Note that the copy is a **shallow copy**: Java copies references to the key and value without deep-cloning the objects' contents. If the value is an object with mutable state, the copy and the map may point to that same object. *Replacing the value with `setValue`* differs from *mutating the contents of the existing value object*.
 
-### 4.2. Cập nhật mapping trong Map bằng API của Map
+### 4.2. Updating Mappings in a Map Using Map APIs
 
-Nếu mục đích là sửa map đang chứa dữ liệu, thông thường sử dụng `put`, `replace`, `computeIfPresent`, hoặc `replaceAll`. Trong khi duyệt trực tiếp `entrySet()` của một map mutable, `entry.setValue` cũng có thể cập nhật map.
+If the goal is to modify a populated map, typically use `put`, `replace`, `computeIfPresent`, or `replaceAll`. While directly iterating `entrySet()` of a mutable map, `entry.setValue` can also update the map.
 
-Tạo file `UpdateMapDemo.java`:
+Create file `UpdateMapDemo.java`:
 
 ```java
 import java.util.LinkedHashMap;
@@ -168,22 +168,22 @@ java UpdateMapDemo
 {An=6, Binh=8}
 ```
 
-Các entry trong vòng lặp thuộc view của `scores` và `LinkedHashMap` hỗ trợ cập nhật value; vì thế hai mapping thật thay đổi.
+The entries in the loop belong to `scores`'s view, and `LinkedHashMap` supports updating values; therefore both real mappings change.
 
-**Không suy rộng hành vi này sang mọi `Map.Entry`.** Theo hợp đồng Java, `Map.Entry.setValue` là thao tác tùy chọn: entry bất biến có thể ném `UnsupportedOperationException`. Đối với entry lấy bằng cách duyệt `entrySet()`, liên kết với map chỉ được bảo đảm trong quá trình lặp; không giữ entry đó để sử dụng về sau rồi mặc định nó vẫn đồng bộ với map. Nếu map bị thay đổi sau khi lấy entry, ngoài thao tác `setValue` được cho phép trong vòng lặp, hành vi của entry có thể không xác định.
+**Do not generalize this behavior to every `Map.Entry`.** Under Java's contract, `Map.Entry.setValue` is an optional operation: immutable entries may throw `UnsupportedOperationException`. For entries obtained by iterating `entrySet()`, the link to the map is guaranteed only during iteration; do not retain that entry for later use and assume it stays synchronized with the map. If the map is modified after obtaining the entry—other than via allowed `setValue` calls during iteration—the entry's behavior may be undefined.
 
-### 4.3. Quy tắc chọn nhanh
+### 4.3. Quick Selection Rules
 
-- **Cần sửa một cặp tạm thời độc lập:** `new SimpleEntry<>(key, value)` và `setValue(...)`.
-- **Cần chỉnh bản sao của mapping:** `new SimpleEntry<>(someMapEntry)` rồi chỉnh copy.
-- **Cần thay đổi dữ liệu của `Map`:** `map.put(key, value)`, `replace`, `computeIfPresent` hoặc cập nhật entry trong vòng lặp nếu map hỗ trợ.
-- **Cần cặp cố định chỉ đọc:** cân nhắc `Map.entry(key, value)` từ Java 9+.
+- **Need to mutate a temporary standalone pair:** `new SimpleEntry<>(key, value)` and `setValue(...)`.
+- **Need to edit a copy of a mapping:** `new SimpleEntry<>(someMapEntry)` and edit the copy.
+- **Need to change data in a `Map`:** `map.put(key, value)`, `replace`, `computeIfPresent`, or update the entry inside an iteration loop if the map supports it.
+- **Need a fixed read-only pair:** consider `Map.entry(key, value)` in Java 9+.
 
-## 5. Ví dụ ứng dụng: danh sách cặp khóa–giá trị có thể chỉnh
+## 5. Application Example: Editable List of Key–Value Pairs
 
-Một luồng xử lý có thể xây dựng danh sách các giá trị đang chờ biến đổi. Khi danh sách này không phải một map thật, `SimpleEntry` lưu các cặp độc lập và cho phép sửa value tại chỗ.
+A processing pipeline may build a list of values awaiting transformation. When this list is not an actual map, `SimpleEntry` stores independent pairs and permits updating values in place.
 
-Tạo file `PendingUpdatesDemo.java`:
+Create file `PendingUpdatesDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -218,13 +218,13 @@ min=4
 max=16
 ```
 
-Mỗi phần tử được lưu dưới kiểu giao diện `Map.Entry` nhưng có implementation là `SimpleEntry`, nên lệnh `setValue` hoạt động. Nếu ứng dụng chỉ cần đọc, nên ưu tiên dữ liệu bất biến để tránh thay đổi ngoài ý muốn.
+Each element is stored under the `Map.Entry` interface type but implemented by `SimpleEntry`, so `setValue` works. If the application only needs to read, prefer immutable data to avoid unintended mutations.
 
-## 6. equals, hashCode và ý nghĩa của mutable value
+## 6. equals, hashCode, and the Impact of Mutable Values
 
-Hai `Map.Entry` được coi là bằng nhau nếu cả key và value tương đương theo `equals` (có xét `null`); chúng không nhất thiết phải cùng lớp triển khai. `hashCode` của entry kết hợp hash từ key và value. Do đó **đổi value có thể làm đổi `equals` và `hashCode`**.
+Two `Map.Entry` instances are considered equal if both key and value are equal under `equals` (accounting for `null`); they do not need to be the same implementation class. An entry's `hashCode` combines the hashes of its key and value. Therefore, **changing the value can change `equals` and `hashCode`**.
 
-Tạo file `EntryEqualityDemo.java`:
+Create file `EntryEqualityDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -253,49 +253,49 @@ true
 false
 ```
 
-**Không thay value của `SimpleEntry` khi nó đang đóng vai trò khóa trong `HashMap` hoặc phần tử của `HashSet`.** Các cấu trúc băm dựa vào hash ổn định trong khi phần tử nằm trong collection; sửa value có thể khiến tìm kiếm/loại bỏ hoạt động sai kỳ vọng. Nếu cần loại khóa băm, dùng một representation bất biến.
+**Do not change a `SimpleEntry`'s value while it serves as a key in a `HashMap` or an element of a `HashSet`.** Hash-based structures rely on stable hashes while an element is in the collection; mutating the value can cause lookups/removals to behave unexpectedly. If a hash key type is needed, use an immutable representation.
 
-## 7. So sánh với các lựa chọn còn phù hợp hiện nay
+## 7. Comparison with Alternatives Still Appropriate Today
 
-| Trường hợp | API phù hợp | Đặc điểm |
+| Case | Suitable API | Characteristics |
 | --- | --- | --- |
-| Cặp độc lập, value phải thay được | `AbstractMap.SimpleEntry<K,V>` | `setValue` thay value và trả value cũ. |
-| Cặp độc lập, value không cần thay | `AbstractMap.SimpleImmutableEntry<K,V>` | Không hỗ trợ `setValue`. |
-| Tạo cặp cố định gọn trong Java 9+ | `Map.entry(k, v)` | Bất biến, không cho `null`, `setValue` ném `UnsupportedOperationException`. |
-| Giá trị có hai hoặc nhiều trường mang ý nghĩa miền nghiệp vụ | Một `record` / class có tên trường rõ ràng | Ví dụ `record Price(String sku, int cents) {}`. |
-| Thay value của mapping trong Map | `Map.put` / `replace` / `computeIfPresent` / `replaceAll` | Sửa map theo ràng buộc của implementation. |
+| Standalone pair, value must be mutable | `AbstractMap.SimpleEntry<K,V>` | `setValue` replaces the value and returns the old value. |
+| Standalone pair, value need not change | `AbstractMap.SimpleImmutableEntry<K,V>` | Does not support `setValue`. |
+| Concise fixed pair in Java 9+ | `Map.entry(k, v)` | Immutable, disallows `null`, `setValue` throws `UnsupportedOperationException`. |
+| Two or more fields with domain meaning | A `record` / class with clear field names | E.g., `record Price(String sku, int cents) {}`. |
+| Replacing a mapping's value in a Map | `Map.put` / `replace` / `computeIfPresent` / `replaceAll` | Modifies the map under the implementation's constraints. |
 
-`Map.entry` trả entry bất biến; đừng dùng khi cần `setValue`. Một map được tạo bằng `Map.of(...)` cũng không cho sửa mapping. `SimpleEntry` có thể chứa value `null`, còn `Map.entry` không chấp nhận key hoặc value `null`.
+`Map.entry` returns an unmodifiable entry; do not use it when `setValue` is needed. A map created with `Map.of(...)` likewise forbids modifying mappings. `SimpleEntry` can hold a `null` value, whereas `Map.entry` accepts neither `null` keys nor `null` values.
 
-Không nên coi `SimpleEntry` là thay thế cho mọi loại dữ liệu hai trường: nếu mỗi trường có ý nghĩa nghiệp vụ riêng, `record` hoặc class có tên thích hợp thường dễ đọc và bảo trì hơn.
+Do not treat `SimpleEntry` as a replacement for every two-field data structure: if each field carries distinct business meaning, a `record` or properly named class is usually easier to read and maintain.
 
-## 8. Những lỗi dễ mắc
+## 8. Common Pitfalls
 
-1. **Hiểu nhầm giá trị trả về.** `old = entry.setValue(newValue)` lưu *giá trị cũ* vào `old`; lấy giá trị mới bằng `entry.getValue()`.
-2. **Lầm tưởng SimpleEntry gắn với map.** Copy từ `map.entrySet()` không tạo liên kết sống; sửa bản sao không thay map.
-3. **Cho rằng mọi entry đều sửa được.** Giao diện `Map.Entry` cho phép implementation từ chối `setValue`; kiểm tra loại entry và tính mutable của map.
-4. **Muốn sửa key.** `SimpleEntry` không có `setKey`. Hãy tạo entry mới; nếu đang quản lý map, thay mapping bằng API của map.
-5. **Đổi value sau khi chèn vào HashSet/HashMap làm khóa.** Khả năng thay đổi `hashCode` khiến cấu trúc băm không còn hoạt động đúng theo hợp đồng.
-6. **Nhầm shallow copy với deep copy.** Value mutable được copy bằng tham chiếu, không nhân bản đối tượng.
-7. **Dùng như dữ liệu an toàn cho nhiều luồng.** `SimpleEntry` tự nó không bảo đảm đồng bộ hóa. Nếu nhiều luồng ghi/đọc cùng entry, cần cơ chế đồng bộ thích hợp hoặc cấu trúc dữ liệu khác.
-8. **Đặt `null` khi không có quy ước.** `SimpleEntry` cho phép `null`, nhưng việc cho phép này nên là quyết định thiết kế rõ ràng.
+1. **Misunderstanding the return value.** `old = entry.setValue(newValue)` stores the *old value* in `old`; get the new value via `entry.getValue()`.
+2. **Mistakenly thinking SimpleEntry is bound to a map.** Copying from `map.entrySet()` creates no live link; mutating the copy does not alter the map.
+3. **Assuming every entry is modifiable.** The `Map.Entry` interface lets implementations reject `setValue`; verify the entry type and map mutability.
+4. **Trying to change the key.** `SimpleEntry` has no `setKey`. Create a new entry; if managing a map, replace the mapping via the map's API.
+5. **Changing the value after inserting into a HashSet/HashMap as a key.** Changing `hashCode` breaks expected behavior in hash-based structures.
+6. **Confusing shallow copy with deep copy.** Mutable values are copied by reference, not cloned.
+7. **Using it as thread-safe data.** `SimpleEntry` itself provides no synchronization. If multiple threads read/write the same entry, proper synchronization or another data structure is required.
+8. **Putting `null` without a convention.** `SimpleEntry` allows `null`, but permitting it should be an explicit design decision.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**1.** Có `new SimpleEntry<>("size", 3)`; sau `int before = entry.setValue(5)`, `before` và `entry.getValue()` bằng bao nhiêu?
+**1.** Given `new SimpleEntry<>("size", 3)`, after `int before = entry.setValue(5)`, what are `before` and `entry.getValue()`?
 
-**Đáp án:** `before == 3` và `entry.getValue() == 5`.
+**Answer:** `before == 3` and `entry.getValue() == 5`.
 
-**2.** Tạo `SimpleEntry` từ `map.entrySet().iterator().next()`, sau đó `copy.setValue(100)`. Map nguồn có tự thay đổi không?
+**2.** You create a `SimpleEntry` from `map.entrySet().iterator().next()`, then call `copy.setValue(100)`. Does the source map change automatically?
 
-**Đáp án:** Không. `copy` là entry độc lập. Cập nhật map bằng API của `Map` hoặc bằng entry thuộc view của map khi được hỗ trợ.
+**Answer:** No. `copy` is an independent entry. Update the map using `Map` APIs or through a map-view entry when supported.
 
-**3.** Cần cặp `("port", 8080)` cố định trong Java 17+, không dùng `null`. Có thể chọn API nào?
+**3.** Need a fixed `("port", 8080)` pair in Java 17+, with no `null` used. Which API can you choose?
 
-**Đáp án:** `Map.entry("port", 8080)`; không gọi `setValue` trên entry đó.
+**Answer:** `Map.entry("port", 8080)`; do not call `setValue` on that entry.
 
-## 10. Tham khảo chính thức
+## 10. Official References
 
-- [Oracle API — AbstractMap.SimpleEntry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleEntry.html): constructor, `setValue`, `equals` và tính độc lập với map.
-- [Oracle API — Map.Entry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html): hợp đồng `Map.Entry`, giới hạn liên kết với `entrySet()`, thao tác `setValue` tùy chọn.
-- [Oracle API — Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): thao tác cập nhật mapping và `Map.entry`.
+- [Oracle API — AbstractMap.SimpleEntry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleEntry.html): constructors, `setValue`, `equals`, and map independence.
+- [Oracle API — Map.Entry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html): `Map.Entry` contract, `entrySet()` binding limits, optional `setValue` operation.
+- [Oracle API — Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): mapping update operations and `Map.entry`.

@@ -1,21 +1,21 @@
-# Phạm vi, tên biến và điều kiện sử dụng biến sau matching
+# Scope, Variable Naming, and Conditions for Using Variables After Matching
 
-## Mục tiêu
+## Objectives
 
-Record Patterns trong Java 21 cho phép kiểm tra kiểu của một record và lấy các component của nó ngay trong cùng một pattern. Khi pattern khớp, các biến được khai báo trong pattern có thể được sử dụng ở phần mã mà trình biên dịch xác định chắc chắn là đã xảy ra matching.
+Record Patterns in Java 21 let you test a record's type and extract its components within the same pattern. When a pattern matches, the variables declared in the pattern can be used in code regions where the compiler determines with certainty that matching has occurred.
 
-Điểm cần nắm vững là **phạm vi của pattern variable phụ thuộc vào luồng điều khiển**. Biến không tự động tồn tại ở toàn bộ method hoặc sau câu lệnh `if`; nó chỉ được dùng tại những vị trí mà điều kiện logic bảo đảm pattern đã khớp. Bài viết tập trung vào cú pháp ổn định của Java 21, với các ví dụ dùng `instanceof`, biểu thức boolean, nested record patterns và `switch`.
+The key concept to master is that **a pattern variable's scope depends on control flow**. A variable does not automatically exist throughout an entire method or after an `if` statement; it is usable only at locations where logical conditions guarantee the pattern has matched. This article focuses on stable Java 21 syntax, with examples using `instanceof`, boolean expressions, nested record patterns, and `switch`.
 
-## 1. Biến được khai báo trong record pattern
+## 1. Variables Declared in a Record Pattern
 
-Giả sử có record:
+Suppose we have a record:
 
 ```java
 record Point(int x, int y) {
 }
 ```
 
-Có thể kiểm tra một đối tượng và lấy hai component bằng record pattern:
+You can test an object and extract its two components with a record pattern:
 
 ```java
 if (value instanceof Point(int x, int y)) {
@@ -24,20 +24,20 @@ if (value instanceof Point(int x, int y)) {
 }
 ```
 
-Trong `Point(int x, int y)`:
+In `Point(int x, int y)`:
 
-- `Point` là kiểu record cần khớp.
-- `x` là pattern variable nhận giá trị component thứ nhất.
-- `y` là pattern variable nhận giá trị component thứ hai.
-- Thứ tự component trong pattern phải tương ứng với thứ tự khai báo trong header của record.
+- `Point` is the record type to match.
+- `x` is the pattern variable receiving the first component's value.
+- `y` is the pattern variable receiving the second component's value.
+- Component order in the pattern must match the declaration order in the record header.
 
-Tên biến trong pattern do người viết chọn; không bắt buộc trùng với tên component. Ví dụ `Point(int horizontal, int vertical)` vẫn lấy lần lượt component thứ nhất và thứ hai. Việc đổi tên biến không thay đổi thứ tự hoặc ý nghĩa dữ liệu được deconstruct.
+Variable names in a pattern are chosen by the author; they do not have to match the component names. For example, `Point(int horizontal, int vertical)` still extracts the first and second components in order. Renaming variables does not change the order or meaning of the deconstructed data.
 
-Pattern chỉ khớp khi đối tượng có kiểu phù hợp với `Point` và các component pattern bên trong cũng khớp. Khi matching thành công, các biến `x` và `y` được khởi tạo từ các component tương ứng. Nếu matching thất bại, không có đường thực thi nào được phép sử dụng những biến đó như thể chúng đã được khởi tạo.
+The pattern matches only when the object has a type compatible with `Point` and the inner component patterns also match. When matching succeeds, `x` and `y` are initialized from their corresponding components. If matching fails, no execution path is allowed to use those variables as if they had been initialized.
 
-## 2. Phạm vi trong nhánh `if` thành công
+## 2. Scope in a Successful `if` Branch
 
-Với `instanceof`, pattern variable có thể được sử dụng trong nhánh `if` khi điều kiện đúng:
+With `instanceof`, pattern variables can be used in the `if` branch when the condition is true:
 
 ```java
 record Point(int x, int y) {
@@ -51,28 +51,28 @@ public class BasicPatternScope {
             System.out.println("sum = " + sum);
         }
 
-        // x và y không thuộc phạm vi ở đây.
+        // x and y are out of scope here.
     }
 }
 ```
 
-Trình biên dịch bảo đảm thân `if` chỉ được thực thi khi `value` khớp với record pattern. Vì vậy, `x` và `y` chắc chắn đã được gán trong thân khối.
+The compiler guarantees that the `if` body executes only when `value` matches the record pattern. Therefore, `x` and `y` are definitely assigned inside the block body.
 
-Sau khi kết thúc khối `if`, pattern variable không còn trong phạm vi. Đoạn mã sau không hợp lệ:
+After the `if` block ends, pattern variables are no longer in scope. The following code is invalid:
 
 ```java
 if (value instanceof Point(int x, int y)) {
     System.out.println(x);
 }
 
-System.out.println(y); // lỗi: y không nằm trong phạm vi
+System.out.println(y); // error: y is not in scope
 ```
 
-Không nên xem pattern variable như biến được khai báo ở đầu method. Phạm vi của nó gắn với điều kiện matching và luồng điều khiển dẫn đến vị trí sử dụng.
+Do not think of a pattern variable as a variable declared at the top of a method. Its scope is tied to the matching condition and the control flow leading to the usage site.
 
-## 3. Sử dụng biến trong biểu thức `&&`
+## 3. Using Variables in `&&` Expressions
 
-Với toán tử AND có đoản mạch (`&&`), toán hạng bên phải chỉ được đánh giá khi toán hạng bên trái là `true`. Do đó, nếu pattern nằm ở bên trái và khớp thành công, các biến của pattern có thể được sử dụng trong phần bên phải:
+With the short-circuit AND operator (`&&`), the right-hand operand is evaluated only when the left-hand operand is `true`. Therefore, if a pattern appears on the left and matches successfully, the pattern's variables can be used on the right-hand side:
 
 ```java
 record Point(int x, int y) {
@@ -87,24 +87,24 @@ class PointChecks {
 }
 ```
 
-Luồng thực thi bảo đảm rằng `x` và `y` chỉ được tham chiếu khi vế `instanceof` đã trả về `true`. Các biến này cũng có thể được sử dụng trong thân `if`:
+Control flow guarantees that `x` and `y` are referenced only after the `instanceof` side has returned `true`. These variables can also be used inside the `if` body:
 
 ```java
 class DiagonalPointCheck {
     static void printIfDiagonal(Object value) {
         if (value instanceof Point(int x, int y) && x == y) {
-            System.out.println("Point nằm trên đường y = x");
-            System.out.println("tọa độ = " + x);
+            System.out.println("Point lies on the line y = x");
+            System.out.println("coordinate = " + x);
         }
     }
 }
 ```
 
-Nếu vế `instanceof` trả về `false`, Java bỏ qua các vế sau của `&&`, vì thế không có tình huống nào đọc `x` hoặc `y` khi chúng chưa được tạo.
+If the `instanceof` side returns `false`, Java skips the remaining operands of `&&`, so there is never a situation where `x` or `y` is read before being created.
 
-## 4. Sử dụng biến sau điều kiện phủ định và thoát sớm
+## 4. Using Variables After a Negated Condition and Early Exit
 
-Một mẫu thường gặp là phủ định điều kiện rồi thoát khỏi method hoặc khối hiện tại khi matching thất bại:
+A common pattern is negating the condition and exiting the current method or block when matching fails:
 
 ```java
 record Point(int x, int y) {
@@ -116,57 +116,57 @@ class PointDistance {
             return -1;
         }
 
-        // Đến đây, điều kiện phủ định là false.
-        // Điều đó có nghĩa record pattern đã khớp.
+        // At this point, the negated condition was false.
+        // That means the record pattern matched.
         return Math.abs(x) + Math.abs(y);
     }
 }
 ```
 
-Sau câu lệnh `if`, luồng thực thi chỉ có thể tiếp tục nếu điều kiện `!(...)` là `false`. Vì vậy, biểu thức `value instanceof Point(int x, int y)` chắc chắn là `true`, và `x`, `y` nằm trong phạm vi sử dụng sau câu lệnh đó.
+After the `if` statement, execution can continue only if the `!(...)` condition was `false`. Therefore, the expression `value instanceof Point(int x, int y)` is guaranteed to be `true`, and `x` and `y` are in scope after that statement.
 
-Kỹ thuật này thường được gọi là *guard clause* hoặc kiểm tra điều kiện rồi thoát sớm. Nó giúp phần xử lý chính không phải lồng thêm một khối `if` và vẫn giữ được tính an toàn kiểu do trình biên dịch kiểm tra.
+This technique is often called a *guard clause* or check-and-exit-early. It keeps the main processing logic from being nested inside another `if` block while preserving compiler-checked type safety.
 
-Một cách viết tương đương là đặt phần xử lý trong nhánh `else`:
+An equivalent way to write it is to place the processing inside the `else` branch:
 
 ```java
 class PointElseDemo {
     static void printCoordinates(Object value) {
         if (!(value instanceof Point(int x, int y))) {
-            System.out.println("Không phải Point phù hợp");
+            System.out.println("Not a matching Point");
         } else {
-            System.out.println("Tổng tọa độ: " + (x + y));
+            System.out.println("Sum of coordinates: " + (x + y));
         }
     }
 }
 ```
 
-Nhánh `else` chỉ được thực thi khi biểu thức phủ định là `false`, tức pattern đã khớp. Biến `x` và `y` được sử dụng an toàn trong nhánh đó.
+The `else` branch runs only when the negated expression is `false`, meaning the pattern matched. Variables `x` and `y` are safely usable inside that branch.
 
-## 5. Vì sao không thể dùng biến tùy ý với toán tử `||`?
+## 5. Why Can't Variables Be Used Arbitrarily with the `||` Operator?
 
-Toán tử OR có đoản mạch (`||`) chỉ đánh giá vế phải khi vế trái là `false`. Trong ví dụ dưới đây, vế trái chính là biểu thức matching; nếu nó trả về `false`, pattern không khớp và các biến trong pattern chưa được khởi tạo. Vì vậy, không thể tham chiếu các biến ấy ở vế phải:
+The short-circuit OR operator (`||`) evaluates its right-hand side only when its left-hand side is `false`. In the example below, the left-hand side is the matching expression; if it returns `false`, the pattern did not match and the pattern variables are uninitialized. Therefore, those variables cannot be referenced on the right-hand side:
 
 ```java
-// Không hợp lệ:
+// Invalid:
 if (value instanceof Point(int x, int y) || x > 0) {
     System.out.println("...");
 }
 ```
 
-Khi vế trái là `false`, Java phải đánh giá `x > 0`, nhưng lúc này `x` chưa có giá trị từ một lần matching thành công. Trình biên dịch từ chối mã này.
+When the left-hand side is `false`, Java would have to evaluate `x > 0`, but at that point `x` has no value from a successful match. The compiler rejects this code.
 
-Nếu mục tiêu là kiểm tra record rồi tiếp tục kiểm tra component, hãy dùng `&&`:
+If your goal is to check the record and then test its components, use `&&`:
 
 ```java
 if (value instanceof Point(int x, int y) && x > 0) {
-    System.out.println("x là số dương: " + x);
+    System.out.println("x is positive: " + x);
 }
 ```
 
-Quy tắc không phải là cấm `||` trong mọi biểu thức có pattern. Điều cần bảo đảm là tại từng vị trí sử dụng, mọi đường đi đến vị trí đó đều đã matching thành công. Nếu cấu trúc điều kiện không bảo đảm điều này, pattern variable sẽ không nằm trong phạm vi hợp lệ.
+The rule is not a blanket ban on `||` in every expression containing a pattern. What must be guaranteed is that at every usage site, all paths reaching that site have succeeded in matching. If the conditional structure does not guarantee this, the pattern variable is not in valid scope.
 
-Ví dụ, có thể dùng `||` nếu vế trái được phủ định. Vế phải chỉ chạy khi biểu thức phủ định là `false`, tức record pattern ban đầu đã khớp:
+For example, `||` can be used if the left-hand side is negated. The right-hand side runs only when the negated expression is `false`, meaning the original record pattern matched:
 
 ```java
 class NegatedPatternOrCheck {
@@ -176,11 +176,11 @@ class NegatedPatternOrCheck {
 }
 ```
 
-Nếu `value` không phải `Point`, vế trái là `true` và vế phải được bỏ qua. Nếu vế phải được đánh giá, điều đó chứng minh pattern đã khớp, nên `y` có giá trị hợp lệ để sử dụng. Ví dụ này cho thấy cần xét ý nghĩa luồng điều khiển của cả biểu thức, thay vì chỉ ghi nhớ rằng `||` luôn không dùng được với pattern variable.
+If `value` is not a `Point`, the left-hand side is `true` and the right-hand side is skipped. If the right-hand side is evaluated, that proves the pattern matched, so `y` has a valid value to use. This example shows why you should analyze the control-flow meaning of the whole expression rather than simply memorizing that `||` can never be used with pattern variables.
 
-## 6. Phạm vi của biến trong nested record patterns
+## 6. Variable Scope in Nested Record Patterns
 
-Record pattern có thể lồng nhau để deconstruct các record component nhiều cấp. Ví dụ:
+Record patterns can be nested to deconstruct record components across multiple levels. For example:
 
 ```java
 record Point(int x, int y) {
@@ -190,7 +190,7 @@ record Rectangle(Point topLeft, Point bottomRight) {
 }
 ```
 
-Có thể lấy trực tiếp tọa độ của hai điểm trong một pattern:
+You can extract the coordinates of both points directly in one pattern:
 
 ```java
 class RectangleBounds {
@@ -208,19 +208,19 @@ class RectangleBounds {
 }
 ```
 
-Các biến `leftX`, `topY`, `rightX` và `bottomY` được khai báo bởi các pattern ở cấp component lồng nhau. Tất cả đều có thể được sử dụng trong thân `if` vì toàn bộ pattern chỉ khớp khi:
+The variables `leftX`, `topY`, `rightX`, and `bottomY` are declared by patterns at the nested component level. All of them can be used in the `if` body because the entire pattern matches only when:
 
-1. `value` khớp với `Rectangle`.
-2. Component `topLeft` khớp với record pattern `Point(int leftX, int topY)`.
-3. Component `bottomRight` khớp với record pattern `Point(int rightX, int bottomY)`.
+1. `value` matches `Rectangle`.
+2. Component `topLeft` matches the record pattern `Point(int leftX, int topY)`.
+3. Component `bottomRight` matches the record pattern `Point(int rightX, int bottomY)`.
 
-Nếu một component không khớp, toàn bộ record pattern thất bại và thân `if` không chạy. Ví dụ, nếu `topLeft` là `null`, nested pattern yêu cầu một `Point` sẽ không khớp. Vì vậy, mã trong thân `if` không phải xử lý trường hợp các biến tọa độ chỉ được khởi tạo một phần.
+If any component fails to match, the entire record pattern fails and the `if` body does not run. For example, if `topLeft` is `null`, the nested pattern requiring a `Point` does not match. Consequently, code inside the `if` body never has to deal with partially initialized coordinate variables.
 
-Tên biến nên mô tả vai trò của dữ liệu. Với pattern lồng nhiều cấp, các tên như `leftX`, `topY`, `rightX`, `bottomY` thường dễ đọc hơn việc đặt tên chung chung `x1`, `y1`, `x2`, `y2` khi nghiệp vụ có ý nghĩa hình học rõ ràng.
+Variable names should describe the role of the data. With multi-level nested patterns, names such as `leftX`, `topY`, `rightX`, and `bottomY` are usually more readable than generic names like `x1`, `y1`, `x2`, `y2` when the domain has clear geometric meaning.
 
-## 7. Phạm vi trong `switch` và guard `when`
+## 7. Scope in `switch` and `when` Guards
 
-Record pattern có thể được dùng trong nhãn `case` của switch. Pattern variable nằm trong phạm vi của guard `when` và phần thân của switch rule tương ứng:
+Record patterns can be used in `case` labels of a switch. Pattern variables are in scope in the `when` guard and the body of the corresponding switch rule:
 
 ```java
 record Point(int x, int y) {
@@ -230,18 +230,18 @@ class PointSwitchExpression {
     static String describe(Object value) {
         return switch (value) {
             case Point(int diagonalX, int diagonalY)
-                    when diagonalX == diagonalY -> "Point trên đường y = x";
+                    when diagonalX == diagonalY -> "Point on the line y = x";
             case Point(int x, int y) -> "Point(" + x + ", " + y + ")";
             case null -> "null";
-            default -> "Giá trị khác";
+            default -> "Other value";
         };
     }
 }
 ```
 
-Trong nhãn `case` đầu tiên, `diagonalX` và `diagonalY` đã được matching trước khi guard được đánh giá. Do đó guard có thể dùng chúng để kiểm tra điều kiện bổ sung. Nếu pattern khớp nhưng guard trả về `false`, switch tiếp tục xét các nhãn `case` tiếp theo theo quy tắc của switch.
+In the first `case` label, `diagonalX` and `diagonalY` have already matched before the guard is evaluated. Therefore, the guard can use them to check the extra condition. If the pattern matches but the guard returns `false`, the switch proceeds to evaluate subsequent `case` labels according to switch rules.
 
-Ở mỗi switch rule, các pattern variable được sử dụng trong biểu thức sau `->` hoặc trong toàn bộ block sau `->`:
+In each switch rule, pattern variables are usable in the expression after `->` or throughout the entire block after `->`:
 
 ```java
 record Point(int x, int y) {
@@ -252,22 +252,22 @@ class PointSwitchStatement {
         switch (value) {
             case Point(int x, int y) -> {
                 int sum = x + y;
-                System.out.println("Tổng tọa độ: " + sum);
+                System.out.println("Sum of coordinates: " + sum);
             }
-            case null -> System.out.println("Không có giá trị");
-            default -> System.out.println("Không phải Point");
+            case null -> System.out.println("No value");
+            default -> System.out.println("Not a Point");
         }
     }
 }
 ```
 
-`x` và `y` chỉ thuộc rule có pattern `Point(int x, int y)`. Chúng không thể được tham chiếu trong `case null`, `default` hoặc sau switch. Với switch trên reference type, nếu muốn xử lý giá trị `null` một cách tường minh thì dùng nhãn `case null`; nhãn `default` không thay thế cho nhãn này.
+`x` and `y` belong only to the rule with the `Point(int x, int y)` pattern. They cannot be referenced in `case null`, `default`, or after the switch. For a switch on a reference type, if you want to handle `null` explicitly, use a `case null` label; `default` does not substitute for this label.
 
-## 8. Đặt tên và tránh xung đột biến
+## 8. Naming and Avoiding Variable Conflicts
 
-Pattern variable là biến cục bộ được khai báo trong pattern. Hãy chọn tên theo vai trò của component và bảo đảm tên không xung đột với biến hoặc tham số khác trong phạm vi chồng lấn.
+A pattern variable is a local variable declared within a pattern. Choose names according to the role of the component and ensure names do not collide with other variables or parameters in overlapping scopes.
 
-Ví dụ dễ đọc:
+Readable example:
 
 ```java
 record User(String username, int age) {
@@ -277,34 +277,34 @@ class UserChecks {
     static void printAdult(Object value) {
         if (value instanceof User(String username, int age)
                 && age >= 18) {
-            System.out.println(username + " là người trưởng thành");
+            System.out.println(username + " is an adult");
         }
     }
 }
 ```
 
-Tên `username` và `age` thể hiện ý nghĩa dữ liệu rõ ràng. Nếu component trong record có tên khác, pattern variable vẫn có thể dùng tên riêng miễn là kiểu và vị trí component tương ứng.
+The names `username` and `age` convey data meaning clearly. Even if a record component has a different name, a pattern variable can use its own name as long as the type and component position match.
 
-Không khai báo lại cùng tên biến trong một phạm vi đang chồng lấn. Ví dụ, nếu method đã có tham số tên `x`, không nên đặt component pattern cũng là `x` trong phạm vi mà quy tắc khai báo biến của Java không cho phép trùng tên. Hãy chọn tên mô tả rõ nghĩa hơn, chẳng hạn `pointX`, `pointY`.
+Do not redeclare the same variable name within an overlapping scope. For example, if a method already has a parameter named `x`, do not also name a component pattern `x` in a scope where Java's variable declaration rules forbid duplicate names. Choose more descriptive names instead, such as `pointX` and `pointY`.
 
-Đối với nested pattern, cần phân biệt tên biến với tên component. Trong `Rectangle(Point(int leftX, int topY), Point(int rightX, int bottomY))`, các tên `leftX` và `topY` là tên biến do pattern khai báo; `topLeft` và `bottomRight` là tên component được khai báo trong record `Rectangle`. Vị trí trong pattern, chứ không phải tên biến, xác định component nào được lấy ra.
+For nested patterns, distinguish variable names from component names. In `Rectangle(Point(int leftX, int topY), Point(int rightX, int bottomY))`, `leftX` and `topY` are variable names declared by the pattern; `topLeft` and `bottomRight` are component names declared in the `Rectangle` record. Position in the pattern, not variable name, determines which component is extracted.
 
-## 9. Những lỗi thường gặp và cách sửa
+## 9. Common Errors and How to Fix Them
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | How to Fix |
 |---|---|---|
-| Dùng pattern variable sau khi kết thúc `if` | Biến chỉ nằm trong phạm vi được flow scoping xác định | Chuyển phần xử lý vào nhánh thành công hoặc dùng guard clause để tiếp tục sau khi đã khớp |
-| Dùng biến pattern ở vế phải của `||` | Vế phải có thể chạy khi pattern ở vế trái thất bại | Dùng `&&` nếu vế phải phụ thuộc vào dữ liệu được deconstruct |
-| Dùng component của nested pattern khi một cấp chưa khớp | Toàn bộ pattern có thể thất bại nếu record hoặc component lồng nhau không phù hợp | Đặt phần xử lý trong nhánh hoặc switch rule mà toàn bộ nested pattern đã khớp |
-| Nhầm tên biến với tên component | Tên biến trong pattern do người viết chọn, còn vị trí component theo record header | Kiểm tra thứ tự khai báo component và đặt tên biến theo ý nghĩa dữ liệu |
-| Dùng biến của một switch rule ở rule khác | Pattern variable chỉ thuộc phạm vi của rule tương ứng | Đưa xử lý vào đúng rule hoặc truyền giá trị ra qua kết quả/biến riêng có phạm vi phù hợp |
-| Giả định `default` xử lý cả `null` trong switch | Với switch trên reference type, `null` cần được xử lý bằng `case null` nếu muốn tránh hành vi ném `NullPointerException` | Bổ sung `case null` khi hợp đồng đầu vào cho phép null |
+| Using a pattern variable after an `if` ends | The variable is only in the scope determined by flow scoping | Move the processing into the success branch or use a guard clause to continue after matching |
+| Using a pattern variable on the right-hand side of `||` | The right-hand side can run when the pattern on the left fails | Use `&&` if the right-hand side depends on the deconstructed data |
+| Using components of a nested pattern when one level did not match | The entire pattern can fail if a record or nested component does not match | Place the processing in a branch or switch rule where the entire nested pattern matched |
+| Confusing variable names with component names | Variable names in a pattern are chosen by the author, while component positions follow the record header | Check the component declaration order and name variables according to data meaning |
+| Using one switch rule's variable in another rule | Pattern variables are scoped only to their corresponding rule | Put the processing in the right rule or pass the value out via a result/separate variable with suitable scope |
+| Assuming `default` also handles `null` in a switch | For a switch on a reference type, `null` must be handled with `case null` to avoid throwing `NullPointerException` | Add `case null` when the input contract permits null |
 
-Khi gặp lỗi biên dịch liên quan đến pattern variable, hãy đọc điều kiện bao quanh vị trí sử dụng. Câu hỏi quan trọng là: mọi đường thực thi có thể đến dòng này đều đã chứng minh pattern khớp hay chưa?
+When encountering a compilation error related to a pattern variable, read the condition surrounding its usage site. The key question is: has every execution path capable of reaching this line proven that the pattern matched?
 
-## 10. Ví dụ tổng hợp
+## 10. Complete Example
 
-Ví dụ sau kết hợp `instanceof`, nested record pattern, toán tử `&&`, guard clause và switch pattern:
+The following example combines `instanceof`, nested record patterns, the `&&` operator, a guard clause, and a pattern switch:
 
 ```java
 record Point(int x, int y) {
@@ -344,8 +344,8 @@ public class RecordPatternFlowDemo {
 }
 ```
 
-Trong method `area`, khi chương trình đi qua câu lệnh `if`, nested record pattern chắc chắn đã khớp; vì thế bốn biến tọa độ có thể được sử dụng ở phần tính toán phía sau. Trong `isOrigin`, các biến chỉ được dùng ở các vế phải của `&&`, nơi matching đã thành công. Trong `classify`, biến của mỗi pattern chỉ được dùng trong guard hoặc rule tương ứng.
+In the `area` method, once execution passes the `if` statement, the nested record pattern has definitely matched; therefore, all four coordinate variables can be used in the subsequent calculation. In `isOrigin`, the variables are used only on the right-hand sides of `&&`, where matching has succeeded. In `classify`, each pattern's variables are used only in its corresponding guard or rule.
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, phạm vi của pattern variable được xác định theo luồng điều khiển: biến chỉ được sử dụng tại vị trí mà trình biên dịch chứng minh pattern đã khớp. Hãy tận dụng nhánh thành công của `if`, toán tử `&&`, guard clause và switch rule để sử dụng dữ liệu đã deconstruct an toàn. Với nested record patterns, toàn bộ pattern phải khớp trước khi các component variable có thể được sử dụng. Đặt tên biến theo vai trò dữ liệu và luôn nhớ rằng thứ tự component trong pattern phải khớp với thứ tự khai báo trong record.
+In Java 21, the scope of pattern variables is determined by control flow: variables are usable only where the compiler proves the pattern has matched. Leverage the success branch of `if`, the `&&` operator, guard clauses, and switch rules to use deconstructed data safely. With nested record patterns, the entire pattern must match before component variables can be used. Name variables after the role of the data and always remember that component order in a pattern must match the declaration order in the record.

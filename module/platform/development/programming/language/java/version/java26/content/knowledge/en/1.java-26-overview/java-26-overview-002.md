@@ -1,88 +1,88 @@
-# Phân biệt tính năng chính thức, preview và incubator
+# Distinguishing Standard, Preview, and Incubator Features
 
-Khi đọc tài liệu Java 26, bạn sẽ gặp các nhãn như *Fourth Preview*, *Second Preview* và *Eleventh Incubator*. Những nhãn này cho biết mức độ ổn định và cách sử dụng của từng tính năng. Chúng không nói rằng JDK phát hành chưa chính thức: JDK 26 đã là bản phát hành GA, nhưng bên trong bản phát hành đó vẫn có các tính năng đang thử nghiệm.
+When reading Java 26 documentation, you will encounter labels such as *Fourth Preview*, *Second Preview*, and *Eleventh Incubator*. These labels indicate the stability level and usage requirements of each feature. They do not mean the JDK release itself is unofficial: JDK 26 is already a GA release, yet inside that release there are still features under active experimentation.
 
-Phạm vi bài học là trạng thái tính năng trong JDK 26, đồng thời cập nhật vòng đời đến JDK 27 — bản Java mới nhất tại ngày 27/11/2026. JDK 25 hiện là bản LTS mới nhất. Vì vậy, khi chọn API cho dự án, hãy kiểm tra cả phiên bản JDK mục tiêu lẫn trạng thái hiện tại của JEP.
+The scope of this lesson is feature status in JDK 26, while updating the lifecycle status through JDK 27 — the latest Java release as of November 27, 2026. JDK 25 is currently the latest LTS release. Therefore, when choosing an API for a project, check both the target JDK version and the current status of the JEP.
 
-## 1. Phân biệt bản phát hành và trạng thái tính năng
+## 1. Distinguishing Release Status from Feature Status
 
-JDK 26 GA có nghĩa Oracle/OpenJDK đã phát hành bộ JDK 26 để sử dụng. Điều đó không biến mọi tính năng được đóng gói trong JDK 26 thành API ổn định. Một bản phát hành có thể chứa đồng thời:
+JDK 26 GA means Oracle/OpenJDK has released the JDK 26 distribution for general use. That does not turn every feature packaged inside JDK 26 into a stable API. A single release can simultaneously contain:
 
-- Tính năng đã hoàn tất và được hỗ trợ như một phần ổn định của nền tảng hoặc JDK.
-- Tính năng preview: đã được thiết kế và triển khai đủ để dùng thử, nhưng vẫn có thể thay đổi hoặc bị rút lại.
-- API incubator: API đang được thử nghiệm qua một module riêng, có thể đổi thiết kế hoặc bị loại bỏ.
+- Finalized features supported as a stable part of the platform or JDK.
+- Preview features: specified and implemented sufficiently for trial use, yet still subject to change or withdrawal.
+- Incubator APIs: APIs undergoing experimentation via a separate module, which may change design or be removed.
 
-Trong giao tiếp hằng ngày, mọi người đôi khi gọi tính năng đã hoàn tất là “chính thức”. Tuy nhiên, “chính thức” không phải nhãn vòng đời chính xác của JEP. Trong bài này, thuật ngữ **đã final / ổn định** chỉ tính năng không còn mang trạng thái Preview hoặc Incubator trong bản phát hành được xét. Một JEP đã final cũng không nhất thiết tạo ra API Java SE: có JEP thay đổi JVM, garbage collector hoặc công cụ của JDK.
+In everyday conversation, people sometimes refer to finalized features as "official." However, "official" is not a precise JEP lifecycle label. In this lesson, the term **final / stable** refers to features that no longer carry Preview or Incubator status in the release being examined. A finalized JEP also does not necessarily introduce a Java SE API: some JEPs modify the JVM, garbage collector, or JDK tools.
 
-## 2. Ba trạng thái cần nhận biết
+## 2. Three Statuses to Recognize
 
-| Tiêu chí | Đã final / ổn định | Preview | Incubator |
+| Criterion | Final / Stable | Preview | Incubator |
 | --- | --- | --- | --- |
-| Mục đích | Cung cấp tính năng đã hoàn tất cho sử dụng thông thường | Cho cộng đồng dùng thử một thiết kế đã được đặc tả và triển khai, rồi gửi phản hồi | Đưa API hoặc công cụ chưa đủ ổn định ra dùng thử sớm |
-| Phạm vi thường gặp | Ngôn ngữ, API Java SE, API JDK, JVM hoặc công cụ | Tính năng ngôn ngữ, JVM hoặc API preview | API và công cụ JDK trong module incubator |
-| Trạng thái | Đã final trong phiên bản đó | Tạm thời; có thể preview tiếp, được final hoặc bị rút | Tạm thời; có thể thay đổi, được final hoặc bị loại bỏ |
-| Cách bật | Dùng như tính năng thông thường, theo yêu cầu phiên bản JDK | Phải bật ở cả lúc biên dịch và chạy bằng `--enable-preview` | Phải đưa module vào module graph, thường bằng `--add-modules` |
-| Rủi ro nâng cấp | Thấp hơn; vẫn phải kiểm tra thay đổi tương thích của từng bản JDK | Mã phụ thuộc preview gắn với đúng phiên bản Java đã biên dịch | Tên module, package, chữ ký API hoặc cách hoạt động có thể đổi giữa các bản JDK |
-| Cách dùng phù hợp | Ứng dụng và thư viện thông thường | Thử nghiệm có kiểm soát, đánh giá thiết kế và chuẩn bị nâng cấp | Thử nghiệm API, đo hiệu năng và làm proof of concept |
+| Purpose | Deliver a completed feature for general use | Allow the community to try a specified and implemented design and provide feedback | Expose an API or tool not yet stable enough for early evaluation |
+| Typical Scope | Language, Java SE API, JDK API, JVM, or tooling | Language features, JVM, or preview APIs | JDK APIs and tools in an incubator module |
+| Status | Final in that release | Provisional; may continue previewing, become final, or be withdrawn | Provisional; may change, become final, or be removed |
+| How to Enable | Used like a normal feature, per JDK version requirements | Must be enabled at both compile time and runtime using `--enable-preview` | Must add the module to the module graph, typically via `--add-modules` |
+| Upgrade Risk | Lower; compatibility changes between JDK versions must still be checked | Code depending on preview is tied to the exact compiled Java version | Module name, package, API signatures, or behavior may change between JDK versions |
+| Appropriate Use | Standard applications and libraries | Controlled experimentation, design evaluation, and upgrade preparation | API evaluation, benchmarking, and proofs of concept |
 
-### Tính năng đã final
+### Final Features
 
-Tính năng đã final không cần cờ preview. Nếu đó là API Java SE, API đã trở thành một phần ổn định của đặc tả Java SE ở phiên bản tương ứng. Nếu đó là cải tiến JVM hoặc công cụ JDK, nó có thể là tính năng ổn định của bản JDK mà không phải API Java SE.
+Final features do not require preview flags. If it is a Java SE API, the API has become a stable part of the Java SE specification in the corresponding release. If it is a JVM or JDK tool improvement, it can be a stable feature of the JDK release without being a Java SE API.
 
-Ví dụ trong JDK 26:
+Examples in JDK 26:
 
-- **JEP 517 — HTTP/3 for the HTTP Client API:** bổ sung hỗ trợ HTTP/3 cho HTTP Client API. Release Notes không gắn nhãn Preview hoặc Incubator cho JEP này.
-- **JEP 522 — G1 GC: Improve Throughput by Reducing Synchronization:** giảm đồng bộ giữa luồng ứng dụng và luồng GC để cải thiện throughput của G1.
-- **JEP 516 — Ahead-of-Time Object Caching with Any GC:** mở rộng AOT object cache để dùng được với các garbage collector khác nhau, bao gồm ZGC.
+- **JEP 517 — HTTP/3 for the HTTP Client API:** adds HTTP/3 support to the HTTP Client API. The Release Notes do not label this JEP as Preview or Incubator.
+- **JEP 522 — G1 GC: Improve Throughput by Reducing Synchronization:** reduces synchronization between application threads and GC threads to improve G1 throughput.
+- **JEP 516 — Ahead-of-Time Object Caching with Any GC:** extends the AOT object cache to work with different garbage collectors, including ZGC.
 
-Đây là các ví dụ đã final trong JDK 26. Chúng không cần `--enable-preview`. Dù vậy, vẫn phải kiểm tra tài liệu API, điều kiện nền tảng và ghi chú tương thích khi nâng cấp JDK.
+These are examples of finalized features in JDK 26. They do not require `--enable-preview`. Even so, you must still check API documentation, platform conditions, and compatibility notes when upgrading the JDK.
 
-### Tính năng Preview
+### Preview Features
 
-Preview là tính năng đã có thiết kế và triển khai đủ để cộng đồng đánh giá bằng tình huống thực tế, nhưng chưa được cam kết là dạng cuối cùng. Sau một hoặc nhiều vòng preview, tính năng có thể được tinh chỉnh rồi final, tiếp tục preview, hoặc bị rút khỏi JDK.
+A preview feature has a design and implementation complete enough for the community to evaluate in real-world scenarios, but is not yet committed as final. After one or more preview rounds, a feature may be refined and finalized, continue previewing, or be withdrawn from the JDK.
 
-Trong JDK 26 có bốn JEP preview tiêu biểu:
+In JDK 26, there are four representative preview JEPs:
 
-| JEP trong JDK 26 | Tính năng | Vòng preview |
+| JEP in JDK 26 | Feature | Preview Round |
 | --- | --- | --- |
-| JEP 530 | Primitive Types in Patterns, `instanceof`, and `switch` | Lần thứ tư |
-| JEP 526 | Lazy Constants | Lần thứ hai |
-| JEP 525 | Structured Concurrency | Lần thứ sáu |
-| JEP 524 | PEM Encodings of Cryptographic Objects | Lần thứ hai |
+| JEP 530 | Primitive Types in Patterns, `instanceof`, and `switch` | Fourth |
+| JEP 526 | Lazy Constants | Second |
+| JEP 525 | Structured Concurrency | Sixth |
+| JEP 524 | PEM Encodings of Cryptographic Objects | Second |
 
-Ví dụ, Primitive Types in Patterns mở rộng pattern matching để hỗ trợ kiểu nguyên thủy trong các ngữ cảnh pattern, `instanceof` và `switch`. Dù đã được preview nhiều lần, tính năng này vẫn là preview trong JDK 26; số lần preview không tự động biến nó thành API ổn định.
+For example, Primitive Types in Patterns extends pattern matching to support primitive types in pattern, `instanceof`, and `switch` contexts. Despite being previewed multiple times, this feature remains in preview in JDK 26; the number of preview rounds does not automatically make it a stable API.
 
-Để thử một preview feature của Java 26, dùng JDK 26 cho cả biên dịch và chạy:
+To try a Java 26 preview feature, use JDK 26 for both compiling and running:
 
 ```bash
-# Biên dịch mã có sử dụng preview feature của Java 26
+# Compile code using a Java 26 preview feature
 javac --enable-preview --release 26 -d out src/Main.java
 
-# Chạy bằng JDK 26 và bật preview ở runtime
+# Run with JDK 26 and enable preview at runtime
 java --enable-preview -cp out Main
 ```
 
-Hai bước đều cần `--enable-preview`. Chỉ bật ở compiler hoặc chỉ bật ở runtime đều chưa đủ. Cờ này bật nhóm preview feature của bản phát hành đang dùng; không có cơ chế chọn bật riêng một preview feature.
+Both steps require `--enable-preview`. Enabling it only in the compiler or only at runtime is insufficient. This flag enables the preview feature set of the current release; there is no mechanism to selectively enable a single preview feature.
 
-Class file sử dụng preview feature của Java 26 gắn với Java 26. Nó không thể được nạp bằng một bản Java khác, kể cả khi bản mới hơn cũng bật `--enable-preview`. Khi chuyển sang JDK mới, hãy đọc JEP tương ứng, cập nhật mã theo phiên bản preview mới và biên dịch lại.
+A class file using a Java 26 preview feature is tied to Java 26. It cannot be loaded by a different Java release, even if the newer release also enables `--enable-preview`. When moving to a new JDK, read the corresponding JEP, update the code for the new preview version, and recompile.
 
-### API Incubator
+### Incubator APIs
 
-Incubator chủ yếu dành cho API và công cụ JDK cần thêm thời gian thử nghiệm trước khi chốt thiết kế. Các module incubator thường có tiền tố `jdk.incubator.`. Chúng thuộc phạm vi JDK, không phải API Java SE tiêu chuẩn; tài liệu API của module sẽ ghi rõ trạng thái incubating.
+Incubator is primarily meant for JDK APIs and tools that need additional testing time before finalizing their design. Incubator modules typically carry the `jdk.incubator.` prefix. They belong to the JDK scope rather than standard Java SE APIs; the module's API documentation explicitly states its incubating status.
 
-Ví dụ của Java 26 là **JEP 529 — Vector API (Eleventh Incubator)**. Vector API cho phép biểu diễn phép tính theo vector/SIMD để JVM có thể biên dịch thành chỉ thị vector phù hợp với CPU hỗ trợ. API nằm trong module `jdk.incubator.vector` và vẫn được ghi rõ là incubating trong Java 26 API Specification.
+An example in Java 26 is **JEP 529 — Vector API (Eleventh Incubator)**. The Vector API enables expressing computations in vector/SIMD form so the JVM can compile them into appropriate vector instructions on supported CPUs. The API resides in the `jdk.incubator.vector` module and remains explicitly marked as incubating in the Java 26 API Specification.
 
-Với chương trình chạy trên classpath, cần thêm module lúc biên dịch và lúc chạy:
+For programs running on the classpath, the module must be added at both compile time and runtime:
 
 ```bash
-# Biên dịch mã dùng Vector API của JDK 26
+# Compile code using the Vector API in JDK 26
 javac --add-modules jdk.incubator.vector -d out src/Main.java
 
-# Chạy và đưa module incubator vào module graph
+# Run and add the incubator module to the module graph
 java --add-modules jdk.incubator.vector -cp out Main
 ```
 
-Nếu ứng dụng là named module, khai báo phụ thuộc trong `module-info.java`:
+If the application is a named module, declare the dependency in `module-info.java`:
 
 ```java
 module com.example.app {
@@ -90,52 +90,52 @@ module com.example.app {
 }
 ```
 
-`--add-modules` và `--enable-preview` giải quyết hai việc khác nhau. Vector API trong Java 26 là incubator, nên cần module incubator; không bật preview chỉ vì API này chưa final. Khi biên dịch hoặc chạy, JDK có thể phát cảnh báo incubator — đây là dấu hiệu cần chú ý khi đánh giá rủi ro nâng cấp.
+`--add-modules` and `--enable-preview` solve two different tasks. The Vector API in Java 26 is an incubator API, so it requires the incubator module; do not enable preview merely because the API is not yet final. During compilation or execution, the JDK may emit an incubator warning — a signal worth noting when assessing upgrade risks.
 
-## 3. Trạng thái của các tính năng Java 26 khi chuyển sang Java 27
+## 3. Status of Java 26 Features When Moving to Java 27
 
-Một tính năng có thể tiếp tục mang trạng thái tạm thời qua nhiều bản JDK. Theo JDK 27 Release Notes, các tính năng sau vẫn chưa final:
+A feature can remain in provisional status across multiple JDK releases. According to the JDK 27 Release Notes, the following features are still not final:
 
-| Tính năng | Trạng thái trong JDK 26 | Trạng thái trong JDK 27 |
+| Feature | Status in JDK 26 | Status in JDK 27 |
 | --- | --- | --- |
-| Primitive Types in Patterns, `instanceof`, and `switch` | JEP 530 — Preview lần 4 | JEP 532 — Preview lần 5 |
-| Lazy Constants | JEP 526 — Preview lần 2 | JEP 531 — Preview lần 3 |
-| Structured Concurrency | JEP 525 — Preview lần 6 | JEP 533 — Preview lần 7 |
-| PEM Encodings of Cryptographic Objects | JEP 524 — Preview lần 2 | JEP 538 — Preview lần 3 |
-| Vector API | JEP 529 — Incubator lần 11 | JEP 537 — Incubator lần 12 |
+| Primitive Types in Patterns, `instanceof`, and `switch` | JEP 530 — 4th Preview | JEP 532 — 5th Preview |
+| Lazy Constants | JEP 526 — 2nd Preview | JEP 531 — 3rd Preview |
+| Structured Concurrency | JEP 525 — 6th Preview | JEP 533 — 7th Preview |
+| PEM Encodings of Cryptographic Objects | JEP 524 — 2nd Preview | JEP 538 — 3rd Preview |
+| Vector API | JEP 529 — 11th Incubator | JEP 537 — 12th Incubator |
 
-Điều này cho thấy không nên suy luận “đã preview nhiều lần thì chắc sắp final”. Trạng thái chỉ thay đổi khi JEP và tài liệu của bản phát hành mới xác nhận điều đó. Nếu dự án nâng từ Java 26 lên Java 27, hãy xem lại cả số JEP lẫn chữ ký API; không giả định mã preview hoặc incubator của Java 26 sẽ dùng nguyên trạng trên Java 27.
+This shows that you should not infer "having previewed many times means it will soon be final." Status only changes when the JEP and the new release's documentation confirm it. If a project upgrades from Java 26 to Java 27, review both the JEP numbers and API signatures; do not assume Java 26 preview or incubator code will work unchanged on Java 27.
 
-## 4. Chọn trạng thái phù hợp cho dự án
+## 4. Choosing the Appropriate Status for a Project
 
-- **Ứng dụng production hoặc thư viện công khai:** ưu tiên API đã final. Với preview hoặc incubator, chỉ đưa vào khi nhóm chấp nhận chi phí cập nhật, kiểm thử tương thích và khả năng phải thay thế API.
-- **Đánh giá một thiết kế ngôn ngữ hoặc API mới:** preview phù hợp để thử nghiệm trên đúng JDK mục tiêu. Đặt cờ preview rõ ràng trong cấu hình build và runtime; không để cờ chỉ tồn tại trên máy lập trình viên.
-- **Thử nghiệm API hiệu năng hoặc công cụ mới:** incubator phù hợp cho benchmark và proof of concept. Đóng gói module cần thiết, kiểm thử trên các kiến trúc CPU mục tiêu và chuẩn bị phương án thay thế nếu API thay đổi hoặc bị loại bỏ.
-- **Nâng cấp JDK:** kiểm tra Release Notes, JEP và API Specification của cả phiên bản hiện tại lẫn phiên bản đích. Xác nhận lại cờ compiler, cờ runtime, module requirements và thư viện phụ thuộc.
+- **Production applications or public libraries:** prefer finalized APIs. For preview or incubator features, only adopt them if the team accepts the cost of updates, compatibility testing, and potentially replacing the API.
+- **Evaluating a new language or API design:** preview is suitable for testing on the exact target JDK. Set preview flags explicitly in build and runtime configurations; do not leave flags only on a developer's local machine.
+- **Experimenting with new performance APIs or tools:** incubator is suitable for benchmarks and proofs of concept. Package the required module, test on target CPU architectures, and prepare an alternative if the API changes or is removed.
+- **Upgrading the JDK:** inspect the Release Notes, JEPs, and API Specifications of both the current and target versions. Re-verify compiler flags, runtime flags, module requirements, and dependent libraries.
 
-Một quy trình kiểm tra ngắn trước khi dùng tính năng mới:
+A short verification workflow before using a new feature:
 
-1. Xác định JDK thực tế của compiler và runtime bằng `javac --version` và `java --version`.
-2. Tra JEP của tính năng và xem nhãn trong Release Notes của đúng phiên bản JDK.
-3. Nếu là Preview, bật `--enable-preview` ở cả biên dịch và chạy, rồi khóa đúng JDK tương ứng.
-4. Nếu là Incubator, xác định module `jdk.incubator.*` và thêm module ở cả môi trường biên dịch lẫn runtime.
-5. Trước khi phát hành hoặc nâng cấp, kiểm thử lại trên JDK đích và xác nhận tính năng đã final hay vẫn còn provisional.
+1. Identify the actual JDK of the compiler and runtime using `javac --version` and `java --version`.
+2. Look up the feature's JEP and check its label in the Release Notes for the exact JDK version.
+3. If it is Preview, enable `--enable-preview` at both compile time and runtime, and pin the corresponding JDK.
+4. If it is Incubator, identify the `jdk.incubator.*` module and add the module in both build and runtime environments.
+5. Before releasing or upgrading, re-test on the target JDK and confirm whether the feature has become final or remains provisional.
 
-## 5. Ghi nhớ
+## 5. Takeaways
 
-- **GA của JDK** xác nhận bản JDK đã phát hành; nó không xác nhận mọi tính năng bên trong đều final.
-- **Preview** là tính năng đã được đặc tả và triển khai để lấy phản hồi; bật bằng `--enable-preview` ở cả compile time và run time.
-- **Incubator** là API/công cụ JDK đang thử nghiệm trong module riêng; thêm module bằng `--add-modules`.
-- **Final** mới là trạng thái phù hợp để mặc định xây dựng phụ thuộc dài hạn. Vẫn phải xét phạm vi Java SE hay JDK và yêu cầu phiên bản tối thiểu.
-- Số vòng preview/incubator chỉ là lịch sử lặp lại, không phải thước đo đảm bảo rằng lần kế tiếp sẽ final.
+- **JDK GA** confirms that the JDK release is published; it does not confirm that every feature inside is final.
+- **Preview** is a feature specified and implemented for feedback; enable with `--enable-preview` at both compile time and runtime.
+- **Incubator** is an experimental JDK API/tool in a separate module; add the module with `--add-modules`.
+- **Final** is the appropriate status for building long-term dependencies by default. You must still consider Java SE vs. JDK scope and minimum version requirements.
+- The number of preview/incubator rounds is merely iteration history, not a guarantee that the next round will be final.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) — danh sách JEP và trạng thái tính năng của Java 26.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — xác minh các preview và incubator tiếp tục trong Java 27.
-- [Java Language Changes Summary, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html) — phân biệt ngôn ngữ đã permanent và preview.
-- [Java SE 26 API Specification Overview](https://docs.oracle.com/en/java/javase/26/docs/api/overview-summary.html) — phân biệt API Java SE trong module `java.*` và API JDK trong module `jdk.*`.
-- [Java Virtual Machine Specification, Java SE 26 — Preview Features](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html) — quy tắc bật preview và giới hạn tương thích class file.
-- [The `javac` Command, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — tùy chọn `--enable-preview`, `--release` và `--add-modules`.
-- [Package `jdk.incubator.vector`, Java SE 26 & JDK 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — trạng thái incubator và API Vector.
-- [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11) và [JEP 12 — Preview Features](https://openjdk.org/jeps/12) — cơ chế vòng đời của incubator và preview.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) — list of JEPs and feature statuses for Java 26.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — verify preview and incubator features continuing in Java 27.
+- [Java Language Changes Summary, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html) — distinguish permanent and preview language changes.
+- [Java SE 26 API Specification Overview](https://docs.oracle.com/en/java/javase/26/docs/api/overview-summary.html) — distinguish Java SE APIs in `java.*` modules from JDK APIs in `jdk.*` modules.
+- [Java Virtual Machine Specification, Java SE 26 — Preview Features](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html) — preview enablement rules and class file compatibility limits.
+- [The `javac` Command, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — `--enable-preview`, `--release`, and `--add-modules` options.
+- [Package `jdk.incubator.vector`, Java SE 26 & JDK 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — incubator status and the Vector API.
+- [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11) and [JEP 12 — Preview Features](https://openjdk.org/jeps/12) — lifecycle mechanisms for incubator and preview features.

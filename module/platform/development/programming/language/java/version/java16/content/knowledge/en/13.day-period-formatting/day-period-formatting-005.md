@@ -1,51 +1,51 @@
-# Độ rộng B, BBBB và BBBBB trong văn bản hiển thị
+# Widths B, BBBB, and BBBBB in display text
 
-> **Chương:** Định dạng day period  
-> **Phạm vi:** Chọn độ rộng văn bản cho pattern day period trong DateTimeFormatter. Java 16 hỗ trợ B ở dạng ngắn, BBBB ở dạng đầy đủ và BBBBB ở dạng hẹp. Các dạng này lấy dữ liệu theo locale, vì vậy không phải giới hạn số ký tự hoặc bản dịch cố định.
+> **Chapter:** Day period formatting  
+> **Scope:** Choosing text widths for the day-period pattern in DateTimeFormatter. Java 16 supports B in the short form, BBBB in the full form, and BBBBB in the narrow form. These forms pull data by locale, so they are neither character-count limits nor fixed translations.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt B, BB, BBB, BBBB và BBBBB.
-2. Ánh xạ các pattern sang TextStyle.SHORT, FULL và NARROW.
-3. Chọn độ rộng phù hợp với màn hình, lịch và thông báo.
-4. Hiểu vì sao các độ rộng có thể tạo ra văn bản giống nhau ở một locale.
-5. Dùng DateTimeFormatterBuilder để chọn TextStyle bằng mã.
-6. Kiểm thử nhiều locale mà không giả định chuỗi phải ngắn dần theo số chữ B.
+1. Distinguish B, BB, BBB, BBBB, and BBBBB.
+2. Map the patterns to TextStyle.SHORT, FULL, and NARROW.
+3. Choose the width suited for screens, calendars, and notifications.
+4. Understand why different widths may produce identical text in a locale.
+5. Use DateTimeFormatterBuilder to select TextStyle programmatically.
+6. Test multiple locales without assuming strings get shorter as the number of B letters increases.
 
-## 1. Ba độ rộng của day period
+## 1. Three widths of day periods
 
-Pattern letter B biểu diễn day period theo dữ liệu locale. Số lần lặp B chọn kiểu văn bản:
+The pattern letter B represents a day period from locale data. The number of repeated B letters selects the text style:
 
-| Pattern | TextStyle tương đương | Cách gọi | Mục đích |
+| Pattern | Equivalent TextStyle | Designation | Purpose |
 | --- | --- | --- | --- |
-| B | SHORT | Dạng ngắn | Giao diện cần nhãn gọn |
-| BB | SHORT | Dạng ngắn | Tương đương B |
-| BBB | SHORT | Dạng ngắn | Tương đương B |
-| BBBB | FULL | Dạng đầy đủ | Văn bản rõ nghĩa, dễ đọc |
-| BBBBB | NARROW | Dạng hẹp | Không gian hiển thị rất hạn chế |
+| B | SHORT | Short form | UI needing concise labels |
+| BB | SHORT | Short form | Equivalent to B |
+| BBB | SHORT | Short form | Equivalent to B |
+| BBBB | FULL | Full form | Clear, readable text |
+| BBBBB | NARROW | Narrow form | Very constrained display space |
 
-Đây là quy tắc pattern của DateTimeFormatter. Với trường văn bản, một đến ba chữ cái chọn dạng ngắn, bốn chữ chọn dạng đầy đủ và năm chữ chọn dạng hẹp.
+This is a `DateTimeFormatter` pattern rule. For text fields, one to three letters select the short form, four letters select the full form, and five letters select the narrow form.
 
-Ví dụ, pattern h:mm B và h:mm BBBB dùng cùng giờ, phút và locale; chỉ kiểu văn bản day period thay đổi. Pattern h:mm BBBBB yêu cầu dạng hẹp.
+For example, the patterns `h:mm B` and `h:mm BBBB` use the same hour, minute, and locale; only the day-period text style changes. The pattern `h:mm BBBBB` requests the narrow form.
 
-## 2. Độ rộng không phải số ký tự
+## 2. Width is not character count
 
-SHORT, FULL và NARROW là các kiểu trình bày được tra từ dữ liệu locale. Chúng không quy định:
+SHORT, FULL, and NARROW are presentation styles looked up from locale data. They do not dictate:
 
-- Số ký tự tối đa của kết quả.
-- Một hậu tố cố định như AM hoặc PM.
-- Một quy tắc viết tắt chung cho mọi ngôn ngữ.
-- Ranh giới thời gian giống nhau giữa các locale.
+- A maximum character count of the result.
+- A fixed suffix such as AM or PM.
+- A universal abbreviation rule across all languages.
+- Identical time boundaries across locales.
 
-Ví dụ, dạng SHORT của một locale có thể vẫn là một cụm từ nhiều từ. Dạng NARROW có thể ngắn hơn, nhưng không bảo đảm luôn có ít ký tự hơn FULL. Một locale cũng có thể cung cấp cùng một văn bản cho hai hoặc cả ba kiểu.
+For example, a locale's SHORT form may still be a multi-word phrase. The NARROW form may be shorter, but is not guaranteed to always have fewer characters than FULL. A locale may also supply the exact same text for two or all three styles.
 
-Vì vậy, đừng viết kiểm thử như “BBBBB luôn ngắn hơn BBBB” hoặc cắt chuỗi theo một số ký tự cố định. Hãy xem các style là yêu cầu trình bày để thư viện locale chọn nội dung phù hợp.
+Therefore, do not write tests like “BBBBB is always shorter than BBBB” or truncate strings to a fixed character count. Treat the styles as presentation hints so the locale library can choose appropriate content.
 
-## 3. Quan sát ba dạng với DateTimeFormatter
+## 3. Observing the three forms with DateTimeFormatter
 
-Tạo ba formatter cho cùng một locale:
+Create three formatters for the same locale:
 
 ```java
 import java.time.LocalTime;
@@ -67,11 +67,11 @@ System.out.println(fullPeriod.format(time));
 System.out.println(narrowPeriod.format(time));
 ```
 
-Ví dụ này cho phép quan sát văn bản được cung cấp bởi JDK và locale đang chạy. Không cố định một đầu ra minh họa làm kết quả bắt buộc trên mọi máy; dữ liệu CLDR và nhà cung cấp JDK có thể khác phiên bản.
+This example lets you observe the text provided by the running JDK and locale. Do not hard-code an illustrative output as a required result on every machine; CLDR data and JDK vendors may differ in version.
 
-### So sánh cả ba độ rộng và AM/PM
+### Comparing all three widths and AM/PM
 
-Có thể thêm pattern a để thấy day period khác nhãn AM/PM như thế nào:
+You can add pattern `a` to see how day periods differ from AM/PM labels:
 
 ```java
 DateTimeFormatter amPm =
@@ -83,66 +83,66 @@ System.out.println(fullPeriod.format(time));
 System.out.println(narrowPeriod.format(time));
 ```
 
-Pattern a biểu diễn hai nửa ngày. Các pattern B biểu diễn day period theo locale và chọn độ rộng văn bản khác nhau.
+Pattern `a` represents the two halves of the day. The `B` patterns represent locale-based day periods and select different text widths.
 
-## 4. Chọn SHORT, FULL hay NARROW?
+## 4. Choosing SHORT, FULL, or NARROW?
 
-### SHORT: B, BB hoặc BBB
+### SHORT: B, BB, or BBB
 
-SHORT thường phù hợp khi:
+SHORT is usually suitable when:
 
-- Nhãn thời gian xuất hiện trong danh sách nhiều dòng.
-- Lịch có nhiều sự kiện trong một ô nhỏ.
-- Màn hình cần hiển thị giờ và day period nhưng không có nhiều chỗ.
-- Người dùng đã quen với cách diễn đạt ngắn của locale.
+- Time labels appear in multi-row lists.
+- A calendar has many events in a small cell.
+- A screen needs to display time and day period without much room.
+- Users are already familiar with the locale's short phrasing.
 
-Ví dụ pattern:
+Example pattern:
 
 ```java
 DateTimeFormatter formatter =
         DateTimeFormatter.ofPattern("h:mm B", Locale.US);
 ```
 
-Không mặc định SHORT là một chữ viết tắt. Nếu locale dùng cụm từ, formatter vẫn có thể trả về cụm từ.
+Do not assume SHORT is a single-letter abbreviation. If the locale uses a phrase, the formatter may still return a phrase.
 
 ### FULL: BBBB
 
-FULL phù hợp khi khả năng đọc quan trọng hơn độ gọn:
+FULL fits when readability matters more than compactness:
 
-- Nội dung lịch hẹn hoặc chi tiết sự kiện.
-- Thông báo cần câu chữ rõ ràng.
-- Giao diện có đủ chiều rộng cho tên day period đầy đủ.
-- Nội dung hướng dẫn hoặc văn bản trợ giúp.
+- Appointment details or event descriptions.
+- Notifications needing clear wording.
+- UIs with enough width for the full day-period name.
+- Instructional content or help text.
 
-Ví dụ:
+Example:
 
 ```java
 DateTimeFormatter formatter =
         DateTimeFormatter.ofPattern("h:mm BBBB", Locale.US);
 ```
 
-FULL không phải câu văn hoàn chỉnh. Nó chỉ là dạng day period đầy đủ được locale cung cấp; cấu trúc xung quanh vẫn do pattern và giao diện quyết định.
+FULL is not a complete sentence. It is only the full day-period form provided by the locale; surrounding structure is still determined by the pattern and UI.
 
 ### NARROW: BBBBB
 
-NARROW dành cho không gian rất hẹp, nơi ứng dụng vẫn muốn hiển thị thông tin day period:
+NARROW is meant for very tight spaces where the application still wants to show day-period info:
 
-- Nhãn nhỏ trong lịch dạng lưới.
-- Thành phần giao diện có giới hạn chiều ngang.
-- Màn hình phụ hoặc chế độ hiển thị cô đọng.
+- Small labels in a calendar grid.
+- UI components with strict horizontal limits.
+- Secondary screens or compact display modes.
 
-Ví dụ:
+Example:
 
 ```java
 DateTimeFormatter formatter =
         DateTimeFormatter.ofPattern("h:mm BBBBB", Locale.US);
 ```
 
-NARROW có thể khó hiểu hơn khi đứng riêng. Nếu nội dung ảnh hưởng đến quyết định của người dùng, hãy cung cấp ngữ cảnh đầy đủ ở màn hình chi tiết hoặc qua nhãn trợ năng phù hợp. Không chỉ dựa vào ký hiệu hẹp để truyền tải thông tin quan trọng.
+NARROW can be harder to understand on its own. If the content affects user decisions, provide full context on a detail screen or via an appropriate accessibility label. Do not rely solely on a narrow symbol to convey critical information.
 
-## 5. Dùng DateTimeFormatterBuilder và TextStyle
+## 5. Using DateTimeFormatterBuilder and TextStyle
 
-Nếu formatter được dựng bằng mã thay vì pattern string, dùng appendDayPeriodText(TextStyle):
+If the formatter is built programmatically rather than from a pattern string, use `appendDayPeriodText(TextStyle)`:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -166,7 +166,7 @@ DateTimeFormatter narrowFormatter = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-Ánh xạ tương ứng:
+Corresponding mapping:
 
 | Pattern | Builder |
 | --- | --- |
@@ -174,22 +174,22 @@ DateTimeFormatter narrowFormatter = new DateTimeFormatterBuilder()
 | BBBB | appendDayPeriodText(TextStyle.FULL) |
 | BBBBB | appendDayPeriodText(TextStyle.NARROW) |
 
-Phương thức appendDayPeriodText có từ Java 16. Sau khi gọi toFormatter(locale), formatter hoàn chỉnh là immutable và thread-safe, có thể tái sử dụng giữa các luồng.
+The `appendDayPeriodText` method has been available since Java 16. After calling `toFormatter(locale)`, the completed formatter is immutable and thread-safe and can be reused across threads.
 
-Chọn ofPattern khi pattern ngắn, cố định và dễ đọc. Chọn builder khi cần ghép nhiều phần, có cấu trúc tùy chọn hoặc style được chọn từ cấu hình.
+Choose `ofPattern` when the pattern is short, fixed, and readable. Choose the builder when you need to combine multiple parts, have optional structures, or select the style from configuration.
 
-## 6. Dữ liệu locale quyết định văn bản
+## 6. Locale data determines the text
 
-Day period và các dạng SHORT/FULL/NARROW được lấy từ dữ liệu locale, thường dựa trên CLDR. Locale có thể quy định:
+Day periods and their SHORT/FULL/NARROW forms come from locale data, usually based on CLDR. A locale can define:
 
-- Các khoảng như morning, afternoon, evening và night.
-- Tên văn bản cho từng khoảng.
-- Dạng ngắn, đầy đủ và hẹp.
-- Các trường hợp đặc biệt như noon hoặc midnight nếu dữ liệu locale hỗ trợ.
+- Periods such as morning, afternoon, evening, and night.
+- Text names for each period.
+- Short, full, and narrow forms.
+- Special cases such as noon or midnight if supported by locale data.
 
-Do đó, cùng một LocalTime có thể tạo văn bản khác nhau khi thay locale. Cùng một locale cũng có thể được cập nhật dữ liệu giữa các phiên bản JDK.
+Consequently, the same `LocalTime` can produce different text when changing locales. The same locale may also have its data updated between JDK versions.
 
-Ví dụ kiểm tra nhiều locale:
+Example testing multiple locales:
 
 ```java
 import java.time.LocalTime;
@@ -221,60 +221,60 @@ for (Locale locale : locales) {
 }
 ```
 
-Đoạn mã dùng cùng thời điểm để cô lập sự khác biệt do locale và độ rộng. Kết quả chính xác cần được quan sát trên JDK mục tiêu; không suy ra bản dịch tiếng Việt từ bản dịch tiếng Anh.
+The snippet uses the same point in time to isolate differences caused by locale and width. Exact results should be observed on the target JDK; do not deduce Vietnamese translations from English translations.
 
-## 7. Không hard-code bản dịch hoặc ranh giới
+## 7. Do not hard-code translations or boundaries
 
-Không tự tạo các nhãn như Morning, Afternoon, Evening bằng điều kiện giờ cố định rồi coi đó là kết quả của pattern B. CLDR cung cấp quy tắc theo locale; ranh giới có thể không trùng với quy ước nghiệp vụ hoặc trực giác của người viết mã.
+Do not manually generate labels like Morning, Afternoon, Evening using fixed hour conditions and treat them as the output of pattern `B`. CLDR provides locale-specific rules; boundaries may not match business conventions or a developer's intuition.
 
-Tách hai trách nhiệm:
+Separate the two responsibilities:
 
-1. DateTimeFormatter chọn và hiển thị day period cho người dùng.
-2. Domain model quyết định ca làm, giờ mở cửa, lịch trực hoặc quy tắc nghiệp vụ bằng khoảng thời gian riêng.
+1. `DateTimeFormatter` selects and displays the day period for the user.
+2. The domain model determines work shifts, opening hours, on-call schedules, or business rules using separate time intervals.
 
-Tương tự, không lưu chuỗi SHORT/FULL/NARROW trong database như dữ liệu thời gian chuẩn. Lưu LocalTime, Instant hoặc kiểu thời gian phù hợp; định dạng thành văn bản khi hiển thị.
+Similarly, do not store SHORT/FULL/NARROW strings in a database as canonical time data. Store `LocalTime`, `Instant`, or an appropriate temporal type; format into text at display time.
 
-## 8. Thiết kế giao diện theo độ rộng
+## 8. Designing UI around widths
 
-Khi chọn style, hãy đánh giá cả chiều rộng thực tế và khả năng hiểu:
+When selecting a style, evaluate both actual width and comprehensibility:
 
-| Thành phần giao diện | Lựa chọn khởi đầu | Điều cần kiểm tra |
+| UI component | Starting choice | What to check |
 | --- | --- | --- |
-| Danh sách sự kiện | SHORT | Có bị tràn dòng ở locale dài không? |
-| Trang chi tiết | FULL | Văn bản có tự nhiên và dễ đọc không? |
-| Lưới lịch nhỏ | NARROW hoặc bỏ day period | Nhãn có đủ rõ và không gây nhầm không? |
-| Thông báo đẩy | FULL hoặc SHORT tùy giới hạn | Nội dung có rõ khi bị cắt không? |
-| Đồng hồ lớn | SHORT hoặc không cần day period | Người dùng có cần nhãn sáng/chiều không? |
+| Event list | SHORT | Does it overflow lines in verbose locales? |
+| Detail page | FULL | Is the text natural and readable? |
+| Small calendar grid | NARROW or omit day period | Is the label clear enough without causing confusion? |
+| Push notification | FULL or SHORT depending on limits | Is the content clear when truncated? |
+| Large clock | SHORT or no day period needed | Do users need a morning/afternoon label? |
 
-Không đoán chiều rộng dựa trên số chữ B. Hãy render với các locale mà sản phẩm hỗ trợ, dùng font và kích thước thực tế, rồi kiểm tra tràn, xuống dòng và khả năng đọc.
+Do not guess width based on the number of `B` letters. Render with the locales your product supports, using actual fonts and sizes, then check overflow, wrapping, and readability.
 
-### Hỗ trợ trợ năng
+### Accessibility support
 
-Nếu dùng NARROW trong giao diện nhỏ:
+If using NARROW in a compact UI:
 
-- Cung cấp tên đầy đủ trong ngữ cảnh chi tiết hoặc accessible name.
-- Không dùng một ký tự hẹp làm tín hiệu duy nhất cho thông tin quan trọng.
-- Đảm bảo nội dung vẫn hiểu được khi người dùng phóng to hoặc dùng trình đọc màn hình.
-- Kiểm tra chuỗi đầy đủ trong thông báo hoặc phần mô tả nếu nhãn nhỏ không đủ rõ.
+- Provide the full name in detail context or an accessible name.
+- Do not use a single narrow character as the sole indicator for important information.
+- Ensure content remains understandable when zoomed or read by a screen reader.
+- Check the full string in notifications or descriptions if small labels are unclear.
 
-## 9. Kiểm thử đúng hợp đồng, không kiểm thử giả định về độ dài
+## 9. Testing the right contract, not length assumptions
 
-Test tốt nên xác nhận:
+Good tests should confirm:
 
-- Mỗi formatter tạo ra văn bản không rỗng.
-- Pattern có cùng locale và cùng thời điểm.
-- Chuỗi được tạo có thể parse lại nếu pattern chứa đủ giờ và phút.
-- Ứng dụng xử lý được các locale cam kết.
-- Giao diện không tràn ở kích thước thực tế.
+- Each formatter produces non-empty text.
+- Patterns share the same locale and time.
+- Generated strings can be parsed back if the pattern includes enough hours and minutes.
+- The application handles committed locales.
+- The UI does not overflow at actual dimensions.
 
-Không nên bắt buộc:
+Do not enforce:
 
-- FULL luôn dài hơn SHORT.
-- NARROW luôn ngắn hơn SHORT.
-- Ba style luôn khác nhau.
-- Mọi locale đều có đủ morning, afternoon, evening và night.
+- FULL is always longer than SHORT.
+- NARROW is always shorter than SHORT.
+- All three styles are always different.
+- Every locale has distinct morning, afternoon, evening, and night labels.
 
-### Ví dụ JUnit
+### JUnit example
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -306,67 +306,67 @@ class DayPeriodWidthTest {
 }
 ```
 
-Test này không khẳng định ba chuỗi khác nhau hoặc có độ dài theo thứ tự. Nó xác minh các dạng hiển thị có thể round-trip về cùng giờ trên môi trường locale đã chọn.
+This test does not assert that the three strings differ or have ordered lengths. It verifies that the display forms can round-trip back to the same hour under the selected locale environment.
 
-### Kiểm thử nhiều locale
+### Testing multiple locales
 
-Lặp qua locale sản phẩm hỗ trợ và kiểm tra formatter tạo nội dung. Nếu giao diện cần kiểm tra tràn, thực hiện UI test hoặc visual test trên thiết bị/viewport đại diện; unit test Java không đo được chiều rộng pixel của văn bản.
+Iterate through product-supported locales and verify that formatters produce content. If UI overflow needs checking, run UI tests or visual tests on representative devices/viewports; Java unit tests cannot measure pixel width of text.
 
-Nếu sản phẩm cam kết chính xác một bản dịch, cố định JDK vendor/version và locale provider trong môi trường test, sau đó quản lý snapshot như một phần của hợp đồng giao diện.
+If the product commits to an exact translation, pin the JDK vendor/version and locale provider in the test environment, then manage snapshots as part of the UI contract.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| B, BB và BBB cho cùng kết quả | Cả ba đều chọn SHORT | Đây là hành vi đúng theo pattern |
-| BBBB không dài hơn B | Locale có thể dùng cùng văn bản cho SHORT và FULL | Không dựa vào số ký tự; kiểm tra dữ liệu locale |
-| BBBBB vẫn là cụm từ dài | Locale không có dạng narrow ngắn hơn hoặc fallback về văn bản sẵn có | Thiết kế giao diện co giãn, không cắt chuỗi |
-| Văn bản khác sau khi nâng JDK | Dữ liệu CLDR/provider thay đổi | Kiểm thử lại các locale đã cam kết |
-| Nhãn day period không như mong đợi | Dùng locale mặc định khác hoặc locale thiếu dữ liệu phù hợp | Truyền Locale tường minh và kiểm tra JDK mục tiêu |
-| Pattern không được hỗ trợ trên runtime cũ | B được bổ sung từ Java 16 | Xác minh runtime Java 16 trở lên |
-| Nhãn NARROW gây khó hiểu | Dạng hẹp thiếu ngữ cảnh | Cung cấp accessible name hoặc văn bản đầy đủ |
+| B, BB, and BBB produce the same output | All three select SHORT | This is expected behavior per the pattern rules |
+| BBBB is no longer than B | The locale may use the same text for SHORT and FULL | Do not rely on character count; check locale data |
+| BBBBB is still a long phrase | The locale lacks a shorter narrow form or falls back to available text | Design flexible UI layouts; do not truncate strings |
+| Text changes after upgrading JDK | CLDR/provider data changed | Retest committed locales |
+| Day-period label is unexpected | Wrong default locale or locale lacks suitable data | Pass `Locale` explicitly and check target JDK |
+| Pattern unsupported on older runtime | B was added in Java 16 | Verify runtime is Java 16 or later |
+| NARROW label is confusing | Narrow form lacks context | Provide an accessible name or full text |
 
-## 11. Checklist chọn độ rộng
+## 11. Width selection checklist
 
-| Câu hỏi | Quyết định |
+| Question | Decision |
 | --- | --- |
-| Cần nhãn day period gọn? | Thử B/BB/BBB |
-| Cần văn bản đầy đủ, rõ nghĩa? | Thử BBBB |
-| Không gian rất hẹp? | Thử BBBBB và kiểm tra khả năng hiểu |
-| Locale nào được hỗ trợ? | Test từng locale được sản phẩm cam kết |
-| Có giả định độ dài theo số chữ B? | Loại bỏ giả định đó |
-| Có cần chuỗi giống nhau qua các lần nâng JDK? | Chốt JDK/provider và quản lý snapshot |
-| Có dùng nhãn cho logic nghiệp vụ? | Tách logic sang quy tắc thời gian riêng |
-| Có lưu chuỗi day period làm dữ liệu? | Lưu kiểu thời gian chuẩn thay thế |
+| Need a compact day-period label? | Try B/BB/BBB |
+| Need full, clear text? | Try BBBB |
+| Very tight space? | Try BBBBB and check comprehension |
+| Which locales are supported? | Test each locale committed by the product |
+| Making length assumptions from the count of B? | Remove those assumptions |
+| Need identical strings across JDK upgrades? | Pin JDK/provider and manage snapshots |
+| Using labels for business logic? | Move logic to separate time rules |
+| Storing day-period strings as data? | Store standard temporal types instead |
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercises
 
-### Bài 1 — Quan sát ba độ rộng
+### Exercise 1 — Observe the three widths
 
-Định dạng cùng một LocalTime với B, BBBB và BBBBB bằng Locale.US. Ghi lại kết quả thực tế và giải thích vì sao không thể kết luận trước độ dài của từng chuỗi.
+Format the same `LocalTime` with B, BBBB, and BBBBB using `Locale.US`. Record the actual outputs and explain why the length of each string cannot be assumed in advance.
 
-### Bài 2 — So sánh nhiều locale
+### Exercise 2 — Compare multiple locales
 
-Lặp qua Locale.US, Locale.UK, vi-VN và fr-FR. So sánh ba độ rộng và ghi nhận locale nào dùng cùng văn bản cho nhiều style.
+Iterate through `Locale.US`, `Locale.UK`, `vi-VN`, and `fr-FR`. Compare the three widths and note which locales use the same text for multiple styles.
 
-### Bài 3 — Dùng TextStyle
+### Exercise 3 — Use TextStyle
 
-Tạo ba formatter bằng DateTimeFormatterBuilder với SHORT, FULL và NARROW. So sánh với formatter tạo từ pattern B, BBBB và BBBBB.
+Create three formatters using `DateTimeFormatterBuilder` with SHORT, FULL, and NARROW. Compare them with formatters created from patterns B, BBBB, and BBBBB.
 
-### Bài 4 — Chọn style cho giao diện
+### Exercise 4 — Choose styles for a UI
 
-Thiết kế ba vị trí: danh sách sự kiện, trang chi tiết và ô lịch nhỏ. Chọn style cho từng vị trí, kiểm tra trên các locale hỗ trợ và giải thích trade-off giữa độ rõ và chiều rộng.
+Design three placements: an event list, a detail page, and a small calendar cell. Choose a style for each placement, test across supported locales, and explain the trade-off between clarity and width.
 
-### Bài 5 — Viết test không phụ thuộc độ dài
+### Exercise 5 — Write length-independent tests
 
-Viết JUnit test xác minh mỗi style tạo được văn bản và parse lại cùng LocalTime. Không assertion rằng chuỗi phải khác nhau hoặc có độ dài tăng/giảm.
+Write a JUnit test verifying that each style produces text and parses back the same `LocalTime`. Do not assert that strings must differ or increase/decrease in length.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 16 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — quy tắc pattern letter B và số lượng chữ cái.
-- [Java SE 16 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — appendDayPeriodText và TextStyle.
-- [Java SE 16 — TextStyle](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/TextStyle.html) — SHORT, FULL và NARROW.
-- [Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — xác nhận pattern B tiếp tục được hỗ trợ.
-- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — dữ liệu day period và kiểu tên theo locale.
+- [Java SE 16 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — rules for pattern letter B and letter counts.
+- [Java SE 16 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — appendDayPeriodText and TextStyle.
+- [Java SE 16 — TextStyle](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/TextStyle.html) — SHORT, FULL, and NARROW.
+- [Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — confirms pattern B continues to be supported.
+- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — day period data and naming styles by locale.
 
-**Nguyên tắc áp dụng:** Dùng B/BB/BBB cho SHORT, BBBB cho FULL và BBBBB cho NARROW. Chọn theo mục tiêu giao diện, kiểm tra trên locale thật và không giả định độ dài hay nội dung chuỗi; văn bản day period là dữ liệu trình bày, không phải dữ liệu nghiệp vụ.
+**Guiding principle:** Use B/BB/BBB for SHORT, BBBB for FULL, and BBBBB for NARROW. Choose based on UI goals, verify on real locales, and do not assume string length or content; day-period text is presentation data, not business data.

@@ -1,54 +1,54 @@
-# Compiler plugin, annotation processor và thư viện instrumentation trong Java
+# Compiler Plugins, Annotation Processors, and Instrumentation Libraries in Java
 
-Bài này thuộc chủ đề **Tương thích và build**. Mục tiêu là phân biệt ba điểm can thiệp vào chương trình Java: khi công cụ build gọi trình biên dịch, khi `javac` phân tích mã nguồn và khi JVM nạp/chạy bytecode. Các cơ chế dưới đây vẫn được sử dụng trên các JDK hiện đại; ví dụ độc lập dùng Java 17 trở lên để dễ chạy và bảo trì. Với hệ thống cần duy trì đích tương thích Java 15, xem phần `--release` và kiểm thử runtime ở cuối bài.
+This lesson belongs to the **Compatibility and Builds** topic. Its goal is to distinguish three interception points in a Java program: when a build tool invokes the compiler, when `javac` analyzes source code, and when the JVM loads/executes bytecode. The mechanisms below continue to be used on modern JDKs; standalone examples target Java 17 and above for ease of running and maintenance. For systems that must maintain Java 15 compatibility, see the `--release` and runtime testing notes at the end of the lesson.
 
-## 1. Chọn đúng cơ chế theo thời điểm can thiệp
+## 1. Choosing the right mechanism by interception point
 
-| Thành phần | Chạy ở đâu/khi nào? | API/cấu hình chính | Kết quả điển hình |
+| Component | Where/when does it run? | Primary API/configuration | Typical output |
 | --- | --- | --- | --- |
-| **Build/compiler plugin** (Maven Compiler Plugin, Gradle Java plugin) | Trong tiến trình build; cấu hình và gọi `javac` | `pom.xml`, `build.gradle`, toolchain, compiler arguments | Chọn JDK, `--release`, classpath, processor path, thư mục output |
-| **`javac` plugin** | Bên trong một lần biên dịch | `com.sun.source.util.Plugin`, `JavacTask`, `TaskListener`, `-Xplugin` | Theo dõi/kiểm tra AST, phát chẩn đoán, tích hợp phân tích tĩnh |
-| **Annotation processor (JSR 269)** | Trong các vòng xử lý annotation lúc biên dịch | `javax.annotation.processing`, `javax.lang.model`, `Filer` | Kiểm tra khai báo, tạo file `.java`/resource/metadata |
-| **Bytecode instrumentation** | Khi class được nạp, hoặc khi biến đổi class đã nạp theo khả năng JVM | `java.lang.instrument`, `ClassFileTransformer`, `-javaagent` | Quan sát hoặc biến đổi bytecode, phục vụ tracing/profiling/coverage |
+| **Build/compiler plugin** (Maven Compiler Plugin, Gradle Java plugin) | During the build process; configures and invokes `javac` | `pom.xml`, `build.gradle`, toolchain, compiler arguments | Selects JDK, `--release`, classpath, processor path, output directory |
+| **`javac` plugin** | Inside a single compilation | `com.sun.source.util.Plugin`, `JavacTask`, `TaskListener`, `-Xplugin` | Observes/inspects AST, emits diagnostics, integrates static analysis |
+| **Annotation processor (JSR 269)** | During annotation processing rounds at compile time | `javax.annotation.processing`, `javax.lang.model`, `Filer` | Validates declarations, generates `.java`/resource/metadata files |
+| **Bytecode instrumentation** | When classes are loaded, or transforming loaded classes per JVM capabilities | `java.lang.instrument`, `ClassFileTransformer`, `-javaagent` | Observes or transforms bytecode for tracing/profiling/coverage |
 
-Luồng cần nhớ:
+Flow to remember:
 
 ~~~text
-Mã nguồn .java
+.java source code
    │
-   ├─ Maven/Gradle chọn JDK, dependencies, --release và gọi javac
+   ├─ Maven/Gradle selects JDK, dependencies, --release, and invokes javac
    │
-   ├─ javac plugin quan sát các giai đoạn parse/analyze/generate
+   ├─ javac plugin observes parse/analyze/generate phases
    │
-   ├─ annotation processor đọc mô hình khai báo, có thể sinh thêm .java
-   │       └─ mã sinh ra được javac xử lý ở vòng sau và biên dịch
+   ├─ annotation processor reads declaration model, may generate extra .java
+   │       └─ generated code is processed by javac in subsequent rounds and compiled
    ▼
-Bytecode .class / JAR
+.class / JAR bytecode
    │
-   └─ JVM + Java agent (nếu được cấu hình) có thể quan sát/biến đổi class
-           └─ chương trình bắt đầu chạy
+   └─ JVM + Java agent (if configured) can observe/transform classes
+           └─ program begins execution
 ~~~
 
-**Điểm phân biệt quan trọng:** Annotation processor không phải Java agent. Processor chủ yếu thao tác trên mô hình phần tử của mã nguồn trong build; agent thao tác trên bytecode ở runtime. Build plugin cấu hình lệnh biên dịch, còn `javac` plugin thực sự chạy bên trong trình biên dịch.
+**Key distinction:** An annotation processor is not a Java agent. A processor operates primarily on the source declaration element model during the build; an agent operates on bytecode at runtime. A build plugin configures the compiler invocation, whereas a `javac` plugin actually executes inside the compiler.
 
-## 2. Compiler plugin và cấu hình build tương thích
+## 2. Compiler plugins and compatible build configuration
 
-### 2.1. Build plugin khác với `javac` plugin
+### 2.1. Build plugins vs. `javac` plugins
 
-- **Maven Compiler Plugin** thực hiện goal `compile`/`testCompile`, truyền `--release`, processor path, processor names và các tùy chọn tới trình biên dịch. Maven plugin không đồng nghĩa với interface `com.sun.source.util.Plugin`.
-- **Gradle Java plugin** tạo các task `compileJava`, `compileTestJava` và các cấu hình `implementation`, `compileOnly`, `annotationProcessor`, `testAnnotationProcessor`. Gradle Java Toolchains giúp chọn đúng JDK cho task.
-- **`javac` plugin** implement interface `com.sun.source.util.Plugin` của module `jdk.compiler`; được tìm qua Java `ServiceLoader` và kích hoạt bằng `-Xplugin:TenPlugin`. Nó thích hợp cho quan sát các `TaskEvent` và phân tích cú pháp/ngữ nghĩa trong một lần compile.
+- **Maven Compiler Plugin** executes the `compile`/`testCompile` goals, passing `--release`, processor path, processor names, and options to the compiler. A Maven plugin is not the same as the `com.sun.source.util.Plugin` interface.
+- **Gradle Java plugin** creates `compileJava` and `compileTestJava` tasks along with `implementation`, `compileOnly`, `annotationProcessor`, and `testAnnotationProcessor` configurations. Gradle Java Toolchains help pick the exact JDK for tasks.
+- **`javac` plugin** implements the `com.sun.source.util.Plugin` interface from module `jdk.compiler`; it is discovered via Java `ServiceLoader` and activated with `-Xplugin:PluginName`. It suits observing `TaskEvent`s and performing syntactic/semantic analysis within a compilation.
 
-Không nên phụ thuộc vào các package nội bộ `com.sun.tools.javac.*` để sửa AST nếu không thực sự sở hữu và kiểm thử kỹ toàn bộ ma trận JDK: chúng có thể bị đóng gói bởi module system hoặc thay đổi giữa các bản JDK. Ưu tiên API `com.sun.source.*` được công bố; nếu mục tiêu là tạo kiểu mới, annotation processor thường đơn giản hơn.
+Avoid depending on internal `com.sun.tools.javac.*` packages to mutate ASTs unless you truly own and thoroughly test across the entire JDK matrix: they may be encapsulated by the module system or change across JDK releases. Prefer the published `com.sun.source.*` API; if the goal is generating new types, an annotation processor is usually simpler.
 
-### 2.2. Toolchain khác với `--release`
+### 2.2. Toolchain vs. `--release`
 
-- **Toolchain** xác định **JDK chạy compiler** (ví dụ JDK 21).
-- **`--release 17`** yêu cầu `javac` kiểm tra cú pháp, class-file target và API Java SE tương ứng với Java 17. Như vậy có thể build bằng JDK 21 để chạy trên Java 17.
-- **`-source` và `-target` riêng lẻ** không kiểm tra đầy đủ API thư viện chuẩn theo bản Java đích; ưu tiên `--release`.
-- `--release` **không tự kiểm tra toàn bộ thư viện bên thứ ba**: dependency có bytecode mới hơn hoặc yêu cầu API runtime mới vẫn có thể làm ứng dụng lỗi. Phải kiểm tra dependencies và chạy test trên JRE/JDK tối thiểu mà hệ thống hỗ trợ.
+- **Toolchain** determines the **JDK running the compiler** (for example, JDK 21).
+- **`--release 17`** instructs `javac` to enforce syntax, class-file target, and Java SE APIs matching Java 17. Thus you can build on JDK 21 to run on Java 17.
+- **Separate `-source` and `-target`** do not fully restrict standard library APIs to the target Java release; prefer `--release`.
+- `--release` **does not automatically verify third-party libraries**: a dependency with newer bytecode or newer runtime API requirements can still break the application. Inspect dependencies and run tests on the minimum JRE/JDK supported by the system.
 
-Ví dụ Gradle Groovy DSL (`build.gradle`) dùng JDK 21 để tạo bytecode tương thích Java 17:
+Example Gradle Groovy DSL (`build.gradle`) using JDK 21 to emit Java 17-compatible bytecode:
 
 ~~~groovy
 plugins {
@@ -66,11 +66,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Ở Maven, một cấu hình tương đương là đặt `maven.compiler.release` bằng `17` và chạy Maven bằng JDK/toolchain đã chọn. Khi duy trì ứng dụng yêu cầu Java 15, có thể dùng `--release 15` **chỉ nếu JDK biên dịch còn hỗ trợ đích đó**, kết hợp kiểm thử bằng runtime Java 15 thực tế. Java 15 không phải lựa chọn runtime nên dùng cho dự án mới.
+In Maven, an equivalent setup sets `maven.compiler.release` to `17` and runs Maven with the chosen JDK/toolchain. When maintaining an application requiring Java 15, you may use `--release 15` **only if the compiler JDK still supports that target**, combined with testing on a real Java 15 runtime. Java 15 is not a runtime choice to use for new projects.
 
-### 2.3. Ví dụ `javac` plugin hoạt động được
+### 2.3. Working `javac` plugin example
 
-Tạo file `plugin-src/demo/TracePlugin.java`:
+Create `plugin-src/demo/TracePlugin.java`:
 
 ~~~java
 package demo;
@@ -104,13 +104,13 @@ public final class TracePlugin implements Plugin {
 }
 ~~~
 
-Tạo service descriptor `plugin-classes/META-INF/services/com.sun.source.util.Plugin` với **đúng một dòng**:
+Create service descriptor `plugin-classes/META-INF/services/com.sun.source.util.Plugin` with **exactly one line**:
 
 ~~~text
 demo.TracePlugin
 ~~~
 
-Tạo file `app/demo/Example.java`:
+Create `app/demo/Example.java`:
 
 ~~~java
 package demo;
@@ -122,7 +122,7 @@ public class Example {
 }
 ~~~
 
-Sau khi tạo các thư mục `plugin-classes/META-INF/services` và `out`, chạy ở thư mục gốc ví dụ:
+After creating `plugin-classes/META-INF/services` and `out`, run from the example root directory:
 
 ~~~bash
 javac --release 17 -d plugin-classes plugin-src/demo/TracePlugin.java
@@ -131,48 +131,48 @@ javac --release 17 -processorpath trace-plugin.jar -Xplugin:TraceCompile -d out 
 java -cp out demo.Example
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 [javac] generated: demo.Example
 ok
 ~~~
 
-`javac` tìm plugin từ service descriptor trên processor path (nếu không cấu hình processor path thì cơ chế tìm kiếm có thể dùng classpath). `TaskListener` cho phép quan sát các sự kiện; ví dụ chỉ in thông báo khi compiler hoàn thành tạo class. Không nên nhầm thông báo này với việc plugin đã sửa bytecode. Với dự án nhiều module, cần đặt plugin đúng vào compiler invocation của module được phân tích.
+`javac` locates the plugin from the service descriptor on the processor path (if no processor path is configured, discovery may use the classpath). `TaskListener` allows observing compiler events; the example only prints a message when the compiler finishes generating a class. Do not mistake this message for the plugin modifying bytecode. In multi-module projects, place the plugin on the compiler invocation of the module being analyzed.
 
-## 3. Annotation processor: cơ chế, vòng xử lý và cấu hình
+## 3. Annotation processors: mechanism, rounds, and configuration
 
-### 3.1. API vẫn dùng namespace `javax`
+### 3.1. The API still uses the `javax` namespace
 
-Annotation processing chuẩn của JDK sử dụng các package **`javax.annotation.processing`**, **`javax.lang.model`** và `javax.tools`. Đây là API của Java compiler, không phải API Jakarta EE, nên không đổi nhầm thành `jakarta.annotation.processing`.
+Standard JDK annotation processing uses **`javax.annotation.processing`**, **`javax.lang.model`**, and `javax.tools`. These are Java compiler APIs, not Jakarta EE APIs, so do not mistakenly rename them to `jakarta.annotation.processing`.
 
-Một processor thường:
+A typical processor:
 
-1. Kế thừa `AbstractProcessor` hoặc implement `Processor`, khai báo annotation có thể xử lý qua `@SupportedAnnotationTypes` và phiên bản source được hỗ trợ.
-2. Nhận các `Element`/`TypeElement` và `RoundEnvironment`; đọc cấu trúc khai báo bằng `Elements`, `Types` thay vì tự tách chuỗi nguồn.
-3. Báo lỗi/cảnh báo bằng `Messager` và `Diagnostic.Kind`, hoặc sinh nguồn/resource bằng `Filer`.
-4. Mã `.java` mới sinh ra được đưa vào các **round tiếp theo**; sau vòng cuối (`processingOver()`), không tạo thêm nguồn. Tránh tạo cùng một tên file nhiều lần vì `FilerException`.
-5. Đóng `Writer`/`OutputStream` để compiler nhìn thấy kết quả; truyền **originating element** cho `Filer` để công cụ build theo dõi phụ thuộc.
+1. Extends `AbstractProcessor` or implements `Processor`, declaring handled annotations via `@SupportedAnnotationTypes` and supported source version.
+2. Receives `Element`/`TypeElement` and `RoundEnvironment`; reads declaration structure using `Elements` and `Types` rather than manually splitting source strings.
+3. Reports errors/warnings with `Messager` and `Diagnostic.Kind`, or generates sources/resources via `Filer`.
+4. Newly generated `.java` code feeds into **subsequent rounds**; after the final round (`processingOver()`), do not create more sources. Avoid creating the same file name multiple times to prevent `FilerException`.
+5. Closes `Writer`/`OutputStream` so the compiler sees the output; passes **originating elements** to `Filer` so build tools can track dependencies.
 
-Các annotation có `RetentionPolicy.SOURCE` vẫn có thể được processor đọc lúc compile. Ngược lại, reflection ở runtime không thấy annotation SOURCE. Các processor dùng để tạo DTO mapper (MapStruct), dependency injection metadata, JPA metamodel, code kiểm tra tính hợp lệ... không cần Java agent.
+Annotations with `RetentionPolicy.SOURCE` can still be read by processors at compile time. Conversely, runtime reflection cannot see `SOURCE` annotations. Processors used to generate DTO mappers (MapStruct), dependency injection metadata, JPA metamodels, validation code, and so on do not require a Java agent.
 
-### 3.2. Điểm thay đổi quan trọng ở JDK 23 trở lên
+### 3.2. Important change in JDK 23 and later
 
-Từ **JDK 23**, `javac` không tự chạy processor chỉ vì tìm thấy JAR trên classpath thông thường. Build phải **cấu hình annotation processing rõ ràng**, ví dụ `-processor`, `-processorpath`, `--processor-module-path` hoặc lựa chọn `-proc:full`/`-proc:only` thích hợp.
+Starting in **JDK 23**, `javac` no longer automatically runs processors merely because a JAR appears on the ordinary classpath. Builds must **explicitly configure annotation processing**, for example via `-processor`, `-processorpath`, `--processor-module-path`, or appropriate `-proc:full`/`-proc:only` flags.
 
-- `-processor demo.GreetingProcessor`: chỉ định processor theo tên, dễ kiểm soát những đoạn mã được phép chạy trong build.
-- `-processorpath processor.jar`: cách ly các JAR chạy như processor khỏi dependency runtime/application.
-- `-proc:only`: xử lý annotation nhưng không tạo class ứng dụng.
-- `-proc:none`: tắt annotation processing.
-- `-proc:full`: chạy processing và compile, nhưng **chỉ bật tùy chọn này mà không giới hạn processors** có thể cho phép chạy processor không chủ định trên classpath; nên cấu hình tên/path processor cụ thể.
+- `-processor demo.GreetingProcessor`: names the processor explicitly, making it easy to control which code executes during the build.
+- `-processorpath processor.jar`: isolates processor JARs from application/runtime dependencies.
+- `-proc:only`: runs annotation processing without compiling application classes.
+- `-proc:none`: disables annotation processing.
+- `-proc:full`: runs both processing and compilation, though **enabling this option without restricting processors** can still allow unintended processors on the classpath to run; configure explicit processor names/paths.
 
-Các JDK trước 23 từng tự khám phá processor từ classpath theo mặc định; không dựa vào hành vi đó khi xây dựng pipeline ngày nay. Processor là **mã Java được thực thi lúc build**, do đó phải kiểm soát nguồn, phiên bản và phạm vi dependency.
+JDKs prior to 23 discovered processors on the classpath by default; do not rely on that behavior when building pipelines today. A processor is **Java code executed at build time**, so control its source, version, and dependency scope.
 
-### 3.3. Ví dụ đầy đủ: sinh class ở compile time
+### 3.3. Complete example: generating a class at compile time
 
-Ví dụ sau gồm ba file nguồn, build được bằng **JDK 17+**. Đầu vào là `@GreetMe` trên `Hello`, đầu ra là class `HelloGreeting` sinh tự động.
+The following example consists of three source files and builds on **JDK 17+**. Input is `@GreetMe` on `Hello`; output is the automatically generated `HelloGreeting` class.
 
-Cấu trúc file trước khi biên dịch:
+File layout before compiling:
 
 ~~~text
 processor-src/
@@ -260,7 +260,7 @@ public class Hello {
 }
 ~~~
 
-Tạo hai thư mục output `processor-classes` và `out` rồi chạy ở thư mục gốc ví dụ (các lệnh dưới đây dùng Bash; trên PowerShell có thể tạo thư mục trước bằng `New-Item -ItemType Directory -Force processor-classes,out`):
+Create output directories `processor-classes` and `out`, then run from the example root directory (the commands below use Bash; on PowerShell you can create the directories first with `New-Item -ItemType Directory -Force processor-classes,out`):
 
 ~~~bash
 mkdir -p processor-classes out
@@ -276,15 +276,15 @@ Stdout:
 Xin chao tu processor
 ~~~
 
-Giải thích: bước đầu **biên dịch riêng chính processor** và annotation definition. Bước sau dùng `-cp` để nguồn ứng dụng nhìn thấy `@GreetMe`, `-processorpath` để compiler nạp processor và `-processor` để chọn tên cụ thể. Trong round đầu, `Filer#createSourceFile` sinh `demo.HelloGreeting`; compiler biên dịch class đó và `Hello` trong cùng một lần gọi `javac`. Không cần lưu class được sinh vào source do con người sở hữu.
+Explanation: the first step **compiles the processor itself** and the annotation definition separately. The next step uses `-cp` so application sources see `@GreetMe`, `-processorpath` so the compiler loads the processor, and `-processor` to name it explicitly. In the first round, `Filer#createSourceFile` generates `demo.HelloGreeting`; the compiler compiles both that class and `Hello` in the same `javac` invocation. Do not store generated classes in human-owned source directories.
 
-**Tự đăng ký thay vì chỉ định `-processor`:** khi đóng gói processor thành thư viện tái sử dụng, đặt file `META-INF/services/javax.annotation.processing.Processor` bên trong JAR với một dòng `demo.GreetingProcessor`. Sau đó công cụ có thể khám phá processor bằng `ServiceLoader` trên processor path; trong build quan trọng vẫn nên giới hạn processor nào được phép chạy.
+**Service registration instead of specifying `-processor`:** when packaging a processor as a reusable library, place `META-INF/services/javax.annotation.processing.Processor` inside the JAR with one line `demo.GreetingProcessor`. Tools can then discover the processor via `ServiceLoader` on the processor path; in critical builds, still restrict which processors are allowed to run.
 
-**Lưu ý incremental:** ví dụ dùng annotation `SOURCE` để thể hiện vòng compile và chưa khai báo khả năng incremental riêng cho Gradle. Processor muốn tận dụng incremental annotation processing cần tuân thủ hợp đồng của Gradle (chẳng hạn loại `isolating`/`aggregating`, theo dõi input và originating elements, không ghi file tùy tiện ngoài `Filer`); không tự gắn nhãn incremental nếu chưa đáp ứng điều kiện.
+**Incremental note:** the example uses a `SOURCE` annotation to demonstrate compilation rounds and does not declare custom Gradle incremental capability. A processor wishing to leverage incremental annotation processing must conform to Gradle's contract (such as `isolating`/`aggregating` categories, tracking inputs and originating elements, and not writing files arbitrarily outside `Filer`); do not label a processor incremental unless it satisfies those requirements.
 
-### 3.4. Cấu hình processor trong Gradle
+### 3.4. Configuring processors in Gradle
 
-Ví dụ thực tế với MapStruct và Groovy DSL:
+Practical example with MapStruct and Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -307,11 +307,11 @@ dependencies {
 }
 ~~~
 
-`implementation` cho mã ứng dụng dùng các annotation/interface MapStruct; `annotationProcessor` cho mã compiler thực thi processor. Với processor dùng trong **nguồn test**, cấu hình riêng `testAnnotationProcessor` khi cần. Gradle cố ý **không chạy processor chỉ vì nó nằm trên compile classpath**. Xem `./gradlew compileJava --info` và thư mục generated sources nếu kết quả chưa xuất hiện. Khả năng compile incremental còn phụ thuộc processor và các input được khai báo.
+`implementation` is for application code using MapStruct annotations/interfaces; `annotationProcessor` is for the compiler code executing the processor. For processors used in **test sources**, configure `testAnnotationProcessor` separately when needed. Gradle intentionally **does not run a processor merely because it sits on the compile classpath**. Inspect `./gradlew compileJava --info` and the generated sources directory if output does not appear. Incremental compilation also depends on the processor and declared inputs.
 
-### 3.5. Cấu hình processor trong Maven
+### 3.5. Configuring processors in Maven
 
-Với Maven 3 và Maven Compiler Plugin 3.x, một đoạn `pom.xml` tương ứng (đặt phần dependency vào `dependencies` và plugin vào `build/plugins` của POM hiện có):
+With Maven 3 and Maven Compiler Plugin 3.x, a corresponding `pom.xml` snippet (place the dependency inside `dependencies` and the plugin inside `build/plugins` of an existing POM):
 
 ~~~xml
 <dependencies>
@@ -346,21 +346,21 @@ Với Maven 3 và Maven Compiler Plugin 3.x, một đoạn `pom.xml` tương ứ
 </build>
 ~~~
 
-`annotationProcessorPaths` chỉ rõ bộ thư viện chạy trong processor environment; `annotationProcessors` giới hạn tên processor. Với Maven 4/Compiler Plugin 4.x, dependency type `processor` hoặc `classpath-processor`/`modular-processor` là cơ chế mới; chọn cách phù hợp phiên bản Maven đang sử dụng, không sao chép cấu hình Maven 4 vào dự án Maven 3.
+`annotationProcessorPaths` explicitly specifies the libraries running in the processor environment; `annotationProcessors` restricts processor names. With Maven 4/Compiler Plugin 4.x, `processor` dependency type or `classpath-processor`/`modular-processor` are newer mechanisms; choose the approach matching your Maven version rather than copying Maven 4 configuration into a Maven 3 project.
 
-## 4. Thư viện instrumentation và Java agent
+## 4. Instrumentation libraries and Java agents
 
-### 4.1. Instrumentation hoạt động như thế nào?
+### 4.1. How does instrumentation work?
 
-API chuẩn `java.lang.instrument` cung cấp `Instrumentation` và `ClassFileTransformer`. Một agent JAR có thể khởi động cùng JVM bằng `-javaagent:agent.jar`; manifest phải chứa `Premain-Class`. JVM gọi `public static void premain(String, Instrumentation)` **trước** `main` của ứng dụng. Agent có thể đăng ký transformer:
+The standard `java.lang.instrument` API provides `Instrumentation` and `ClassFileTransformer`. An agent JAR can launch alongside the JVM via `-javaagent:agent.jar`; its manifest must specify `Premain-Class`. The JVM invokes `public static void premain(String, Instrumentation)` **before** the application's `main`. The agent can register transformers:
 
-- **Class load:** transformer nhận bytecode trước khi JVM định nghĩa class; trả `null` nếu giữ nguyên, hoặc trả byte array hợp lệ nếu thực hiện biến đổi.
-- **Class đã nạp:** `retransformClasses`/`redefineClasses` chỉ hoạt động khi JVM hỗ trợ, agent xin đúng capability và class có thể sửa. Có giới hạn về thay đổi cấu trúc class, chữ ký và hierarchy; không phải cơ chế hot-swap tùy ý.
-- **Module/class loader:** class có thể thuộc module/loader khác; một số instrumentations cần quyền truy cập module cụ thể. Không mở toàn bộ module bằng hàng loạt `--add-opens` thiếu mục đích.
+- **Class load:** the transformer receives bytecode before the JVM defines the class; return `null` to leave it unchanged, or return a valid byte array if transforming it.
+- **Already-loaded classes:** `retransformClasses`/`redefineClasses` work only when supported by the JVM, when the agent requests the right capability, and when the class is modifiable. There are restrictions on changing class structure, signatures, and hierarchy; it is not an arbitrary hot-swap mechanism.
+- **Modules/class loaders:** classes may belong to different modules/loaders; some instrumentations need access to specific modules. Do not open every module with sweeping `--add-opens` flags without reason.
 
-### 4.2. Ví dụ Java agent quan sát class load
+### 4.2. Java agent example observing class loading
 
-Đây là agent **quan sát** để học luồng, chưa sửa bytecode. Hai file Java sau chạy được bằng JDK 17+.
+This is an **observing** agent for learning the flow; it does not yet rewrite bytecode. These two Java files run on JDK 17+.
 
 `agent-src/demo/LogAgent.java`:
 
@@ -382,7 +382,7 @@ public final class LogAgent {
                 if ("demo/Runner".equals(name)) {
                     System.out.println("[agent] loading demo.Runner");
                 }
-                return null; // Không sửa bytecode
+                return null; // Do not modify bytecode
             }
         });
     }
@@ -401,7 +401,7 @@ public final class Runner {
 }
 ~~~
 
-Tạo file `MANIFEST.MF` (có ký tự xuống dòng ở cuối):
+Create `MANIFEST.MF` (with a trailing newline):
 
 ~~~text
 Manifest-Version: 1.0
@@ -409,7 +409,7 @@ Premain-Class: demo.LogAgent
 
 ~~~
 
-Tạo thư mục `agent-classes` và `app-classes`, sau đó:
+Create `agent-classes` and `app-classes` directories, then:
 
 ~~~bash
 mkdir -p agent-classes app-classes
@@ -427,62 +427,62 @@ Stdout:
 [app] running
 ~~~
 
-Điểm cần quan sát: `premain` được gọi trước khi nạp `demo.Runner`; callback nhận tên class theo dạng có dấu gạch chéo (`demo/Runner`); `return null` nghĩa là **không biến đổi** bytecode. Khi muốn đo thời gian từng phương thức hoặc cấy advice, cần biến đổi bytecode đúng quy tắc JVM, kiểm tra stack frames, class-loader boundaries và chi phí runtime. Không cố sửa mảng byte gốc bằng cách thay chuỗi ký tự.
+What to observe: `premain` is invoked before `demo.Runner` is loaded; the callback receives internal class names with slashes (`demo/Runner`); `return null` means **no bytecode transformation**. When timing methods or injecting advice, you must transform bytecode according to JVM rules, respecting stack frames, class-loader boundaries, and runtime overhead. Never attempt to patch raw byte arrays via string replacement.
 
-### 4.3. Thư viện nào phù hợp?
+### 4.3. Which library fits best?
 
-| Lựa chọn | Khi thích hợp | Đánh đổi cần lưu ý |
+| Choice | When appropriate | Trade-offs to watch |
 | --- | --- | --- |
-| **Byte Buddy** | Tạo class, method interception, agent/instrumentation ở mức API thuận tiện | Cần phiên bản hỗ trợ bytecode/JDK đang chạy; chú ý quyền attach và giới hạn runtime |
-| **ASM** | Phân tích hoặc biến đổi trực tiếp bytecode với quyền kiểm soát chi tiết | Thấp mức hơn; phải nắm instruction, constant pool, stack map frames |
-| **`java.lang.classfile` (JDK 24+)** | Phân tích, tạo và biến đổi class file bằng API chuẩn của JDK mới | Chỉ có từ JDK 24; không dùng được khi chính ứng dụng/tool phải chạy trên JDK 17 hoặc 21 |
+| **Byte Buddy** | Class generation, method interception, agents/instrumentation with a high-level API | Needs a version supporting the running bytecode/JDK; watch attach permissions and runtime limits |
+| **ASM** | Direct bytecode analysis or transformation with fine-grained control | Lower-level; requires understanding instructions, constant pool, stack map frames |
+| **`java.lang.classfile` (JDK 24+)** | Analyzing, creating, and transforming class files with a standard modern JDK API | Available only from JDK 24; unusable when the app/tool itself must run on JDK 17 or 21 |
 
-Nếu chỉ cần sinh Java source từ annotation, chọn `Filer`/processor trước. Nếu cần quan sát event compile, chọn `javac` plugin. Nếu chỉ cần log nghiệp vụ hoặc tracing qua framework, cân nhắc interceptor/filter và OpenTelemetry trước khi triển khai một Java agent tùy chỉnh. Agent phù hợp với yêu cầu can thiệp bytecode xuyên thư viện hoặc nhiều ứng dụng.
+If you only need to generate Java sources from annotations, pick `Filer`/processor first. If you need to observe compile events, pick a `javac` plugin. If you only need business logging or framework-level tracing, consider interceptors/filters and OpenTelemetry before building a custom Java agent. Agents suit cross-library or multi-application bytecode interception needs.
 
-### 4.4. Agent tải động và tính toàn vẹn JVM
+### 4.4. Dynamic agent loading and JVM integrity
 
-Khởi động **`-javaagent` ngay lúc JVM start** là cách cấu hình rõ ràng và có thể dự đoán được. Cơ chế attach agent vào JVM đang chạy dùng entry point `agentmain`, manifest `Agent-Class` và quyền/capability phụ thuộc JVM.
+Launching **`-javaagent` at JVM startup** is the clearest and most predictable configuration. Attaching an agent to a running JVM uses the `agentmain` entry point, `Agent-Class` manifest attribute, and JVM-dependent permissions/capabilities.
 
-Từ JDK 21, việc tải agent động có thể sinh **cảnh báo** theo JEP 451; chính sách cho phép tải động có thể bị siết ở các JDK sau. Với HotSpot, `-XX:+EnableDynamicAgentLoading` thể hiện sự cho phép tải động và có thể tắt cảnh báo tương ứng; không coi đây là lý do để tự động bật cho mọi ứng dụng. Agent startup qua `-javaagent` không chịu cảnh báo do dynamic attach. Khi thư viện mock/test cần instrumentation, cấu hình agent trong JVM test một cách tường minh và kiểm thử với JDK mục tiêu.
+Starting in JDK 21, dynamic agent loading can emit a **warning** per JEP 451; policies allowing dynamic loading may tighten in future JDKs. On HotSpot, `-XX:+EnableDynamicAgentLoading` explicitly permits dynamic loading and suppresses the corresponding warning; do not treat this as a reason to turn it on blindly for every app. Startup agents via `-javaagent` do not trigger the dynamic-attach warning. When mock/test libraries need instrumentation, configure the agent explicitly on the test JVM and test against the target JDK.
 
-Agent có quyền can thiệp lớn vào quá trình chạy. Chỉ dùng thư viện/JAR tin cậy, chốt phiên bản, ghi rõ mục đích can thiệp, theo dõi overhead và đảm bảo lỗi transformer không làm ứng dụng mất khả năng khởi động.
+Agents possess wide power over runtime execution. Use only trusted libraries/JARs, pin versions, document the interception intent, monitor overhead, and ensure transformer failures do not prevent the application from starting.
 
-## 5. Checklist cho build và nâng cấp JDK
+## 5. Checklist for builds and JDK upgrades
 
-1. **Phân biệt build JDK, target Java và runtime Java.** Ghi lại kết quả `java -version`, `javac -version`, `mvn -v` hoặc `./gradlew -version`. Dùng toolchain và `--release` nhất quán; chạy CI với runtime thấp nhất đã cam kết hỗ trợ.
-2. **Khai báo processor tường minh.** Tách processor dependencies khỏi classpath ứng dụng, chọn tên processor khi có thể; dự án dùng JDK 23+ không trông đợi auto-discovery từ compile classpath.
-3. **Giữ generated source do build quản lý.** Không chỉnh sửa hoặc commit file sinh tự động khi project đã có cách tái sinh; để `Filer` tạo file một lần, truyền originating elements và khai báo input phục vụ incremental build.
-4. **Chọn thư viện phù hợp bytecode/JDK.** Kiểm tra bảng hỗ trợ của Byte Buddy/ASM và version transitive đi kèm; công cụ đọc bytecode phải hiểu class-file version do compiler tạo.
-5. **Đặt agent tại đúng giai đoạn.** Với tracing/test nên chuẩn bị `-javaagent` tại startup; xác nhận manifest, entry point, permission và capability nếu muốn retransform.
-6. **Đo lường và kiểm thử.** Kiểm tra clean build lẫn incremental build, tests, class loading, runtime performance, logs, JAR output và tình huống nâng cấp JDK.
+1. **Separate build JDK, target Java, and runtime Java.** Record `java -version`, `javac -version`, `mvn -v`, or `./gradlew -version`. Use consistent toolchains and `--release`; run CI on the lowest supported runtime committed.
+2. **Declare processors explicitly.** Separate processor dependencies from application classpaths, and specify processor names when possible; projects on JDK 23+ must not rely on auto-discovery from the compile classpath.
+3. **Keep generated sources managed by the build.** Do not edit or commit auto-generated files when the project already regenerates them; let `Filer` create files once, pass originating elements, and declare inputs for incremental builds.
+4. **Pick bytecode/JDK-compatible libraries.** Check support tables for Byte Buddy/ASM and transitive versions; bytecode-reading tools must understand the class-file version produced by the compiler.
+5. **Place agents at the right stage.** For tracing/testing, prefer `-javaagent` at startup; verify manifest, entry point, permissions, and capabilities if retransformation is needed.
+6. **Measure and test.** Verify both clean builds and incremental builds, tests, class loading, runtime performance, logs, JAR output, and JDK upgrade scenarios.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh và xử lý |
+| Symptom | Common cause | How to verify and resolve |
 | --- | --- | --- |
-| `cannot find symbol: HelloGreeting` hoặc không có generated source | Processor không chạy, sai processor path hoặc tên processor; đã bị tắt theo mặc định từ JDK 23 | Kiểm tra `-processor`/`annotationProcessor`/`annotationProcessorPaths`, build log và thư mục generated source |
-| `FilerException: Attempt to recreate a file` | Sinh cùng một tên file hơn một lần trong các processing rounds | Kiểm tra tập element và logic `process`; đừng tạo lặp khi round cuối |
-| Gradle mất incremental compile | Processor không tuân hợp đồng incremental, đọc tài nguyên không khai báo hoặc ghi file ngoài `Filer` | Xem `--info`, khai báo input và đúng metadata processor |
-| `UnsupportedClassVersionError` | Compiler/dependency tạo bytecode mới hơn runtime | Dùng `javap -verbose` xem major version, kiểm tra `--release` và các JAR; Java 15=59, 17=61, 21=65, 25=69 |
-| `IllegalAccessError` tại compiler extension | Plugin/thư viện đụng internals của `javac` bị encapsulate | Nâng phiên bản thư viện, chuyển sang API được hỗ trợ; tránh phụ thuộc `--add-exports` như giải pháp lâu dài |
-| JVM không khởi động với `-javaagent` | Manifest thiếu/sai `Premain-Class`, class không nằm trong JAR, `premain` lỗi | Xem manifest của JAR và stack trace; xác minh tên fully qualified |
-| `UnmodifiableClassException` hoặc transformer lỗi verify | Không hỗ trợ retransform, class không thể sửa, bytecode/frames sai | Kiểm tra `isRetransformClassesSupported()`, `isModifiableClass(...)`, giới hạn schema và bytecode verifier |
-| Cảnh báo dynamic agent trên JDK 21+ | Thư viện tự attach agent sau lúc JVM chạy | Xác định bên attach; ưu tiên startup `-javaagent` và cấu hình JVM test rõ ràng |
+| `cannot find symbol: HelloGreeting` or missing generated source | Processor did not run, wrong processor path or processor name; disabled by default since JDK 23 | Check `-processor`/`annotationProcessor`/`annotationProcessorPaths`, build log, and generated source dir |
+| `FilerException: Attempt to recreate a file` | Same file name generated more than once across processing rounds | Inspect element set and `process` logic; avoid recreating on the final round |
+| Gradle loses incremental compilation | Processor violates incremental contract, reads undeclared resources, or writes files outside `Filer` | Inspect `--info`, declare inputs and proper processor metadata |
+| `UnsupportedClassVersionError` | Compiler/dependency generated bytecode newer than runtime | Use `javap -verbose` to inspect major version, check `--release` and JARs; Java 15=59, 17=61, 21=65, 25=69 |
+| `IllegalAccessError` in a compiler extension | Plugin/library touches encapsulated `javac` internals | Upgrade library version, migrate to supported APIs; avoid long-term reliance on `--add-exports` |
+| JVM fails to start with `-javaagent` | Missing/wrong `Premain-Class` in manifest, class missing from JAR, `premain` throws | Inspect JAR manifest and stack trace; verify fully qualified name |
+| `UnmodifiableClassException` or transformer fails verification | Retransform unsupported, unmodifiable class, invalid bytecode/frames | Check `isRetransformClassesSupported()`, `isModifiableClass(...)`, schema limits, and bytecode verifier |
+| Dynamic agent warning on JDK 21+ | Library self-attaches an agent after JVM startup | Identify the attacher; prefer startup `-javaagent` and explicit test JVM flags |
 
-## 6. Bài tập tự kiểm chứng
+## 6. Self-verification exercises
 
-- Chạy ví dụ annotation processor rồi xóa `out`, build lại để thấy `HelloGreeting` tự tái tạo; bỏ `-processor` và `-processorpath` trên JDK 23+ để quan sát sự khác biệt khi không cấu hình annotation processing.
-- Chạy ví dụ `TraceCompile` và thay `GENERATE` bằng `ANALYZE` để quan sát điểm xảy ra sự kiện trong `javac`. Không sửa file ứng dụng để giả lập kết quả.
-- Chạy ví dụ Java agent hai lần, có và không có `-javaagent`; so sánh stdout. Sau đó kiểm tra manifest của `log-agent.jar` để xác nhận `Premain-Class` được đóng gói chính xác.
+- Run the annotation processor example, then delete `out` and rebuild to see `HelloGreeting` regenerated automatically; omit `-processor` and `-processorpath` on JDK 23+ to observe the difference when annotation processing is unconfigured.
+- Run the `TraceCompile` example and change `GENERATE` to `ANALYZE` to observe when the event fires inside `javac`. Do not edit application files to fake the result.
+- Run the Java agent example twice, with and without `-javaagent`; compare stdout. Then inspect the manifest of `log-agent.jar` to confirm `Premain-Class` is packaged properly.
 
-## 7. Tài liệu chính thức để tra cứu khi phiên bản thay đổi
+## 7. Official documentation to consult when versions change
 
-- [`javac` options và annotation processing (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
-- [`com.sun.source.util.Plugin` và `JavacTask`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/Plugin.html)
-- [`Filer` — tạo nguồn và originating elements](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Filer.html)
+- [`javac` options and annotation processing (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
+- [`com.sun.source.util.Plugin` and `JavacTask`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/Plugin.html)
+- [`Filer` — creating sources and originating elements](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Filer.html)
 - [Gradle Java plugin: annotationProcessor, toolchains, incremental processing](https://docs.gradle.org/current/userguide/java_plugin.html)
-- [Maven Compiler Plugin: tham số compiler/processor](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)
+- [Maven Compiler Plugin: compiler/processor parameters](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)
 - [`java.lang.instrument` — agents, premain, agentmain, manifest](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html)
-- [`java.lang.classfile` — Class-File API từ JDK 24](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html)
-- [JDK 23 release notes: thay đổi mặc định annotation processing](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html)
-- [JDK 21 release notes: cảnh báo tải agent động](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html)
+- [`java.lang.classfile` — Class-File API since JDK 24](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html)
+- [JDK 23 release notes: default annotation processing change](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html)
+- [JDK 21 release notes: dynamic agent loading warnings](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html)

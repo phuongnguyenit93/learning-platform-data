@@ -1,8 +1,8 @@
-# Quan hệ Target, Retention, Documented và Inherited trong annotation lặp (Java 8)
+# Target, Retention, Documented, and Inherited Relationships in Repeatable Annotations (Java 8)
 
-## 1. Bản chất của annotation lặp
+## 1. The nature of repeatable annotations
 
-Từ Java 8, **repeatable annotation** cho phép lặp lại cùng một annotation trên **một vị trí** được Java cho phép. Ví dụ:
+Since Java 8, **repeatable annotations** allow repeating the same annotation on **a single location** permitted by Java. For example:
 
 ```java
 @Role("read")
@@ -10,22 +10,22 @@ Từ Java 8, **repeatable annotation** cho phép lặp lại cùng một annotat
 class AccountService { }
 ```
 
-Đây là đoạn minh họa, giả sử `Role` được khai báo repeatable và được phép gắn lên class. Điểm quan trọng: Java không đơn thuần cho phép nhiều annotation cùng tên. Một **annotation gốc** (*repeatable annotation type*, ký hiệu A) phải khai báo `@Repeatable(Container.class)`, và **annotation chứa** (*containing annotation type*, ký hiệu AC) phải thỏa các điều kiện của Java Language Specification (JLS).
+This is an illustrative snippet, assuming `Role` is declared repeatable and allowed on classes. Key point: Java does not merely allow multiple annotations with the same name. A **base annotation** (*repeatable annotation type*, denoted A) must declare `@Repeatable(Container.class)`, and the **containing annotation** (*containing annotation type*, denoted AC) must satisfy the conditions of the Java Language Specification (JLS).
 
-Bốn meta-annotation cần học trong quan hệ này:
+Four meta-annotations to study in this relationship:
 
-- **`@Target`**: xác định vị trí annotation có thể được sử dụng.
-- **`@Retention`**: xác định metadata tồn tại đến source, class file hay runtime.
-- **`@Documented`**: xác định chính sách đưa annotation vào tài liệu API (Javadoc).
-- **`@Inherited`**: xác định cách annotation trên class có thể được tra cứu từ superclass.
+- **`@Target`**: specifies where the annotation can be used.
+- **`@Retention`**: specifies whether metadata persists to source, class file, or runtime.
+- **`@Documented`**: specifies the policy for including the annotation in API documentation (Javadoc).
+- **`@Inherited`**: specifies how annotations on a class can be looked up from a superclass.
 
-Các quy tắc này được giới thiệu cùng repeatable annotations ở Java 8 và **vẫn áp dụng trong Java hiện đại**. Bài học chỉ dùng kiến thức và API còn được duy trì, không dùng các cơ chế legacy hay lỗi thời.
+These rules were introduced with repeatable annotations in Java 8 and **still apply in modern Java**. This lesson uses only maintained knowledge and APIs, without legacy or obsolete mechanisms.
 
-Sau bài học, bạn sẽ biết định nghĩa cặp base/container hợp lệ, đọc metadata qua reflection, giải thích những tình huống kế thừa và nhận ra các ví dụ compiler phải từ chối.
+After this lesson, you will know how to define valid base/container pairs, read metadata via reflection, explain inheritance scenarios, and recognize examples the compiler must reject.
 
-## 2. Cấu trúc base annotation và container
+## 2. Structure of the base annotation and container
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import java.lang.annotation.Repeatable;
@@ -40,36 +40,36 @@ import java.lang.annotation.Repeatable;
 }
 ```
 
-`Tag` là base annotation; `Tags` là container được `@Repeatable` chỉ định. Khi dùng nhiều `@Tag`, Java biểu diễn chúng qua một container chứa mảng Tag theo thứ tự nguồn.
+`Tag` is the base annotation; `Tags` is the container designated by `@Repeatable`. When multiple `@Tag` annotations are used, Java represents them via a container holding an array of `Tag` in source order.
 
-Một container hợp lệ phải:
+A valid container must:
 
-1. Có phần tử **`value()` trả chính xác mảng annotation gốc**, ở đây là `Tag[]`.
-2. Với mọi phần tử **khác `value()`**, nếu có, phải cung cấp **default value** để compiler có thể tạo container ngầm.
-3. Có `@Target`, `@Retention`, `@Documented`, `@Inherited` phù hợp theo các điều kiện tương quan mà JLS quy định.
+1. Have a **`value()` element returning an array of the exact base annotation**, here `Tag[]`.
+2. For any element **other than `value()`**, if present, provide a **default value** so the compiler can synthesize an implicit container.
+3. Have `@Target`, `@Retention`, `@Documented`, and `@Inherited` conforming to the correlation conditions specified by the JLS.
 
-Điểm 1 không thể thay bằng `String[]`, `Object[]` hoặc `List<Tag>`. Dạng `Tag[]` là **cấu trúc bắt buộc**, không chỉ là lựa chọn tiện lợi.
+Point 1 cannot be replaced by `String[]`, `Object[]`, or `List<Tag>`. The `Tag[]` form is a **mandatory structure**, not merely a convenient option.
 
-**Lưu ý về retention:** hai annotation vừa khai báo không có `@Retention`, do đó mặc định là `RetentionPolicy.CLASS`. Chúng có thể được compiler chấp nhận nhưng không được Java runtime reflection hứa hẹn truy cập. Muốn kiểm chứng `getAnnotationsByType` lúc chạy, dùng một cặp có `RUNTIME` retention như ví dụ ở mục 9.
+**Note on retention:** the two annotations just declared have no `@Retention`, so they default to `RetentionPolicy.CLASS`. They can be accepted by the compiler, but Java runtime reflection does not guarantee access to them. To verify `getAnnotationsByType` at runtime, use a pair with `RUNTIME` retention as shown in Section 9.
 
-## 3. Tóm tắt bốn quan hệ bắt buộc
+## 3. Summary of the four mandatory relationships
 
-| Meta-annotation | Trên base A | Trên container AC | Quy tắc |
+| Meta-annotation | On base A | On container AC | Rule |
 | --- | --- | --- | --- |
-| `@Target` | Nơi A có thể dùng | Nơi AC có thể dùng | A áp dụng được ít nhất tại những loại vị trí mà AC áp dụng được, với ngoại lệ ngữ nghĩa JLS. |
-| `@Retention` | Đời sống metadata A | Đời sống metadata AC | AC phải được giữ **ít nhất lâu bằng A**. |
-| `@Documented` | Base xuất hiện trong docs | Container xuất hiện trong docs | Nếu A Documented thì AC cũng phải Documented. |
-| `@Inherited` | Class annotation có thể kế thừa | Container có thể kế thừa | Nếu A Inherited thì AC cũng phải Inherited. |
+| `@Target` | Where A can be used | Where AC can be used | A is applicable at least to the kinds of locations where AC is applicable, subject to JLS semantic exceptions. |
+| `@Retention` | Lifetime of A's metadata | Lifetime of AC's metadata | AC must be retained **at least as long as A**. |
+| `@Documented` | Base appears in docs | Container appears in docs | If A is Documented, then AC must also be Documented. |
+| `@Inherited` | Class annotation can be inherited | Container can be inherited | If A is Inherited, then AC must also be Inherited. |
 
-Hai dòng cuối là điều kiện **một chiều**: base có ⇒ container phải có. **Container có nhưng base không có vẫn có thể hợp lệ**. Java không đòi cặp annotation lúc nào cũng giống hệt nhau về mọi metadata, nhưng muốn API dễ sử dụng thì thông thường nên giữ nhất quán.
+The last two rows are **one-way** conditions: if base has it ⇒ container must have it. **Having it on the container without the base having it can still be valid**. Java does not require the pair of annotations to always be identical in every piece of metadata, though for an easy-to-use API it is normally best to keep them consistent.
 
-## 4. `@Target`: giới hạn nơi annotation được phép lặp
+## 4. `@Target`: restricting where annotations may repeat
 
-Java có nhiều `ElementType` như `TYPE`, `METHOD`, `FIELD`, `PARAMETER`, `TYPE_USE`, `TYPE_PARAMETER`. `@Target` mô tả nơi annotation được phép áp dụng.
+Java has various `ElementType` constants such as `TYPE`, `METHOD`, `FIELD`, `PARAMETER`, `TYPE_USE`, and `TYPE_PARAMETER`. `@Target` describes where an annotation may be applied.
 
-### Container được phép hẹp hơn base
+### The container is allowed to be narrower than the base
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 @Target({ElementType.TYPE, ElementType.METHOD})
@@ -84,19 +84,19 @@ Ví dụ hợp lệ:
 }
 ```
 
-Giả sử đã import `Target`, `ElementType`, `Repeatable`. Base `Item` được phép ở **TYPE và METHOD**; container `Items` chỉ được ở **TYPE**. Điều này hợp lệ: **container hẹp hơn base**.
+Assuming `Target`, `ElementType`, and `Repeatable` are imported. Base `Item` is permitted on **TYPE and METHOD**; container `Items` is permitted only on **TYPE**. This is valid: **the container is narrower than the base**.
 
-Hệ quả:
+Consequences:
 
-- `@Item("a")` đơn lẻ trên một method là hợp lệ.
-- `@Item("a") @Item("b")` trên một class là hợp lệ.
-- `@Item("a") @Item("b")` trên method **không hợp lệ**, vì compiler cần container ngầm `@Items` tại METHOD nhưng `Items` không cho phép METHOD.
+- A single `@Item("a")` on a method is valid.
+- `@Item("a") @Item("b")` on a class is valid.
+- `@Item("a") @Item("b")` on a method **is invalid**, because the compiler needs the implicit `@Items` container at `METHOD`, yet `Items` does not permit `METHOD`.
 
-Do đó, đừng nhầm rằng container phải chứa **mọi target** của base. Về nguyên tắc, **nơi muốn lặp phải cho phép cả base lẫn container**.
+Therefore, do not mistakenly assume the container must include **every target** of the base. In principle, **any location where repetition is desired must permit both the base and the container**.
 
-### Container không được rộng hơn khả năng áp dụng của base
+### The container must not be broader than the base's applicability
 
-Ví dụ sai, cố ý không biên dịch:
+Invalid example, intentionally fails to compile:
 
 ```java
 @Target(ElementType.METHOD)
@@ -107,37 +107,37 @@ Ví dụ sai, cố ý không biên dịch:
 @interface Events { Event[] value(); }
 ```
 
-Container Events cho phép FIELD, nhưng base Event không cho phép FIELD. Đây là một lỗi trong quan hệ target.
+The `Events` container allows `FIELD`, yet the base `Event` does not allow `FIELD`. This is an error in the target relationship.
 
-### Những trường hợp đặc biệt từ JLS
+### Special cases from the JLS
 
-Quy tắc so sánh target không đơn thuần là tập con của hai mảng enum trong mọi trường hợp. JLS §9.6.3 có những khả năng tương đương:
+The target comparison rule is not simply a subset check between two enum arrays in every case. JLS §9.6.3 defines equivalence capabilities:
 
-- AC có `ANNOTATION_TYPE`: A phải có ít nhất một trong `ANNOTATION_TYPE`, `TYPE`, `TYPE_USE`.
-- AC có `TYPE`: A phải có ít nhất một trong `TYPE`, `TYPE_USE`.
-- AC có `TYPE_PARAMETER`: A phải có ít nhất một trong `TYPE_PARAMETER`, `TYPE_USE`.
+- AC has `ANNOTATION_TYPE`: A must have at least one of `ANNOTATION_TYPE`, `TYPE`, `TYPE_USE`.
+- AC has `TYPE`: A must have at least one of `TYPE`, `TYPE_USE`.
+- AC has `TYPE_PARAMETER`: A must have at least one of `TYPE_PARAMETER`, `TYPE_USE`.
 
-Cần hiểu đây là quan hệ về **vị trí mà annotation thực sự có thể áp dụng**. Nếu làm annotation lặp trên type-use/generic, nên viết compile tests cho đúng syntax, không suy luận hoàn toàn từ tên enum.
+Understand this as a relationship regarding **where the annotation can actually be applied**. If creating repeatable annotations on type-use/generics, write compile tests for the exact syntax rather than inferring everything solely from enum names.
 
-**Không có `@Target` cũng không có nghĩa tự hỗ trợ mọi `TYPE_USE`**. Annotation không Target có thể áp dụng trong declaration contexts theo JLS nhưng không tự được phép ở mọi type context như `List<@X String>`.
+**Having no `@Target` also does not mean automatically supporting every `TYPE_USE`**. An annotation without `@Target` can apply in declaration contexts per the JLS, but is not automatically allowed in every type context such as `List<@X String>`.
 
-## 5. `@Retention`: vòng đời của base và container
+## 5. `@Retention`: lifecycle of base and container
 
-`RetentionPolicy` có ba mức:
+`RetentionPolicy` has three levels:
 
 ```text
 SOURCE -> CLASS -> RUNTIME
 ```
 
-| Base A | Retention AC hợp lệ | Retention AC không hợp lệ |
+| Base A | Valid AC Retention | Invalid AC Retention |
 | --- | --- | --- |
-| SOURCE | SOURCE, CLASS, RUNTIME | Không có mức ngắn hơn SOURCE |
+| SOURCE | SOURCE, CLASS, RUNTIME | No level shorter than SOURCE |
 | CLASS | CLASS, RUNTIME | SOURCE |
 | RUNTIME | RUNTIME | SOURCE, CLASS |
 
-Nguyên tắc là **container không được tồn tại ngắn hơn base**. Khi A xuất hiện nhiều lần, compiler lưu các giá trị lặp thông qua container. Nếu base hứa tồn tại ở RUNTIME mà container chỉ giữ đến CLASS thì client runtime không có mức metadata phù hợp; compiler sẽ từ chối.
+The principle is that **the container must not live shorter than the base**. When A appears multiple times, the compiler stores the repeated values via the container. If the base promises to exist at `RUNTIME` while the container is kept only until `CLASS`, runtime clients lack the matching metadata level; the compiler rejects it.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -148,7 +148,7 @@ Ví dụ hợp lệ:
 @interface Flags { Flag[] value(); }
 ```
 
-Ví dụ sai, cố ý không biên dịch:
+Invalid example, intentionally fails to compile:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -159,17 +159,17 @@ Ví dụ sai, cố ý không biên dịch:
 @interface Marks { Mark[] value(); }
 ```
 
-Base RUNTIME, container CLASS: sai.
+Base `RUNTIME`, container `CLASS`: invalid.
 
-Một annotation không có `@Retention` được mặc định **CLASS**, không phải RUNTIME. Nếu hệ thống thực sự đọc bằng Java reflection, nên chọn `RUNTIME` cho cả base và container rồi kiểm thử. Nếu chỉ dùng static analyzer/class-file reader, CLASS hoặc SOURCE có thể thích hợp tùy công cụ.
+An annotation without `@Retention` defaults to **CLASS**, not `RUNTIME`. If the system actually reads via Java reflection, choose `RUNTIME` for both base and container and test it. If using only a static analyzer or class-file reader, `CLASS` or `SOURCE` may be appropriate depending on the tool.
 
-**Hai điều kiện độc lập:** `@Documented` không tự làm annotation có runtime retention; `@Inherited` cũng không tự đổi mức retention.
+**Two independent conditions:** `@Documented` does not automatically give an annotation runtime retention; `@Inherited` also does not change retention level.
 
-## 6. `@Documented`: quan hệ một chiều và Javadoc
+## 6. `@Documented`: one-way relationship and Javadoc
 
-`@Documented` chỉ dẫn công cụ tài liệu Java rằng annotation type cần được xem như thông tin xuất hiện trong **tài liệu API** của phần tử được annotate.
+`@Documented` instructs Java documentation tools that the annotation type should be treated as information appearing in the **API documentation** of annotated elements.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 @Documented
@@ -180,33 +180,33 @@ Ví dụ hợp lệ:
 @interface Notes { Note[] value(); }
 ```
 
-Khi Note có `@Documented`, container Notes **bắt buộc** có `@Documented`. Ngược lại, nếu Notes có Documented nhưng Note không có, JLS vẫn cho phép.
+When `Note` has `@Documented`, the `Notes` container **must** have `@Documented`. Conversely, if `Notes` has `@Documented` while `Note` does not, the JLS still permits it.
 
-Ví dụ cố ý không biên dịch:
+Example that intentionally fails to compile:
 
 ```java
 @Documented
 @Repeatable(Notes.class)
 @interface Note { String value(); }
 
-@interface Notes { Note[] value(); } // Thiếu @Documented.
+@interface Notes { Note[] value(); } // Missing @Documented.
 ```
 
-**Không nhầm `@Documented` với `@Retention(RUNTIME)`.** Documented ảnh hưởng tài liệu Javadoc; Retention ảnh hưởng vòng đời metadata. Nếu muốn chứng minh một annotation được render trong tài liệu, hãy chạy công cụ `javadoc` trên API mẫu. Gọi `Role.class.isAnnotationPresent(Documented.class)` chỉ chứng minh **meta-annotation có trên annotation type**, không phải chứng minh HTML đã được tạo đúng.
+**Do not confuse `@Documented` with `@Retention(RUNTIME)`.** `@Documented` affects Javadoc documentation; `@Retention` affects metadata lifetime. If you want to prove an annotation is rendered in documentation, run the `javadoc` tool on a sample API. Calling `Role.class.isAnnotationPresent(Documented.class)` only proves **the meta-annotation is on the annotation type**, not that HTML was generated properly.
 
-## 7. `@Inherited`: chỉ kế thừa annotation class theo quy tắc Java
+## 7. `@Inherited`: only inherits class annotations under Java rules
 
-`@Inherited` cho phép reflection tra cứu annotation của **class con** từ một **superclass** trong những điều kiện được định nghĩa.
+`@Inherited` allows reflection to look up annotations of a **subclass** from a **superclass** under defined conditions.
 
-Với base A và container AC:
+Given base A and container AC:
 
-- A có `@Inherited` ⇒ AC **bắt buộc** có `@Inherited`.
-- AC có `@Inherited` trong khi A không có ⇒ vẫn có thể hợp lệ, nhưng không được suy ra rằng `getAnnotationsByType(A.class)` sẽ tự kế thừa A.
-- `@Inherited` không tự áp dụng qua **interface implementation**.
-- `@Inherited` không tự chuyển annotation trên **method ở superclass** sang **method override**.
-- `@Inherited` không tự **gộp tất cả annotations** trên mọi cấp superclass.
+- A has `@Inherited` ⇒ AC **must** have `@Inherited`.
+- AC has `@Inherited` while A does not ⇒ can still be valid, but you must not infer that `getAnnotationsByType(A.class)` will automatically inherit A.
+- `@Inherited` does not automatically apply across **interface implementation**.
+- `@Inherited` does not automatically transfer annotations on a **superclass method** to an **overriding method**.
+- `@Inherited` does not automatically **merge all annotations** across all superclass levels.
 
-Giả sử Role/Roles đều `@Inherited`, `RUNTIME`:
+Suppose `Role`/`Roles` are both `@Inherited` and `RUNTIME`:
 
 ```java
 @Role("read")
@@ -219,38 +219,38 @@ class Child extends Parent { }
 class OverrideChild extends Parent { }
 ```
 
-Với Child không có Role trực tiếp, `Child.class.getAnnotationsByType(Role.class)` có thể trả `read,write` được kế thừa. Nhưng `Child.class.getDeclaredAnnotationsByType(Role.class)` chỉ đọc annotation **trên chính Child**, nên không trả Role từ Parent.
+Because `Child` has no direct `Role`, `Child.class.getAnnotationsByType(Role.class)` can return inherited `read,write`. However, `Child.class.getDeclaredAnnotationsByType(Role.class)` only reads annotations **on `Child` itself**, so it does not return `Role` from `Parent`.
 
-Với OverrideChild có Role trực tiếp, `getAnnotationsByType(Role.class)` trả `local`, **không tự gộp** thành `local,read,write`.
+Because `OverrideChild` has a direct `Role`, `getAnnotationsByType(Role.class)` returns `local`, **without automatically merging** into `local,read,write`.
 
-Nếu framework cần kế thừa quyền qua cả superclass, interfaces và method override, đó phải là **policy riêng của framework**. Java `@Inherited` một mình không hứa thực hiện bất kỳ phép gộp nào như vậy.
+If a framework needs permission inheritance across superclasses, interfaces, and method overrides, that must be **the framework's own policy**. Java `@Inherited` alone does not promise to perform any such merging.
 
-## 8. Reflection: `getAnnotation` khác `getAnnotationsByType`
+## 8. Reflection: `getAnnotation` vs. `getAnnotationsByType`
 
-Repeatable annotations có thể hiện diện:
+Repeatable annotations can be present as:
 
-- **Directly present**: một annotation A xuất hiện trực tiếp trên phần tử.
-- **Indirectly present**: A được chứa trong AC đang có trên phần tử.
-- **Associated**: A trực tiếp/gián tiếp, và với class có thể từ superclass nếu A inheritable theo luật reflection.
+- **Directly present**: an annotation A appears directly on the element.
+- **Indirectly present**: A is contained inside AC, which is present on the element.
+- **Associated**: A is directly/indirectly present, and for classes may come from a superclass if A is inheritable per reflection rules.
 
-| Reflection API | Ý nghĩa |
+| Reflection API | Meaning |
 | --- | --- |
-| `getAnnotation(A.class)` | Đọc một A present, không tự bung container thành các A. |
-| `getDeclaredAnnotation(A.class)` | Đọc A khai báo trực tiếp, không tìm superclass. |
-| `getAnnotationsByType(A.class)` | Đọc các A associated, gồm A được chứa và có thể inherited. |
-| `getDeclaredAnnotationsByType(A.class)` | Đọc các A trực tiếp/gián tiếp **trên chính phần tử**. |
-| `getAnnotation(AC.class)` | Đọc container khi present theo API. |
-| `getDeclaredAnnotations()` | Đọc annotations được khai báo trên phần tử; có thể thấy container thay vì mỗi A lặp. |
+| `getAnnotation(A.class)` | Reads one present A; does not unwrap the container into individual A instances. |
+| `getDeclaredAnnotation(A.class)` | Reads directly declared A; does not search superclasses. |
+| `getAnnotationsByType(A.class)` | Reads associated A instances, including contained and potentially inherited ones. |
+| `getDeclaredAnnotationsByType(A.class)` | Reads directly/indirectly present A instances **on the element itself**. |
+| `getAnnotation(AC.class)` | Reads the container when present per the API. |
+| `getDeclaredAnnotations()` | Reads annotations declared on the element; may see the container instead of each repeated A. |
 
-### Một Role so với hai Role
+### One Role vs. two Roles
 
-Nếu class chỉ có `@Role("one")`, `getAnnotation(Role.class)` có thể đọc Role trực tiếp. Nhưng nếu class có `@Role("read") @Role("write")`, compiler biểu diễn qua container `Roles`; `getAnnotation(Role.class)` có thể trả **null** dù có hai Role. Dùng `getAnnotationsByType(Role.class)` để đọc đủ hai giá trị.
+If a class has only `@Role("one")`, `getAnnotation(Role.class)` can read `Role` directly. However, if a class has `@Role("read") @Role("write")`, the compiler represents them via the `Roles` container; `getAnnotation(Role.class)` may return **null** even though there are two Roles. Use `getAnnotationsByType(Role.class)` to read both values.
 
-Khi compiler tạo container do lặp, các phần tử annotation gốc được giữ theo **thứ tự từ trái qua phải** của source. Nếu bạn dùng thứ tự này cho nghiệp vụ quan trọng, phải có contract rõ về thứ tự xử lý và kiểm thử thực tế.
+When the compiler synthesizes a container due to repetition, base annotation elements are preserved in **left-to-right order** from source. If you use this order for important business logic, you must have a clear contract on processing order and test it in practice.
 
-## 9. Ví dụ Java chạy độc lập
+## 9. Standalone runnable Java example
 
-Tạo tệp **`RepeatableMetaDemo.java`**. Chương trình minh họa một cặp Role/Roles có đủ meta-annotations và một cặp Label/Labels không Inherited, rồi kiểm tra hành vi reflection.
+Create the file **`RepeatableMetaDemo.java`**. The program demonstrates a `Role`/`Roles` pair with full meta-annotations and a non-Inherited `Label`/`Labels` pair, then inspects reflection behavior.
 
 ```java
 import java.lang.annotation.Documented;
@@ -353,14 +353,14 @@ public class RepeatableMetaDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+ (chỉ dùng API có từ Java 8):
+Compile and run with JDK 17+ (using only APIs available since Java 8):
 
 ```bash
 javac RepeatableMetaDemo.java
 java RepeatableMetaDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 parentDirectRole=false
@@ -376,38 +376,38 @@ documented=true/true
 inherited=true/true
 ```
 
-### Giải thích kết quả từng bước
+### Step-by-step explanation of results
 
-1. **`parentDirectRole=false`**: hai Role ở Parent được biểu diễn qua container; `getAnnotation(Role.class)` không tự bung container.
-2. **`parentContainer=true`**: `getAnnotation(Roles.class)` đọc được container.
-3. **`parentByType=read,write`**: `getAnnotationsByType(Role.class)` trả đủ các Role từ container.
-4. **`childByType=read,write`**: Child không có Role trực tiếp và Role có `@Inherited`, nên có thể tra Role ở superclass.
-5. **`childDeclared=0`**: `getDeclaredAnnotationsByType` không đi superclass.
-6. **`overrideByType=local`**: OverrideChild có Role trực tiếp; kết quả không tự gộp Role của Parent.
-7. **`methodOverrideInherited=0`**: annotation trên Parent.run không tự chuyển sang Child.run khi override.
-8. **`plainChildByType=0`**: Label không có `@Inherited`, nên PlainChild không tự kế thừa Label của Plain.
-9. **`singleDirect=one`**: Single có một Role trực tiếp, vì vậy `getAnnotation(Role.class)` đọc được.
-10. **`documented=true/true`**: hai annotation types có `@Documented`, không phải phép thử Javadoc output.
-11. **`inherited=true/true`**: hai annotation types có `@Inherited`, phù hợp quan hệ JLS.
+1. **`parentDirectRole=false`**: two Roles on `Parent` are represented via a container; `getAnnotation(Role.class)` does not unwrap the container.
+2. **`parentContainer=true`**: `getAnnotation(Roles.class)` reads the container.
+3. **`parentByType=read,write`**: `getAnnotationsByType(Role.class)` returns all Roles from the container.
+4. **`childByType=read,write`**: `Child` has no direct `Role` and `Role` has `@Inherited`, so it can look up `Role` on the superclass.
+5. **`childDeclared=0`**: `getDeclaredAnnotationsByType` does not walk up to the superclass.
+6. **`overrideByType=local`**: `OverrideChild` has a direct `Role`; the result does not automatically merge `Parent`'s Roles.
+7. **`methodOverrideInherited=0`**: the annotation on `Parent.run` does not automatically transfer to `Child.run` when overridden.
+8. **`plainChildByType=0`**: `Label` does not have `@Inherited`, so `PlainChild` does not automatically inherit `Plain`'s Labels.
+9. **`singleDirect=one`**: `Single` has one direct `Role`, so `getAnnotation(Role.class)` can read it.
+10. **`documented=true/true`**: both annotation types have `@Documented`; this is not a Javadoc output test.
+11. **`inherited=true/true`**: both annotation types have `@Inherited`, satisfying the JLS relationship.
 
-**Tính an toàn nghiệp vụ:** `@Role("admin")` không tự cấp quyền. Security/framework phải thực sự đọc annotations, đặt policy về quyền kế thừa, thứ tự, merge và thực thi kiểm soát.
+**Business safety:** `@Role("admin")` does not grant permissions on its own. Security/frameworks must actually read annotations, define policies on inheritance, ordering, merging, and enforce controls.
 
-## 10. Các lỗi biên dịch điển hình
+## 10. Typical compilation errors
 
-Những khối code sau **cố ý sai**, chỉ dùng để minh họa lỗi và được giả định có import từ `java.lang.annotation`.
+The following code blocks are **intentionally invalid**, used solely to illustrate errors and assumed to have imports from `java.lang.annotation`.
 
-### Container `value()` không đúng kiểu
+### Container `value()` has the wrong type
 
 ```java
 @Repeatable(BadContainer.class)
 @interface Bad { }
 
 @interface BadContainer {
-    String[] value(); // Sai: phải là Bad[].
+    String[] value(); // Wrong: must be Bad[].
 }
 ```
 
-Phần tử khác `value()` của container phải có **default**, chẳng hạn:
+Container elements other than `value()` must have a **default**, for instance:
 
 ```java
 @Repeatable(Groups.class)
@@ -415,11 +415,11 @@ Phần tử khác `value()` của container phải có **default**, chẳng hạ
 
 @interface Groups {
     Group[] value();
-    String owner(); // Sai: thiếu default.
+    String owner(); // Wrong: missing default.
 }
 ```
 
-### Container Retention ngắn hơn
+### Shorter Container Retention
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -430,33 +430,33 @@ Phần tử khác `value()` của container phải có **default**, chẳng hạ
 @interface Marks { Mark[] value(); }
 ```
 
-Sai vì base RUNTIME nhưng container chỉ CLASS.
+Invalid because base is `RUNTIME` while container is only `CLASS`.
 
-### Container thiếu Documented
+### Container missing Documented
 
 ```java
 @Documented
 @Repeatable(Notes.class)
 @interface Note { }
 
-@interface Notes { Note[] value(); } // Sai.
+@interface Notes { Note[] value(); } // Wrong.
 ```
 
-Nếu base Documented, container cũng phải Documented.
+If base is `Documented`, container must also be `Documented`.
 
-### Container thiếu Inherited
+### Container missing Inherited
 
 ```java
 @Inherited
 @Repeatable(Tags.class)
 @interface Tag { }
 
-@interface Tags { Tag[] value(); } // Sai.
+@interface Tags { Tag[] value(); } // Wrong.
 ```
 
-Nếu base Inherited, container cũng phải Inherited.
+If base is `Inherited`, container must also be `Inherited`.
 
-### Container target không tương thích
+### Incompatible Container target
 
 ```java
 @Target(ElementType.METHOD)
@@ -464,104 +464,104 @@ Nếu base Inherited, container cũng phải Inherited.
 @interface Flag { String value(); }
 
 @Target(ElementType.FIELD)
-@interface Flags { Flag[] value(); } // Sai.
+@interface Flags { Flag[] value(); } // Wrong.
 ```
 
-Container dùng được ở FIELD trong khi base không dùng được ở FIELD.
+Container can be used on `FIELD` while base cannot be used on `FIELD`.
 
-**Không ghép những ví dụ lỗi này vào chương trình chính**, và không dùng chúng như các mẫu code để triển khai thật.
+**Do not merge these error examples into the main program**, and do not use them as code templates for real implementations.
 
-## 11. Những hiểu nhầm thường gặp ở runtime
+## 11. Common runtime misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `getAnnotation(Base.class)` luôn đọc được mọi annotation lặp | Nó chỉ trả một annotation present; dùng `getAnnotationsByType` để đọc nhiều giá trị. |
-| Có `@Inherited` thì class nhận annotation từ interface | Không; Java inherited annotations là tra cứu trên **superclass**. |
-| Có `@Inherited` thì method override kế thừa annotation | Không; framework phải có logic riêng nếu muốn điều đó. |
-| `getDeclaredAnnotationsByType` đi lên superclass | Không; chỉ đọc trực tiếp/gián tiếp trên phần tử hiện tại. |
-| Subclass có Role riêng sẽ tự cộng Role từ Parent | Không; lookup mặc định không phải phép merge. |
-| Chỉ container có `@Inherited` thì base by-type tự được inherited | Không được suy luận như vậy; xét `@Inherited` trên base type được truy vấn. |
-| `@Documented` làm annotation đọc được ở runtime | Không; runtime retention là vai trò của `@Retention`. |
-| Không có `@Target` là được ở mọi type-use context | Không; type-use cần applicability tương ứng. |
-| Container được phép có mọi target của base cộng thêm nhiều target mới | Không; container phải đáp ứng quan hệ target của JLS. |
-| Annotation giúp JVM tự enforce validation/permission | Không; annotation là metadata cho compiler/tool/framework sử dụng theo contract. |
+| `getAnnotation(Base.class)` always reads all repeated annotations | It only returns a single present annotation; use `getAnnotationsByType` to read multiple values. |
+| With `@Inherited`, classes receive annotations from interfaces | No; Java inherited annotations look up along the **superclass**. |
+| With `@Inherited`, overriding methods inherit annotations | No; the framework must have custom logic if that is desired. |
+| `getDeclaredAnnotationsByType` walks up to the superclass | No; it only reads directly/indirectly on the current element. |
+| A subclass with its own Role automatically merges Parent's Roles | No; default lookup is not a merge operation. |
+| Only the container having `@Inherited` makes the base automatically inherited by-type | Do not infer that; `@Inherited` is checked on the queried base type. |
+| `@Documented` makes an annotation readable at runtime | No; runtime retention is the job of `@Retention`. |
+| Having no `@Target` allows usage in every type-use context | No; type-use requires corresponding applicability. |
+| A container may have all targets of the base plus many new targets | No; the container must satisfy JLS target relationships. |
+| Annotations make the JVM automatically enforce validation/permissions | No; annotations are metadata for compilers/tools/frameworks to use per contract. |
 
-### Trộn annotation base và container ở cùng vị trí
+### Mixing base and container annotations at the same location
 
-Java có quy tắc cấm viết **nhiều base annotation cùng với container của chúng** theo một số cách gây trùng, ví dụ cố lặp `@Role` rồi thêm `@Roles` trực tiếp ở cùng vị trí. Hãy chọn một cách khai báo hợp lệ, không dùng cả hai với suy nghĩ sẽ tăng tính tương thích của reflection.
+Java has rules prohibiting writing **multiple base annotations alongside their container** in certain conflicting ways, e.g., repeating `@Role` and then adding `@Roles` directly at the same location. Choose one valid declaration style rather than using both under the assumption it will improve reflection compatibility.
 
-### Khi nào dùng `getDeclaredAnnotationsByType`?
+### When to use `getDeclaredAnnotationsByType`?
 
-Dùng khi framework cần **chỉ các annotation công bố bởi chính class hiện tại**, không lấy superclass. Nếu muốn inherited semantics, dùng `getAnnotationsByType` trên class và kiểm tra `@Inherited`/container phù hợp. Với method, field, parameter, interface, cần policy rõ vì cơ chế inherited mặc định không giải quyết toàn bộ hierarchy của ứng dụng.
+Use it when a framework needs **only annotations declared by the current class itself**, ignoring superclasses. If you want inherited semantics, use `getAnnotationsByType` on the class and verify matching `@Inherited`/container setup. For methods, fields, parameters, and interfaces, define explicit policies because default inheritance does not handle the entire application hierarchy.
 
-## 12. Thiết kế thư viện annotation an toàn
+## 12. Designing safe annotation libraries
 
-Khi phát hành repeatable annotation công khai:
+When publishing a public repeatable annotation:
 
-1. **Chọn target vừa đủ**: những declaration/type contexts mà base và container cần áp dụng; viết compile test cho mỗi vị trí.
-2. **Chọn retention theo người tiêu thụ**: RUNTIME nếu reflection JVM cần đọc, CLASS/SOURCE nếu chỉ build-time tooling.
-3. **Đồng bộ Documented và Inherited** khi base có; giữ metadata nhất quán nếu không có lý do khác biệt.
-4. **Đặt tên container rõ ràng**: `Role`/`Roles`, `Rule`/`Rules`; tránh xung đột loại và tên.
-5. **Công bố semantics**: annotation dùng cho metadata, validation, routing hay security? Trùng giá trị được cho phép không? Thứ tự có ý nghĩa không?
-6. **Kiểm thử reflection**: một Role, nhiều Role, trực tiếp, trong container, class con và class con có Role riêng.
-7. **Kiểm thử inheritance thực**: class inheritance khác interface/method override. Nếu cần kết hợp, định nghĩa thuật toán riêng.
-8. **Chạy Javadoc** khi `@Documented` là một cam kết của API docs.
-9. **Đảm bảo công cụ đọc đúng**: prefer `getAnnotationsByType` với repeatable metadata khi cần mọi giá trị.
-10. **Đánh giá tác động khi nâng cấp**: đổi target, retention, documented, inherited hoặc cấu trúc container có thể ảnh hưởng client source, framework và tài liệu.
+1. **Choose just-enough targets**: the declaration/type contexts where base and container need to apply; write compile tests for each location.
+2. **Choose retention based on the consumer**: `RUNTIME` if JVM reflection needs to read it, `CLASS`/`SOURCE` if only build-time tooling uses it.
+3. **Synchronize Documented and Inherited** when the base has them; keep metadata consistent unless there is a reason to differ.
+4. **Name the container clearly**: `Role`/`Roles`, `Rule`/`Rules`; avoid type and name collisions.
+5. **Publish semantics**: is the annotation for metadata, validation, routing, or security? Are duplicate values allowed? Is order significant?
+6. **Test reflection**: one Role, multiple Roles, direct, inside container, subclass, and subclass with its own Role.
+7. **Test real inheritance**: class inheritance differs from interface/method override. If combining is needed, define a custom algorithm.
+8. **Run Javadoc** when `@Documented` is part of the API docs commitment.
+9. **Ensure tools read properly**: prefer `getAnnotationsByType` for repeatable metadata when all values are needed.
+10. **Assess upgrade impact**: changing target, retention, documented, inherited, or container structure can affect client source, frameworks, and documentation.
 
-Những thay đổi metadata có thể không sửa Java method signature nhưng vẫn đổi hành vi ứng dụng. Ví dụ đổi RUNTIME thành CLASS làm framework mất annotations; đổi Inherited có thể thay kết quả trên subclass; đổi Documented ảnh hưởng API docs. Vì vậy cần versioning và tests phù hợp.
+Such metadata changes might not alter a Java method signature yet still change application behavior. For example, changing `RUNTIME` to `CLASS` causes frameworks to lose annotations; changing `Inherited` can alter results on subclasses; changing `Documented` affects API docs. Therefore, proper versioning and tests are needed.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1.** Base `@Target({TYPE, METHOD})`, container `@Target(TYPE)` có thể hợp lệ?  
-**Có.** Container hẹp hơn base. Nhưng không được lặp base ở METHOD khi container không áp dụng tại METHOD.
+**1.** Base `@Target({TYPE, METHOD})`, container `@Target(TYPE)` — can this be valid?  
+**Yes.** The container is narrower than the base. However, you cannot repeat the base on `METHOD` when the container does not apply to `METHOD`.
 
-**2.** Base RUNTIME, container CLASS hợp lệ không?  
-**Không.** Container không được có retention ngắn hơn base.
+**2.** Base `RUNTIME`, container `CLASS` — is this valid?  
+**No.** The container must not have shorter retention than the base.
 
-**3.** Base SOURCE, container RUNTIME có thể thỏa điều kiện retention?  
-**Có** nếu các quy tắc khác cũng đúng; không tự bảo đảm mọi cách đọc runtime đều phù hợp mục tiêu.
+**3.** Base `SOURCE`, container `RUNTIME` — can this satisfy the retention condition?  
+**Yes** if other rules also hold; it does not automatically guarantee every runtime reading approach fits the goal.
 
-**4.** Base Documented, container không Documented hợp lệ?  
-**Không.** Container bắt buộc Documented.
+**4.** Base `Documented`, container not `Documented` — valid?  
+**No.** The container is required to be `Documented`.
 
-**5.** Container Documented, base không Documented hợp lệ?  
-**Có thể hợp lệ.** Đây là điều kiện một chiều.
+**5.** Container `Documented`, base not `Documented` — valid?  
+**Can be valid.** This is a one-way condition.
 
-**6.** Base Inherited, container không Inherited hợp lệ?  
-**Không.** Container phải Inherited.
+**6.** Base `Inherited`, container not `Inherited` — valid?  
+**No.** The container must be `Inherited`.
 
-**7.** Container Inherited, base không Inherited thì `getAnnotationsByType(Base.class)` chắc chắn đọc được base trên subclass?  
-**Không.** Không suy diễn base inheritable chỉ từ container.
+**7.** Container `Inherited`, base not `Inherited` — will `getAnnotationsByType(Base.class)` definitely read the base on a subclass?  
+**No.** Do not infer base inheritability solely from the container.
 
-**8.** Parent có hai Role, `getAnnotation(Role.class)` trả null. Có chắc không có Role?  
-**Không.** Dùng `getAnnotationsByType(Role.class)`.
+**8.** Parent has two Roles; `getAnnotation(Role.class)` returns null. Is it certain there are no Roles?  
+**No.** Use `getAnnotationsByType(Role.class)`.
 
-**9.** Child không khai báo Role, Parent có Role inherited. `getDeclaredAnnotationsByType` trên Child có đọc Role Parent?  
-**Không.** Chỉ đọc annotation trên Child.
+**9.** Child declares no Role; Parent has an inherited Role. Does `getDeclaredAnnotationsByType` on Child read Parent's Role?  
+**No.** It only reads annotations on Child.
 
-**10.** Child có Role riêng, Parent có hai Role inherited: Java tự gộp thành ba Role?  
-**Không.** Annotation trực tiếp trên Child không tự merge với Parent.
+**10.** Child has its own Role; Parent has two inherited Roles: does Java automatically merge them into three Roles?  
+**No.** Direct annotations on Child do not automatically merge with Parent.
 
-**11.** Method Child override method Parent: `@Inherited` tự sao annotation method từ Parent?  
-**Không.** Chỉ có inheritance semantics của class theo Java.
+**11.** A Child method overrides a Parent method: does `@Inherited` automatically copy method annotations from Parent?  
+**No.** Java provides inheritance semantics only for classes.
 
-**12.** `@Documented` có làm annotation runtime reflection nhìn thấy không?  
-**Không.** Cần Retention và API phù hợp.
+**12.** Does `@Documented` make an annotation visible to runtime reflection?  
+**No.** Appropriate `Retention` and APIs are required.
 
-**13.** Container `value(): String[]` cho base Role hợp lệ?  
-**Không.** Bắt buộc trả `Role[]`.
+**13.** Is container `value(): String[]` valid for base `Role`?  
+**No.** It must return `Role[]`.
 
-**14.** Container có thêm `String owner();` không default hợp lệ?  
-**Không.** Phần tử bổ sung cần giá trị mặc định.
+**14.** Is a container with an extra `String owner();` without a default valid?  
+**No.** Additional elements require default values.
 
-## 14. Tổng kết và tài liệu chính thức
+## 14. Summary and official documentation
 
-**Repeatable annotation là cặp base/container có quan hệ ràng buộc**. Container cần `value(): Base[]`, có target phù hợp/không rộng hơn khả năng áp dụng của base theo JLS, retention **không ngắn hơn** base; khi base `@Documented` hoặc `@Inherited`, container bắt buộc có meta-annotation tương ứng. Chiều ngược lại của Documented/Inherited không bắt buộc.
+**A repeatable annotation is a base/container pair with binding relationships**. The container needs `value(): Base[]`, a compatible target not broader than the base's applicability per the JLS, and retention **no shorter than** the base; when the base is `@Documented` or `@Inherited`, the container must have the matching meta-annotation. The reverse direction of `Documented`/`Inherited` is not mandatory.
 
-**Runtime reflection cần đọc bằng API đúng:** `getAnnotationsByType` trả các annotation lặp, `getDeclaredAnnotationsByType` chỉ nhìn phần tử hiện tại. `@Inherited` không tự đi qua interface/method override và không gộp mọi cấp class. Những quy tắc này vẫn hiện hành trong Java hiện đại.
+**Runtime reflection must read using the right APIs:** `getAnnotationsByType` returns repeated annotations, while `getDeclaredAnnotationsByType` inspects only the current element. `@Inherited` does not traverse interfaces or method overrides and does not merge every class level. These rules remain current in modern Java.
 
-Tài liệu nguồn chính thức:
+Official source documentation:
 
 - [JLS §9.6.3 — Repeatable Annotation Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.3).
 - [JLS §9.6.4.1 — Target](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.1).

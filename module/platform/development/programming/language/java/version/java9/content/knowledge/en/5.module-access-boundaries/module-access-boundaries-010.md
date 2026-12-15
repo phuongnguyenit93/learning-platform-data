@@ -1,21 +1,21 @@
-# Thay phụ thuộc vào chi tiết nội bộ bằng hợp đồng được hỗ trợ
+# Replacing Dependencies on Internal Details with Supported Contracts
 
-Khi một mô-đun gọi trực tiếp class, package hoặc cấu trúc dữ liệu nội bộ của mô-đun khác, hai mô-đun bị gắn chặt với cách triển khai hiện tại. Một thay đổi tưởng như riêng tư — đổi tên class, thay ORM, chuyển package hoặc thay cách lưu dữ liệu — có thể làm mã tiêu thụ không biên dịch hoặc không chạy. Trong JPMS, ranh giới truy cập giúp ngăn kiểu phụ thuộc này; hợp đồng được hỗ trợ cung cấp điểm tích hợp ổn định để các mô-đun vẫn phối hợp với nhau.
+When one module directly calls another module's internal classes, packages, or data structures, the two modules become tightly coupled to the current implementation. A seemingly private change—renaming a class, swapping an ORM, moving a package, or changing how data is stored—can cause consuming code to fail to compile or run. In JPMS, access boundaries help prevent this kind of dependency; supported contracts provide stable integration points so modules can still work together.
 
-## 1. Phân biệt hợp đồng với chi tiết triển khai
+## 1. Distinguishing Contracts from Implementation Details
 
-Hợp đồng được hỗ trợ là phần API mà mô-đun chủ động công khai và cam kết duy trì. Trong một mô-đun Java, hợp đồng này thường nằm trong package được khai báo bằng `exports` ở `module-info.java`. Nó có thể gồm interface, class, enum, exception và kiểu dữ liệu mà người dùng thực sự cần.
+A supported contract is the portion of an API that a module intentionally publishes and commits to maintaining. In a Java module, this contract typically resides in packages declared with `exports` in `module-info.java`. It may include interfaces, classes, enums, exceptions, and data types that callers genuinely need.
 
-Chi tiết triển khai là phần có thể thay đổi mà không làm thay đổi cách người dùng gọi chức năng: repository cụ thể, adapter, cache, entity của ORM, client HTTP, lớp truy cập database, thuật toán nội bộ hoặc helper class. Những package như `internal`, `impl`, `persistence` thường chứa các chi tiết này và không nên export nếu chúng không phải API.
+Implementation details are the parts that can change without changing how callers invoke functionality: concrete repositories, adapters, caches, ORM entities, HTTP clients, database access classes, internal algorithms, or helper classes. Packages such as `internal`, `impl`, or `persistence` typically hold these details and should not be exported if they are not part of the API.
 
-Ví dụ một ứng dụng phụ thuộc trực tiếp vào `com.example.invoice.internal.JdbcTaxRepository` sẽ phải biết implementation đang dùng JDBC. Nếu mô-đun thay JDBC bằng dịch vụ từ xa, ứng dụng có thể phải sửa theo. Ứng dụng chỉ cần biết hợp đồng `TaxPolicy` và gọi hành vi đã cam kết.
+For example, an application that depends directly on `com.example.invoice.internal.JdbcTaxRepository` would have to know that the implementation uses JDBC. If the module replaces JDBC with a remote service, the application might have to change along with it. The application only needs to know the `TaxPolicy` contract and call the promised behavior.
 
 ```text
-Thiết kế gắn chặt:
+Tightly coupled design:
   Application ───────> JdbcTaxRepository
-                         chi tiết nội bộ
+                         internal detail
 
-Thiết kế theo hợp đồng:
+Contract-based design:
   Application ───────> TaxPolicy (API/SPI)
                            ▲
                            │ implements
@@ -23,43 +23,43 @@ Thiết kế theo hợp đồng:
                     package internal
 ```
 
-## 2. Tạo một ranh giới API nhỏ và ổn định
+## 2. Creating a Small, Stable API Boundary
 
-Đặt interface hoặc kiểu hợp đồng trong package API riêng. Chỉ export package đó. Chữ ký của hợp đồng nên mô tả nghiệp vụ mà bên gọi cần, không làm lộ cách bên cung cấp thực hiện công việc.
+Place interfaces or contract types in a dedicated API package. Export only that package. Signatures of the contract should describe the business capability the caller needs without leaking how the provider performs the work.
 
-Một hợp đồng tốt thường có các đặc điểm:
+A good contract typically has these characteristics:
 
-- Tên và phương thức thể hiện hành vi nghiệp vụ, chẳng hạn `TaxPolicy`, `PaymentGateway` hoặc `DocumentStore`, thay vì tên implementation như `JdbcTaxPolicy`.
-- Chỉ dùng các kiểu dữ liệu ổn định trong chữ ký. Ưu tiên kiểu Java SE hoặc DTO thuộc chính API; tránh trả về entity ORM, connection, request nội bộ hoặc class từ thư viện triển khai.
-- Giữ bề mặt API nhỏ. Chỉ công khai phương thức mà consumer cần; không export package chỉ vì một class tiện cho việc triển khai.
-- Xác định rõ nullability, đơn vị, quy tắc lỗi, thread-safety và ý nghĩa dữ liệu nếu các yếu tố đó ảnh hưởng tới người gọi.
-- Có chính sách tương thích. Khi cần mở rộng, ưu tiên thay đổi tương thích ngược và kiểm tra consumer thực tế trước khi loại bỏ thành phần cũ.
+- Names and methods express business behavior, such as `TaxPolicy`, `PaymentGateway`, or `DocumentStore`, rather than implementation names like `JdbcTaxPolicy`.
+- Uses only stable data types in signatures. Prefer Java SE types or DTOs belonging to the API itself; avoid returning ORM entities, connections, internal requests, or classes from implementation libraries.
+- Keeps the API surface small. Expose only the methods consumers need; do not export a package merely because a class is convenient for the implementation.
+- Clearly specifies nullability, units, error rules, thread safety, and data semantics if those factors affect callers.
+- Has a compatibility policy. When extending, prefer backward-compatible changes and verify against real consumers before removing older elements.
 
-Không phải mọi class `public` đều là hợp đồng được hỗ trợ. Với named module, consumer chỉ truy cập package được export và còn phải có quan hệ readability tới mô-đun đó. Một class public nằm trong package không export vẫn có thể là chi tiết triển khai.
+Not every `public` class is a supported contract. With named modules, consumers access only exported packages and must also have a readability relationship to that module. A `public` class located in an unexported package can still be an implementation detail.
 
-## 3. Dùng SPI khi consumer cần một implementation có thể thay thế
+## 3. Using SPI When Consumers Need a Replaceable Implementation
 
-Service Provider Interface (SPI) là một dạng hợp đồng: mô-đun API định nghĩa interface; mô-đun cung cấp dịch vụ triển khai interface; mô-đun tiêu thụ chỉ biết interface. `ServiceLoader` tìm implementation đã đăng ký mà không buộc consumer khai báo phụ thuộc trực tiếp tới module provider.
+A Service Provider Interface (SPI) is a form of contract: an API module defines an interface; a service provider module implements the interface; a consumer module knows only the interface. `ServiceLoader` locates registered implementations without forcing the consumer to declare a direct dependency on the provider module.
 
-Trong JPMS, ba chỉ thị có vai trò khác nhau:
+In JPMS, three directives serve different roles:
 
-| Chỉ thị | Đặt ở đâu | Ý nghĩa |
+| Directive | Where Placed | Meaning |
 | --- | --- | --- |
-| `exports` | Module API | Công khai package chứa hợp đồng cho mô-đun đọc nó. |
-| `uses` | Module tiêu thụ | Khai báo mô-đun sẽ tìm implementation của service interface. |
-| `provides ... with ...` | Module cung cấp | Đăng ký class triển khai cho service interface. |
+| `exports` | API module | Exposes the package containing the contract to modules that read it. |
+| `uses` | Consumer module | Declares that the module will look up implementations of the service interface. |
+| `provides ... with ...` | Provider module | Registers the implementation class for the service interface. |
 
-Module provider thường `requires` module API. Package chứa class implementation không cần export cho consumer. Với provider class dùng constructor, class provider phải public và có public constructor không tham số; package vẫn có thể được giữ kín. `ServiceLoader` được JPMS cho phép khởi tạo provider theo khai báo `provides`.
+The provider module usually declares `requires` for the API module. The package containing the implementation class does not need to be exported to consumers. For provider classes instantiated via constructor, the provider class must be `public` and have a `public` no-argument constructor; the package itself can still remain hidden. JPMS allows `ServiceLoader` to instantiate the provider based on the `provides` declaration.
 
-## 4. Ví dụ chạy được: ứng dụng chỉ phụ thuộc vào hợp đồng
+## 4. Runnable Example: An Application Depending Only on a Contract
 
-Ví dụ có ba mô-đun:
+This example has three modules:
 
-- `com.example.invoice.api` định nghĩa SPI `TaxPolicy` và export package API.
-- `com.example.invoice.standard` triển khai SPI trong package `internal`; module descriptor đăng ký provider nhưng không export package implementation.
-- `com.example.invoice.app` chỉ requires API và khai báo `uses`. Ứng dụng tìm implementation bằng `ServiceLoader`.
+- `com.example.invoice.api` defines the `TaxPolicy` SPI and exports the API package.
+- `com.example.invoice.standard` implements the SPI in an `internal` package; its module descriptor registers the provider without exporting the implementation package.
+- `com.example.invoice.app` requires only the API and declares `uses`. The application locates the implementation using `ServiceLoader`.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 src/
@@ -94,7 +94,7 @@ public interface TaxPolicy {
 }
 ```
 
-Đây là hợp đồng mà consumer và provider cùng hiểu. Chữ ký không để lộ database, framework hay class nội bộ nào.
+This is the contract understood by both consumer and provider. The signature exposes no database, framework, or internal classes.
 
 **`src/com.example.invoice.standard/module-info.java`**
 
@@ -107,7 +107,7 @@ module com.example.invoice.standard {
 }
 ```
 
-Provider phụ thuộc vào hợp đồng API. Descriptor đăng ký class triển khai cho service; không có dòng `exports com.example.invoice.standard.internal`.
+The provider depends on the API contract. The descriptor registers the implementation class for the service; there is no `exports com.example.invoice.standard.internal` line.
 
 **`src/com.example.invoice.standard/com/example/invoice/standard/internal/StandardTaxPolicy.java`**
 
@@ -133,7 +133,7 @@ public final class StandardTaxPolicy implements TaxPolicy {
 }
 ```
 
-Tỷ lệ 10% ở đây chỉ dùng để minh họa cơ chế gọi SPI, không đại diện cho quy định thuế thực tế. Có thể thay toàn bộ class này bằng implementation khác mà không cần thay chữ ký `TaxPolicy`.
+The 10% rate here is solely to illustrate the SPI invocation mechanism and does not represent actual tax regulations. This entire class can be replaced with another implementation without changing the `TaxPolicy` signature.
 
 **`src/com.example.invoice.app/module-info.java`**
 
@@ -144,7 +144,7 @@ module com.example.invoice.app {
 }
 ```
 
-Consumer chỉ phụ thuộc API. Không khai báo `requires com.example.invoice.standard`; quan hệ với implementation được thiết lập qua service binding.
+The consumer depends only on the API. It does not declare `requires com.example.invoice.standard`; the relationship with the implementation is established through service binding.
 
 **`src/com.example.invoice.app/com/example/invoice/app/Main.java`**
 
@@ -167,13 +167,13 @@ public class Main {
 }
 ```
 
-Biên dịch từ thư mục chứa `src`:
+Compile from the directory containing `src`:
 
 ```powershell
 javac --release 17 --module-source-path src -d out -m com.example.invoice.api,com.example.invoice.standard,com.example.invoice.app
 ```
 
-Chạy ứng dụng:
+Run the application:
 
 ```powershell
 java --module-path out -m com.example.invoice.app/com.example.invoice.app.Main
@@ -185,11 +185,11 @@ STDOUT:
 Tax: 10.00
 ```
 
-Khi chạy trên module path, launcher resolve mô-đun ứng dụng và các dependency của nó; service binding có thể đưa provider phù hợp vào layer. `uses` trong consumer và `provides` trong provider cho phép `ServiceLoader` tìm implementation mà consumer không phải tham chiếu class `StandardTaxPolicy`.
+When running on the module path, the launcher resolves the application module and its dependencies; service binding can bring suitable providers into the layer. `uses` in the consumer and `provides` in the provider allow `ServiceLoader` to discover the implementation without forcing the consumer to reference the `StandardTaxPolicy` class.
 
-## 5. Xác minh implementation package không phải API công khai
+## 5. Verifying That the Implementation Package Is Not a Public API
 
-Có thể đóng gói provider thành modular JAR và đọc descriptor:
+You can package the provider into a modular JAR and inspect the descriptor:
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
@@ -197,7 +197,7 @@ jar --create --file build/com.example.invoice.standard.jar -C out/com.example.in
 jar --describe-module --file build/com.example.invoice.standard.jar
 ```
 
-Phần liên quan của kết quả:
+Relevant portion of the output:
 
 ```text
 com.example.invoice.standard
@@ -207,13 +207,13 @@ provides com.example.invoice.api.TaxPolicy with com.example.invoice.standard.int
 contains com.example.invoice.standard.internal
 ```
 
-`contains` cho biết package có trong mô-đun; nó không có nghĩa package được export. Descriptor không có dòng `exports com.example.invoice.standard.internal`, nên một consumer không thể import trực tiếp class implementation qua ranh giới mô-đun.
+`contains` indicates that the package exists in the module; it does not mean the package is exported. The descriptor has no `exports com.example.invoice.standard.internal` line, so a consumer cannot directly import the implementation class across the module boundary.
 
-Thử import `StandardTaxPolicy` từ một mô-đun consumer khác sẽ bị compiler từ chối vì package không được export. Consumer cần dùng `TaxPolicy` và cơ chế provider đã công bố.
+Attempting to import `StandardTaxPolicy` from another consumer module will be rejected by the compiler because the package is not exported. Consumers must use `TaxPolicy` and the published provider mechanism.
 
-## 6. Khi nào dùng dependency injection thay cho ServiceLoader?
+## 6. When to Use Dependency Injection Instead of `ServiceLoader`?
 
-Không phải mọi interface đều cần `ServiceLoader`. Nếu ứng dụng có một implementation cố định và composition root được phép chọn implementation, có thể truyền interface qua constructor:
+Not every interface needs `ServiceLoader`. If an application has a fixed implementation and the composition root is allowed to choose the implementation, you can pass the interface through a constructor:
 
 ```java
 public final class InvoiceService {
@@ -225,43 +225,43 @@ public final class InvoiceService {
 }
 ```
 
-Đây là dependency injection: `InvoiceService` chỉ biết hợp đồng `TaxPolicy`; phần khởi tạo bên ngoài cung cấp đối tượng cụ thể. Cách này phù hợp khi ứng dụng chủ động lắp ghép dependency và không cần khám phá provider tại runtime.
+This is dependency injection: `InvoiceService` knows only the `TaxPolicy` contract; external initialization supplies the concrete object. This approach works well when the application explicitly wires dependencies and does not need runtime provider discovery.
 
-Dùng `ServiceLoader` khi muốn phát hiện provider theo module path, hỗ trợ plugin hoặc cho phép thêm implementation mà không sửa consumer. Dù dùng cách nào, dependency của consumer vẫn nên trỏ tới hợp đồng được hỗ trợ. Không tạo interface chỉ để bọc một class nội bộ nếu không có ranh giới thay đổi hoặc nhu cầu thay thế thực sự.
+Use `ServiceLoader` when you want to discover providers on the module path, support plugins, or allow adding implementations without editing the consumer. Whichever approach is used, the consumer's dependency should still point to a supported contract. Do not create an interface merely to wrap an internal class if there is no boundary of change or real need for substitution.
 
-## 7. Giữ hợp đồng ổn định khi implementation thay đổi
+## 7. Keeping Contracts Stable While Implementations Change
 
-Trước khi đổi implementation, kiểm tra xem thay đổi có làm thay đổi chữ ký hoặc ý nghĩa của hợp đồng hay không. Thay JDBC bằng HTTP, thay cache, đổi thuật toán hoặc di chuyển class trong package internal thường không cần thay consumer nếu API vẫn giữ nguyên.
+Before modifying an implementation, check whether the change alters the contract's signature or semantics. Swapping JDBC for HTTP, changing a cache, altering an algorithm, or moving classes within an `internal` package usually requires no consumer changes if the API stays intact.
 
-Nếu cần mở rộng hợp đồng, hãy cân nhắc:
+If the contract needs to be extended, consider:
 
-1. Thêm phương thức hoặc kiểu mới theo cách tương thích với consumer hiện tại; với interface, cân nhắc default method khi có hành vi mặc định đúng và an toàn.
-2. Giữ kiểu trả về và tham số thuộc API ổn định; không đưa class implementation mới vào chữ ký public.
-3. Xác định rõ cách xử lý lỗi và giá trị thiếu để consumer không phụ thuộc vào exception hoặc trạng thái nội bộ.
-4. Viết contract test để kiểm tra mọi provider tuân thủ cùng quy tắc đầu vào, đầu ra và lỗi.
-5. Kiểm tra cả consumer lẫn provider khi nâng phiên bản module API; kiểm tra module path thực tế trong build và runtime.
+1. Adding new methods or types in a way compatible with existing consumers; for interfaces, consider `default` methods when a correct and safe default behavior exists.
+2. Keeping return types and parameters within the stable API; do not introduce new implementation classes into public signatures.
+3. Defining error handling and missing-value behavior clearly so consumers do not depend on internal exceptions or states.
+4. Writing contract tests to verify that every provider complies with the same input, output, and error rules.
+5. Testing both consumers and providers when upgrading the API module version; verify the actual module path in build and runtime.
 
-Thay đổi package internal có thể phá plugin nếu provider khác đang truy cập trái phép qua reflection hoặc `--add-exports`. Những truy cập đó không phải hợp đồng ổn định. Nếu framework cần reflection sâu, chỉ mở đúng package và đúng module đích khi có lý do rõ ràng; không mở toàn bộ module để né ranh giới thiết kế.
+Changing an `internal` package can still break plugins if another provider is accessing it improperly via reflection or `--add-exports`. Those accesses are not supported contracts. If a framework needs deep reflection, open only the exact package and exact target module when there is a clear reason; do not open an entire module to bypass design boundaries.
 
-## 8. Lỗi thường gặp
+## 8. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `package ... is not visible` | Consumer import package không được export. | Dùng API đã export hoặc bổ sung hợp đồng có chủ đích. |
-| `No provider found` hoặc không tìm thấy service | Consumer thiếu `uses`, provider thiếu `provides`, provider không được resolve hoặc không nằm trên module path. | Kiểm tra hai descriptor, module path và module layer đang dùng. |
-| `NoClassDefFoundError` khi gọi service | Provider hoặc dependency của provider không có trong runtime graph. | Kiểm tra service binding và các dependency bắt buộc của provider. |
-| Thay implementation làm consumer phải sửa | Consumer phụ thuộc class cụ thể hoặc kiểu nội bộ xuất hiện trong API. | Chuyển điểm phụ thuộc sang interface/DTO được hỗ trợ. |
-| API thay đổi liên tục | Hợp đồng chứa quá nhiều chi tiết triển khai hoặc không có chính sách tương thích. | Thu nhỏ bề mặt public, ổn định ngữ nghĩa và thêm contract test. |
+| `package ... is not visible` | Consumer imports an unexported package. | Use an exported API or add an intentional contract. |
+| `No provider found` or service not discovered | Consumer lacks `uses`, provider lacks `provides`, provider is not resolved, or is not on the module path. | Check both descriptors, the module path, and the active module layer. |
+| `NoClassDefFoundError` when invoking service | Provider or a provider dependency is absent from the runtime graph. | Check service binding and required dependencies of the provider. |
+| Changing an implementation forces consumer edits | Consumer depends on a concrete class or an internal type appearing in the API. | Move the dependency point to a supported interface/DTO. |
+| API changes constantly | Contract exposes too many implementation details or lacks a compatibility policy. | Shrink the public surface, stabilize semantics, and add contract tests. |
 
-Không giải quyết vấn đề bằng cách export mọi package hoặc dùng `--add-exports` lâu dài cho ứng dụng. Các cờ đó có thể hữu ích khi chẩn đoán hoặc chuyển đổi tạm thời, nhưng chúng không thay thế một hợp đồng module được thiết kế và hỗ trợ rõ ràng.
+Do not solve problems by exporting every package or leaving `--add-exports` enabled long-term for the application. Those flags can be helpful during diagnosis or temporary migration, but they do not replace a clearly designed and supported module contract.
 
-## 9. Nguyên tắc áp dụng
+## 9. Guiding Principles
 
-- Consumer phụ thuộc vào interface hoặc API công khai mô tả hành vi cần dùng.
-- Provider triển khai hợp đồng trong package nội bộ và đăng ký qua `provides` khi cần khám phá dịch vụ.
-- Consumer khai báo `uses` và tìm provider bằng `ServiceLoader`; với ứng dụng lắp ghép trực tiếp, dùng constructor injection.
-- Không đưa entity, repository, adapter hoặc class framework nội bộ vào chữ ký của hợp đồng.
-- Chỉ export package có chủ đích; giữ implementation package không export và kiểm tra descriptor bằng `jar --describe-module`.
-- Duy trì contract test và kiểm tra tương thích khi phát hành phiên bản API mới.
+- Consumers depend on interfaces or public APIs describing the behavior they need.
+- Providers implement the contract in internal packages and register via `provides` when service discovery is needed.
+- Consumers declare `uses` and locate providers with `ServiceLoader`; for applications wired directly, use constructor injection.
+- Do not place internal entities, repositories, adapters, or framework classes into contract signatures.
+- Export packages intentionally; keep implementation packages unexported and verify descriptors with `jar --describe-module`.
+- Maintain contract tests and verify compatibility when releasing new API versions.
 
-Thay phụ thuộc vào chi tiết nội bộ bằng hợp đồng được hỗ trợ giúp mỗi mô-đun có thể thay đổi cách triển khai trong phạm vi của mình. API hoặc SPI trở thành điểm giao tiếp có chủ đích; JPMS kiểm soát package được công khai, còn `uses`/`provides` và `ServiceLoader` cho phép tìm implementation mà không buộc consumer biết class nội bộ.
+Replacing dependencies on internal details with supported contracts enables each module to evolve its implementation within its own scope. An API or SPI becomes an intentional point of communication; JPMS controls which packages are exposed, while `uses`/`provides` and `ServiceLoader` allow discovering implementations without forcing consumers to know internal classes.

@@ -1,92 +1,92 @@
-# Kết hợp virtual thread với tác vụ I/O và giới hạn tài nguyên bên ngoài
+# Combining Virtual Threads with I/O Tasks and External Resource Limits
 
-Một yêu cầu xem dashboard có thể cần đọc hồ sơ, tiến độ và danh mục khóa học từ các dịch vụ khác nhau. Chạy những thao tác độc lập cùng lúc giúp tránh chờ tuần tự. Nhưng nếu có nhiều yêu cầu vào đồng thời, việc tạo thêm virtual thread không làm cơ sở dữ liệu có thêm connection hay dịch vụ từ xa xử lý được nhiều lời gọi hơn.
+A dashboard request may need to read profile, progress, and course catalog from different services. Running independent operations concurrently avoids sequential waiting. However, when many requests arrive simultaneously, spawning more virtual threads does not give the database extra connections or enable a remote service to handle more calls.
 
-Thiết kế cần phối hợp ba cơ chế: **virtual thread thực thi công việc chờ I/O; structured concurrency quản lý vòng đời nhóm tác vụ; giới hạn tài nguyên kiểm soát số công việc được phép đi tới dependency**. Mỗi cơ chế giải quyết một trách nhiệm riêng trong cùng luồng xử lý.
+The design must coordinate three mechanisms: **virtual threads execute I/O-bound work; structured concurrency manages the task group's lifecycle; resource limits control how much work is allowed to reach dependencies**. Each mechanism handles a distinct responsibility within the same processing flow.
 
-## 1. Mốc Java và những kiến thức tiếp tục sử dụng
+## 1. Java Milestones and Enduring Knowledge
 
-Virtual thread đã là tính năng chính thức từ Java 21. Structured Concurrency xuất hiện trong Java 22 dưới dạng preview theo JEP 462. Các nguyên tắc phối hợp tác vụ, sở hữu vòng đời và kiểm soát tài nguyên vẫn hữu ích trong Java hiện đại; xem [hướng dẫn Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) và [Structured Concurrency của Java 22](https://docs.oracle.com/en/java/javase/22/core/structured-concurrency.html).
+Virtual threads have been a standard feature since Java 21. Structured Concurrency appeared in Java 22 as a preview feature under JEP 462. Task coordination, lifecycle ownership, and resource control principles remain useful in modern Java; see [Virtual Threads guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) and [Java 22 Structured Concurrency](https://docs.oracle.com/en/java/javase/22/core/structured-concurrency.html).
 
-Phần mã cụ thể trong bài dùng **API JDK 27**. Ở mốc này, `StructuredTaskScope` vẫn là preview; phải bật preview khi biên dịch và chạy. Bài sử dụng `StructuredTaskScope.open()` thay cho các cách khởi tạo và lớp chính sách đã thay đổi qua những preview cũ. Trạng thái và hợp đồng hiện hành nằm trong [API StructuredTaskScope của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+Concrete code in this article uses the **JDK 27 API**. At this milestone, `StructuredTaskScope` is still in preview; preview must be enabled when compiling and running. The article uses `StructuredTaskScope.open()` in place of constructors and policy classes that changed across earlier previews. Current status and contracts reside in [JDK 27 StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Các con số timeout và mức đồng thời trong ví dụ phục vụ giải thích cơ chế. Chúng cần được lựa chọn theo khả năng của dependency và kiểm chứng bằng dữ liệu vận hành của ứng dụng.
+Timeout numbers and concurrency levels in the examples serve to explain the mechanisms. They must be chosen according to dependency capacity and verified against application operational telemetry.
 
-## 2. Vì sao virtual thread phù hợp với nhiều tác vụ I/O?
+## 2. Why Are Virtual Threads Suitable for Many I/O Tasks?
 
-Khi virtual thread chờ một thao tác blocking I/O được runtime hỗ trợ, runtime có thể tạm dừng virtual thread và dành thread nền của hệ điều hành cho công việc khác. Cách này cho phép giữ mô hình mã gọi tuần tự trong từng tác vụ mà vẫn phục vụ nhiều công việc đang chờ. Virtual thread không làm phép tính CPU chạy nhanh hơn và không tự giảm thời gian đáp ứng của một dịch vụ từ xa. Xem [cơ chế và trường hợp sử dụng virtual thread](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
+When a virtual thread blocks on a runtime-supported blocking I/O operation, the runtime can park the virtual thread and yield the underlying OS thread to other work. This allows keeping a sequential call style inside each task while still serving many waiting tasks. Virtual threads do not make CPU computations run faster and do not inherently reduce a remote service's response time. See [virtual thread mechanics and use cases](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
 
-Ví dụ giả định lấy hồ sơ mất 250 ms, lấy tiến độ mất 400 ms:
+Illustrative example assuming profile lookup takes 250 ms and progress lookup takes 400 ms:
 
 ```text
-Chạy tuần tự, không có chờ bổ sung: khoảng 250 + 400 = 650 ms
-Chạy đồng thời, đủ tài nguyên: gần max(250, 400) = 400 ms
+Sequential execution, no extra wait: about 250 + 400 = 650 ms
+Concurrent execution, sufficient resources: close to max(250, 400) = 400 ms
 ```
 
-Đây là phép tính minh họa trong điều kiện lý tưởng. Thời gian chờ permit, connection, CPU và xử lý kết quả làm tăng độ trễ thực tế. Nếu cả hai lời gọi phải qua một cổng chỉ cho một lời gọi hoạt động, chúng vẫn phải nối tiếp tại cổng đó.
+This calculation illustrates ideal conditions. Waiting for permits, connections, CPU, and result processing all add real latency. If both calls pass through a gate allowing only one active call at a time, they still serialize at that gate.
 
-Một nhánh đọc dữ liệu rồi xử lý nặng hàng trăm mili giây vẫn tiêu thụ CPU trong giai đoạn xử lý. Hãy đo từng giai đoạn thay vì kết luận mọi tác vụ có HTTP hoặc JDBC đều chỉ bị giới hạn bởi I/O.
+A branch that reads data and then performs heavy processing for hundreds of milliseconds still consumes CPU during that processing phase. Measure each stage instead of assuming every task involving HTTP or JDBC is purely I/O-bound.
 
-## 3. Scope không phải bộ giới hạn tải của dependency
+## 3. A Scope Is Not a Dependency Load Limiter
 
-Giả sử ứng dụng có 400 yêu cầu đang xử lý và mỗi yêu cầu fork ba lời gọi độc lập. Khi chưa giới hạn ở lớp nào khác, ứng dụng có thể tạo nhu cầu thực hiện tới 1.200 lời gọi ra ngoài. Con số này là quy mô fan-out, chưa chứng minh dependency có thể phục vụ đồng thời từng ấy lời gọi.
+Suppose an application has 400 in-flight requests and each request forks three independent calls. Without limits at another layer, the application can generate demand for up to 1,200 outbound calls. That number is the fan-out scale, not proof that the dependency can serve that many concurrent calls.
 
-| Thành phần | Vai trò chính | Điều không thể suy ra từ nó |
+| Component | Primary Role | What Cannot Be Inferred From It |
 | --- | --- | --- |
-| Virtual thread | Cung cấp luồng thực thi nhẹ cho tác vụ | Dependency có dung lượng vô hạn |
-| Scope của yêu cầu | Thu kết quả và quản lý kết thúc nhóm con | Tổng tải từ mọi yêu cầu đã được chặn |
-| Semaphore của dependency | Giới hạn số đoạn thao tác đang giữ permit | Số yêu cầu mỗi giây đã được giới hạn |
-| Connection pool | Quản lý số connection dùng lại được | Mọi truy vấn đều nhanh hoặc không tranh chấp |
-| Cơ chế tiếp nhận yêu cầu | Giới hạn lượng công việc vào hệ thống | Từng dependency đã có ngân sách phù hợp |
+| Virtual thread | Provides lightweight execution thread for tasks | Dependency has infinite capacity |
+| Request scope | Collects outcomes and manages child group termination | Total load across all requests is capped |
+| Dependency semaphore | Limits how many operation segments hold permits | Requests per second are capped |
+| Connection pool | Manages reusable connections | Every query is fast or uncontended |
+| Request admission control | Caps incoming work entering the system | Each dependency has an appropriate budget |
 
-Hướng dẫn Oracle khuyến nghị dùng công cụ như `Semaphore` để hạn chế truy cập dịch vụ khi dùng virtual thread, thay vì tạo một pool virtual thread cố định chỉ để giới hạn concurrency. Xem [phần áp dụng virtual thread và giới hạn đồng thời](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
+Oracle guidance recommends using tools like `Semaphore` to restrict service access when using virtual threads, rather than creating a fixed pool of virtual threads merely to limit concurrency. See [applying virtual threads and limiting concurrency](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
 
-Một mô hình cho một dependency:
+A model for a single dependency:
 
 ```mermaid
 flowchart LR
-    R["Nhiều yêu cầu đầu vào"] --> S["Mỗi yêu cầu có scope riêng"]
-    S --> V["Các tác vụ I/O trên virtual thread"]
-    V --> G["Cổng dùng chung: tối đa C permit"]
-    G --> D["Dependency bên ngoài"]
-    G --> W["Hết permit: chờ có hạn hoặc từ chối"]
+    R["Many incoming requests"] --> S["Each request has its own scope"]
+    S --> V["I/O tasks on virtual threads"]
+    V --> G["Shared gate: at most C permits"]
+    G --> D["External dependency"]
+    G --> W["Out of permits: bounded wait or reject"]
 ```
 
-Trong mô hình này, scope có vòng đời theo yêu cầu. Cổng giới hạn có vòng đời dài hơn và được dùng chung bởi những yêu cầu cùng truy cập dependency.
+In this model, the scope has a per-request lifetime. The limiting gate has a longer lifetime and is shared across requests accessing the same dependency.
 
-## 4. Đặt giới hạn theo đúng tài nguyên
+## 4. Placing Limits on the Right Resource
 
-### Một giới hạn chung cho cùng dependency
+### One Shared Limit per Dependency
 
-Nếu mỗi yêu cầu tự tạo `new Semaphore(8)`, 100 yêu cầu có thể có tổng cộng 800 permit. Đó là 100 giới hạn độc lập, không phải giới hạn tám lời gọi cho cả ứng dụng.
+If each request creates `new Semaphore(8)` on its own, 100 requests can hold up to 800 permits total. That is 100 independent limits, not an eight-call limit for the application.
 
-Để kiểm soát tổng số lời gọi trong một instance ứng dụng, đặt semaphore trong một thành phần dùng chung theo dependency. Mọi đường gọi thuộc ngân sách đó phải đi qua cùng thành phần. Không tạo một semaphore mới bên trong mỗi phương thức xử lý yêu cầu.
+To control total calls within an application instance, place the semaphore in a shared component per dependency. Every call path belonging to that budget must pass through the same component. Do not create a new semaphore inside each request-handler method.
 
-Với nhiều dependency, có thể dùng các cổng riêng:
+With multiple dependencies, separate gates can be used:
 
-| Dependency | Giới hạn giả định trên một instance | Mục đích |
+| Dependency | Assumed Limit per Instance | Purpose |
 | --- | --- | --- |
-| Dịch vụ hồ sơ | 8 thao tác đang giữ permit | Hạn chế tải lên dịch vụ hồ sơ |
-| Dịch vụ tiến độ | 12 thao tác đang giữ permit | Tách ngân sách khỏi dịch vụ hồ sơ |
-| Cơ sở dữ liệu | Pool tối đa 20 connection | Kiểm soát số phiên truy cập DB qua pool |
+| Profile service | 8 operations holding permits | Bound load on profile service |
+| Progress service | 12 operations holding permits | Isolate budget from profile service |
+| Database | Pool of at most 20 connections | Control DB access sessions via pool |
 
-Các giá trị này là ví dụ thiết kế. Một dependency chậm không nên chiếm hết ngân sách của các dependency không liên quan chỉ vì tất cả dùng chung một semaphore toàn ứng dụng.
+These values are design examples. A slow dependency should not exhaust the budget of unrelated dependencies merely because all share a single application-wide semaphore.
 
-### Giới hạn đồng thời khác giới hạn tốc độ
+### Concurrency Limit Differs from Rate Limit
 
-Semaphore tám permit giới hạn tám thao tác đang giữ permit cùng lúc. Nó không đảm bảo tối đa tám lời gọi mỗi giây. Nếu tám thao tác kết thúc sau khoảng 100 ms rồi liên tục được thay bằng thao tác mới, riêng phép tính lý tưởng đã có thể tương ứng khoảng 80 thao tác mỗi giây.
+An eight-permit semaphore limits eight operations holding permits simultaneously. It does not guarantee at most eight calls per second. If eight operations finish in about 100 ms and are immediately replaced by new ones, even the ideal math corresponds to roughly 80 operations per second.
 
-Nếu nhà cung cấp đặt cả hạn mức concurrency lẫn quota theo giây hoặc phút, cần đáp ứng cả hai. Giới hạn tốc độ kiểm soát nhịp bắt đầu; giới hạn đồng thời kiểm soát lượng công việc đang chiếm tài nguyên. Hai giới hạn có thể cùng cần thiết.
+If a provider enforces both a concurrency cap and a per-second or per-minute quota, both must be respected. Rate limiting controls the start cadence; concurrency limiting controls how much work is occupying resources. Both limits may be needed together.
 
-### Giới hạn trên một instance khác giới hạn toàn hệ thống
+### Per-Instance Limit Differs from System-Wide Limit
 
-Với năm instance cùng cấu hình tám permit, tổng ngân sách cục bộ có thể lên tới 40 thao tác giữ permit. Khi dependency đặt quota chung, cần phân chia ngân sách theo số instance hoặc dùng cơ chế điều phối phù hợp. Tăng replica phải đi kèm xem xét lại ngân sách gọi ra ngoài.
+With five instances each configured with eight permits, the total local budget can reach 40 operations holding permits. When a dependency enforces a shared quota, divide the budget across the instance count or use a suitable coordination mechanism. Scaling up replicas must be accompanied by revisiting outbound call budgets.
 
-## 5. Giữ và trả permit đúng vòng đời thao tác
+## 5. Acquiring and Releasing Permits Aligned with Operation Lifecycle
 
-`Semaphore` cho phép lấy permit trước khi truy cập tài nguyên và trả permit sau khi hoàn tất. `tryAcquire(timeout, unit)` chờ có hạn, trả `false` khi hết thời gian và có thể ném `InterruptedException` nếu bị interrupt. Xem [hợp đồng Semaphore](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html).
+`Semaphore` allows acquiring a permit before accessing a resource and releasing it upon completion. `tryAcquire(timeout, unit)` waits boundedly, returns `false` on expiration, and can throw `InterruptedException` if interrupted. See [Semaphore contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html).
 
-Mẫu tổ chức quan trọng:
+Important structural pattern:
 
 ```java
 if (!permits.tryAcquire(150, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -94,26 +94,26 @@ if (!permits.tryAcquire(150, java.util.concurrent.TimeUnit.MILLISECONDS)) {
 }
 
 try {
-    // Thực hiện thao tác cần giới hạn.
+    // Perform the bounded operation.
 } finally {
     permits.release();
 }
 ```
 
-Có hai điều cần bảo toàn:
+Two invariants must be preserved:
 
-1. **Chỉ trả permit khi đã lấy thành công.** Nếu hết thời gian chờ hoặc bị interrupt trước khi lấy được permit, không được tăng số permit bằng một lần `release` thừa.
-2. **Giữ permit trong toàn bộ phần việc chiếm tài nguyên được giới hạn.** Không trả ngay sau khi gửi yêu cầu nếu công việc mà bạn muốn đếm vẫn còn đang xử lý ở phía client.
+1. **Release a permit only when it was acquired.** If waiting timed out or was interrupted before obtaining a permit, never inflate permit count with an extra `release`.
+2. **Hold the permit throughout the entire portion occupying the bounded resource.** Do not release immediately after sending a request if the work you intend to meter is still running on the client side.
 
-Ví dụ đặt thao tác lấy permit bên trong từng callable được fork. Owner vẫn có thể điều phối nhóm, còn nhánh chờ permit có thể phản hồi interrupt khi nhóm bị hủy. Tránh để cha giữ permit rồi chờ một tác vụ con cũng cần chính permit đó.
+The example places permit acquisition inside each forked callable. The owner can still coordinate the group, while a branch waiting for a permit can respond to interruption when the group is cancelled. Avoid having the parent hold a permit and wait for a subtask that also needs that same permit.
 
-Không dùng `availablePermits()` để quyết định “còn chỗ thì gọi” bằng hai thao tác tách rời. Giữa lúc đọc số permit và lúc gọi dịch vụ, thread khác có thể lấy chỗ đó. Hãy dùng chính thao tác acquire làm điểm tiếp nhận công việc.
+Do not use `availablePermits()` to decide “there's room so call” as two separate operations. Between reading the permit count and calling the service, another thread can take that slot. Use the acquire operation itself as the admission gate.
 
-## 6. Ví dụ hoàn chỉnh: scope, virtual thread và HTTP có giới hạn
+## 6. Complete Example: Scope, Virtual Threads, and Bounded HTTP
 
-Ví dụ sau đọc hai tài nguyên độc lập từ **cùng một dependency**. Một `LimitedReader` giữ semaphore dùng chung cho mọi lần gọi `loadPair` đi qua đối tượng đó. Mỗi lần `loadPair` mở scope riêng, còn mặc định của scope là fork bằng virtual thread.
+The following example reads two independent resources from **the same dependency**. One `LimitedReader` holds a semaphore shared across all `loadPair` calls passing through that instance. Each `loadPair` call opens its own scope, and the scope's default is forking via virtual threads.
 
-Lưu vào `BoundedIoDemo.java`:
+Save to `BoundedIoDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -198,90 +198,90 @@ public class BoundedIoDemo {
 }
 ```
 
-Biên dịch bằng JDK 27:
+Compile with JDK 27:
 
 ```shell
 javac --enable-preview --release 27 BoundedIoDemo.java
 ```
 
-Nếu đã chuẩn bị một dịch vụ cục bộ có hai endpoint trả nội dung nhỏ với HTTP 2xx, có thể chạy:
+If you have prepared a local service with two endpoints returning small payloads with HTTP 2xx, you can run:
 
 ```shell
 java --enable-preview BoundedIoDemo "http://localhost:8080/profile" "http://localhost:8080/progress"
 ```
 
-Hai URL là ví dụ địa chỉ thực hành; chương trình không tự tạo các endpoint đó. Kết quả thành công in độ dài hai body nên phụ thuộc nội dung dịch vụ cung cấp. Nếu endpoint không có sẵn, kết nối lỗi hoặc vượt timeout, chương trình báo ngoại lệ tương ứng qua kết quả nhóm.
+The two URLs are practice example addresses; the program does not start those endpoints itself. Successful output prints the lengths of the two bodies and depends on the content the service returns. If an endpoint is unavailable, fails to connect, or exceeds timeout, the program reports the corresponding exception via the group outcome.
 
-### Những trách nhiệm được đặt ở đâu?
+### Where Are Responsibilities Placed?
 
-- `loadPair` sở hữu scope và hai nhánh của một lần xử lý.
-- `LimitedReader` sở hữu ngân sách gọi dependency; nó phải được dùng lại giữa các yêu cầu trong ứng dụng server.
-- `HttpClient` được dùng lại và đóng bởi thành phần tạo ra nó, sau khi các lần sử dụng đã hoàn tất. Tạo client cho từng lời gọi thường làm mất lợi ích tái sử dụng connection; xem [quản lý kết nối của HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
-- `finally` trả permit trong cả đường thành công, HTTP lỗi, I/O lỗi và interrupt sau khi đã acquire.
+- `loadPair` owns the scope and the two branches of a single request execution.
+- `LimitedReader` owns the dependency-call budget; it must be reused across requests in a server application.
+- `HttpClient` is reused and closed by the component that created it, after uses have completed. Creating a client per call generally loses connection-reuse benefits; see [HttpClient connection management](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
+- `finally` releases the permit across success, HTTP error, I/O error, and interrupt after acquisition.
 
-Ví dụ `main` chỉ thực hiện một cặp lời gọi, nên tự nó chưa tạo tải để quan sát đủ tám permit. Trong server, nhiều lần `loadPair` đồng thời phải nhận cùng `reader` thì cổng mới hạn chế tổng tải theo thiết kế. Nếu hai URL thuộc hai dependency có ngân sách độc lập, hãy dùng hai reader tương ứng.
+`main` only performs one pair of calls, so by itself it does not generate enough load to observe all eight permits. On a server, multiple concurrent `loadPair` calls must receive the same `reader` for the gate to cap total load as designed. If the two URLs belong to two dependencies with independent budgets, use two separate readers.
 
-### Phạm vi bảo đảm của ví dụ
+### Scope of Guarantees in the Example
 
-Tối đa tám lời gọi đi qua cùng reader giữ permit cùng lúc. Với `BodyHandlers.ofString()`, body đã được nhận đầy đủ vào chuỗi khi kết quả HTTP được trả về; xem [các body handler](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
+At most eight calls going through the same reader hold permits concurrently. With `BodyHandlers.ofString()`, the body has been fully received into a string when the HTTP response is returned; see [body handlers](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
 
-Ví dụ giả định body nhỏ và không tự giới hạn kích thước body. Hai chuỗi kết quả còn được giữ trong `Pair` sau khi permit đã trả. Vì vậy, semaphore này không phải giới hạn toàn bộ bộ nhớ của chương trình.
+The example assumes small bodies and does not cap body size itself. The two resulting strings remain in `Pair` even after permits are released. Therefore, this semaphore is not a bound on the program's total memory.
 
-Nếu chuyển sang body dạng stream, đừng trả permit rồi trả một stream còn mở cho bên gọi trong khi vẫn muốn tính thời gian đọc body vào ngân sách đó. Hãy định nghĩa rõ ai đọc, ai đóng stream và thời điểm trả permit. Việc nhận headers không đồng nghĩa đã giải phóng tài nguyên của một response dạng streaming.
+If switching to a streaming body, do not release the permit and return an open stream to the caller while still intending to count body-reading duration inside that budget. Define clearly who reads, who closes the stream, and when the permit is released. Receiving headers does not mean a streaming response's resources have been freed.
 
-## 7. Phân chia timeout theo từng giai đoạn
+## 7. Splitting Timeouts by Stage
 
-Các giá trị trong ví dụ có vai trò khác nhau:
+The values in the example serve different roles:
 
-| Cấu hình | Giá trị minh họa | Phần việc được giới hạn |
+| Setting | Illustrative Value | Work Bounded |
 | --- | --- | --- |
-| Chờ permit | 150 ms | Chờ được phép bắt đầu thao tác HTTP |
-| Connect timeout | 500 ms | Thiết lập connection mới khi cần |
-| Request timeout | 1 giây | Thực hiện một HTTP request theo hợp đồng client |
-| Scope timeout | 2 giây | Ngân sách nhóm từ lúc mở scope |
+| Permit wait | 150 ms | Waiting for permission to start the HTTP operation |
+| Connect timeout | 500 ms | Establishing a new connection when needed |
+| Request timeout | 1 second | Executing one HTTP request per client contract |
+| Scope timeout | 2 seconds | Group budget from scope opening |
 
-`connectTimeout` không thay request timeout: khi connection cũ được dùng lại, giới hạn thiết lập connection mới không có tác dụng. Xem [HttpClient.Builder.connectTimeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+`connectTimeout` does not replace request timeout: when an existing connection is reused, the new-connection establishment limit has no effect. See [`HttpClient.Builder.connectTimeout`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
 
-Trong JDK 27, hợp đồng request timeout bao phủ ít nhất đến lúc tạo `HttpResponse`, gồm lấy connection và nhận headers; triển khai tích hợp của JDK áp dụng timeout tới lúc body subscriber hoàn tất. Xem [HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
+In JDK 27, the request timeout contract covers at least up to creating the `HttpResponse`, including acquiring a connection and receiving headers; the JDK's built-in implementation applies the timeout until the body subscriber completes. See [`HttpRequest.Builder.timeout`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
 
-Thời gian chờ semaphore xảy ra trước `client.send`, nên không được trừ tự động khỏi một giây của request timeout. Scope timeout tính từ lúc mở scope và có thể hủy khi nhánh còn đang chờ permit hoặc đang I/O.
+Semaphore wait occurs before `client.send`, so it is not automatically subtracted from the one-second request timeout. Scope timeout counts from scope opening and can cancel while a branch is still waiting for a permit or performing I/O.
 
-Khi ứng dụng có deadline đầu cuối, cách lập ngân sách nên xét **thời gian còn lại**. Chẳng hạn còn 120 ms thì không có ý nghĩa khi tiếp tục chờ permit đủ 150 ms rồi cấp thêm một request timeout đầy đủ. Một phương án là giới hạn từng bước bởi giá trị nhỏ hơn giữa ngân sách của bước và phần deadline còn lại; nếu đã hết ngân sách thì dừng trước khi phát sinh lời gọi mới. Khi đo thời gian trôi qua trong một JVM, dùng đồng hồ đơn điệu như `System.nanoTime()` phù hợp hơn việc trừ các mốc đồng hồ lịch.
+When an application has an end-to-end deadline, budgeting should consider **remaining time**. For instance, with 120 ms left, it makes no sense to wait a full 150 ms for a permit and then grant a full request timeout. One option is capping each step by the smaller of the step's budget and the remaining deadline; if budget is already exhausted, stop before initiating a new call. When measuring elapsed time within one JVM, a monotonic clock like `System.nanoTime()` is more appropriate than subtracting wall-clock timestamps.
 
-Không cộng mọi timeout trong bảng để suy ra cam kết thời gian trả về. Timeout của nhóm và thời gian dọn dẹp có thể chồng lấp hoặc tiếp diễn sau lúc nhóm đã có kết quả lỗi.
+Do not add up all timeouts in the table to derive a return-time guarantee. Group timeout and cleanup duration can overlap or continue after the group already has a failure outcome.
 
-## 8. Hủy nhóm phải đi xuyên qua lớp chờ tài nguyên
+## 8. Group Cancellation Must Penetrate Resource-Waiting Layers
 
-Giả sử nhánh A báo lỗi trong khi B còn đang chờ permit:
+Suppose branch A reports an error while B is still waiting for a permit:
 
 ```text
-A báo lỗi
-    → Chính sách nhóm hủy các nhánh còn lại
-    → Thread chạy B nhận interrupt
-    → tryAcquire của B thoát bằng InterruptedException
-    → B không trả permit vì chưa acquire thành công
-    → Scope chờ các thread con kết thúc
+A reports error
+    → Group policy cancels remaining branches
+    → Thread running B receives interrupt
+    → B's tryAcquire exits with InterruptedException
+    → B does not release permit since it never acquired one
+    → Scope waits for child threads to finish
 ```
 
-Nếu B đã acquire và đang `send`, nhánh đó thoát khỏi phần gọi HTTP rồi chạy `finally` để trả permit. Không bắt `InterruptedException` rồi tiếp tục acquire hoặc retry như một lời gọi bình thường.
+If B already acquired a permit and is in `send`, that branch exits the HTTP call and runs `finally` to release the permit. Do not catch `InterruptedException` and keep acquiring or retrying as a normal call.
 
-Với `open()` và cấu hình dùng trong ví dụ, nhóm cần tất cả tác vụ thành công; lỗi từ một nhánh làm `join()` báo `ExecutionException`, còn `close()` hoàn tất việc chờ các thread con. Timeout của scope cũng không biến dọn dẹp thành thao tác tức thời. Xem [vòng đời và hủy scope](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
+With `open()` and the configuration used in the example, the group requires all tasks to succeed; a failure on one branch causes `join()` to throw `ExecutionException`, while `close()` completes waiting for child threads. A scope timeout does not turn cleanup into an instantaneous step either. See [scope lifecycle and cancellation](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
 
-### Trả permit cục bộ không chứng minh server đã dừng
+### Releasing a Local Permit Does Not Prove the Server Stopped
 
-Khi `send` bị interrupt, triển khai `HttpClient` mặc định cố hủy HTTP exchange, nhưng không bảo đảm thời điểm hủy có hiệu lực. Request có thể đã được gửi, server có thể còn xử lý và tài nguyên transport có thể được giải phóng bất đồng bộ. Xem [hợp đồng HttpClient.send](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
+When `send` is interrupted, the default `HttpClient` implementation attempts to cancel the HTTP exchange, but does not guarantee when cancellation takes effect. The request may already have been sent, the server may still be processing, and transport resources may be freed asynchronously. See [`HttpClient.send` contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
 
-Vì thế, tám permit là giới hạn của phần việc cục bộ được reader quản lý, không phải bằng chứng server không bao giờ có quá tám hoạt động còn tiếp diễn sau các lần hủy. Một yêu cầu ghi dữ liệu cũng không tự rollback chỉ vì phía client bị interrupt.
+Thus, eight permits caps local work managed by the reader, not proof that the server never has more than eight operations continuing after cancellations. A data-mutating request also does not roll back automatically just because the client side was interrupted.
 
-Nếu cần hạn mức cứng ở phía cung cấp, dependency hoặc gateway phải thực thi hạn mức phù hợp. Phía client vẫn cần giới hạn và deadline để giảm tải, nhưng không thể thay thế hoàn toàn cơ chế phía server.
+If hard limits are required on the provider side, the dependency or gateway must enforce appropriate limits. Client-side caps and deadlines still reduce load, but cannot completely replace server-side mechanisms.
 
-## 9. Khi dependency là cơ sở dữ liệu
+## 9. When the Dependency Is a Database
 
-Với JDBC, một `DataSource` có thể là triển khai tạo connection thông thường hoặc triển khai có pooling; không phải cứ khai báo kiểu `DataSource` là đã có pool giới hạn. Xem [các loại triển khai DataSource](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html).
+With JDBC, a `DataSource` can be an implementation creating regular connections or a pooling implementation; declaring type `DataSource` does not automatically mean a bounded pool is present. See [`DataSource` implementation types](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html).
 
-Khi đã dùng pool giới hạn tối đa 20 connection và mọi truy cập DB đi qua pool đó, bản thân pool là cổng kiểm soát connection. Không cần thêm một semaphore 20 permit chỉ để lặp lại cùng giới hạn. Một giới hạn bổ sung chỉ có ý nghĩa nếu nó thể hiện một ngân sách khác, chẳng hạn dành tối đa bốn truy vấn nặng cùng lúc.
+When using a pool capped at 20 connections and all DB access passes through that pool, the pool itself is the connection-control gate. Do not add a 20-permit semaphore just to duplicate the same limit. An extra limit makes sense only if it expresses a different budget, such as allowing at most four heavy queries concurrently.
 
-Ví dụ một tác vụ JDBC quản lý tài nguyên của riêng nó:
+Example of a JDBC task managing its own resources:
 
 ```java
 static int countCompleted(javax.sql.DataSource dataSource, long learnerId)
@@ -303,54 +303,54 @@ static int countCompleted(javax.sql.DataSource dataSource, long learnerId)
 }
 ```
 
-Đoạn này giả định đã có bảng `completed_lessons`, driver và DataSource được cấu hình. Nó minh họa phạm vi sống của connection, statement và result set, không tự tạo pool hoặc schema. Không truyền cùng một `Connection` lấy từ cha cho nhiều nhánh chỉ để né giới hạn pool; hãy xác định rõ nhu cầu transaction và quyền sở hữu từng connection.
+This snippet assumes a `completed_lessons` table, driver, and configured `DataSource` exist. It illustrates the lifetime of connection, statement, and result set, and does not create a pool or schema itself. Do not pass a single `Connection` obtained by the parent to multiple branches just to bypass pool limits; define transaction needs and ownership of each connection clearly.
 
-Với pooling, đóng handle `Connection` trả khả năng tái sử dụng cho pool thay vì buộc đóng kết nối vật lý mỗi lần. Xem [cơ chế PooledConnection](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/PooledConnection.html).
+With pooling, closing the `Connection` handle returns reusability to the pool instead of forcing physical connection closure each time. See [`PooledConnection` mechanism](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/PooledConnection.html).
 
-Cần phân biệt thời gian chờ mượn connection với thời gian chạy truy vấn. `setQueryTimeout(1)` giới hạn thời gian thực thi statement theo JDBC, không cấu hình thời gian chờ pool. Khả năng hủy, đọc result set và hỗ trợ timeout cần được đối chiếu với driver cụ thể; xem [Statement.setQueryTimeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html).
+Distinguish time spent borrowing a connection from query execution time. `setQueryTimeout(1)` bounds statement execution time per JDBC, not pool wait time. Cancellation capability, result-set reading, and timeout support must be verified against the specific driver; see [`Statement.setQueryTimeout`](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html).
 
-Nếu DB dành ngân sách 100 connection cho ứng dụng và có năm instance, cấu hình 20 trên mỗi instance đã dùng hết ngân sách giả định đó. Còn phải xét job nền, công cụ vận hành, replica tăng thêm và các ứng dụng khác trước khi chọn mức thực tế.
+If the DB allocates a 100-connection budget to the application and there are five instances, configuring 20 per instance already uses up that assumed budget. Background jobs, operational tools, additional replicas, and other applications must also be considered before picking practical numbers.
 
-## 10. Ít thread hệ điều hành không đồng nghĩa ít công việc tồn đọng
+## 10. Fewer OS Threads Does Not Mean Less Backlogged Work
 
-Semaphore giới hạn người đang giữ permit, nhưng không tự giới hạn số virtual thread đã được tạo để chờ. Chờ có hạn giúp kết thúc từng lần chờ, song một lượng yêu cầu đầu vào quá lớn vẫn có thể làm tăng bộ nhớ, số đối tượng và áp lực scheduler.
+A semaphore limits holders of permits, but does not automatically cap the number of virtual threads created to wait. Bounded waiting ends each individual wait, yet an overly large surge of incoming requests can still increase memory, object count, and scheduler pressure.
 
-Với một API xử lý hàng nghìn phần tử, cần thêm giới hạn fan-out trên mỗi yêu cầu, số yêu cầu được tiếp nhận hoặc kích thước lô. Tạo một triệu tác vụ rồi để hầu hết chờ tám permit vẫn tạo ra một hàng đợi rất lớn, chỉ được biểu diễn bằng các tác vụ đang chờ.
+For an API processing thousands of items, add limits on per-request fan-out, admitted requests, or batch size. Creating a million tasks and letting most of them wait on eight permits still creates a massive queue, merely represented as waiting tasks.
 
-Có thể tổ chức theo các lớp:
+This can be organized in layers:
 
 ```text
-Tiếp nhận có giới hạn
-    → Số nhánh mỗi yêu cầu có giới hạn
-    → Cổng concurrency theo dependency
-    → Timeout của thao tác I/O
-    → Giới hạn của dependency
+Bounded admission
+    → Bounded branches per request
+    → Per-dependency concurrency gate
+    → I/O operation timeout
+    → Dependency limits
 ```
 
-Các lớp đó phải có mục đích rõ ràng. Nhiều hàng đợi chồng lên nhau mà không theo dõi thời gian chờ có thể làm yêu cầu hết deadline trước khi bắt đầu công việc hữu ích.
+Each layer must have a clear purpose. Stacking multiple queues without tracking wait time can cause requests to exhaust their deadlines before useful work begins.
 
-### Retry cũng sử dụng cùng ngân sách
+### Retries Also Consume the Same Budget
 
-Một request retry ba lần có thể tạo nhiều công việc hơn một request bình thường. Nếu dependency đang quá tải, retry ngay trên mọi nhánh có thể tăng tải đúng lúc hệ thống cần giảm tải.
+A request retrying three times can generate more work than a normal request. If a dependency is overloaded, retrying immediately on every branch can amplify load right when the system needs relief.
 
-Nếu nghiệp vụ cần retry, hãy giới hạn số lần thử và tổng deadline, để mỗi lần thử đi qua cổng của dependency. Thông thường không giữ permit của thao tác I/O trong thời gian chỉ ngủ chờ backoff; khi thử lại phải xin phép theo cùng chính sách. Không retry khi nhóm đã bị hủy, và chỉ retry các thao tác có ngữ nghĩa cho phép thực hiện lại an toàn.
+If business logic requires retries, cap retry attempts and total deadline, and route each attempt through the dependency's gate. Typically do not hold an I/O permit while merely sleeping for backoff; when retrying, re-acquire permission under the same policy. Do not retry once the group has been cancelled, and retry only operations whose semantics safely allow re-execution.
 
-## 11. Chọn mức giới hạn bằng quan sát
+## 11. Choosing Limit Levels Through Observation
 
-Đừng tăng permit chỉ vì nhiều virtual thread đang chờ. Khi dependency bão hòa, tăng mức đồng thời có thể làm từng thao tác chậm hơn, khiến cả nhóm yêu cầu giữ bộ nhớ lâu hơn.
+Do not raise permit counts simply because many virtual threads are waiting. When a dependency is saturated, increasing concurrency can make each operation slower, causing the whole request group to retain memory longer.
 
-Các số liệu hữu ích để chọn và điều chỉnh ngân sách:
+Useful metrics for choosing and tuning budgets:
 
-| Số liệu | Điều cần phân tích |
+| Metric | What to Analyze |
 | --- | --- |
-| Số permit đang được giữ | Có thường xuyên chạm giới hạn không? |
-| Thời gian chờ permit và số lần từ chối | Ngân sách nhỏ hay lượng vào vượt khả năng xử lý? |
-| Độ trễ I/O sau khi được tiếp nhận | Dependency có chậm đi khi tăng concurrency không? |
-| Timeout, HTTP 429/503, lỗi kết nối | Quota hoặc sức chịu tải bên ngoài có bị vượt không? |
-| Số connection đang mượn và chờ pool | DB bị nghẽn ở connection hay ở truy vấn? |
-| Bộ nhớ, CPU và số công việc chờ | Nút thắt đã chuyển về ứng dụng chưa? |
-| Thời gian từ yêu cầu hủy đến kết thúc | Tác vụ và driver có phản hồi hủy đủ nhanh không? |
+| Permits currently held | Is the limit frequently hit? |
+| Permit wait time and rejection count | Is the budget too small or is arrival rate exceeding processing capacity? |
+| I/O latency after admission | Does the dependency slow down as concurrency increases? |
+| Timeouts, HTTP 429/503, connection errors | Are external quotas or capacity being exceeded? |
+| Connections borrowed and waiting on pool | Is the DB bottlenecked on connections or on queries? |
+| Memory, CPU, and waiting task count | Has the bottleneck shifted back into the application? |
+| Time from cancellation request to termination | Are tasks and drivers responding to cancellation fast enough? |
 
-Giá trị trung bình chưa phản ánh đầy đủ các yêu cầu chờ lâu; nên quan sát cả các phân vị độ trễ phù hợp. Khi tăng số instance hoặc thay đổi số nhánh trên mỗi yêu cầu, cần đánh giá lại tổng tải gọi ra ngoài.
+Averages fail to reflect long-tail waiting requests; inspect appropriate latency percentiles as well. When scaling instance count or changing branches per request, re-evaluate total outbound load.
 
-Với dashboard người học, một thiết kế dễ hiểu là giữ scope theo yêu cầu, reader dùng chung theo dependency, connection pool theo ngân sách DB và deadline xuyên suốt. Khi đó virtual thread giúp thực thi nhiều công việc chờ I/O, còn mức tải thực sự vẫn được quyết định bởi các tài nguyên mà ứng dụng đang sử dụng.
+For the learner dashboard, a clear design keeps scopes per-request, readers shared per-dependency, connection pools aligned to DB budgets, and deadlines propagated end-to-end. Virtual threads then help execute abundant I/O-bound work, while actual load remains governed by the resources the application consumes.

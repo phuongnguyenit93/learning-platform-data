@@ -1,39 +1,39 @@
-# Mục đích và trạng thái preview của Stable Values trong JDK 25
+# Purpose and Preview Status of Stable Values in JDK 25
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Một ứng dụng Java thường có những đối tượng chỉ cần tạo khi tính năng tương ứng được sử dụng: logger, parser, bộ nạp cấu hình, metadata, bảng tra cứu hoặc một thành phần khởi tạo tốn thời gian. Khởi tạo tất cả ngay khi tạo object hoặc nạp class có thể làm chậm startup, kể cả khi một số giá trị không bao giờ được dùng.
+A Java application often has objects that only need to be created when the corresponding feature is used: loggers, parsers, configuration loaders, metadata, lookup tables, or an expensive-to-initialize component. Initializing everything eagerly when creating an object or loading a class can slow down startup, even when some values are never used.
 
-Ta có thể trì hoãn khởi tạo bằng lazy initialization. Tuy nhiên, nếu muốn vừa khởi tạo trễ, vừa bảo đảm chỉ khởi tạo một lần trong môi trường nhiều thread, code thường phải dùng synchronized, double-checked locking, holder idiom hoặc tự xây một cache đồng bộ. Các cách này giải quyết những vấn đề khác nhau và không phải lúc nào cũng cho JVM biết giá trị đã trở nên bất biến sau khi được tính.
+We can defer initialization using lazy initialization. However, if we want both lazy initialization and a guarantee of single initialization in a multithreaded environment, the code typically has to use `synchronized`, double-checked locking, the holder idiom, or a custom synchronized cache. These approaches solve different problems and do not always inform the JVM that the value has become immutable after being computed.
 
-**Stable Values (JEP 502)** giới thiệu một API preview trong **Java 25** để biểu diễn một giá trị có thể chưa được thiết lập lúc tạo holder, nhưng sau khi được thiết lập thì nội dung không thể thay đổi. JVM có thể xem giá trị đã thiết lập như một hằng số để áp dụng những tối ưu hóa tương tự final field, trong khi ứng dụng vẫn được quyền quyết định thời điểm khởi tạo.
+**Stable Values (JEP 502)** introduces a preview API in **Java 25** to represent a value that may be unset when the holder is created, but whose contents cannot change once set. The JVM can treat the set value as a constant to apply optimizations similar to `final` fields, while the application still retains control over when initialization occurs.
 
-Bài **Mục đích và trạng thái preview của Stable Values trong JDK 25**, thuộc chương **Stable Values** của lộ trình **JAVA_VERSION_JAVA25**, tập trung vào:
+The lesson **Purpose and Preview Status of Stable Values in JDK 25**, part of the **Stable Values** chapter in the **JAVA_VERSION_JAVA25** track, focuses on:
 
-1. Vấn đề mà Stable Values giải quyết và khác biệt với final field.
-2. Vòng đời của StableValue: unset, set một lần và đọc lại.
-3. Các API of, trySet, setOrThrow, orElseSet, orElse, orElseThrow và isSet.
-4. Stable supplier, stable function, stable int function, stable list và stable map.
-5. Tính an toàn đa luồng, happens-before và xử lý lỗi khi khởi tạo.
-6. Cơ hội constant folding và những giới hạn thực tế.
-7. Trạng thái preview trong JDK 25 và quá trình đổi tên thành Lazy Constants ở các JDK mới hơn.
+1. The problem Stable Values solve and how they differ from `final` fields.
+2. The lifecycle of `StableValue`: unset, set once, and subsequent reads.
+3. The APIs `of`, `trySet`, `setOrThrow`, `orElseSet`, `orElse`, `orElseThrow`, and `isSet`.
+4. Stable supplier, stable function, stable int function, stable list, and stable map.
+5. Multithreaded safety, happens-before guarantees, and error handling during initialization.
+6. Constant-folding opportunities and practical limitations.
+7. The preview status in JDK 25 and the renaming to Lazy Constants in newer JDKs.
 
-**Phạm vi phiên bản:** ví dụ mã dùng đúng API **java.lang.StableValue của JDK 25, JEP 502**. Đây là preview API, không phải API Java SE ổn định. Từ JDK 26, tính năng được đổi tên thành **Lazy Constants** và API được thiết kế lại; mã Java 25 không thể chuyển nguyên trạng sang các release đó.
+**Version scope:** code examples use the exact **java.lang.StableValue API of JDK 25, JEP 502**. This is a preview API, not a stable Java SE API. Starting from JDK 26, the feature was renamed **Lazy Constants** and the API was redesigned; Java 25 code cannot be migrated as-is to those releases.
 
-## 2. Stable Value là gì?
+## 2. What Is a Stable Value?
 
-Một **StableValue<T>** là holder chứa một giá trị kiểu T có thể ở trạng thái chưa được thiết lập. Khi nội dung được thiết lập thành công, nó chỉ được thiết lập một lần; những lần đọc sau nhận cùng nội dung đó.
+A **StableValue<T>** is a holder containing a value of type `T` that may be in an unset state. When the contents are successfully set, they are set only once; subsequent reads receive the same contents.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Unset: StableValue.of()
-    Unset --> Set: trySet / setOrThrow / orElseSet thành công
-    Set --> Set: đọc lại cùng nội dung
-    Unset --> Unset: supplier ném unchecked exception
-    Set --> [*]: holder được thu gom
+    Unset --> Set: trySet / setOrThrow / orElseSet succeeds
+    Set --> Set: subsequent reads return the same contents
+    Unset --> Unset: supplier throws unchecked exception
+    Set --> [*]: holder is garbage-collected
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.StableValue;
@@ -53,15 +53,15 @@ public final class Orders {
 }
 ~~~
 
-Khi tạo Orders, holder logger được tạo nhưng Logger chưa được khởi tạo. Lần đầu gọi printOrders(), orElseSet tính Logger và lưu vào StableValue. Những lần gọi sau nhận lại đúng Logger đã lưu.
+When creating `Orders`, the `logger` holder is created, but `Logger` is not yet initialized. On the first call to `printOrders()`, `orElseSet` computes the `Logger` and stores it in the `StableValue`. Subsequent calls receive the exact same stored `Logger`.
 
-Điểm quan trọng là **holder trở nên ổn định sau khi nội dung được thiết lập**. StableValue không có nghĩa object được giữ bên trong tự động bất biến sâu. Nếu holder chứa một ArrayList, reference tới ArrayList không đổi nhưng các phần tử của list vẫn có thể bị thay đổi theo API của ArrayList.
+The key point is that **the holder becomes stable after its contents are set**. `StableValue` does not mean the held object automatically becomes deeply immutable. If the holder contains an `ArrayList`, the reference to the `ArrayList` does not change, but the elements of the list can still be mutated via the `ArrayList` API.
 
-## 3. Vì sao final field chưa giải quyết đủ bài toán?
+## 3. Why Don't `final` Fields Fully Solve the Problem?
 
-Một final field có ưu điểm là được khởi tạo một lần và không thể gán lại sau khi constructor hoàn tất. JVM có thể tận dụng tính chất đó để tối ưu. Nhưng nếu khởi tạo một final field tốn kém, constructor phải trả chi phí ngay cả khi tính năng tương ứng không được dùng.
+A `final` field has the advantage of being initialized once and not being reassignable after the constructor completes. The JVM can leverage this property for optimization. However, if initializing a `final` field is expensive, the constructor must pay that cost even when the corresponding feature is never used.
 
-Ví dụ eager initialization:
+Example of eager initialization:
 
 ~~~java
 public final class ReportService {
@@ -73,9 +73,9 @@ public final class ReportService {
 }
 ~~~
 
-Nếu ứng dụng tạo ReportService nhưng không bao giờ gọi parse(), chi phí load ruleset vẫn đã xảy ra.
+If the application creates `ReportService` but never calls `parse()`, the cost of loading the ruleset has already been incurred.
 
-Một cách lazy initialization truyền thống:
+A traditional lazy initialization approach:
 
 ~~~java
 public final class ReportService {
@@ -90,75 +90,75 @@ public final class ReportService {
 }
 ~~~
 
-Cách này trì hoãn việc tạo parser và an toàn khi nhiều thread gọi đồng thời, nhưng mọi lần gọi parser() đều đi qua synchronized. Field parser cũng không phải final, nên JVM không thể xem nó như một giá trị bất biến theo cùng cách final field.
+This approach defers creating the `parser` and is safe when multiple threads call it concurrently, but every call to `parser()` goes through `synchronized`. The `parser` field is also not `final`, so the JVM cannot treat it as an immutable value in the same way as a `final` field.
 
-StableValue đưa hai đặc tính lại gần nhau: **khởi tạo trễ** và **không thay đổi sau khi đã khởi tạo**. Việc tối ưu hóa vẫn là quyền của JVM; API không cam kết mọi lần truy cập sẽ nhanh hơn hoặc luôn được constant-fold.
+`StableValue` brings these two properties closer together: **deferred initialization** and **immutability after initialization**. Optimization remains at the discretion of the JVM; the API does not guarantee that every access will be faster or will always be constant-folded.
 
-## 4. Stable Values trong JDK 25 là preview lần đầu
+## 4. Stable Values in JDK 25 Are a First Preview
 
-Stable Values được đưa vào Java 25 qua **JEP 502 – Stable Values (Preview)**. Đây là lần preview đầu tiên của tính năng, không phải tính năng final và không phải API đã được duy trì ổn định qua nhiều release.
+Stable Values were introduced in Java 25 via **JEP 502 – Stable Values (Preview)**. This is the first preview of the feature, not a final feature and not an API maintained stably across multiple releases.
 
-| JDK | Tên JEP | Trạng thái | Thay đổi cần biết |
+| JDK | JEP Name | Status | Key Changes to Know |
 | --- | --- | --- | --- |
-| **JDK 25** | **JEP 502 – Stable Values** | **Preview lần đầu** | API là java.lang.StableValue, có of, trySet, setOrThrow, orElseSet, supplier, function, intFunction, list và map. |
-| **JDK 26** | **JEP 526 – Lazy Constants (Second Preview)** | Preview lần hai | Đổi tên khái niệm và API chính thành java.lang.LazyConstant; cách dùng chuyển sang of(Supplier) và get(). |
-| **JDK 27** | **JEP 531 – Lazy Constants (Third Preview)** | Preview lần ba | Tiếp tục đơn giản hóa API; bổ sung Set.ofLazy cho lazy collection. |
-| **JDK 28** | **JEP 547 – Lazy Constants (Fourth Preview)** | Preview lần bốn, đã được nhắm tới/tích hợp vào nhánh JDK 28 | Không phải API final; JDK 28 chưa GA tại ngày 27/11/2026. |
+| **JDK 25** | **JEP 502 – Stable Values** | **First preview** | The API is `java.lang.StableValue`, with `of`, `trySet`, `setOrThrow`, `orElseSet`, `supplier`, `function`, `intFunction`, `list`, and `map`. |
+| **JDK 26** | **JEP 526 – Lazy Constants (Second Preview)** | Second preview | Renamed the concept and main API to `java.lang.LazyConstant`; usage shifted to `of(Supplier)` and `get()`. |
+| **JDK 27** | **JEP 531 – Lazy Constants (Third Preview)** | Third preview | Further simplified the API; added `Set.ofLazy` for lazy collections. |
+| **JDK 28** | **JEP 547 – Lazy Constants (Fourth Preview)** | Fourth preview, targeted/integrated into the JDK 28 branch | Not a final API; JDK 28 is not yet GA as of November 27, 2026. |
 
-### Trạng thái hiện hành tính đến ngày 27/11/2026
+### Current Status as of November 27, 2026
 
-- **JDK 25:** dùng tên Stable Values và kiểu StableValue. Cần bật preview khi biên dịch và chạy.
-- **JDK 26:** tên được đổi thành Lazy Constants; kiểu chính là LazyConstant. Không dùng StableValue của JDK 25 trong source code JDK 26.
-- **JDK 27:** Lazy Constants vẫn là preview. JEP 531 là preview lần thứ ba.
-- **JDK 28 Early Access:** JEP 547 là preview lần thứ tư. JDK 28 chưa phát hành GA, và Lazy Constants vẫn chưa trở thành API final.
+- **JDK 25:** uses the name Stable Values and the `StableValue` type. Preview must be enabled when compiling and running.
+- **JDK 26:** the name changed to Lazy Constants; the primary type is `LazyConstant`. Do not use JDK 25's `StableValue` in JDK 26 source code.
+- **JDK 27:** Lazy Constants remain in preview. JEP 531 is the third preview.
+- **JDK 28 Early Access:** JEP 547 is the fourth preview. JDK 28 has not reached GA yet, and Lazy Constants have still not become a final API.
 
-Vì vậy, Stable Values vẫn là kiến thức quan trọng để hiểu nguồn gốc và thiết kế của Lazy Constants, nhưng **không nên coi StableValue là tên API hiện hành trên JDK 26 trở lên**. Các ví dụ trong bài này được khóa theo JDK 25.
+Therefore, Stable Values remain important knowledge for understanding the origin and design of Lazy Constants, but **`StableValue` should not be treated as the current API name on JDK 26 and above**. The examples in this lesson are locked to JDK 25.
 
-## 5. API nằm ở đâu và cần cờ preview nào?
+## 5. Where Does the API Live and Which Preview Flags Are Required?
 
-Trong JDK 25, StableValue thuộc package **java.lang** và module **java.base**. Với ứng dụng Java thông thường, không cần thêm thư viện ngoài JDK hoặc khai báo requires cho module java.base.
+In JDK 25, `StableValue` belongs to package **java.lang** and module **java.base**. For a regular Java application, there is no need to add external libraries outside the JDK or declare `requires` for the `java.base` module.
 
-Do đây là preview API, cần bật preview ở cả hai giai đoạn:
+Because this is a preview API, preview must be enabled in both phases:
 
 ~~~bash
-# Xác nhận compiler và runtime là JDK 25
+# Verify that the compiler and runtime are JDK 25
 javac --version
 java --version
 
-# Biên dịch source dùng StableValue
+# Compile source code using StableValue
 javac --enable-preview --release 25 StableValueDemo.java
 
-# Chạy bằng JDK 25
+# Run with JDK 25
 java --enable-preview StableValueDemo
 ~~~
 
-Nếu dùng Maven hoặc Gradle, cấu hình compiler phải truyền --enable-preview và --release 25; JVM chạy test hoặc ứng dụng cũng phải có --enable-preview. Chỉ bật preview ở compiler là chưa đủ.
+If using Maven or Gradle, the compiler configuration must pass `--enable-preview` and `--release 25`; the JVM running tests or the application must also pass `--enable-preview`. Enabling preview only at compile time is not sufficient.
 
-Preview API gắn với release cụ thể. Class file được biên dịch với preview API Java 25 không phải artifact có thể mang nguyên sang JDK 26 hoặc JDK 27. Khi nâng JDK, cần chuyển source sang API của release mới và biên dịch lại.
+Preview APIs are tied to a specific release. A class file compiled with a Java 25 preview API is not an artifact that can be carried over as-is to JDK 26 or JDK 27. When upgrading the JDK, you must migrate the source to the new release's API and recompile.
 
-## 6. Các thao tác cơ bản của StableValue
+## 6. Basic Operations of StableValue
 
-JDK 25 cung cấp hai cách tạo holder:
+JDK 25 provides two ways to create a holder:
 
 ~~~java
 StableValue<String> unset = StableValue.of();
 StableValue<String> preset = StableValue.of("ready");
 ~~~
 
-Holder unset chưa có nội dung. Holder preset đã được thiết lập ngay khi tạo.
+The `unset` holder has no contents yet. The `preset` holder already has its contents set upon creation.
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| **of()** | Tạo StableValue chưa được thiết lập. |
-| **of(contents)** | Tạo StableValue đã có nội dung. |
-| **trySet(contents)** | Thử thiết lập; trả true nếu lần gọi này thắng, false nếu holder đã được thiết lập. |
-| **setOrThrow(contents)** | Thiết lập nội dung; ném IllegalStateException nếu đã có nội dung. |
-| **orElseSet(supplier)** | Nếu chưa có nội dung, tính và thiết lập bằng supplier; trả nội dung sau khi thiết lập thành công. |
-| **isSet()** | Kiểm tra holder đã có nội dung hay chưa. |
-| **orElse(other)** | Trả nội dung nếu đã set, nếu chưa thì trả other. |
-| **orElseThrow()** | Trả nội dung hoặc ném NoSuchElementException nếu chưa set. |
+| **of()** | Creates an unset `StableValue`. |
+| **of(contents)** | Creates a `StableValue` that already has contents. |
+| **trySet(contents)** | Attempts to set the contents; returns `true` if this call won, `false` if the holder was already set. |
+| **setOrThrow(contents)** | Sets the contents; throws `IllegalStateException` if contents are already set. |
+| **orElseSet(supplier)** | If unset, computes and sets the contents using `supplier`; returns the contents after setting succeeds. |
+| **isSet()** | Checks whether the holder has contents set. |
+| **orElse(other)** | Returns the contents if set; otherwise returns `other`. |
+| **orElseThrow()** | Returns the contents, or throws `NoSuchElementException` if unset. |
 
-Ví dụ:
+Example:
 
 ~~~java
 StableValue<String> state = StableValue.of();
@@ -176,13 +176,13 @@ System.out.println(second);                 // false
 System.out.println(state.orElseThrow());    // ready
 ~~~
 
-Nội dung đã set không thể thay bằng giá trị khác. StableValue không có thao tác reset hoặc clear để quay về trạng thái unset.
+Once contents are set, they cannot be replaced with another value. `StableValue` has no `reset` or `clear` operation to return to the unset state.
 
-## 7. Chọn trySet, setOrThrow hay orElseSet
+## 7. Choosing `trySet`, `setOrThrow`, or `orElseSet`
 
-Ba thao tác thiết lập có mục đích khác nhau:
+The three setting operations serve different purposes:
 
-### trySet: nhiều thread có thể tạo candidate
+### `trySet`: Multiple Threads May Create Candidates
 
 ~~~java
 StableValue<Configuration> configuration = StableValue.of();
@@ -191,20 +191,20 @@ Configuration candidate = loadConfiguration();
 boolean won = configuration.trySet(candidate);
 ~~~
 
-Nếu nhiều thread cùng gọi trySet(), chỉ một lần thiết lập thành công. Tuy nhiên, các thread có thể đã cùng chạy loadConfiguration() trước khi tranh quyền set. Cách này phù hợp khi tạo candidate rẻ hoặc việc tạo dư có thể chấp nhận được.
+If multiple threads call `trySet()` concurrently, only one set succeeds. However, multiple threads may have already run `loadConfiguration()` before racing to set it. This approach is appropriate when creating the candidate is cheap or redundant creation is acceptable.
 
-Nếu candidate mở file, tạo connection hoặc giữ tài nguyên native, cần xử lý candidate thua cuộc để không rò rỉ tài nguyên.
+If the candidate opens files, creates connections, or holds native resources, the losing candidate must be cleaned up to avoid resource leaks.
 
-### setOrThrow: thiết lập ở một bước được kiểm soát
+### `setOrThrow`: Setting in a Controlled Step
 
 ~~~java
 StableValue<String> endpoint = StableValue.of();
 endpoint.setOrThrow("https://api.example.test");
 ~~~
 
-Dùng setOrThrow khi luồng khởi tạo được kiểm soát và việc thiết lập hai lần là lỗi lập trình cần phát hiện ngay.
+Use `setOrThrow` when the initialization flow is controlled and setting twice is a programming bug that should be detected immediately.
 
-### orElseSet: chỉ một supplier thành công
+### `orElseSet`: Only One Supplier Succeeds
 
 ~~~java
 StableValue<Configuration> configuration = StableValue.of();
@@ -213,15 +213,15 @@ Configuration value = configuration.orElseSet(
         Configuration::loadFromDisk);
 ~~~
 
-orElseSet phù hợp khi giá trị cần được tính lazy và supplier có thể tốn kém. Khi nhiều thread gọi đồng thời, chỉ một supplier có thể hoàn tất thành công để thiết lập nội dung; các thread còn lại chờ và nhận cùng giá trị.
+`orElseSet` is suitable when the value needs to be computed lazily and the supplier may be expensive. When multiple threads call concurrently, only one supplier can complete successfully to set the contents; the remaining threads wait and receive the same value.
 
-Nếu supplier ném unchecked exception, exception được truyền lại cho caller và holder vẫn chưa được thiết lập. Một lần gọi sau có thể thử tính lại. Đây là một điểm khác biệt quan trọng so với LazyConstant ở các JDK sau.
+If the supplier throws an unchecked exception, the exception is propagated to the caller and the holder remains unset. A subsequent call can retry the computation. This is an important difference compared to `LazyConstant` in later JDKs.
 
-## 8. Tính an toàn đa luồng và happens-before
+## 8. Multithreaded Safety and Happens-Before
 
-StableValue được thiết kế để nhiều thread có thể cùng đọc hoặc tranh quyền thiết lập mà không cần ứng dụng tự đồng bộ mọi lần truy cập.
+`StableValue` is designed so that multiple threads can read concurrently or race to set contents without requiring the application to synchronize every access itself.
 
-Khi một lần ghi thành công bằng trySet(), setOrThrow() hoặc orElseSet(), thao tác ghi đó **happens-before** các thao tác đọc thành công theo hợp đồng API. Nhờ đó, object được tạo trong supplier được safely published: các thread đọc nội dung sau khi thiết lập nhìn thấy trạng thái đã khởi tạo và các final field của object được công bố an toàn.
+When a write succeeds via `trySet()`, `setOrThrow()`, or `orElseSet()`, that write **happens-before** successful read operations according to the API contract. Consequently, the object created inside the supplier is safely published: threads reading the contents after it is set observe the initialized state, and the object's `final` fields are safely published.
 
 ~~~mermaid
 sequenceDiagram
@@ -230,26 +230,26 @@ sequenceDiagram
     participant T2 as Thread B
     T1->>S: orElseSet(supplier)
     T2->>S: orElseSet(otherSupplier)
-    S->>T1: Chọn một supplier để tính
-    T1->>T1: Tạo object
-    T1->>S: Thiết lập nội dung thành công
-    S-->>T1: Trả nội dung
-    S-->>T2: Đánh thức và trả cùng nội dung
+    S->>T1: Select one supplier to compute
+    T1->>T1: Create object
+    T1->>S: Set contents successfully
+    S-->>T1: Return contents
+    S-->>T2: Wake up and return the same contents
 ~~~
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Chỉ có một nội dung được thiết lập thành công.
-- Với orElseSet, supplier hoàn tất thành công được thực thi tối đa một lần, kể cả khi nhiều thread gọi đồng thời.
-- Với trySet, nhiều thread có thể tạo candidate, nhưng chỉ một candidate được lưu.
-- Thread đọc nội dung sau khi thiết lập thành công nhận được quan hệ happens-before.
-- StableValue không làm object được chứa trở thành thread-safe nếu object đó có trạng thái mutable.
+- Only one content value is successfully set.
+- With `orElseSet`, a successfully completing supplier is executed at most once, even when multiple threads call concurrently.
+- With `trySet`, multiple threads may create candidates, but only one candidate is stored.
+- Threads reading the contents after a successful set receive the happens-before relationship.
+- `StableValue` does not make the held object thread-safe if that object has mutable state.
 
-Ví dụ, nếu StableValue chứa một HashMap mutable và nhiều thread cùng sửa HashMap, ứng dụng vẫn phải đồng bộ các thao tác sửa map theo quy tắc của HashMap.
+For example, if a `StableValue` holds a mutable `HashMap` and multiple threads modify the `HashMap` concurrently, the application still must synchronize map mutations according to `HashMap`'s rules.
 
-## 9. StableValue.supplier(): lazy supplier an toàn
+## 9. `StableValue.supplier()`: A Safe Lazy Supplier
 
-Nếu không cần giữ StableValue trực tiếp, JDK 25 cung cấp factory **StableValue.supplier(...)** để tạo một Supplier có kết quả được tính khi gọi get() lần đầu:
+If you do not need to hold a `StableValue` directly, JDK 25 provides the **StableValue.supplier(...)** factory to create a `Supplier` whose result is computed on the first call to `get()`:
 
 ~~~java
 import java.util.function.Supplier;
@@ -267,15 +267,15 @@ public final class AuditLog {
 }
 ~~~
 
-Supplier trả về giữ lại kết quả đã tính. Trong môi trường nhiều thread, computing supplier chỉ được gọi thành công tối đa một lần; các thread khác chờ kết quả được thiết lập.
+The returned `Supplier` retains the computed result. In a multithreaded environment, the computing supplier is invoked successfully at most once; other threads wait for the result to be set.
 
-Nếu supplier ném exception, exception được truyền lại cho caller đầu tiên và không có nội dung nào được lưu. Lần get() sau có thể thử tính lại. Nếu supplier gọi đệ quy chính supplier đó, API ném IllegalStateException.
+If the supplier throws an exception, the exception is propagated to the first caller and no contents are stored. A subsequent `get()` call can retry the computation. If the supplier recursively invokes the same supplier, the API throws `IllegalStateException`.
 
-StableValue.supplier thích hợp cho một giá trị lazy đơn lẻ như logger, parser hoặc component. Nếu cần truy vấn trạng thái set/unset hoặc thiết lập từ nhiều nơi, giữ StableValue trực tiếp sẽ linh hoạt hơn.
+`StableValue.supplier` is well suited for a single lazy value such as a logger, parser, or component. If you need to query the set/unset state or set it from multiple places, holding `StableValue` directly is more flexible.
 
-## 10. StableValue.intFunction(): cache theo chỉ số
+## 10. `StableValue.intFunction()`: Index-Based Caching
 
-StableValue.intFunction(size, underlying) tạo một IntFunction lưu kết quả riêng cho từng input trong khoảng [0, size):
+`StableValue.intFunction(size, underlying)` creates an `IntFunction` that stores a separate result for each input in the range `[0, size)`:
 
 ~~~java
 import java.util.function.IntFunction;
@@ -291,15 +291,15 @@ public final class Powers {
 }
 ~~~
 
-Trong ví dụ, các giá trị 2^0 đến 2^5 được tính khi cần và giữ lại theo từng index. Mỗi input hợp lệ chỉ được tính thành công tối đa một lần, kể cả khi nhiều thread cùng gọi.
+In this example, the values `2^0` through `2^5` are computed on demand and retained per index. Each valid input is computed successfully at most once, even when called concurrently by multiple threads.
 
-Input ngoài phạm vi [0, size) gây IllegalArgumentException. Nếu underlying function ném exception, exception được truyền lại và giá trị cho input đó chưa được lưu; lần gọi sau có thể thử lại.
+Inputs outside `[0, size)` cause an `IllegalArgumentException`. If the underlying function throws an exception, the exception is propagated and the value for that input is not stored; a subsequent call can retry.
 
-Dạng này phù hợp với bảng tra cứu có miền input nguyên nhỏ và xác định trước, chẳng hạn bảng cấu hình theo level, mã trạng thái hoặc tham số thuật toán.
+This form fits lookup tables with a small, predetermined integer input domain, such as level-based configuration tables, status codes, or algorithm parameters.
 
-## 11. StableValue.function(): cache theo tập khóa cho trước
+## 11. `StableValue.function()`: Caching by a Predetermined Key Set
 
-Khi input không phải số nguyên liên tiếp, dùng StableValue.function(inputs, underlying):
+When inputs are not contiguous integers, use `StableValue.function(inputs, underlying)`:
 
 ~~~java
 import java.util.Set;
@@ -321,15 +321,15 @@ public final class LogTable {
 }
 ~~~
 
-Function chỉ chấp nhận các input nằm trong tập KEYS. Input không thuộc tập sẽ gây IllegalArgumentException. Kết quả cho mỗi input được tính lazy và lưu sau lần tính thành công đầu tiên.
+The `Function` only accepts inputs present in `KEYS`. Inputs outside the set throw `IllegalArgumentException`. The result for each input is computed lazily and stored after the first successful computation.
 
-Dạng này hữu ích khi số khóa có thể biết trước, chẳng hạn mã sản phẩm hỗ trợ, loại định dạng, enum được ánh xạ sang metadata hoặc tập tham số cấu hình cố định.
+This form is useful when the key set is known upfront, such as supported product codes, format types, enums mapped to metadata, or a fixed set of configuration parameters.
 
-StableValue.function không phải cache tổng quát cho mọi input tùy ý. Nếu tập khóa không giới hạn hoặc thay đổi liên tục, cần dùng cache có eviction hoặc cơ chế lưu trữ phù hợp hơn.
+`StableValue.function` is not a general-purpose cache for arbitrary inputs. If the key set is unbounded or constantly changing, you need a cache with eviction or a more suitable storage mechanism.
 
-## 12. StableValue.list(): danh sách bất biến có phần tử lazy
+## 12. `StableValue.list()`: An Immutable List with Lazy Elements
 
-StableValue.list(size, mapper) tạo một List không sửa được, trong đó từng phần tử chỉ được tính khi truy cập lần đầu:
+`StableValue.list(size, mapper)` creates an unmodifiable `List` in which each element is computed only upon first access:
 
 ~~~java
 import java.util.List;
@@ -351,15 +351,15 @@ public final class RuleCatalog {
 }
 ~~~
 
-Danh sách có kích thước cố định và không hỗ trợ các thao tác sửa đổi. Mapper được gọi tối đa một lần thành công cho mỗi index. Những thread cùng truy cập một phần tử đang được tính sẽ chờ kết quả đó.
+The list has a fixed size and does not support modification operations. The mapper is invoked successfully at most once per index. Threads concurrently accessing an element currently being computed will wait for that result.
 
-Các view subList và reversed của stable list cũng giữ đặc tính lazy. List này phù hợp khi danh sách vị trí đã biết trước nhưng chi phí tạo từng phần tử có thể trì hoãn.
+The `subList` and `reversed` views of a stable list also preserve laziness. This list fits cases where the list of positions is known in advance, but the cost of creating each element can be deferred.
 
-Mapper của StableValue.list có thể trả về null theo API Java 25. Tuy vậy, với dữ liệu nghiệp vụ, nên cân nhắc dùng Optional hoặc một kiểu biểu diễn trạng thái rõ ràng để tránh null làm khó việc xử lý.
+The mapper of `StableValue.list` can return `null` according to the Java 25 API. However, for business data, consider using `Optional` or an explicit state representation to avoid making handling difficult with `null`.
 
-## 13. StableValue.map(): map có khóa cố định, value lazy
+## 13. `StableValue.map()`: A Fixed-Key Map with Lazy Values
 
-StableValue.map(keys, mapper) tạo một Map không sửa được. Tập khóa được xác định ngay khi tạo map, còn giá trị cho từng khóa được tính khi gọi get() lần đầu:
+`StableValue.map(keys, mapper)` creates an unmodifiable `Map`. The key set is fixed when creating the map, while the value for each key is computed on the first call to `get()`:
 
 ~~~java
 import java.util.Map;
@@ -383,13 +383,13 @@ public final class FormatCatalog {
 }
 ~~~
 
-Map không cho thêm hoặc xóa khóa. Mapper chỉ được gọi tối đa một lần thành công cho mỗi khóa. Các view values() và entrySet() cũng giữ tính chất stable theo API.
+The map does not allow adding or removing keys. The mapper is invoked successfully at most once per key. The `values()` and `entrySet()` views also retain stability according to the API.
 
-Dạng này phù hợp với registry có tập khóa xác định nhưng value khởi tạo tốn kém, ví dụ formatter, strategy, adapter hoặc metadata theo loại giao thức.
+This form fits registries with a known key set whose values are expensive to initialize, such as formatters, strategies, adapters, or protocol-specific metadata.
 
-## 14. Ghép nhiều StableValue thành đồ thị phụ thuộc
+## 14. Composing Multiple `StableValue`s into a Dependency Graph
 
-Một stable value có thể phụ thuộc vào stable value khác. Điều này giúp chia nhỏ việc khởi tạo component theo dependency:
+One stable value can depend on another stable value. This helps break down component initialization by dependency:
 
 ~~~java
 import java.lang.StableValue;
@@ -409,7 +409,7 @@ public final class Components {
 }
 ~~~
 
-Khi database() được gọi, cấu hình database được tạo trước nếu chưa có, sau đó DatabaseClient được tạo và lưu lại. Những lần gọi sau dùng lại cả hai giá trị.
+When `database()` is called, the database configuration is created first if not yet present, and then `DatabaseClient` is created and stored. Subsequent calls reuse both values.
 
 ~~~mermaid
 flowchart TD
@@ -417,21 +417,21 @@ flowchart TD
     B --> C["CONFIG.orElseSet"]
     C --> D["DatabaseConfig"]
     D --> E["DatabaseClient"]
-    E --> F["DATABASE đã được thiết lập"]
+    E --> F["DATABASE is now set"]
 ~~~
 
-Đồ thị phụ thuộc cần có hướng rõ ràng và không có chu trình. Nếu quá trình khởi tạo quay lại cùng stable value đang được tính, API có thể ném IllegalStateException. Hãy kiểm tra vòng phụ thuộc giữa component trước khi dùng lazy holder cho dependency graph phức tạp.
+The dependency graph needs a clear direction and no cycles. If initialization loops back to the same stable value currently being computed, the API may throw `IllegalStateException`. Check for circular dependencies between components before using lazy holders for a complex dependency graph.
 
-## 15. Stable Values và constant folding
+## 15. Stable Values and Constant Folding
 
-Lợi ích hiệu năng quan trọng của Stable Values là khả năng cho JVM biết nội dung sau khi set sẽ không đổi. Nếu holder được tham chiếu qua một đường dẫn ổn định, chẳng hạn static final field, JVM có thể:
+An important performance benefit of Stable Values is their ability to inform the JVM that the contents will not change once set. If the holder is referenced along a stable path, such as a `static final` field, the JVM can:
 
-- Ghi nhớ nội dung đã quan sát.
-- Loại bỏ các lần đọc holder không cần thiết.
-- Constant-fold một số biểu thức phụ thuộc vào stable value.
-- Tối ưu tiếp các phép tính hoặc nhánh điều kiện dựa trên kết quả đó.
+- Remember the observed contents.
+- Eliminate redundant reads of the holder.
+- Constant-fold certain expressions that depend on the stable value.
+- Further optimize calculations or conditional branches based on that result.
 
-Ví dụ:
+Example:
 
 ~~~java
 private static final StableValue<Integer> LIMIT =
@@ -442,33 +442,33 @@ static int limit() {
 }
 ~~~
 
-Sau khi LIMIT được thiết lập, JVM **có thể** tối ưu các lần đọc về sau. Đây là cơ hội tối ưu hóa, không phải lời hứa rằng compiler sẽ luôn thay mọi lần đọc bằng một hằng số trong mọi bản build hoặc mọi workload.
+After `LIMIT` is set, the JVM **can** optimize subsequent reads. This is an optimization opportunity, not a promise that the compiler will always replace every read with a constant in every build or every workload.
 
-StableValue cũng không phải compile-time constant theo nghĩa hằng số primitive/String được khai báo bằng static final và constant expression. Giá trị chỉ được xác định ở runtime; JIT có thể tối ưu sau khi quan sát được trạng thái đã set.
+`StableValue` is also not a compile-time constant in the sense of primitive/String constants declared with `static final` and a constant expression. The value is only determined at runtime; the JIT can optimize after observing the set state.
 
-Để đánh giá hiệu năng, cần đo:
+To evaluate performance, you must measure:
 
-- Thời gian khởi động trước khi dùng component.
-- Độ trễ lần truy cập đầu tiên, khi supplier thực sự chạy.
-- Độ trễ các lần truy cập tiếp theo.
-- Throughput dưới nhiều thread.
-- Allocation và memory footprint của object được giữ lại.
+- Startup time before the component is used.
+- First-access latency, when the supplier actually runs.
+- Latency of subsequent accesses.
+- Throughput under multiple threads.
+- Allocation and memory footprint of the retained object.
 
-Đừng chỉ đo lần truy cập thứ hai rồi kết luận toàn bộ ứng dụng nhanh hơn. Chi phí khởi tạo vẫn tồn tại, chỉ được chuyển sang thời điểm sử dụng đầu tiên.
+Do not measure only the second access and conclude the entire application is faster. The initialization cost still exists; it is merely shifted to first use.
 
-## 16. StableValue khác các cách lazy initialization truyền thống
+## 16. How `StableValue` Differs from Traditional Lazy Initialization Approaches
 
-| Cách triển khai | Khởi tạo trễ | Thread-safe | Giá trị không đổi sau khi set | JVM có thể tối ưu như stable constant |
+| Implementation Approach | Lazy Initialization | Thread-Safe | Value Unchanged After Set | JVM Can Optimize as Stable Constant |
 | --- | --- | --- | --- | --- |
-| Eager final field | Không | Có sau constructor | Có | Có thể |
-| synchronized getter | Có | Có nếu mọi truy cập đi qua getter | Theo thiết kế ứng dụng | Không có bảo đảm stable-value semantics |
-| Double-checked locking | Có | Có nếu dùng volatile đúng cách | Theo thiết kế ứng dụng | Không có bảo đảm stable-value semantics |
-| Initialization-on-demand holder idiom | Có, cho static state | Có nhờ class initialization | Có nếu field final | Có thể tối ưu final field |
-| JDK 25 StableValue | Có | Có theo hợp đồng API | Có với nội dung holder | JVM có thể constant-fold sau khi set |
+| Eager `final` field | No | Yes after constructor | Yes | Possible |
+| `synchronized` getter | Yes | Yes if all accesses go through getter | By application design | No guarantee of stable-value semantics |
+| Double-checked locking | Yes | Yes if `volatile` is used properly | By application design | No guarantee of stable-value semantics |
+| Initialization-on-demand holder idiom | Yes, for static state | Yes via class initialization | Yes if field is `final` | Can optimize `final` field |
+| JDK 25 `StableValue` | Yes | Yes by API contract | Yes for holder contents | JVM can constant-fold after set |
 
-### Khi nào vẫn nên dùng holder idiom?
+### When Should You Still Use the Holder Idiom?
 
-Nếu cần khởi tạo một static singleton và không cần khởi tạo theo instance hoặc theo một nhánh logic phức tạp, initialization-on-demand holder idiom vẫn là một cách đơn giản, ổn định và không cần preview:
+If you need to initialize a static singleton and do not need per-instance initialization or complex branching logic, the initialization-on-demand holder idiom remains a simple, stable approach that does not require preview:
 
 ~~~java
 public final class GlobalParser {
@@ -484,30 +484,30 @@ public final class GlobalParser {
 }
 ~~~
 
-StableValue hữu ích khi muốn biểu diễn rõ một giá trị chưa được set nhưng sẽ bất biến sau khi set, đặc biệt khi giá trị nằm trong một object instance hoặc trong một dependency graph. Vì API JDK 25 còn preview, lựa chọn thay thế ổn định vẫn có giá trị với thư viện hoặc hệ thống cần tương thích lâu dài.
+`StableValue` is useful when you want to explicitly represent a value that is not yet set but will be immutable once set, especially when the value resides inside an object instance or a dependency graph. Because the JDK 25 API is still in preview, stable alternatives remain valuable for libraries or systems requiring long-term compatibility.
 
-## 17. Xử lý lỗi, thử lại và phụ thuộc vòng
+## 17. Error Handling, Retries, and Circular Dependencies
 
-Trong JDK 25, nếu supplier của orElseSet ném unchecked exception:
+In JDK 25, if the supplier passed to `orElseSet` throws an unchecked exception:
 
-1. Exception được truyền lại cho caller đang thực hiện tính.
-2. StableValue vẫn ở trạng thái unset.
-3. Lần gọi sau có thể thử chạy supplier lại.
+1. The exception is propagated to the caller performing the computation.
+2. The `StableValue` remains in the unset state.
+3. A subsequent call can retry running the supplier.
 
-Điều này khác với LazyConstant trong JDK 26 trở lên: nếu computing function ném unchecked exception, lazy constant chuyển sang error state; những lần get() sau ném NoSuchElementException và không gọi computing function lại.
+This differs from `LazyConstant` in JDK 26 and above: if the computing function throws an unchecked exception, the lazy constant transitions to an error state; subsequent `get()` calls throw `NoSuchElementException` and do not invoke the computing function again.
 
-| Tình huống | StableValue JDK 25 | LazyConstant JDK 26+ |
+| Scenario | JDK 25 `StableValue` | JDK 26+ `LazyConstant` |
 | --- | --- | --- |
-| Tính thành công | Lưu giá trị và dùng lại. | Lưu giá trị và dùng lại. |
-| Hai thread cùng khởi tạo | Chỉ một supplier hoàn tất thành công để set; thread khác chờ. | Chỉ một computing function được chọn; thread khác chờ. |
-| Supplier ném unchecked exception | Exception được truyền lại; holder chưa set, lần gọi sau có thể thử lại. | Chuyển sang error state; lần get sau ném NoSuchElementException. |
-| Kết quả null | StableValue API JDK 25 có thể biểu diễn nội dung null; dùng isSet() để phân biệt trạng thái. | LazyConstant không cho phép null; get() thất bại nếu computing function trả null. |
+| Computation succeeds | Stores the value and reuses it. | Stores the value and reuses it. |
+| Two threads initialize concurrently | Only one supplier completes successfully to set it; the other waits. | Only one computing function is chosen; the other waits. |
+| Supplier throws unchecked exception | Exception is propagated; holder stays unset, and subsequent calls can retry. | Transitions to error state; subsequent `get()` calls throw `NoSuchElementException`. |
+| `null` result | The JDK 25 `StableValue` API can represent `null` contents; use `isSet()` to distinguish states. | `LazyConstant` does not allow `null`; `get()` fails if the computing function returns `null`. |
 
-Vì semantics lỗi đã thay đổi, khi chuyển source từ JDK 25 sang JDK 26+, hãy kiểm tra lại cách ứng dụng xử lý lỗi khởi tạo. Nếu supplier có thể thất bại tạm thời do mạng hoặc cấu hình chưa sẵn sàng, hành vi retry của JDK 25 và error state của LazyConstant có thể dẫn tới kết quả vận hành khác nhau.
+Because the error semantics changed, when migrating source code from JDK 25 to JDK 26+, recheck how the application handles initialization failures. If a supplier can fail transiently due to networking or unready configuration, JDK 25's retry behavior and `LazyConstant`'s error state can lead to different operational outcomes.
 
-### Tránh khởi tạo đệ quy
+### Avoid Recursive Initialization
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 private static final StableValue<String> VALUE = StableValue.of();
@@ -517,41 +517,41 @@ static String value() {
 }
 ~~~
 
-Supplier gọi lại chính accessor đang khởi tạo cùng holder. Trường hợp này có thể ném IllegalStateException. Tương tự, hai stable values phụ thuộc vòng tròn vào nhau cũng có thể thất bại khi khởi tạo.
+The supplier calls back into the very accessor initializing the same holder. This case can throw `IllegalStateException`. Similarly, two stable values with a circular dependency on each other can also fail during initialization.
 
-## 18. Các giới hạn cần biết trước khi áp dụng
+## 18. Limitations to Know Before Adopting
 
-### Nội dung không thể bị gỡ bỏ
+### Contents Cannot Be Removed
 
-StableValue không có thao tác unset hoặc clear. Khi holder đã được thiết lập, nó giữ tham chiếu mạnh tới nội dung. Nếu holder còn reachable trong thời gian dài, nội dung cũng còn reachable. Dùng StableValue cho cache vô hạn hoặc object gắn với request có thể giữ bộ nhớ lâu hơn dự kiến.
+`StableValue` has no `unset` or `clear` operation. Once the holder is set, it holds a strong reference to its contents. If the holder remains reachable for a long time, the contents remain reachable as well. Using `StableValue` for an unbounded cache or request-bound objects can retain memory longer than expected.
 
-### Holder ổn định không làm object mutable thành immutable
+### A Stable Holder Does Not Make Mutable Objects Immutable
 
-Nếu StableValue giữ một object mutable, reference không thay đổi nhưng trạng thái bên trong object vẫn có thể đổi. Muốn dữ liệu bất biến, hãy dùng immutable object hoặc bảo vệ trạng thái mutable theo quy tắc đồng bộ riêng.
+If a `StableValue` holds a mutable object, the reference does not change, but the object's internal state can still change. To keep data immutable, use immutable objects or protect mutable state with dedicated synchronization rules.
 
-### Array reference không đồng nghĩa từng phần tử là stable
+### An Array Reference Does Not Mean Individual Elements Are Stable
 
-Nếu StableValue giữ một array, JVM chỉ có thể xem reference tới array là stable; không suy ra từng phần tử trong array cũng bất biến. Nếu cần các phần tử được tính và giữ ổn định riêng theo index, cân nhắc StableValue.list hoặc StableValue.intFunction.
+If a `StableValue` holds an array, the JVM can only treat the reference to the array as stable; it does not infer that individual elements inside the array are also immutable. If you need elements computed and held stably per index, consider `StableValue.list` or `StableValue.intFunction`.
 
-### Không Serializable
+### Not `Serializable`
 
-StableValue, stable functions và stable collections của JDK 25 không triển khai Serializable. Không dùng chúng làm dữ liệu trực tiếp cần serialize hoặc truyền qua cơ chế persistence Java serialization.
+JDK 25's `StableValue`, stable functions, and stable collections do not implement `Serializable`. Do not use them directly as data that needs to be serialized or passed through Java serialization persistence mechanisms.
 
-### Tránh synchronized trực tiếp trên StableValue
+### Avoid `synchronized` Directly on `StableValue`
 
-Implementation của StableValue được phép đồng bộ trên chính đối tượng holder. Vì vậy không nên dùng holder làm monitor:
+The implementation of `StableValue` is permitted to synchronize on the holder object itself. Therefore, you should not use the holder as a monitor:
 
 ~~~java
 synchronized (stableValue) {
-    // Không nên khóa trực tiếp trên StableValue
+    // Do not lock directly on StableValue
 }
 ~~~
 
-Việc khóa cùng monitor có thể dẫn đến deadlock nếu implementation cũng cần monitor đó trong quá trình set/get.
+Locking on the same monitor can lead to deadlocks if the implementation also needs that monitor during `set`/`get`.
 
-## 19. Ví dụ tổng hợp: lazy component và bảng tra cứu
+## 19. Comprehensive Example: Lazy Component and Lookup Table
 
-Ví dụ dưới đây kết hợp StableValue, stable supplier và stable list:
+The example below combines `StableValue`, a stable supplier, and a stable list:
 
 ~~~java
 import java.lang.StableValue;
@@ -592,51 +592,51 @@ public final class StableValueDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 25:
+Compile and run on JDK 25:
 
 ~~~bash
 javac --enable-preview --release 25 StableValueDemo.java
 java --enable-preview StableValueDemo
 ~~~
 
-Quan sát:
+Observations:
 
-- LOGGER chỉ tạo Logger khi lần đầu gọi get().
-- SETTINGS chỉ load Settings khi gọi settings().
-- LABELS chỉ tính phần tử tại index 2 khi get(2) được gọi lần đầu.
-- Lần get(2) tiếp theo nhận giá trị đã lưu.
+- `LOGGER` only creates the `Logger` on the first call to `get()`.
+- `SETTINGS` only loads `Settings` when `settings()` is called.
+- `LABELS` only computes the element at index `2` when `get(2)` is called for the first time.
+- The subsequent `get(2)` call receives the stored value.
 
-Ví dụ nhằm minh họa API và cần được chạy bằng JDK 25. Trong ứng dụng thực tế, thay Settings.load() bằng nguồn cấu hình có xử lý lỗi, timeout và chính sách retry rõ ràng.
+This example is meant to illustrate the API and must be run with JDK 25. In real applications, replace `Settings.load()` with a configuration source that has explicit error handling, timeouts, and a retry policy.
 
-## 20. Kiểm thử tính an toàn và hiệu năng
+## 20. Testing Safety and Performance
 
-Không nên chỉ kiểm tra rằng supplier được gọi một lần trong một thread. Hãy kiểm tra cả cạnh tranh đa luồng và trường hợp supplier thất bại.
+Do not only test that the supplier is called once on a single thread. Test both multithreaded contention and supplier failure scenarios.
 
-### Kiểm thử khởi tạo đồng thời
+### Testing Concurrent Initialization
 
-1. Tạo một StableValue chưa set.
-2. Khởi chạy nhiều thread cùng gọi orElseSet với supplier tăng AtomicInteger.
-3. Đợi tất cả thread hoàn tất.
-4. Xác nhận mọi thread nhận cùng object reference.
-5. Xác nhận supplier hoàn tất thành công đúng một lần.
+1. Create an unset `StableValue`.
+2. Launch multiple threads concurrently calling `orElseSet` with a supplier that increments an `AtomicInteger`.
+3. Wait for all threads to finish.
+4. Assert that every thread receives the same object reference.
+5. Assert that the supplier completes successfully exactly once.
 
-### Kiểm thử supplier thất bại
+### Testing Supplier Failure
 
-1. Cho supplier ném exception trong lần gọi đầu.
-2. Xác nhận exception được truyền lại và isSet() vẫn false.
-3. Gọi lại orElseSet bằng supplier có thể thành công.
-4. Xác nhận holder được set sau lần thành công.
-5. So sánh hành vi này với LazyConstant trên JDK mới hơn.
+1. Have the supplier throw an exception on the first call.
+2. Assert that the exception is propagated and `isSet()` remains `false`.
+3. Call `orElseSet` again with a supplier that can succeed.
+4. Assert that the holder is set after the successful attempt.
+5. Compare this behavior with `LazyConstant` on newer JDKs.
 
-### Kiểm thử hiệu năng
+### Testing Performance
 
-So sánh ba cách triển khai: eager final, synchronized lazy getter và StableValue. Dùng cùng workload và cùng JDK build; đo startup, lần truy cập đầu tiên, các lần đọc tiếp theo, throughput nhiều thread và allocation. Nếu cần benchmark microbenchmark, dùng JMH với warm-up và fork phù hợp.
+Compare three implementations: eager `final`, `synchronized` lazy getter, and `StableValue`. Use the same workload and the same JDK build; measure startup, first access, subsequent reads, multithreaded throughput, and allocation. If you need a microbenchmark, use JMH with appropriate warmup and forks.
 
-Stable Values được thiết kế để mở ra cơ hội constant folding, nhưng kết quả phụ thuộc JIT, vị trí holder, workload và mức độ ổn định của dữ liệu. Không khẳng định nhanh hơn chỉ dựa trên một lần chạy hoặc một con số latency.
+Stable Values are designed to open up constant-folding opportunities, but results depend on the JIT, holder placement, workload, and data stability. Do not claim it is faster based on a single run or a single latency number.
 
-## 21. Hướng dẫn chuyển từ StableValue sang LazyConstant
+## 21. Guide to Migrating from `StableValue` to `LazyConstant`
 
-Từ JDK 26, API được đổi tên từ StableValue thành LazyConstant và cách sử dụng holder đơn lẻ chuyển sang mô hình Supplier:
+From JDK 26, the API was renamed from `StableValue` to `LazyConstant`, and single-holder usage shifted to a `Supplier` model:
 
 ~~~java
 // JDK 25 — JEP 502
@@ -657,85 +657,85 @@ Logger logger() {
 }
 ~~~
 
-Các stable collection của JDK 25 như StableValue.list/map/function/intFunction cũng được tái tổ chức trong các release sau thành các factory lazy tương ứng trên collection APIs, chẳng hạn List.ofLazy và Map.ofLazy; JDK 27 bổ sung Set.ofLazy. Không giả định các static factory cũ còn tồn tại trong java.lang.StableValue sau khi nâng JDK.
+JDK 25's stable collections such as `StableValue.list/map/function/intFunction` were also reorganized in subsequent releases into corresponding lazy factories on collection APIs, such as `List.ofLazy` and `Map.ofLazy`; JDK 27 added `Set.ofLazy`. Do not assume the old static factories still exist in `java.lang.StableValue` after upgrading the JDK.
 
-Checklist chuyển đổi:
+Migration checklist:
 
-1. Xác định source đang dùng JDK 25 StableValue hay LazyConstant ở release mới.
-2. Đổi type và factory theo API đích; không chỉ thay tên import.
-3. Rà soát hành vi supplier exception: JDK 25 cho phép thử lại sau khi supplier ném exception, còn LazyConstant chuyển sang error state.
-4. Rà soát null: LazyConstant không nhận nội dung null; dùng Optional nếu cần biểu diễn thiếu giá trị.
-5. Chuyển stable list/map/function sang các lazy collection/function API tương ứng của release đích.
-6. Biên dịch và chạy lại test concurrency, retry, memory retention và hiệu năng trên JDK mục tiêu.
+1. Identify whether the source uses JDK 25 `StableValue` or `LazyConstant` in a newer release.
+2. Update types and factories according to the target API; do not merely rename imports.
+3. Review supplier exception behavior: JDK 25 allows retrying after the supplier throws an exception, whereas `LazyConstant` transitions to an error state.
+4. Review `null`: `LazyConstant` does not accept `null` contents; use `Optional` if you need to represent an absent value.
+5. Migrate stable list/map/function to the corresponding lazy collection/function APIs of the target release.
+6. Recompile and rerun concurrency, retry, memory retention, and performance tests on the target JDK.
 
-## 22. Bài tập thực hành
+## 22. Hands-on Exercises
 
-### Bài A — Lazy Logger
+### Exercise A — Lazy Logger
 
-Tạo class có StableValue<Logger>. Khởi tạo Logger trong orElseSet và gọi accessor từ nhiều thread.
+Create a class with a `StableValue<Logger>`. Initialize the `Logger` inside `orElseSet` and invoke the accessor from multiple threads.
 
-**Đạt:** giải thích được vì sao chỉ một supplier hoàn tất thành công và các thread nhận cùng Logger.
+**Pass criteria:** able to explain why only one supplier completes successfully and all threads receive the same `Logger`.
 
-### Bài B — So sánh trySet và orElseSet
+### Exercise B — Comparing `trySet` and `orElseSet`
 
-Cho nhiều thread tạo các Configuration candidate rồi gọi trySet. Đếm số candidate được tạo và số candidate được lưu. Sau đó lặp lại bằng orElseSet.
+Have multiple threads create `Configuration` candidates and call `trySet`. Count how many candidates are created and how many are stored. Then repeat using `orElseSet`.
 
-**Đạt:** phân biệt số lần tạo candidate với số lần thiết lập thành công.
+**Pass criteria:** distinguish between the number of candidate creations and the number of successful sets.
 
-### Bài C — Stable int function
+### Exercise C — Stable Int Function
 
-Tạo bảng bình phương hoặc lũy thừa cho một miền index cố định bằng StableValue.intFunction. Thử input trong và ngoài phạm vi.
+Create a table of squares or powers for a fixed index domain using `StableValue.intFunction`. Test inputs inside and outside the range.
 
-**Đạt:** giải thích được cache theo input và IllegalArgumentException khi input vượt miền.
+**Pass criteria:** able to explain per-input caching and `IllegalArgumentException` for out-of-range inputs.
 
-### Bài D — Stable map
+### Exercise D — Stable Map
 
-Tạo map formatter cho một tập key cố định. Chỉ load formatter khi gọi get(key); xác nhận lần gọi tiếp theo dùng lại value.
+Create a formatter map for a fixed set of keys. Load a formatter only when `get(key)` is called; verify that subsequent calls reuse the value.
 
-**Đạt:** hiểu map không sửa được, tập key cố định và mapper chạy tối đa một lần thành công trên mỗi key.
+**Pass criteria:** understand that the map is unmodifiable, the key set is fixed, and the mapper runs successfully at most once per key.
 
-### Bài E — Supplier thất bại rồi thử lại
+### Exercise E — Supplier Fails Then Retries
 
-Viết supplier thất bại lần đầu và thành công lần hai. Kiểm tra isSet() và số lần gọi supplier trong JDK 25.
+Write a supplier that fails on the first call and succeeds on the second call. Check `isSet()` and the supplier invocation count in JDK 25.
 
-**Đạt:** giải thích được exception không làm StableValue chuyển sang error state cố định trong API JDK 25.
+**Pass criteria:** able to explain that an exception does not put `StableValue` into a permanent error state in the JDK 25 API.
 
-### Bài F — Nâng cấp JDK
+### Exercise F — JDK Upgrade
 
-Chuyển ví dụ StableValue sang LazyConstant của JDK 26/27. Thử lại trường hợp supplier ném exception và so sánh kết quả.
+Migrate a `StableValue` example to `LazyConstant` on JDK 26/27. Retry the case where the supplier throws an exception and compare the results.
 
-**Đạt:** chỉ ra được thay đổi tên API, package/type và failure semantics giữa các release.
+**Pass criteria:** point out changes in API name, package/type, and failure semantics across releases.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. StableValue khác final field ở thời điểm khởi tạo như thế nào?
-2. JEP nào giới thiệu Stable Values trong Java 25?
-3. Vì sao Stable Values là preview API trong JDK 25?
-4. trySet khác orElseSet ở số lần supplier có thể chạy như thế nào?
-5. happens-before của StableValue giúp bảo đảm điều gì?
-6. StableValue.supplier khác một Supplier thông thường như thế nào?
-7. StableValue.intFunction giới hạn miền input ra sao?
-8. StableValue.list và StableValue.map lưu kết quả theo đơn vị nào?
-9. Vì sao StableValue không tự làm object mutable trở thành immutable?
-10. Constant folding có phải bảo đảm hiệu năng của API không?
-11. Vì sao không nên synchronize trực tiếp trên StableValue?
-12. Điều gì xảy ra nếu supplier ném unchecked exception trong JDK 25?
-13. StableValue khác LazyConstant ở JDK 26+ như thế nào?
-14. Tại sao không thể dùng class file preview Java 25 nguyên trạng trên JDK 26?
+1. How does `StableValue` differ from a `final` field in terms of initialization timing?
+2. Which JEP introduced Stable Values in Java 25?
+3. Why are Stable Values a preview API in JDK 25?
+4. How does `trySet` differ from `orElseSet` regarding how many times the supplier/computation may run?
+5. What does `StableValue`'s happens-before guarantee ensure?
+6. How does `StableValue.supplier` differ from a regular `Supplier`?
+7. How does `StableValue.intFunction` restrict its input domain?
+8. At what granularity do `StableValue.list` and `StableValue.map` store results?
+9. Why does `StableValue` not automatically make a mutable object immutable?
+10. Is constant folding a performance guarantee of the API?
+11. Why should you not synchronize directly on a `StableValue`?
+12. What happens if a supplier throws an unchecked exception in JDK 25?
+13. How does `StableValue` differ from `LazyConstant` in JDK 26+?
+14. Why can't Java 25 preview class files be used as-is on JDK 26?
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [JEP 502 — Stable Values (Preview)](https://openjdk.org/jeps/502): mục tiêu và thiết kế Stable Values trong Java 25.
-- [StableValue — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StableValue.html): toàn bộ API, stable supplier/function/collection, thread safety và performance notes.
-- [Stable Values — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/lazy-constants.html): bài toán lazy initialization, ví dụ StableValue và constant folding.
-- [Preview Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): cách biên dịch và chạy preview API.
-- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): đổi tên và API tiếp nối trong JDK 26.
-- [LazyConstant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): API LazyConstant và semantics khởi tạo/lỗi.
-- [Lazy Constants — Java 27 Core Libraries Guide](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html): cách dùng LazyConstant, lazy collections và constant folding.
-- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): thay đổi ở JDK 27.
-- [JEP 547 — Lazy Constants (Fourth Preview)](https://openjdk.org/jeps/547): trạng thái preview tiếp theo được nhắm tới JDK 28.
-- [Inside Java — JEP targeted to JDK 28: 547 Lazy Constants](https://inside.java/2026/11/20/jep547-target-jdk28/): thông báo JEP 547 được nhắm tới JDK 28.
+- [JEP 502 — Stable Values (Preview)](https://openjdk.org/jeps/502): goals and design of Stable Values in Java 25.
+- [StableValue — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StableValue.html): full API, stable supplier/function/collection, thread safety, and performance notes.
+- [Stable Values — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/lazy-constants.html): the lazy initialization problem, `StableValue` examples, and constant folding.
+- [Preview Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): how to compile and run preview APIs.
+- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): renaming and follow-up API in JDK 26.
+- [LazyConstant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): `LazyConstant` API and initialization/error semantics.
+- [Lazy Constants — Java 27 Core Libraries Guide](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html): using `LazyConstant`, lazy collections, and constant folding.
+- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): changes in JDK 27.
+- [JEP 547 — Lazy Constants (Fourth Preview)](https://openjdk.org/jeps/547): follow-up preview status targeted to JDK 28.
+- [Inside Java — JEP targeted to JDK 28: 547 Lazy Constants](https://inside.java/2026/11/20/jep547-target-jdk28/): announcement of JEP 547 targeted to JDK 28.
 
-**Ghi chú tính hiện hành:** Stable Values trong JDK 25 là preview lần đầu, được cung cấp qua java.lang.StableValue và yêu cầu --enable-preview. Từ JDK 26, tên tính năng chuyển thành Lazy Constants và API thay đổi; JDK 27 tiếp tục preview lần ba, còn JDK 28 được nhắm tới preview lần bốn. Tại ngày 27/11/2026, chưa có bản GA nào biến API này thành tính năng final. Hãy dùng tài liệu và chữ ký API đúng release thay vì trộn StableValue của JDK 25 với LazyConstant của JDK mới hơn.
+**Currency Note:** Stable Values in JDK 25 is a first preview, provided via `java.lang.StableValue` and requiring `--enable-preview`. Starting in JDK 26, the feature name changed to Lazy Constants and the API changed; JDK 27 continues the third preview, while JDK 28 is targeted for the fourth preview. As of November 27, 2026, no GA release has finalized this API. Use documentation and API signatures matching your exact release rather than mixing JDK 25's `StableValue` with `LazyConstant` from newer JDKs.
 
-**Kết quả cần nộp:** chương trình Java 25 minh họa StableValue, stable supplier, ít nhất một stable function hoặc collection, bài kiểm thử đa luồng, bài kiểm thử supplier thất bại/thử lại, lệnh biên dịch/chạy preview và bảng đối chiếu JDK 25/26/27/28. Kết quả cần cho thấy bạn hiểu mục đích, giới hạn và trạng thái preview của Stable Values trong Java 25.
+**Deliverables:** a Java 25 program demonstrating `StableValue`, a stable supplier, at least one stable function or collection, a multithreaded test, a supplier failure/retry test, preview compile/run commands, and a JDK 25/26/27/28 comparison table. The deliverables must demonstrate that you understand the purpose, limitations, and preview status of Stable Values in Java 25.

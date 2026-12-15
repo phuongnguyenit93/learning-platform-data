@@ -1,46 +1,46 @@
-# Đồng bộ JDK biên dịch, JDK kiểm thử và JDK chạy trong pipeline
+# Synchronizing Compile JDK, Test JDK, and Runtime JDK in the Pipeline
 
-> **Chương:** Build và triển khai
+> **Chapter:** Build and Deployment
 >
-> **Phạm vi:** Xây dựng pipeline cho ứng dụng Java 25, kiểm soát JDK dùng để biên dịch, chạy test và triển khai production. Bài tập trung vào Java toolchain, --release 25, Maven/Gradle, CI image, runtime verification và các cờ bổ sung khi ứng dụng chủ động dùng preview/incubator API.
+> **Scope:** Building a pipeline for Java 25 applications, controlling the JDK used for compilation, running tests, and production deployment. This lesson focuses on Java toolchains, --release 25, Maven/Gradle, CI images, runtime verification, and additional flags when an application intentionally uses preview or incubator APIs.
 
-## 1. Vì sao phải đồng bộ JDK ở cả ba giai đoạn?
+## 1. Why synchronize the JDK across all three stages?
 
-Một pipeline Java có ít nhất ba môi trường thực thi:
+A Java pipeline has at least three execution environments:
 
-1. **Compile JDK:** cung cấp javac, annotation processors và API được nhìn thấy lúc biên dịch.
-2. **Test JDK:** JVM chạy unit test, integration test, test framework, agent và tiến trình phụ.
-3. **Runtime JDK:** JVM chạy artifact trên máy chủ, container hoặc custom runtime image.
+1. **Compile JDK:** provides javac, annotation processors, and the APIs visible at compile time.
+2. **Test JDK:** the JVM that runs unit tests, integration tests, test frameworks, agents, and child processes.
+3. **Runtime JDK:** the JVM that runs the artifact on a server, container, or custom runtime image.
 
-Ngoài ba môi trường đó, Maven hoặc Gradle cũng chạy trên một JVM riêng. JVM của build tool/daemon có thể khác toolchain biên dịch và test nếu dự án chủ động cấu hình.
+Beyond these three environments, Maven or Gradle also runs on its own JVM. The build tool/daemon JVM may differ from the compile and test toolchains if the project explicitly configures it.
 
-Nếu các giai đoạn không được kiểm soát, lỗi có thể chỉ xuất hiện sau deploy:
+If the stages are not controlled, errors may only surface after deployment:
 
-- Compile thành công vì compiler mới nhìn thấy API mới, nhưng production runtime không có API đó.
-- Unit test chạy trên JDK 25, còn integration test hoặc container dùng JVM khác.
-- Dependency chứa class file mới hơn runtime production.
-- Preview API được compile nhưng runtime thiếu --enable-preview.
-- Incubator module có trên máy developer nhưng không có trong runtime image.
-- Vendor, patch hoặc architecture khác nhau làm thay đổi TLS, bảo mật, GC hay native integration.
+- Compilation succeeds because the newer compiler sees a new API, but the production runtime does not have that API.
+- Unit tests run on JDK 25, while integration tests or containers use a different JVM.
+- A dependency contains class files newer than the production runtime.
+- Preview APIs are compiled, but the runtime lacks --enable-preview.
+- An incubator module is present on the developer machine, but missing from the runtime image.
+- Different vendors, patches, or architectures alter TLS, security, GC, or native integration.
 
-Với module Java 25, cần xác định JDK đích, buộc build tool chọn đúng compiler/test launcher, rồi kiểm tra image triển khai thực sự chứa runtime đã được kiểm thử.
+For a Java 25 module, you need to identify the target JDK, enforce the build tool to pick the right compiler/test launcher, and then verify that the deployment image actually contains the tested runtime.
 
-## 2. Phân biệt --release, toolchain và runtime
+## 2. Distinguishing --release, toolchain, and runtime
 
-Ba cấu hình thường bị nhầm là một:
+Three configurations are often mistaken for one another:
 
-| Cơ chế | Kiểm soát điều gì? | Không kiểm soát điều gì? |
+| Mechanism | What does it control? | What does it NOT control? |
 | --- | --- | --- |
-| javac --release 25 | Quy tắc ngôn ngữ, class file đích và tập API Java/JDK của release 25 | Không chọn JDK cài đặt nào chạy compiler; không chọn JVM test hoặc production |
-| Java toolchain 25 | Chọn JDK cung cấp compiler, test launcher hoặc Javadoc tool | Không tự pin runtime image được deploy; không thay thế kiểm tra API bằng --release |
-| Runtime image JDK 25 | JVM thực tế chạy ứng dụng | Không chứng minh artifact được compile/test bằng cùng JDK |
+| javac --release 25 | Language rules, target class file format, and the Java/JDK API set of release 25 | Does not select which installed JDK runs the compiler; does not select the test or production JVM |
+| Java toolchain 25 | Selects the JDK providing the compiler, test launcher, or Javadoc tool | Does not automatically pin the deployed runtime image; does not replace API checking via --release |
+| Runtime image JDK 25 | The actual JVM running the application | Does not prove the artifact was compiled/tested with the same JDK |
 
---release là lựa chọn hiện hành để cross-compile đúng một Java release. Nó kiểm tra API của release mục tiêu, tránh vô tình gọi API mới hơn chỉ có trong JDK đang cài. Không kết hợp --release với --source hoặc --target trong cùng lệnh.
+--release is the current standard option for cross-compiling to a specific Java release. It checks against the APIs of the target release, preventing accidental calls to newer APIs only available in the currently installed JDK. Do not combine --release with --source or --target in the same command.
 
-Toolchain xác định binary JDK nào được dùng. Runtime image lại là một đầu vào triển khai độc lập. Muốn đồng bộ, phải khai báo cả ba.
+The toolchain determines which JDK binaries are used. The runtime image is an independent deployment input. To stay synchronized, all three must be declared.
 
 ~~~text
-JDK distribution/build đã pin
+Pinned JDK distribution/build
              |
              v
        Build tool / daemon
@@ -61,18 +61,18 @@ JDK distribution/build đã pin
           smoke test / deploy
 ~~~
 
-## 3. Chọn một JDK đích có thể tái lập
+## 3. Choosing a reproducible target JDK
 
-Không chỉ ghi “dùng Java 25”. Hãy xác định:
+Do not simply write "use Java 25." Specify:
 
 - Major version: 25.
-- Vendor/distribution: ví dụ Eclipse Temurin, Oracle JDK, Amazon Corretto hoặc bản OpenJDK được tổ chức phê duyệt.
-- Patch/build: phiên bản cập nhật cụ thể đã được kiểm thử.
-- Architecture: x64 hoặc AArch64 theo môi trường triển khai.
-- Hệ điều hành và libc nếu có native dependency.
-- Build image và runtime image được pin bằng digest.
+- Vendor/distribution: e.g., Eclipse Temurin, Oracle JDK, Amazon Corretto, or an organization-approved OpenJDK build.
+- Patch/build: the specific tested update version.
+- Architecture: x64 or AArch64 matching the deployment environment.
+- Operating system and libc if there are native dependencies.
+- Build image and runtime image pinned by digest.
 
-Ví dụ metadata phát hành nội bộ:
+Example internal release metadata:
 
 ~~~text
 JAVA_MAJOR=25
@@ -83,23 +83,23 @@ BUILD_IMAGE=registry.example.com/build/jdk25@sha256:<digest>
 RUNTIME_IMAGE=registry.example.com/runtime/jre25@sha256:<digest>
 ~~~
 
-Các giá trị <...> là chỗ điền build và digest thực tế. Không dùng tag trôi nổi như latest làm bằng chứng build và production đang dùng cùng JDK.
+The `<...>` values are placeholders for the actual build and digest. Do not use floating tags like latest as proof that build and production use the same JDK.
 
-### 3.1. Pin major version khác với pin patch version
+### 3.1. Pinning major version vs. pinning patch version
 
-Toolchain thường chọn theo language version và có thể lọc thêm vendor/implementation. Yêu cầu 25 không nhất thiết khóa đúng patch build. Resolver có thể chọn một bản cập nhật khác nếu nhiều JDK cùng thỏa điều kiện.
+Toolchains typically select by language version and may additionally filter by vendor/implementation. Requesting 25 does not necessarily lock the exact patch build. The resolver may pick another update if multiple JDKs satisfy the condition.
 
-Để tái lập chính xác:
+For exact reproducibility:
 
-1. Chọn vendor và JDK update đã được phê duyệt.
-2. Pin build agent/container bằng image digest hoặc artifact nội bộ bất biến.
-3. Ghi output java --version trong log pipeline.
-4. Cập nhật build image và runtime image theo cùng một thay đổi có kiểm thử.
-5. Không để PATH của máy developer tự chọn một JDK khác.
+1. Select an approved vendor and JDK update.
+2. Pin the build agent/container by image digest or an immutable internal artifact.
+3. Record the java --version output in pipeline logs.
+4. Update the build image and runtime image together in the same tested change.
+5. Do not let a developer machine's PATH pick a different JDK automatically.
 
-## 4. Kiểm tra JDK đang thực sự được sử dụng
+## 4. Checking which JDK is actually being used
 
-Các lệnh sau giúp kiểm tra môi trường:
+The following commands help inspect the environment:
 
 ~~~bash
 java --version
@@ -107,28 +107,28 @@ javac --version
 java -XshowSettings:properties -version
 ~~~
 
-java --version cho biết JVM launcher mặc định. javac --version cho biết compiler trên PATH. -XshowSettings:properties hiển thị các thuộc tính như java.home, java.vendor, java.version, os.arch và os.name.
+java --version shows the default JVM launcher. javac --version shows the compiler on PATH. -XshowSettings:properties displays properties such as java.home, java.vendor, java.version, os.arch, and os.name.
 
-Nếu dùng Maven:
+If using Maven:
 
 ~~~bash
 ./mvnw --version
 ~~~
 
-Nếu dùng Gradle:
+If using Gradle:
 
 ~~~bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ~~~
 
-Các lệnh version cho biết JVM chạy Maven/Gradle và phiên bản build tool. Chúng **không tự chứng minh** compiler/test fork đã dùng đúng toolchain. Hãy kiểm tra log lựa chọn toolchain và JVM fork của test runner.
+Version commands show the JVM running Maven/Gradle and the build tool version. They **do not by themselves prove** that the compiler/test fork used the right toolchain. Inspect the toolchain selection logs and the test runner's JVM fork logs.
 
-## 5. Cấu hình Maven dùng JDK 25
+## 5. Configuring Maven to use JDK 25
 
-Maven có thể chạy trên một JVM và yêu cầu toolchain khác cho các plugin build. Maven Toolchains Plugin chọn JDK từ cấu hình agent rồi cung cấp cho plugin có hỗ trợ toolchain.
+Maven can run on one JVM and request a different toolchain for build plugins. The Maven Toolchains Plugin selects a JDK from the agent configuration and provides it to toolchain-aware plugins.
 
-### 5.1. Khai báo toolchain và release trong pom.xml
+### 5.1. Declaring toolchain and release in pom.xml
 
 ~~~xml
 <properties>
@@ -183,13 +183,13 @@ Maven có thể chạy trên một JVM và yêu cầu toolchain khác cho các p
 </build>
 ~~~
 
-Goal toolchain được chạy ở giai đoạn validate khi được bind như trên. Nếu không tìm được JDK phù hợp, build nên fail sớm thay vì âm thầm dùng compiler khác.
+The toolchain goal runs in the validate phase when bound as shown above. If no matching JDK is found, the build should fail early rather than silently falling back to another compiler.
 
-maven.compiler.release giới hạn ngôn ngữ, bytecode và API mục tiêu. Toolchain chọn JDK thực sự dùng cho compiler. Cần cả hai để build tái lập và tránh vô tình dùng API ngoài release 25.
+maven.compiler.release restricts the target language, bytecode, and APIs. The toolchain selects the actual JDK used for the compiler. Both are needed for reproducible builds and to prevent accidental use of APIs outside release 25.
 
-### 5.2. Khai báo JDK trên build agent
+### 5.2. Declaring JDKs on the build agent
 
-Toolchains Plugin đọc các JDK cài trên agent từ ~/.m2/toolchains.xml. Ví dụ trên Linux:
+The Toolchains Plugin reads the JDKs installed on the agent from ~/.m2/toolchains.xml. Example on Linux:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,23 +206,23 @@ Toolchains Plugin đọc các JDK cài trên agent từ ~/.m2/toolchains.xml. V�
 </toolchains>
 ~~~
 
-Đường dẫn phải trỏ tới JDK thực tế trên agent. Không commit đường dẫn máy cá nhân vào repository; CI tạo file này từ JDK đã cài trong build image hoặc dùng cơ chế discovery được phê duyệt.
+The path must point to the actual JDK on the agent. Do not commit personal machine paths to the repository; CI should generate this file from the JDK installed in the build image or use an approved discovery mechanism.
 
-Nếu cần ràng buộc vendor, thêm token vendor trong provides và yêu cầu tương ứng trong pom.xml. Giá trị vendor phải khớp metadata trong toolchains file; Maven không xác minh rằng đường dẫn jdkHome thực sự chứa đúng vendor/version được khai báo.
+If vendor constraints are needed, add a vendor token under provides and a matching requirement in pom.xml. The vendor value must match the metadata in the toolchains file; Maven does not verify that the jdkHome path actually contains the declared vendor/version.
 
-### 5.3. Đồng bộ JVM chạy test
+### 5.3. Synchronizing the test JVM
 
-Surefire chạy unit tests và Failsafe chạy integration tests. Khi Maven Toolchains Plugin đã chọn JDK chính, các phiên bản Surefire/Failsafe có hỗ trợ toolchain sẽ dùng toolchain đó làm JVM chạy test theo mặc định.
+Surefire runs unit tests and Failsafe runs integration tests. Once the Maven Toolchains Plugin has selected the primary JDK, toolchain-aware versions of Surefire/Failsafe use that toolchain as the test JVM by default.
 
-Nếu một execution cần JDK khác, có thể cấu hình jdkToolchain riêng cho plugin. Chỉ làm vậy khi có ma trận test có chủ đích, ví dụ kiểm tra tương thích trên JDK 25 và JDK 27.
+If an execution needs a different JDK, a dedicated jdkToolchain can be configured on the plugin. Only do this when you have an intentional test matrix, such as testing compatibility across JDK 25 and JDK 27.
 
-mvn --version chỉ mô tả JVM khởi chạy Maven. Hãy kiểm tra log toolchain và log JVM fork của Surefire/Failsafe để xác nhận test launcher.
+mvn --version only describes the JVM launching Maven. Inspect the toolchain logs and Surefire/Failsafe JVM fork logs to confirm the test launcher.
 
-## 6. Cấu hình Gradle dùng JDK 25
+## 6. Configuring Gradle to use JDK 25
 
-Gradle tách JVM chạy Gradle daemon khỏi Java toolchain dùng cho project. Toolchain ở project giúp các task compile, test và Javadoc dùng JDK đã chọn.
+Gradle separates the JVM running the Gradle daemon from the Java toolchain used for the project. The project toolchain ensures compile, test, and Javadoc tasks use the selected JDK.
 
-Ví dụ build.gradle.kts:
+Example build.gradle.kts:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -250,105 +250,105 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-JvmVendorSpec.ADOPTIUM là ví dụ cho tổ chức chọn Temurin. Nếu dùng vendor khác, hãy chọn vendor tương ứng hoặc bỏ điều kiện vendor khi chính sách cho phép. Pin build image vẫn cần thiết nếu muốn cố định patch/build cụ thể.
+JvmVendorSpec.ADOPTIUM is an example for an organization choosing Temurin. If using another vendor, choose the corresponding vendor or omit the vendor constraint if policy permits. Pinning the build image is still necessary if you want to lock a specific patch/build.
 
-options.release = 25 giúp compiler không dùng API mới hơn Java 25. Toolchain chọn JDK 25 cung cấp compiler và launcher. Nếu chỉ đặt options.release mà không đặt toolchain, Gradle vẫn có thể dùng compiler từ JDK khác.
+options.release = 25 prevents the compiler from using APIs newer than Java 25. The toolchain selects JDK 25 to provide the compiler and launcher. If you only set options.release without setting a toolchain, Gradle may still use a compiler from a different JDK.
 
-### 6.1. JVM chạy Gradle daemon là một lựa chọn riêng
+### 6.1. The Gradle daemon JVM is a separate choice
 
-Gradle daemon được khởi chạy bởi môi trường build, thường qua JAVA_HOME hoặc cấu hình daemon JVM. Đây không phải JavaCompiler hoặc JavaLauncher của project.
+The Gradle daemon is launched by the build environment, typically via JAVA_HOME or the daemon JVM configuration. This is not the project's JavaCompiler or JavaLauncher.
 
-Với pipeline ổn định:
+For a stable pipeline:
 
-- Dùng Gradle Wrapper để khóa phiên bản Gradle.
-- Chọn daemon JVM mà phiên bản Gradle hỗ trợ.
-- Cấu hình project toolchain JDK 25.
-- Chọn cùng JDK vendor cho compile/test nếu đó là yêu cầu phát hành.
-- Pin container/build agent để khóa patch và architecture.
+- Use Gradle Wrapper to lock the Gradle version.
+- Choose a daemon JVM supported by that Gradle version.
+- Configure the project toolchain to JDK 25.
+- Choose the same JDK vendor for compile/test if that is a release requirement.
+- Pin the container/build agent to lock the patch and architecture.
 
-Gradle Daemon JVM criteria có thể được lưu trong repository để chọn JVM chạy daemon. Không nhầm tiêu chí đó với toolchain của project.
+Gradle Daemon JVM criteria can be stored in the repository to select the JVM running the daemon. Do not confuse those criteria with the project toolchain.
 
-### 6.2. Tránh fallback âm thầm
+### 6.2. Avoiding silent fallbacks
 
-Gradle có thể tự phát hiện JDK và, nếu được cấu hình repository resolver, tự tải toolchain còn thiếu. Điều này tiện cho developer nhưng CI release cần biết chính xác JDK nào được dùng.
+Gradle can auto-detect JDKs and, if configured with a repository resolver, automatically download missing toolchains. This is convenient for developers, but release CI needs to know the exact JDK being used.
 
-- Khai báo rõ language version và vendor.
-- Chỉ cấu hình download repository được tổ chức phê duyệt.
-- Ghi lại kết quả javaToolchains.
-- Fail build nếu không tìm được toolchain đáp ứng.
-- Không dựa riêng vào JAVA_HOME hoặc cấu hình JVM của IDE.
+- Explicitly declare language version and vendor.
+- Only configure organization-approved download repositories.
+- Log the javaToolchains output.
+- Fail the build if no matching toolchain is found.
+- Do not rely solely on JAVA_HOME or the IDE's JVM configuration.
 
-## 7. --release 25 không tự chọn runtime JDK 25
+## 7. --release 25 does not automatically select the JDK 25 runtime
 
---release 25 tạo class file cho Java 25 và giới hạn API ở mức Java 25. Nó không đóng gói JVM vào JAR và không ép máy production cài JDK 25.
+--release 25 produces class files for Java 25 and restricts APIs to Java 25. It does not bundle a JVM into the JAR and does not force the production machine to have JDK 25 installed.
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --release 25 -d out src/main/java/example/App.java
 java -jar app.jar
 ~~~
 
-Lệnh thứ hai dùng java đầu tiên trên PATH. Nếu PATH trỏ tới runtime cũ hơn, ứng dụng có thể lỗi khi khởi động hoặc khi nạp class có bytecode/API không tương thích.
+The second command uses the first java on PATH. If PATH points to an older runtime, the application may fail at startup or when loading classes with incompatible bytecode/APIs.
 
-Runtime phải được khai báo riêng trong deployment manifest/container image. Build thành công không phải bằng chứng deploy thành công.
+The runtime must be declared separately in the deployment manifest/container image. A successful build is not proof of a successful deployment.
 
-### 7.1. Xác minh class file
+### 7.1. Verifying class files
 
-Có thể xem class file major version bằng javap:
+You can inspect the class file major version using javap:
 
 ~~~bash
 javap -verbose -classpath target/classes example.App
 ~~~
 
-Java 25 sử dụng class file major version 69. Kiểm tra này giúp phát hiện bytecode được tạo ở release khác, nhưng không chứng minh dependency runtime, native library, preview flag hoặc API đều tương thích.
+Java 25 uses class file major version 69. This check helps detect bytecode generated for another release, though it does not prove that runtime dependencies, native libraries, preview flags, or APIs are all compatible.
 
-## 8. Chạy test trên đúng runtime mục tiêu
+## 8. Running tests on the exact target runtime
 
-Một pipeline Java 25 nên chạy ít nhất:
+A Java 25 pipeline should run at least:
 
-| Giai đoạn | JVM yêu cầu | Mục đích |
+| Stage | Required JVM | Purpose |
 | --- | --- | --- |
-| Unit test | JDK 25 | Kiểm tra logic và thư viện trong môi trường runtime mục tiêu |
-| Integration test | JDK 25 | Kiểm tra database, HTTP client, serialization, TLS và native integration |
-| Packaging smoke test | Runtime image sẽ deploy | Kiểm tra ứng dụng khởi động từ artifact đã đóng gói |
-| Production readiness test | Runtime image đã pin | Xác nhận readiness, cấu hình và dependency lúc chạy |
+| Unit test | JDK 25 | Verify logic and libraries in the target runtime environment |
+| Integration test | JDK 25 | Verify database, HTTP client, serialization, TLS, and native integration |
+| Packaging smoke test | Runtime image to be deployed | Verify the application starts from the packaged artifact |
+| Production readiness test | Pinned runtime image | Confirm readiness, configuration, and dependencies at runtime |
 
-Không chỉ chạy test trên JVM của Gradle/Maven daemon. Test task phải dùng launcher đã chọn. Integration test cũng cần xác minh JVM của tiến trình ứng dụng do test harness khởi chạy.
+Do not just run tests on the Gradle/Maven daemon JVM. Test tasks must use the selected launcher. Integration tests also need to verify the JVM of the application process launched by the test harness.
 
-Nếu production dùng runtime image tối giản, hãy chạy smoke test trực tiếp trong image đó. Test trên JDK cài đầy đủ có thể che giấu module hoặc file hệ thống bị thiếu.
+If production uses a minimal runtime image, run smoke tests directly inside that image. Testing on a full JDK installation can mask missing modules or filesystem files.
 
-## 9. Preview API và incubator module cần đồng bộ thêm cờ
+## 9. Preview APIs and incubator modules require synchronized extra flags
 
-Java 25 có các tính năng ở nhiều trạng thái. Không phải tính năng nào cũng dùng cùng một cờ:
+Java 25 has features in different states. Not every feature uses the same flag:
 
-| Loại tính năng | Cách bật | Nơi phải cấu hình |
+| Feature type | How to enable | Where it must be configured |
 | --- | --- | --- |
-| Feature/API đã final trong JDK 25 | Không cần cờ preview riêng | Compile/test/runtime theo yêu cầu thông thường |
-| Preview feature của JDK 25 | --enable-preview | Compiler, JVM chạy test và JVM production |
-| Incubator module như Vector API | --add-modules jdk.incubator.vector | Compiler, test JVM và runtime launcher; named module khai báo requires |
+| Finalized feature/API in JDK 25 | No separate preview flag needed | Compile/test/runtime as usual |
+| Preview feature of JDK 25 | --enable-preview | Compiler, test JVM, and production JVM |
+| Incubator module such as Vector API | --add-modules jdk.incubator.vector | Compiler, test JVM, and runtime launcher; named modules declare requires |
 
-Nếu dùng preview API:
+If using a preview API:
 
 ~~~bash
 javac --release 25 --enable-preview -d out src/main/java/example/PreviewApp.java
 java --enable-preview -cp out example.PreviewApp
 ~~~
 
-Preview class file gắn với đúng release đã tạo ra nó. Mã preview biên dịch bằng JDK 25 phải chạy trên JDK 25 có bật preview; không chuyển nguyên preview artifact sang JDK 26/27 và giả định tương thích.
+Preview class files are tied to the exact release that produced them. Preview code compiled with JDK 25 must run on JDK 25 with preview enabled; do not carry preview artifacts over to JDK 26/27 and assume compatibility.
 
-Nếu dùng Vector API:
+If using the Vector API:
 
 ~~~bash
 javac --release 25 --add-modules jdk.incubator.vector -d out src/main/java/example/VectorApp.java
 java --add-modules jdk.incubator.vector -cp out example.VectorApp
 ~~~
 
-Incubator module có thể thay đổi giữa các JDK. Hãy compile, test và chạy trên đúng JDK mục tiêu; khi nâng lên JDK mới, biên dịch lại và kiểm tra API/module flags.
+Incubator modules may change between JDKs. Compile, test, and run on the exact target JDK; when upgrading to a new JDK, recompile and check API/module flags.
 
-### 9.1. Truyền flags vào Maven và Gradle
+### 9.1. Passing flags into Maven and Gradle
 
-Với Maven, cấu hình compiler arguments cho javac và JVM arguments cho test fork. Ví dụ với Vector API:
+In Maven, configure compiler arguments for javac and JVM arguments for test forks. Example with the Vector API:
 
 ~~~xml
 <plugin>
@@ -382,7 +382,7 @@ Với Maven, cấu hình compiler arguments cho javac và JVM arguments cho test
 </plugin>
 ~~~
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -396,7 +396,7 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Nếu ứng dụng còn dùng preview feature của Java 25, thêm --enable-preview cho compiler và mọi JVM chạy test/ứng dụng. Ví dụ:
+If the application also uses a Java 25 preview feature, add --enable-preview to the compiler and every JVM running tests or the application. Example:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -408,13 +408,13 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Trong production launcher, truyền các cờ tương ứng vào command line hoặc cấu hình service. Với Maven, nếu plugin khác cũng quản lý argLine (ví dụ coverage agent), hãy ghép các argument thay vì ghi đè cấu hình của plugin kia.
+In the production launcher, pass the corresponding flags on the command line or in the service configuration. In Maven, if another plugin also manages argLine (such as a coverage agent), merge the arguments rather than overwriting the other plugin's configuration.
 
-Không thêm --enable-preview hoặc --add-modules mặc định cho mọi ứng dụng. Chỉ bật cờ tương ứng với feature thực sự được dùng và truyền cờ giống nhau vào mọi JVM liên quan.
+Do not add --enable-preview or --add-modules by default for every application. Only enable the flag corresponding to the feature actually used, and pass the same flags to all relevant JVMs.
 
-## 10. Đồng bộ runtime image và container
+## 10. Synchronizing runtime image and container
 
-Một container production nên pin image chứa đúng runtime đã được test:
+A production container should pin an image containing the exact tested runtime:
 
 ~~~dockerfile
 FROM eclipse-temurin:25-jre
@@ -424,7 +424,7 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Tag minh họa trên mới khóa major line, chưa khóa patch. Pipeline phát hành nên thay bằng tag patch cụ thể và digest đã được kiểm duyệt:
+The illustrative tag above only locks the major line, not the patch. A release pipeline should replace it with a specific patch tag and approved digest:
 
 ~~~dockerfile
 FROM registry.example.com/runtime/temurin-25-jre@sha256:<approved-digest>
@@ -434,29 +434,29 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Build image và runtime image có thể dùng base image khác nhau (JDK đầy đủ và JRE), nhưng nên cùng vendor, major version, patch/build và architecture nếu mục tiêu là kiểm thử đúng môi trường deploy.
+The build image and runtime image can use different base images (full JDK vs. JRE), but should share the same vendor, major version, patch/build, and architecture if the goal is to test the exact deployment environment.
 
-Nếu runtime image dùng vendor/build khác, hãy coi đó là một cấu hình runtime mới và chạy test matrix riêng.
+If the runtime image uses a different vendor/build, treat it as a new runtime configuration and run a separate test matrix.
 
-## 11. Dùng jlink khi cần custom runtime image
+## 11. Using jlink when a custom runtime image is needed
 
-jlink tạo runtime image chứa tập module cần thiết thay vì đóng gói toàn bộ JDK. Điều này có thể giảm kích thước image và giới hạn thành phần được triển khai.
+jlink creates a runtime image containing only the required set of modules rather than bundling the entire JDK. This can reduce image size and limit the deployed components.
 
-Quy trình:
+Workflow:
 
-1. Build artifact bằng JDK 25 đã pin.
-2. Phân tích dependency module bằng jdeps.
-3. Kiểm tra module được nạp động qua reflection, service loader hoặc plugin.
-4. Tạo runtime image bằng jlink từ đúng JDK vendor/build mục tiêu.
-5. Chạy smoke test và integration test trong runtime image vừa tạo.
+1. Build the artifact with the pinned JDK 25.
+2. Analyze module dependencies using jdeps.
+3. Check modules loaded dynamically via reflection, service loaders, or plugins.
+4. Create the runtime image with jlink from the exact target JDK vendor/build.
+5. Run smoke tests and integration tests inside the newly created runtime image.
 
-Ví dụ phân tích dependency:
+Example dependency analysis:
 
 ~~~bash
 jdeps --multi-release 25 --print-module-deps target/app.jar
 ~~~
 
-Sau khi xác nhận danh sách module cần có:
+After confirming the required module list:
 
 ~~~bash
 jlink \
@@ -467,130 +467,130 @@ jlink \
   --output build/runtime
 ~~~
 
-Danh sách module trong ví dụ chỉ minh họa. Hãy thay bằng dependency thực tế và bổ sung module được nạp động. Nếu dùng Vector API hoặc module JDK khác, đưa module đó vào runtime image.
+The module list in the example is illustrative only. Replace it with actual dependencies and add dynamically loaded modules. If using the Vector API or other JDK modules, include those modules in the runtime image.
 
-Không dùng jlink từ JDK khác với runtime mục tiêu rồi cho rằng image có cùng hành vi. Tạo và kiểm tra runtime image bằng đúng JDK đã chọn cho release.
+Do not run jlink from a JDK different from the target runtime and assume the image behaves the same. Create and verify the runtime image with the exact JDK chosen for the release.
 
-## 12. Ma trận kiểm thử khi hỗ trợ nhiều JDK
+## 12. Test matrix when supporting multiple JDKs
 
-Nếu ứng dụng chỉ hỗ trợ JDK 25, pipeline bắt buộc build/test/runtime trên JDK 25. Nếu ứng dụng công bố hỗ trợ nhiều JDK, mở rộng thành ma trận:
+If the application only supports JDK 25, the pipeline enforces build/test/runtime on JDK 25. If the application declares support for multiple JDKs, expand into a matrix:
 
-| Artifact | Test JDK | Runtime JDK | Ý nghĩa |
+| Artifact | Test JDK | Runtime JDK | Meaning |
 | --- | --- | --- | --- |
-| Compile với --release 25 | 25 | 25 | Baseline bắt buộc |
-| Compile với --release 25 | 25 | 26 | Kiểm tra runtime mới hơn |
-| Compile với --release 25 | 25 | 27 | Kiểm tra runtime mới hơn trong phạm vi hỗ trợ |
-| Compile/test lại theo release mới | 26 hoặc 27 | Cùng release | Kiểm tra khi chủ động nâng target |
+| Compile with --release 25 | 25 | 25 | Mandatory baseline |
+| Compile with --release 25 | 25 | 26 | Check newer runtime |
+| Compile with --release 25 | 25 | 27 | Check newer runtime within supported scope |
+| Recompile/test against new release | 26 or 27 | Same release | Check when intentionally raising the target |
 
-Với API Java SE đã final, bytecode release 25 thường có thể chạy trên runtime mới hơn nếu dependency tương thích. Điều này không đảm bảo cho preview API, incubator API, JDK internal API, native library hoặc hành vi đã thay đổi.
+For finalized Java SE APIs, release 25 bytecode can generally run on newer runtimes if dependencies are compatible. This is not guaranteed for preview APIs, incubator APIs, JDK internal APIs, native libraries, or changed behaviors.
 
-Nếu dùng preview/incubator của JDK 25, không dùng ma trận runtime mới hơn để thay thế test trên JDK 25. Hãy duy trì artifact riêng cho mỗi JDK preview/incubator mà ứng dụng hỗ trợ.
+If using JDK 25 preview/incubator features, do not use a newer-runtime matrix to replace testing on JDK 25. Maintain separate artifacts for each preview/incubator JDK the application supports.
 
-## 13. Kiểm soát CI để tránh lệch môi trường
+## 13. Controlling CI to prevent environment drift
 
-Một pipeline phát hành có thể tổ chức thành các stage:
+A release pipeline can be organized into stages:
 
 ~~~text
-1. Resolve build image đã pin
-2. In java --version, javac --version và build-tool version
-3. Kiểm tra toolchain được chọn
-4. Compile với --release 25
-5. Chạy unit tests bằng test launcher JDK 25
-6. Chạy integration tests bằng JDK 25
-7. Đóng gói JAR và lưu build metadata
-8. Tạo runtime image JDK 25 đã pin
-9. Chạy smoke test bên trong runtime image
-10. Publish đúng artifact/image đã được test
+1. Resolve pinned build image
+2. Print java --version, javac --version, and build-tool version
+3. Verify selected toolchain
+4. Compile with --release 25
+5. Run unit tests with JDK 25 test launcher
+6. Run integration tests with JDK 25
+7. Package JAR and store build metadata
+8. Create pinned JDK 25 runtime image
+9. Run smoke tests inside the runtime image
+10. Publish the exact tested artifact/image
 ~~~
 
-Nguyên tắc vận hành:
+Operational principles:
 
-- Dùng Maven Wrapper hoặc Gradle Wrapper để khóa phiên bản build tool.
-- Khóa JDK build image bằng digest hoặc artifact nội bộ bất biến.
-- Khai báo toolchain trong project, không dựa vào PATH ngẫu nhiên.
-- Lưu log java --version, javac --version, Maven/Gradle version và toolchain path.
-- Lưu checksum artifact và container image để bảo đảm artifact được test chính là artifact được deploy.
-- Không build lại artifact trong stage deploy nếu không có lý do; promote artifact đã kiểm thử.
-- Cập nhật JDK patch bằng một thay đổi có review và test lại.
+- Use Maven Wrapper or Gradle Wrapper to lock the build tool version.
+- Lock the JDK build image by digest or immutable internal artifact.
+- Declare toolchains in the project rather than relying on an arbitrary PATH.
+- Log java --version, javac --version, Maven/Gradle version, and toolchain path.
+- Store artifact and container image checksums to ensure the tested artifact is the deployed artifact.
+- Do not rebuild the artifact in the deploy stage without reason; promote the tested artifact.
+- Update JDK patches through a reviewed change and re-run tests.
 
-## 14. Chẩn đoán khi compile/test/runtime không đồng bộ
+## 14. Diagnosing compile/test/runtime mismatches
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| UnsupportedClassVersionError | Runtime cũ hơn bytecode target | Kiểm tra major version class file và java --version trong runtime image |
-| NoSuchMethodError hoặc NoClassDefFoundError | Compile/test/runtime dùng dependency hoặc JDK API khác nhau | Kiểm tra dependency tree, runtime JDK và classpath/module path |
-| Compiler không tìm thấy API Java 25 | Compiler toolchain quá cũ hoặc --release đặt thấp | Xác nhận compiler JDK 25 và release mục tiêu |
-| Test pass local nhưng fail CI | IDE/JAVA_HOME local khác toolchain CI | In toolchain metadata và dùng build image đã pin |
-| mvn --version là JDK 25 nhưng test chạy JDK khác | Maven JVM khác Surefire/Failsafe toolchain | Kiểm tra toolchain selection và forked test JVM |
-| Gradle daemon dùng JDK khác toolchain | JVM chạy Gradle daemon tách khỏi project toolchain | Kiểm tra daemon JVM criteria và javaToolchains |
-| Preview API báo lỗi khi chạy | Thiếu --enable-preview hoặc chạy sai JDK release | Đồng bộ compile/test/runtime flags và JDK release |
-| Không tìm thấy incubator module khi chạy | Runtime image thiếu module hoặc launcher không add module | Thêm module vào jlink image và --add-modules khi cần |
-| App chạy ở JDK đầy đủ nhưng fail trong JRE image | Runtime image tối giản thiếu module hoặc native dependency | Kiểm tra jdeps, module nạp động và smoke test trong image |
-| Cùng major 25 nhưng hành vi khác nhau | Vendor, patch/build hoặc OS/architecture khác | Ghi metadata đầy đủ và tái hiện trên đúng image |
+| UnsupportedClassVersionError | Runtime is older than bytecode target | Check class file major version and java --version inside runtime image |
+| NoSuchMethodError or NoClassDefFoundError | Compile/test/runtime used different dependencies or JDK APIs | Check dependency tree, runtime JDK, and classpath/module path |
+| Compiler cannot find Java 25 APIs | Compiler toolchain is too old or --release is set too low | Confirm JDK 25 compiler and target release |
+| Tests pass locally but fail in CI | Local IDE/JAVA_HOME differs from CI toolchain | Print toolchain metadata and use a pinned build image |
+| mvn --version shows JDK 25 but tests run on another JDK | Maven JVM differs from Surefire/Failsafe toolchain | Check toolchain selection and forked test JVM |
+| Gradle daemon uses a different JDK than toolchain | JVM running Gradle daemon is separate from project toolchain | Check daemon JVM criteria and javaToolchains |
+| Preview API fails at runtime | Missing --enable-preview or running wrong JDK release | Synchronize compile/test/runtime flags and JDK release |
+| Incubator module not found at runtime | Runtime image lacks module or launcher did not add module | Add module to jlink image and --add-modules when needed |
+| App runs on full JDK but fails in JRE image | Minimal runtime image is missing modules or native dependencies | Check jdeps, dynamically loaded modules, and smoke test inside the image |
+| Same major 25 but different behavior | Different vendor, patch/build, or OS/architecture | Record full metadata and reproduce on the exact image |
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-### Bài A — Xác nhận ba JDK
+### Exercise A — Verify the three JDKs
 
-Thiết lập JDK 25 trên máy developer hoặc CI. Ghi lại java --version, javac --version, mvn --version hoặc gradle --version, cùng đường dẫn toolchain.
+Set up JDK 25 on a developer machine or CI. Record java --version, javac --version, mvn --version or gradle --version, along with the toolchain path.
 
-**Điều kiện đạt:** phân biệt được JVM chạy build tool, compiler toolchain và test launcher.
+**Pass criteria:** distinguish between the JVM running the build tool, the compiler toolchain, and the test launcher.
 
-### Bài B — Cấu hình compiler release
+### Exercise B — Configure compiler release
 
-Thiết lập Maven hoặc Gradle dùng toolchain JDK 25 và --release 25.
+Configure Maven or Gradle to use the JDK 25 toolchain and --release 25.
 
-**Điều kiện đạt:** compiler dùng JDK 25, bytecode target là Java 25 và compiler từ chối API không thuộc release 25.
+**Pass criteria:** the compiler uses JDK 25, the bytecode target is Java 25, and the compiler rejects APIs outside release 25.
 
-### Bài C — Chạy test bằng đúng launcher
+### Exercise C — Run tests with the right launcher
 
-Cấu hình unit và integration tests dùng JDK 25. In java.version và java.vendor trong tiến trình test.
+Configure unit and integration tests to use JDK 25. Print java.version and java.vendor in the test process.
 
-**Điều kiện đạt:** log test cho thấy đúng vendor/version được phê duyệt.
+**Pass criteria:** test logs show the exact approved vendor/version.
 
-### Bài D — Kiểm tra runtime image
+### Exercise D — Verify the runtime image
 
-Đóng gói ứng dụng trong runtime container hoặc custom runtime image. Chạy java --version và smoke test từ chính image đó.
+Package the application in a runtime container or custom runtime image. Run java --version and smoke tests from that exact image.
 
-**Điều kiện đạt:** runtime image dùng đúng JDK đã kiểm thử; ứng dụng khởi động và readiness test thành công.
+**Pass criteria:** the runtime image uses the exact tested JDK; the application starts and readiness tests succeed.
 
-### Bài E — Mở rộng ma trận runtime
+### Exercise E — Expand the runtime matrix
 
-Nếu sản phẩm tuyên bố hỗ trợ JDK mới hơn, chạy cùng artifact trên từng runtime được hỗ trợ.
+If the product declares support for newer JDKs, run the same artifact on each supported runtime.
 
-**Điều kiện đạt:** có báo cáo rõ version, vendor, build, OS/architecture và kết quả test của từng runtime.
+**Pass criteria:** produce a report clearly stating version, vendor, build, OS/architecture, and test results for each runtime.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Đã chọn JDK major, vendor, patch/build và architecture cho release.
-- [ ] Build image được pin bằng tag cụ thể và digest bất biến.
-- [ ] Maven Wrapper hoặc Gradle Wrapper được khóa phiên bản.
-- [ ] Compiler toolchain dùng đúng JDK mục tiêu.
-- [ ] Compiler đặt --release 25.
-- [ ] Unit test và integration test dùng đúng test launcher.
-- [ ] Đã phân biệt JVM chạy Maven/Gradle với JVM chạy compiler/test.
-- [ ] Preview/incubator flags được khai báo tường minh nếu ứng dụng thực sự sử dụng.
-- [ ] Runtime image dùng cùng JDK vendor/build đã được kiểm thử.
-- [ ] Runtime image có đủ module và native dependencies.
-- [ ] Smoke test chạy bên trong image sẽ deploy.
-- [ ] Artifact được promote nguyên vẹn từ build/test sang deploy.
-- [ ] Build metadata lưu JDK, vendor, build, toolchain, dependency và image digest.
-- [ ] Mỗi lần cập nhật JDK patch/vendor đều chạy lại pipeline.
+- [ ] JDK major, vendor, patch/build, and architecture selected for the release.
+- [ ] Build image pinned by specific tag and immutable digest.
+- [ ] Maven Wrapper or Gradle Wrapper version locked.
+- [ ] Compiler toolchain uses the exact target JDK.
+- [ ] Compiler sets --release 25.
+- [ ] Unit tests and integration tests use the right test launcher.
+- [ ] JVM running Maven/Gradle is distinguished from JVM running compiler/test.
+- [ ] Preview/incubator flags are explicitly declared if the application actually uses them.
+- [ ] Runtime image uses the same tested JDK vendor/build.
+- [ ] Runtime image has all required modules and native dependencies.
+- [ ] Smoke tests run inside the image to be deployed.
+- [ ] Artifact is promoted intact from build/test to deployment.
+- [ ] Build metadata stores JDK, vendor, build, toolchain, dependencies, and image digest.
+- [ ] Pipeline is re-run on every JDK patch/vendor update.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Oracle Java 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): ý nghĩa --release, --source, --target và API được dùng khi compile.
-2. [Oracle Java 25 — java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launcher, JVM settings và cách xem runtime properties.
-3. [Oracle Java 25 — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): khuyến nghị dùng --release thay cho cấu hình -source/-target riêng lẻ.
-4. [Gradle — Toolchains for JVM projects](https://docs.gradle.org/current/userguide/toolchains.html): chọn compiler, test launcher, vendor và toolchain download.
-5. [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): JVM chạy Gradle daemon và daemon JVM criteria.
-6. [Gradle — Building Java & JVM projects](https://docs.gradle.org/current/userguide/building_java_projects.html): kết hợp Java toolchain và --release.
-7. [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): chọn JDK toolchain cho các plugin Maven.
-8. [Apache Maven — Toolchains Plugin usage](https://maven.apache.org/plugins/maven-toolchains-plugin/usage.html): cấu hình yêu cầu toolchain và xử lý khi không tìm thấy JDK phù hợp.
-9. [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html): cấu hình maven.compiler.release.
-10. [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): chọn JVM chạy unit test bằng toolchain.
-11. [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html): vòng đời integration-test và verify.
-12. [Maven Plugin Directory](https://maven.apache.org/plugins/): kiểm tra phiên bản hiện hành của Maven Compiler, Surefire và Failsafe plugins.
-13. [Oracle Java 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): tạo custom runtime bằng jlink và đóng gói bằng jpackage.
+1. [Oracle Java 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): meaning of --release, --source, --target, and APIs used during compilation.
+2. [Oracle Java 25 — java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launcher, JVM settings, and viewing runtime properties.
+3. [Oracle Java 25 — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): recommendation to use --release instead of separate -source/-target configurations.
+4. [Gradle — Toolchains for JVM projects](https://docs.gradle.org/current/userguide/toolchains.html): selecting compiler, test launcher, vendor, and toolchain download.
+5. [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): JVM running the Gradle daemon and daemon JVM criteria.
+6. [Gradle — Building Java & JVM projects](https://docs.gradle.org/current/userguide/building_java_projects.html): combining Java toolchains and --release.
+7. [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): selecting a JDK toolchain for Maven plugins.
+8. [Apache Maven — Toolchains Plugin usage](https://maven.apache.org/plugins/maven-toolchains-plugin/usage.html): configuring toolchain requirements and handling missing matching JDKs.
+9. [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html): configuring maven.compiler.release.
+10. [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): selecting the unit test JVM using toolchains.
+11. [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html): integration-test and verify lifecycle.
+12. [Maven Plugin Directory](https://maven.apache.org/plugins/): checking current versions of Maven Compiler, Surefire, and Failsafe plugins.
+13. [Oracle Java 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): creating custom runtimes with jlink and packaging with jpackage.
 
-**Ghi nhớ:** --release 25 khóa ngôn ngữ, API và bytecode; toolchain khóa JDK chạy compiler/test; runtime image khóa JVM production. Ba lớp này phải được cấu hình và kiểm tra riêng. Với preview hoặc incubator API, còn phải đồng bộ đúng JDK release và cờ compile/runtime. Chỉ phát hành artifact đã được kiểm thử bên trong runtime image sẽ triển khai.
+**Remember:** --release 25 locks language, API, and bytecode; toolchain locks the JDK running compiler/tests; runtime image locks the production JVM. These three layers must be configured and verified separately. For preview or incubator APIs, you must also synchronize the exact JDK release and compile/runtime flags. Only release artifacts that have been tested inside the runtime image that will be deployed.

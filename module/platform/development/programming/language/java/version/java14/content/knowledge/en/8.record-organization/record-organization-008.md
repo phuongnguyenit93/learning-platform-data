@@ -1,54 +1,54 @@
-# Quy tắc truyền annotation tới trường, accessor và constructor của Java record
+# Annotation Propagation Rules to Fields, Accessors, and Constructors of Java Records
 
-> **Phạm vi:** Bài thuộc **Java 14 → Tổ chức record**. Record từng là tính năng preview ở Java 14 nhưng đã chính thức từ **Java 16**. Nội dung dưới đây dựa vào quy tắc Java Language Specification (JLS) đang còn hiệu lực; ví dụ dùng **Java 17+** và không cần `--enable-preview`. Mục tiêu là hiểu chính xác cách annotation trên **record component** có thể được truyền tới **component field**, **accessor** và **tham số canonical constructor**.
+> **Scope:** Lesson under **Java 14 → Record Organization**. Records were a preview feature in Java 14 and became official in **Java 16**. The content below is based on current Java Language Specification (JLS) rules; examples use **Java 17+** and do not require `--enable-preview`. The goal is to understand accurately how annotations on a **record component** can propagate to the **component field**, **accessor**, and **canonical constructor parameter**.
 
-## 1. Vì sao một annotation trên record header có thể xuất hiện ở nhiều vị trí?
+## 1. Why Can One Annotation on a Record Header Appear in Multiple Places?
 
-Xét record:
+Consider the record:
 
 ```java
 record Person(String name, int age) {}
 ```
 
-Mỗi record component tương ứng với một số cấu trúc khác nhau:
+Each record component corresponds to several distinct constructs:
 
-- **Record component**: `name` được mô tả ngay trong header, có metadata riêng, đọc bằng `Class.getRecordComponents()`.
-- **Component field**: Compiler khai báo ngầm field `private final String name`; đây là field bên trong record class, đọc bằng `getDeclaredField("name")`.
-- **Accessor**: Nếu không tự khai báo, compiler tạo method `public String name()` để đọc field, tìm bằng `getDeclaredMethod("name")`.
-- **Canonical constructor**: Nhận các tham số theo đúng thứ tự component; nếu không được tự khai báo, constructor được sinh ngầm. Tham số `name` có metadata riêng.
-- **Type use**: `String` là một vị trí sử dụng kiểu có thể mang type annotation, khác với annotation khai báo field hoặc method.
+- **Record component**: `name` is described directly in the header, has its own metadata, and is read with `Class.getRecordComponents()`.
+- **Component field**: the compiler implicitly declares a `private final String name` field; this is a field inside the record class, read with `getDeclaredField("name")`.
+- **Accessor**: if not explicitly declared, the compiler generates a `public String name()` method to read the field, looked up with `getDeclaredMethod("name")`.
+- **Canonical constructor**: takes parameters in the exact order of components; if not explicitly declared, the constructor is implicitly generated. Its `name` parameter has its own metadata.
+- **Type use**: `String` is a type-use site capable of carrying type annotations, distinct from field or method declaration annotations.
 
-Như vậy:
+Thus:
 
 ```text
 record Person(@Marker String name, int age) {}
                 |
-                |  annotation viết trên component name
+                |  annotation written on component name
                 |
-                +--> metadata RECORD_COMPONENT (nếu @Target cho phép)
-                +--> field private final name (nếu @Target cho phép FIELD)
-                +--> accessor name() sinh ngầm (nếu cho phép METHOD)
-                +--> tham số canonical constructor dẫn xuất (nếu cho phép PARAMETER)
-                +--> kiểu String ở các vị trí phù hợp (nếu cho phép TYPE_USE)
+                +--> RECORD_COMPONENT metadata (if @Target permits)
+                +--> private final name field (if @Target permits FIELD)
+                +--> implicitly generated name() accessor (if METHOD permitted)
+                +--> derived canonical constructor parameter (if PARAMETER permitted)
+                +--> String type at matching sites (if TYPE_USE permitted)
 ```
 
-**Không phải annotation nào cũng được sao chép đến mọi vị trí.** Java tuân theo `@Target` của loại annotation, trạng thái implicit/explicit của accessor và constructor, và quy tắc riêng cho annotation trên **declaration** so với annotation trên **type use**.
+**Not every annotation is copied to every location.** Java follows the annotation type's `@Target`, the implicit/explicit status of the accessor and constructor, and separate rules for **declaration** annotations versus **type-use** annotations.
 
-## 2. Hai metadata điều khiển: `@Target` và `@Retention`
+## 2. Two Controlling Metadata Annotations: `@Target` and `@Retention`
 
-### 2.1. `@Target` quyết định annotation áp dụng ở đâu
+### 2.1. `@Target` Determines Where an Annotation Applies
 
-Trong `java.lang.annotation.ElementType`, các giá trị quan trọng cho record gồm:
+In `java.lang.annotation.ElementType`, the key values for records include:
 
-| Target | Ý nghĩa khi annotation viết ở component header | Đọc bằng API Reflection |
+| Target | Meaning when annotation is written on a component header | Read via Reflection API |
 | --- | --- | --- |
-| `RECORD_COMPONENT` | Áp dụng cho record component, có metadata riêng | `RecordComponent.getAnnotation(...)` |
-| `FIELD` | Truyền tới component field được sinh ngầm | `Field.getAnnotation(...)` |
-| `METHOD` | Truyền tới accessor **sinh ngầm** | `Method.getAnnotation(...)` |
-| `PARAMETER` | Truyền tới formal parameter được dẫn xuất cho canonical constructor | `Parameter.getAnnotation(...)` |
-| `TYPE_USE` | Gắn vào **kiểu sử dụng** của component, field, return type hoặc parameter type được dẫn xuất | `getAnnotatedType()`, `getAnnotatedReturnType()` |
+| `RECORD_COMPONENT` | Applies to the record component, with its own metadata | `RecordComponent.getAnnotation(...)` |
+| `FIELD` | Propagates to the implicitly generated component field | `Field.getAnnotation(...)` |
+| `METHOD` | Propagates to the **implicitly generated** accessor | `Method.getAnnotation(...)` |
+| `PARAMETER` | Propagates to the derived formal parameter of the canonical constructor | `Parameter.getAnnotation(...)` |
+| `TYPE_USE` | Attaches to the **type use** of the component, field, return type, or derived parameter type | `getAnnotatedType()`, `getAnnotatedReturnType()` |
 
-Có thể thiết kế annotation cho nhiều target:
+You can design an annotation with multiple targets:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -70,27 +70,27 @@ import java.lang.annotation.Target;
 record Order(@Trace("header") String id) {}
 ```
 
-Trong mẫu này, `Trace` có thể xuất hiện ở component, field, accessor implicit và constructor parameter implicit. **Các thành viên được khai báo tường minh** có ngoại lệ sẽ được giải thích ở phần 4–5.
+In this example, `Trace` can appear on the component, field, implicit accessor, and implicit constructor parameter. **Explicitly declared members** have exceptions that will be explained in Sections 4–5.
 
-Một annotation chỉ có `@Target(RECORD_COMPONENT)` không tự được chuyển đến field. Ngược lại, annotation chỉ có `@Target(FIELD)` có thể đặt ở component header để gắn với field được sinh, nhưng `RecordComponent.getAnnotation(...)` không vì thế mà nhìn thấy nó. Hai loại metadata **không đồng nhất**.
+An annotation targeting only `@Target(RECORD_COMPONENT)` is not automatically propagated to the field. Conversely, an annotation targeting only `@Target(FIELD)` can be placed in the component header to attach to the generated field, yet `RecordComponent.getAnnotation(...)` will not see it. These two metadata sites are **not identical**.
 
-Với annotation không khai báo `@Target`, quy tắc applicability của JLS cho phép các ngữ cảnh declaration phù hợp, nhưng không đồng nghĩa nó áp dụng tự động cho mọi type-use context. Để API rõ ràng, nên khai báo đúng `@Target` ngay khi thiết kế annotation.
+For an annotation without `@Target`, JLS applicability rules allow matching declaration contexts, though that does not mean it automatically applies to every type-use context. For a clear API, declare the exact `@Target` when designing the annotation.
 
-### 2.2. `@Retention` quyết định metadata được lưu đến giai đoạn nào
+### 2.2. `@Retention` Determines How Long Metadata Is Retained
 
-| Retention | Ý nghĩa | Reflection runtime |
+| Retention | Meaning | Runtime reflection |
 | --- | --- | --- |
-| `RetentionPolicy.SOURCE` | Annotation có mặt ở source; compiler có thể sử dụng khi xử lý mã nguồn | Không đọc được |
-| `RetentionPolicy.CLASS` | Được lưu vào class file theo quy tắc retention; là mặc định nếu không khai báo `@Retention` | Không đọc bằng Reflection thông thường |
-| `RetentionPolicy.RUNTIME` | Metadata còn hiện diện ở runtime tại đúng phần tử được annotate | Đọc được qua các API Reflection tương ứng |
+| `RetentionPolicy.SOURCE` | Present in source code; compilers may use it while processing source | Not readable |
+| `RetentionPolicy.CLASS` | Stored in the class file per retention rules; default if `@Retention` is omitted | Not readable via standard reflection |
+| `RetentionPolicy.RUNTIME` | Metadata remains present at runtime on the annotated element | Readable via corresponding Reflection APIs |
 
-**Kết hợp cả hai điều kiện:** `@Target(FIELD)` nói annotation có thể được gắn vào field; muốn `Field.getAnnotation(...)` đọc được tại runtime, annotation còn phải được giữ lại với `@Retention(RUNTIME)`.
+**Combining both requirements:** `@Target(FIELD)` states that the annotation can attach to a field; for `Field.getAnnotation(...)` to read it at runtime, the annotation must also be retained with `@Retention(RUNTIME)`.
 
-Compiler không tự kích hoạt bất kỳ validation hay mapping nào chỉ vì thấy annotation. Annotation chỉ là metadata. Framework hoặc mã do người viết phải thực sự đọc và xử lý metadata thì hành vi mới diễn ra.
+The compiler does not automatically trigger validation or mapping just because an annotation is present. Annotations are metadata only. A framework or custom code must explicitly read and act upon the metadata for any behavior to occur.
 
-## 3. Propagation tới component field
+## 3. Propagation to the Component Field
 
-JLS `8.10.3 quy định mỗi record component có một field được khai báo ngầm: `private final` và không `static`. Những annotation của component có thể áp dụng trong **field declaration context** hoặc **type context** sẽ được gắn tới field phù hợp.
+JLS `8.10.3 specifies that every record component has an implicitly declared `private final`, non-`static` field. Component annotations applicable in a **field declaration context** or **type context** are attached to the corresponding field.
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -102,13 +102,13 @@ JLS `8.10.3 quy định mỗi record component có một field được khai bá
 record Account(@StoredAs("account_code") String code) {}
 ```
 
-Đây là ví dụ khai báo riêng. Field `code` do compiler sinh có `@StoredAs("account_code")`. Annotation không tự xuất hiện trên accessor `code()` hoặc formal parameter constructor nếu `@Target` chỉ có `FIELD`.
+This is a standalone declaration example. The compiler-generated `code` field carries `@StoredAs("account_code")`. The annotation does not automatically appear on the `code()` accessor or constructor formal parameter if `@Target` lists only `FIELD`.
 
-Không nên tự khai báo lại instance field có cùng tên component để «giữ annotation». Record không cho phép khai báo instance field ngoài các field được dẫn xuất từ header. Muốn tác động cách phần tử được xử lý, hãy chọn annotation target và công cụ truy vấn tương ứng.
+Do not redeclare an instance field with the same component name to "hold annotations". Records forbid declaring instance fields beyond those derived from the header. To control how an element is processed, choose the right annotation target and corresponding query mechanism.
 
-## 4. Propagation tới accessor: sự khác biệt giữa implicit và explicit
+## 4. Propagation to the Accessor: Implicit vs. Explicit Difference
 
-### 4.1. Accessor sinh ngầm
+### 4.1. Implicitly Generated Accessor
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -118,11 +118,11 @@ Không nên tự khai báo lại instance field có cùng tên component để �
 record Profile(@PublicView String name) {}
 ```
 
-Vì `name()` là accessor sinh ngầm, compiler gắn `@PublicView` lên method đó theo `@Target(METHOD)`.
+Because `name()` is an implicitly generated accessor, the compiler attaches `@PublicView` to that method per `@Target(METHOD)`.
 
-### 4.2. Accessor viết tường minh
+### 4.2. Explicitly Written Accessor
 
-Nếu bạn tự viết accessor để chuẩn hóa dữ liệu, phòng vệ array hoặc thay đổi cách lấy giá trị:
+If you write the accessor yourself to normalize data, defensively copy an array, or customize retrieval:
 
 ```java
 record Profile(@PublicView String name) {
@@ -132,7 +132,7 @@ record Profile(@PublicView String name) {
 }
 ```
 
-Trong biến thể này, `@PublicView` trên component **không tự được truyền tới accessor `name()` tường minh**. Nếu framework đọc method annotation, cần khai báo trực tiếp:
+In this variant, `@PublicView` on the component **is not automatically propagated to the explicit `name()` accessor**. If a framework reads method annotations, declare it directly:
 
 ```java
 record Profile(@PublicView String name) {
@@ -143,23 +143,23 @@ record Profile(@PublicView String name) {
 }
 ```
 
-Ba khai báo `Profile` là **ba phiên bản minh họa độc lập**, không đặt chung cùng một package để biên dịch.
+These three `Profile` declarations are **three independent illustrative versions**, not placed together in the same package for compilation.
 
-**Quy tắc JLS `8.10.3:** Accessor implicit nhận annotations thích hợp từ component; accessor explicit **không** được tự propagation. Điều này không làm mất các annotation trên chính record component hoặc component field.
+**JLS `8.10.3 rule:** Implicit accessors receive applicable annotations from the component; explicit accessors do **not** receive automatic propagation. This does not remove annotations on the record component itself or on the component field.
 
-Không dùng `@Override` để diễn tả «override accessor mặc định» khi không thực sự override phương thức của interface hoặc superclass. Method sinh ngầm không tồn tại song song sau khi bạn tự khai báo accessor.
+Do not use `@Override` to express "overriding the default accessor" unless you are actually overriding a method from an interface or superclass. The implicitly generated method does not coexist once you declare an explicit accessor.
 
-## 5. Propagation tới canonical constructor parameter
+## 5. Propagation to the Canonical Constructor Parameter
 
-Record có một canonical constructor gắn với danh sách component trong header. Ba cách khai báo dẫn tới ba tình huống annotation:
+A record has a canonical constructor tied to the component list in its header. Three declaration styles yield three annotation behaviors:
 
-| Kiểu canonical constructor | Formal parameters | Annotation target `PARAMETER` từ header |
+| Canonical constructor style | Formal parameters | `PARAMETER`-targeted annotation from header |
 | --- | --- | --- |
-| **Implicit** | Compiler tự tạo constructor và tham số dẫn xuất | **Được áp dụng** |
-| **Compact** | Người viết khai báo thân `RecordName { ... }`, danh sách tham số vẫn được compiler dẫn xuất | **Được áp dụng** |
-| **Normal explicit** | Người viết tự khai báo `RecordName(Type name, ...)` | **Không tự truyền** vào parameter đã khai báo tường minh |
+| **Implicit** | Compiler generates the constructor and derived parameters | **Applied** |
+| **Compact** | Author writes the body `RecordName { ... }`; parameter list is still derived by compiler | **Applied** |
+| **Normal explicit** | Author explicitly writes `RecordName(Type name, ...)` | **Not automatically propagated** to the explicitly declared parameter |
 
-### 5.1. Constructor ngầm định
+### 5.1. Implicit Constructor
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -169,9 +169,9 @@ Record có một canonical constructor gắn với danh sách component trong he
 record Query(@ArgumentTag String text) {}
 ```
 
-Compiler sinh canonical constructor `Query(String text)`. Tham số `text` nhận `@ArgumentTag` vì target `PARAMETER` phù hợp.
+The compiler generates canonical constructor `Query(String text)`. The `text` parameter receives `@ArgumentTag` because the `PARAMETER` target applies.
 
-### 5.2. Compact canonical constructor
+### 5.2. Compact Canonical Constructor
 
 ```java
 record Query(@ArgumentTag String text) {
@@ -184,9 +184,9 @@ record Query(@ArgumentTag String text) {
 }
 ```
 
-Compact constructor không viết formal parameters trong source, nhưng theo JLS `8.10.4.2` compiler **dẫn xuất chúng từ record header**. Annotation phù hợp vẫn áp dụng cho formal parameter `text`. Khi kết thúc thân compact constructor, các giá trị parameter đã được xử lý sẽ được gán cho component fields.
+A compact constructor does not write formal parameters in source code, yet per JLS `8.10.4.2` the compiler **derives them from the record header**. Applicable annotations still apply to the `text` formal parameter. When the compact constructor body finishes, the processed parameter values are assigned to the component fields.
 
-### 5.3. Normal canonical constructor viết tường minh
+### 5.3. Explicitly Written Normal Canonical Constructor
 
 ```java
 record Query(@ArgumentTag String text) {
@@ -196,9 +196,9 @@ record Query(@ArgumentTag String text) {
 }
 ```
 
-Ở biến thể này, `String text` trong constructor là một **formal parameter do người viết khai báo**. Annotation `@ArgumentTag` ở record header **không tự xuất hiện** trên parameter đó.
+In this variant, `String text` inside the constructor is an **author-declared formal parameter**. The `@ArgumentTag` annotation on the record header **does not automatically appear** on that parameter.
 
-Nếu công cụ xử lý cần metadata tại constructor parameter, hãy annotate chính parameter tường minh:
+If a processing tool needs metadata on the constructor parameter, annotate the explicit parameter directly:
 
 ```java
 record Query(@ArgumentTag String text) {
@@ -208,15 +208,15 @@ record Query(@ArgumentTag String text) {
 }
 ```
 
-Bốn mẫu `Query` trên là các biến thể **độc lập**, không dùng cùng một lúc trong một file.
+The four `Query` snippets above are **independent** variants, not used simultaneously in a single file.
 
-Các annotation target `FIELD` hoặc `METHOD` từ header vẫn có thể nằm trên field và accessor implicit ngay cả khi constructor normal được viết tường minh. Đừng coi việc tự viết constructor là hành động xóa mọi annotation trong record.
+Header annotations targeting `FIELD` or `METHOD` can still appear on the field and implicit accessor even when a normal constructor is written explicitly. Do not assume that writing a custom constructor strips all annotations from the record.
 
-**Constructor annotation và parameter annotation là hai thứ khác nhau.** Annotation có target `CONSTRUCTOR` đặt trên khai báo canonical constructor; annotation có target `PARAMETER` đặt trên một tham số. Record component annotation không tự trở thành annotation của toàn bộ constructor.
+**Constructor annotations and parameter annotations are two distinct things.** A `CONSTRUCTOR`-targeted annotation sits on the canonical constructor declaration itself; a `PARAMETER`-targeted annotation sits on a parameter. A record component annotation does not automatically become an annotation on the entire constructor.
 
-## 6. Ví dụ chạy được: kiểm tra bốn vị trí bằng Reflection
+## 6. Runnable Example: Checking All Four Locations via Reflection
 
-Chương trình sau chứng minh đồng thời propagation tới component, field, accessor và constructor parameter, cùng hai ngoại lệ explicit. Lưu file **`RecordAnnotationDemo.java`**:
+The following program demonstrates propagation to component, field, accessor, and constructor parameter simultaneously, along with both explicit exceptions. Save as **`RecordAnnotationDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -302,7 +302,7 @@ public class RecordAnnotationDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17+ có hỗ trợ release 17:
+Compile and run with JDK 17+ supporting release 17:
 
 ```bash
 javac --release 17 RecordAnnotationDemo.java
@@ -319,19 +319,19 @@ ExplicitConstructor: component=header, field=header, accessor=header, parameter=
 ExplicitBoth: component=header, field=header, accessor=accessor, parameter=parameter
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `Implicit`: Compiler tự khai báo method và constructor, nên annotation có target thích hợp được áp dụng ở cả bốn vị trí.
-2. `Compact`: Constructor compact có thân do người viết định nghĩa nhưng formal parameter vẫn được dẫn xuất, nên nhận annotation.
-3. `ExplicitAccessor`: Method viết tường minh **không nhận annotation từ header**; các vị trí còn lại không bị ảnh hưởng.
-4. `ExplicitConstructor`: Formal parameter viết tường minh **không nhận annotation từ header**; accessor vẫn implicit nên có annotation.
-5. `ExplicitBoth`: Ta chủ động annotate method và parameter bằng giá trị **khác** header. Reflection đọc đúng annotation gắn ở từng vị trí, không cố đồng bộ các giá trị.
+1. `Implicit`: The compiler declares both the method and constructor, so the annotation with matching targets applies in all four locations.
+2. `Compact`: The compact constructor has an author-defined body, yet its formal parameter is still derived and therefore receives the annotation.
+3. `ExplicitAccessor`: The explicitly written method **does not receive the annotation from the header**; the remaining positions are unaffected.
+4. `ExplicitConstructor`: The explicitly written formal parameter **does not receive the annotation from the header**; the accessor remains implicit and keeps the annotation.
+5. `ExplicitBoth`: We intentionally annotate the method and parameter with values **different from** the header. Reflection reads the annotation attached at each location without trying to synchronize the values.
 
-`getDeclaredField` có thể truy vấn metadata của một field `private` mà không cần `setAccessible`, vì ví dụ không đọc/ghi nội dung của field.
+`getDeclaredField` can query metadata of a `private` field without calling `setAccessible`, because the example does not read or write the field's value.
 
-## 7. Ví dụ riêng: `RECORD_COMPONENT` không phải `FIELD`
+## 7. Separate Example: `RECORD_COMPONENT` Is Not `FIELD`
 
-Lưu thành **`SeparateTargetsDemo.java`**:
+Save as **`SeparateTargetsDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -390,11 +390,11 @@ field-on-accessor=false
 field-on-parameter=false
 ```
 
-Với code này, `@OnlyComponent` áp dụng cho metadata của record component; `@OnlyField` áp dụng cho field được sinh. Việc hai annotation cùng xuất hiện trong header **không làm các target bị trộn lẫn**.
+In this code, `@OnlyComponent` applies to the record component metadata; `@OnlyField` applies to the generated field. Placing both annotations together in the header **does not mix up their targets**.
 
-## 8. `TYPE_USE`: annotation gắn với kiểu sử dụng
+## 8. `TYPE_USE`: Annotations Attached to Type Uses
 
-`@Target(TYPE_USE)` là một trường hợp cần tách khỏi declaration annotations. Ví dụ khai báo độc lập:
+`@Target(TYPE_USE)` is a case that must be separated from declaration annotations. Standalone declaration example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -409,11 +409,11 @@ import java.lang.annotation.Target;
 record Title(@DisplayType String value) {}
 ```
 
-Ở đây annotation đánh dấu **kiểu `String`**, không đơn giản là field declaration hay method declaration. Để kiểm tra các annotated types, dùng:
+Here the annotation marks **the `String` type**, not merely a field or method declaration. To inspect annotated types, use:
 
 ```java
-// Các lệnh sau minh họa bên trong một phương thức có throws
-// ReflectiveOperationException và đã khai báo class Title.
+// The following statements are illustrated inside a method with
+// throws ReflectiveOperationException where class Title is declared.
 var component = Title.class.getRecordComponents()[0];
 var field = Title.class.getDeclaredField("value");
 var method = Title.class.getDeclaredMethod("value");
@@ -426,77 +426,77 @@ var accessorReturnType = method.getAnnotatedReturnType();
 var constructorParameterType = parameter.getAnnotatedType();
 ```
 
-Từng `AnnotatedType` có thể được truy vấn bằng `getAnnotation(DisplayType.class)`. Các type annotations trong generic arguments hoặc array dimensions còn có thể cần `AnnotatedParameterizedType`, `AnnotatedArrayType` hoặc API tương ứng.
+Each `AnnotatedType` can be queried via `getAnnotation(DisplayType.class)`. Type annotations inside generic arguments or array dimensions may also require `AnnotatedParameterizedType`, `AnnotatedArrayType`, or corresponding APIs.
 
-**Không dùng `Method.getAnnotation(DisplayType.class)` để thay cho `Method.getAnnotatedReturnType().getAnnotation(DisplayType.class)`:** đó là hai vị trí metadata khác nhau. Nếu accessor hoặc normal canonical constructor được khai báo tường minh, hãy xem annotation trên **return type/parameter type được viết tường minh**; không mặc định propagation từ header.
+**Do not use `Method.getAnnotation(DisplayType.class)` as a substitute for `Method.getAnnotatedReturnType().getAnnotation(DisplayType.class)`:** those are two different metadata locations. If the accessor or normal canonical constructor is declared explicitly, inspect annotations on the **explicitly written return type/parameter type**; do not assume propagation from the header.
 
-Tên `@DisplayType` không có ý nghĩa validation sẵn có. Type annotation chỉ mô tả metadata; muốn tự động kiểm tra dữ liệu phải có processor hoặc mã thực thi cụ thể.
+The name `@DisplayType` carries no built-in validation meaning. Type annotations only describe metadata; enforcing automatic data checks requires a dedicated processor or runtime implementation.
 
-## 9. Áp dụng trong validation, JSON, mapper và framework
+## 9. Application in Validation, JSON, Mappers, and Frameworks
 
-Annotation trên record component thường được thư viện dùng để mô tả điều kiện dữ liệu, tên trường hoặc cách chuyển đổi. Nhưng **nơi annotation xuất hiện** và **nơi framework thực sự đọc** là hai chuyện khác nhau.
+Annotations on record components are commonly used by libraries to describe data constraints, field names, or conversion rules. However, **where an annotation appears** and **where a framework actually reads it** are two separate concerns.
 
-Một thư viện có thể scan:
+A library might scan:
 
-- `RecordComponent` để hiểu cấu trúc dữ liệu theo header.
-- `Field` để lấy metadata mapping của field nội bộ.
-- `Method` để xem annotation của accessor.
-- `Parameter` để lấy thông tin dùng khi tạo đối tượng qua canonical constructor.
-- `AnnotatedType` để hiểu annotation trên generic/container/return/parameter types.
+- `RecordComponent` to understand the header data structure.
+- `Field` to retrieve mapping metadata from the internal field.
+- `Method` to inspect accessor annotations.
+- `Parameter` to obtain information used when instantiating objects via the canonical constructor.
+- `AnnotatedType` to understand annotations on generic, container, return, or parameter types.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```java
-// Minh họa ý tưởng, @SomeRule do thư viện cụ thể cung cấp.
+// Conceptual illustration; @SomeRule is provided by a specific library.
 record Payload(@SomeRule String text) {}
 ```
 
-Không thể kết luận `@SomeRule` chắc chắn được áp dụng ở mọi vị trí nếu chưa đọc định nghĩa `@Target` và `@Retention`. Cũng không thể kết luận framework sẽ tự chạy `@SomeRule` chỉ vì annotation có mặt. Cần đọc tài liệu phiên bản đang dùng và viết integration test.
+You cannot conclude that `@SomeRule` definitely appears in all locations without checking its `@Target` and `@Retention` definitions. Nor can you conclude that a framework will automatically execute `@SomeRule` merely because the annotation is present. Read the documentation for the version in use and write integration tests.
 
-**Hai tình huống refactor thường gây thay đổi metadata:**
+**Two refactoring scenarios that frequently alter metadata:**
 
-- Một record dùng accessor implicit có annotation METHOD từ header. Khi bạn thêm accessor explicit để clone array hoặc chuẩn hóa dữ liệu, metadata METHOD **không còn được tự áp dụng**. Nếu framework đọc method, phải xem xét annotate trực tiếp method explicit.
-- Một record dùng canonical constructor implicit/compact có annotation PARAMETER từ header. Khi đổi thành normal canonical constructor explicit để thêm logic, annotation không tự truyền lên parameter do bạn viết. Nếu framework đọc parameter, annotate lại tại đúng parameter.
+- A record uses an implicit accessor that carries a `METHOD` annotation from the header. When you add an explicit accessor to clone an array or normalize data, the `METHOD` metadata **is no longer automatically applied**. If a framework reads methods, consider annotating the explicit method directly.
+- A record uses an implicit or compact canonical constructor carrying a `PARAMETER` annotation from the header. When you switch to an explicit normal canonical constructor to add custom logic, the annotation does not automatically propagate to the parameter you wrote. If a framework reads parameters, re-annotate that parameter directly.
 
-**Đừng suy đoán từ tên** các annotation quen thuộc như `@NotNull`, `@JsonProperty` hay `@Column`; các thư viện có thể đổi target, quy tắc scanning và xử lý metadata giữa các phiên bản. Kiểm tra **định nghĩa annotation và phiên bản thư viện thực tế**.
+**Do not guess from familiar annotation names** like `@NotNull`, `@JsonProperty`, or `@Column`; libraries may change targets, scanning rules, and metadata handling across versions. Inspect the **actual annotation definition and library version**.
 
-## 10. Kiểm tra annotation ở compile time, class file và runtime
+## 10. Inspecting Annotations at Compile Time, in Class Files, and at Runtime
 
-| Giai đoạn | Công cụ | Chú ý |
+| Phase | Tool | Notes |
 | --- | --- | --- |
-| Source processing | `javac` annotation processor; `javax.lang.model.*` | Có thể xử lý annotation `SOURCE`; metadata được diễn giải theo quy tắc mô hình phần tử của compiler. |
-| Bytecode | `javap -v` hoặc công cụ phân tích class file | Metadata có thể được lưu theo retention và vị trí target; type annotations có attributes riêng. |
-| Runtime | `java.lang.reflect.*` | Chỉ đọc được annotations có retention `RUNTIME`; phải truy vấn đúng phần tử hoặc annotated type. |
-| Framework | Code của validation/serializer/mapper/ORM | Đọc target nào và thực thi điều gì tùy cấu hình/phiên bản framework. |
+| Source processing | `javac` annotation processor; `javax.lang.model.*` | Can process `SOURCE` annotations; metadata is interpreted per the compiler's element model rules. |
+| Bytecode | `javap -v` or class-file inspection tools | Metadata may be stored per retention and target location; type annotations have dedicated attributes. |
+| Runtime | `java.lang.reflect.*` | Reads only `RUNTIME`-retained annotations; must query the right element or annotated type. |
+| Framework | Validator/serializer/mapper/ORM code | Which targets are read and what actions occur depend on framework configuration and version. |
 
-Có thể chạy lệnh sau khi compile chương trình ở phần 6:
+You can run the following command after compiling the program in Section 6:
 
 ```bash
 javap -v 'RecordAnnotationDemo$Implicit'
 ```
 
-Ở Bash, dấu `$` trong tên nested class cần được quote/escape để không bị shell diễn giải. `javap -v` cho nhiều thông tin, trong đó có thể thấy `Record` attribute và annotation metadata trên field/method/parameter; không sử dụng stdout cố định của lệnh này làm hợp đồng ứng dụng.
+In Bash, the `$` in nested class names must be quoted or escaped so the shell does not expand it. `javap -v` outputs extensive details, including the `Record` attribute and annotation metadata on fields, methods, and parameters; do not treat the exact stdout format of this command as an application contract.
 
-Khi runtime Reflection báo không thấy annotation, kiểm tra theo trình tự: **`@Retention` → `@Target` → implicit/explicit → đúng API Reflection → đúng phiên bản artifact đang chạy**. Cách này hiệu quả hơn việc thử chép annotation vào mọi nơi mà không hiểu điểm tiêu thụ thực sự.
+When runtime reflection reports an annotation is missing, check in order: **`@Retention` → `@Target` → implicit/explicit → right Reflection API → right running artifact version**. This is far more effective than blindly copying annotations everywhere without knowing the actual consumer.
 
-## 11. Lỗi phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Tưởng annotation trên component luôn hiện ở field, accessor, parameter | Có target không phù hợp, Reflection trả `null` | Xem `@Target` và từng nơi chứa metadata. |
-| Đồng nhất `RECORD_COMPONENT` với `FIELD` | Query sai API, bỏ sót annotation | Dùng `RecordComponent` hoặc `Field` theo mục đích. |
-| Cho rằng accessor explicit vẫn nhận annotation header | Metadata method thay đổi sau refactor | Annotate chính method explicit nếu cần. |
-| Cho rằng normal canonical constructor nhận annotation parameter từ header | Framework validation parameter không thấy annotation | Annotate formal parameter explicit. |
-| Cho rằng compact constructor không có parameter | Bỏ qua derived parameters trong constructor | Xem JLS `8.10.4.2`; tham số được compiler dẫn xuất. |
-| Có `@Target` nhưng thiếu `@Retention(RUNTIME)` | Runtime Reflection không thấy annotation | Kiểm tra retention và công cụ đọc source/bytecode/runtime. |
-| Dùng `getAnnotation` trên declaration cho `TYPE_USE` | Không thấy annotation trên kiểu | Dùng `getAnnotatedType` / `getAnnotatedReturnType`. |
-| Thấy annotation là tưởng validation tự chạy | Đối tượng vẫn có thể chứa dữ liệu sai | Chạy test hành vi thật với framework/processor. |
-| Đổi constructor/accessor mà chỉ test logic | Metadata vỡ dù code trả đúng giá trị | Test cả metadata mà thư viện dựa vào. |
-| Copy annotation mà không xét source of truth | Annotation trùng lặp hoặc giá trị không nhất quán | Quy định một nơi khai báo hoặc kiểm tra tính nhất quán. |
+| Assuming a component annotation always appears on field, accessor, and parameter | Target mismatches cause reflection to return `null` | Inspect `@Target` and each metadata location. |
+| Equating `RECORD_COMPONENT` with `FIELD` | Wrong API queried, annotation missed | Use `RecordComponent` or `Field` as intended. |
+| Assuming an explicit accessor still receives header annotations | Method metadata silently changes after refactoring | Annotate the explicit method itself if needed. |
+| Assuming a normal canonical constructor receives `PARAMETER` annotations from header | Parameter validation framework misses the annotation | Annotate the explicit formal parameter directly. |
+| Thinking compact constructors have no parameters | Overlooks derived constructor parameters | See JLS `8.10.4.2`; parameters are derived by the compiler. |
+| Having `@Target` without `@Retention(RUNTIME)` | Runtime reflection cannot see the annotation | Verify retention and the source/bytecode/runtime consumer. |
+| Calling `getAnnotation` on declarations for `TYPE_USE` | Fails to find type annotations | Use `getAnnotatedType` / `getAnnotatedReturnType`. |
+| Seeing an annotation and assuming validation runs automatically | Objects can still contain invalid data | Run real behavior tests with the framework/processor. |
+| Changing constructor/accessor and testing only logic | Metadata breaks even though code returns right values | Also test the metadata that libraries rely on. |
+| Copying annotations without a source of truth | Duplicate annotations or inconsistent values | Establish one declaration site or verify consistency. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Một annotation có hai target.**
+**Exercise 1 — An annotation with two targets.**
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -506,9 +506,9 @@ Khi runtime Reflection báo không thấy annotation, kiểm tra theo trình t�
 record Item(@Visible String code) {}
 ```
 
-**Đáp án:** Field `code` và accessor implicit `code()` mang `@Visible`. `RecordComponent` không có annotation này theo target `RECORD_COMPONENT`, và formal parameter canonical constructor không có theo `PARAMETER`.
+**Answer:** The `code` field and implicit `code()` accessor carry `@Visible`. `RecordComponent` does not have this annotation under the `RECORD_COMPONENT` target, and the canonical constructor formal parameter does not have it under `PARAMETER`.
 
-**Bài 2 — Nếu accessor được viết tường minh?**
+**Exercise 2 — What if the accessor is written explicitly?**
 
 ```java
 record Item(@Visible String code) {
@@ -518,9 +518,9 @@ record Item(@Visible String code) {
 }
 ```
 
-**Đáp án:** Field vẫn mang annotation; accessor explicit không tự nhận. Muốn annotation METHOD, ghi `@Visible` trực tiếp trước method. Đây là một biến thể riêng của ví dụ Bài 1.
+**Answer:** The field still carries the annotation; the explicit accessor does not receive it automatically. For a `METHOD` annotation, place `@Visible` directly before the method. This is a separate variant of Exercise 1's example.
 
-**Bài 3 — Constructor compact và normal.**
+**Exercise 3 — Compact and normal constructors.**
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -540,41 +540,41 @@ record B(@CheckedInput String text) {
 }
 ```
 
-**Đáp án:** Formal parameter của `A` là derived parameter và mang `@CheckedInput`; formal parameter của normal canonical constructor `B` được khai báo tường minh nên không tự nhận. Đặt annotation vào `B(@CheckedInput String text)` nếu cần.
+**Answer:** `A`'s formal parameter is a derived parameter and carries `@CheckedInput`; normal canonical constructor `B`'s formal parameter is explicitly declared and therefore does not inherit it automatically. Place the annotation on `B(@CheckedInput String text)` if needed.
 
-**Bài 4 — `@Target(FIELD)` nhưng processor đọc `RecordComponent` thì sao?**
+**Exercise 4 — `@Target(FIELD)`, yet a processor reads `RecordComponent`?**
 
-**Đáp án:** `RecordComponent.getAnnotation` không thấy annotation chỉ dành cho FIELD. Cần đọc `Field` hoặc sửa thiết kế annotation để hỗ trợ RECORD_COMPONENT nếu đúng hợp đồng.
+**Answer:** `RecordComponent.getAnnotation` will not see an annotation restricted to `FIELD`. Either read `Field` or revise the annotation design to support `RECORD_COMPONENT` if that matches the contract.
 
-**Bài 5 — Tại sao `RetentionPolicy.CLASS` và `RetentionPolicy.RUNTIME` khác nhau?**
+**Exercise 5 — Why do `RetentionPolicy.CLASS` and `RetentionPolicy.RUNTIME` differ?**
 
-**Đáp án:** CLASS giữ annotation trong class file nhưng không expose qua core runtime Reflection. RUNTIME cho phép Reflection xem metadata trên phần tử được annotate. Khi một annotation «không hiện», phải kiểm tra retention trước khi kết luận compiler không propagation.
+**Answer:** `CLASS` retains the annotation in the class file without exposing it through core runtime reflection. `RUNTIME` allows reflection to inspect metadata on the annotated element. When an annotation "doesn't show up", check retention before concluding the compiler failed to propagate it.
 
-**Bài 6 — Khi nào cần `TYPE_USE`?**
+**Exercise 6 — When is `TYPE_USE` needed?**
 
-**Đáp án:** Khi annotation mô tả một **lần sử dụng kiểu** như kiểu trong generic arguments hoặc return type, thay vì annotation declaration field/method. Truy vấn qua `AnnotatedType`, không giả định `getAnnotation` trên declaration tương đương.
+**Answer:** When an annotation describes a **type use** such as a type inside generic arguments or a return type, rather than a field/method declaration annotation. Query via `AnnotatedType`, rather than assuming `getAnnotation` on a declaration is equivalent.
 
-## 13. Checklist khi triển khai
+## 13. Implementation Checklist
 
-1. Xác định đối tượng tiêu thụ: Java reflection, framework runtime, annotation processor hay bytecode tool.
-2. Kiểm tra annotation definition: `@Target`, `@Retention`, các target `TYPE_USE` và `RECORD_COMPONENT`.
-3. Xác định thành viên compiler sinh hay do người viết khai báo: accessor implicit/explicit, constructor implicit/compact/normal.
-4. Đọc metadata ở chính phần tử mà consumer thực sự scan.
-5. Nếu custom accessor/constructor, quyết định có cần lặp annotation trên declaration tường minh hay không.
-6. Thêm test kiểm tra reflection và test hành vi của framework khi annotation có tác dụng nghiệp vụ.
-7. Build bằng release mục tiêu, chẳng hạn `javac --release 17`; dùng Java đang còn bảo trì khi triển khai.
-8. Sau refactor annotation hoặc constructor/accessor, chạy lại các kiểm tra vì việc đổi từ implicit sang explicit có thể đổi metadata mà không đổi signature.
+1. Identify the consumer: Java reflection, runtime framework, annotation processor, or bytecode tool.
+2. Inspect the annotation definition: `@Target`, `@Retention`, and `TYPE_USE` vs. `RECORD_COMPONENT` targets.
+3. Determine which members are compiler-generated vs. author-declared: implicit/explicit accessor, implicit/compact/normal constructor.
+4. Read metadata from the exact element the consumer actually scans.
+5. When customizing accessors/constructors, decide whether annotations must be repeated on the explicit declarations.
+6. Add reflection checks and framework behavior tests when annotations drive business logic.
+7. Build with the target release, such as `javac --release 17`; use a currently supported Java version in deployment.
+8. After refactoring annotations or constructors/accessors, re-run checks because switching from implicit to explicit can alter metadata without changing signatures.
 
-## 14. Nguồn chính thức
+## 14. Official Sources
 
-- [JLS Java SE 25 — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): mô hình record component, các phần tử tương ứng và quy tắc truyền annotation.
-- [JLS `8.10.3 Record Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3): annotation trên field và accessor implicit; accessor explicit không tự nhận annotation từ component.
-- [JLS `8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4): danh sách tham số dẫn xuất cho canonical constructor.
-- [JLS `8.10.4.1 Normal Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.1): constructor tường minh có parameter declaration riêng.
-- [JLS `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.2): compact constructor và tham số ngầm định.
-- [JLS `9.6.4.1 `@Target`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.1), [`9.6.4.2 `@Retention`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.2): annotation applicability và retention.
-- [Java SE 25 Javadoc — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): Reflection cho record component và annotated type.
-- [Java SE 25 Javadoc — `ElementType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): RECORD_COMPONENT, FIELD, METHOD, PARAMETER, TYPE_USE.
-- [JEP 395 — Records](https://openjdk.org/jeps/395): phiên bản chính thức của records; với chương trình hiện hành, dùng đặc tả và API của release ổn định đang triển khai.
+- [JLS Java SE 25 — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): record component model, corresponding members, and annotation propagation rules.
+- [JLS `8.10.3 Record Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3): annotations on implicit fields and accessors; explicit accessors do not inherit component annotations.
+- [JLS `8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4): derived parameter list for canonical constructors.
+- [JLS `8.10.4.1 Normal Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.1): explicit constructors with their own parameter declarations.
+- [JLS `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.2): compact constructors and implicit parameters.
+- [JLS `9.6.4.1 `@Target`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.1), [`9.6.4.2 `@Retention`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.2): annotation applicability and retention.
+- [Java SE 25 Javadoc — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): reflection for record components and annotated types.
+- [Java SE 25 Javadoc — `ElementType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): `RECORD_COMPONENT`, `FIELD`, `METHOD`, `PARAMETER`, `TYPE_USE`.
+- [JEP 395 — Records](https://openjdk.org/jeps/395): finalized release of records; for current projects, rely on specifications and APIs of the stable release in use.
 
-**Ghi nhớ:** Quy tắc annotation của record chỉ trở nên rõ ràng khi tách **metadata của component**, **field**, **accessor**, **constructor parameter** và **type use**. `@Target` quyết định vị trí hợp lệ, `@Retention` quyết định khả năng quan sát, còn việc **tự viết accessor hoặc normal constructor** quyết định annotation có còn được compiler truyền tới các declaration đó hay không.
+**Key takeaway:** Record annotation rules become clear once you separate **component metadata**, **field**, **accessor**, **constructor parameter**, and **type use**. `@Target` decides valid locations, `@Retention` decides observability, and **writing an explicit accessor or normal constructor** decides whether the compiler still propagates component annotations to those declarations.

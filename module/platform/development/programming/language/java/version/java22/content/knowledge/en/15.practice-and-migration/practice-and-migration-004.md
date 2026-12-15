@@ -1,111 +1,111 @@
-# Chọn --release phù hợp và hiểu giới hạn khi gọi API chỉ có ở JDK mới
+# Choosing the Right --release and Understanding Limits When Calling APIs Only Available in Newer JDKs
 
-## 1. Bài toán thực tế
+## 1. The Practical Problem
 
-Một nhóm dùng JDK 25 để build nhưng còn phải cung cấp artifact chạy trong môi trường Java 22. Trên máy lập trình, IDE gợi ý một phương thức mới và chương trình chạy bình thường. Khi triển khai, chương trình lại lỗi vì runtime không có phương thức đó.
+A team uses JDK 25 to build, yet must still deliver artifacts that run in a Java 22 environment. On a developer's machine, the IDE suggests a new method and the program runs normally. When deployed, the program fails because the runtime lacks that method.
 
-Để tránh tình huống này, cần phân biệt **JDK chạy compiler**, **mức Java đích của mã được biên dịch** và **runtime thực thi artifact**. Tên phiên bản trong thư mục bài học không thay thế được hợp đồng tương thích của ứng dụng.
+To avoid this situation, you must distinguish **the JDK running the compiler**, **the target Java level of compiled code**, and **the runtime executing the artifact**. A version number in a lesson folder name cannot replace the application's compatibility contract.
 
-Trong chương Vận dụng và nâng cấp của module Java 22, bài này tập trung vào cách giữ hợp đồng đó bằng `--release`. Các ví dụ dùng JDK 25 làm compiler và Java 22 làm mốc tương thích minh họa; mã đích chỉ sử dụng tính năng chính thức.
+In the Practice and Migration chapter of the Java 22 module, this lesson focuses on enforcing that contract with `--release`. The examples use JDK 25 as the compiler and Java 22 as the illustrative compatibility baseline; target code uses only permanent features.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn `--release` từ runtime tối thiểu cần hỗ trợ.
-- Nhận biết một thay đổi thuộc cú pháp, API hay định dạng class file.
-- Giải thích vì sao `-source` và `-target` đơn lẻ chưa bảo vệ đầy đủ việc gọi API.
-- Xử lý trường hợp API mong muốn xuất hiện sau mức đích.
-- Kiểm tra thêm dependency, generated code, test JVM và artifact triển khai.
+- Choose `--release` from the minimum supported runtime.
+- Identify whether a change belongs to syntax, API, or class file format.
+- Explain why `-source` and `-target` alone do not adequately guard API calls.
+- Handle cases where a desired API appears after the target level.
+- Check dependencies, generated code, test JVMs, and deployment artifacts as well.
 
-Kiến thức cần có: biên dịch/chạy Java, classpath, JAR và khái niệm dependency.
+Prerequisites: compiling/running Java, classpath, JARs, and the concept of dependencies.
 
-## 2. Ba mức phiên bản cần ghi rõ
+## 2. Three Version Levels to State Explicitly
 
-Giả sử hợp đồng của một dịch vụ là “artifact phải chạy được trên Java 22 và được kiểm chứng thêm trên Java 25”.
+Suppose a service's contract is “the artifact must run on Java 22 and also be verified on Java 25”.
 
-| Mức phiên bản | Ví dụ | Câu hỏi cần trả lời |
+| Version Level | Example | Question to Answer |
 |---|---|---|
-| JDK chạy `javac` | JDK 25 | Compiler nào thực sự được gọi? |
-| Release đích | `--release 22` | Source, API nền tảng và class file bị giới hạn ở mức nào? |
-| Runtime của ứng dụng | Java 22 hoặc Java 25 | JVM nào nạp artifact đã build? |
+| JDK running `javac` | JDK 25 | Which compiler is actually invoked? |
+| Target release | `--release 22` | At what level are source, platform APIs, and class files constrained? |
+| Application runtime | Java 22 or Java 25 | Which JVM loads the built artifact? |
 
-Một cấu hình hợp lý có thể là:
+A sensible configuration can look like:
 
-~~~text
-JDK 25 chạy javac
+```text
+JDK 25 runs javac
        |
        | --release 22
        v
-Artifact dùng cú pháp/API nền tảng thuộc mức Java 22
+Artifact uses Java 22-level syntax and platform APIs
        |
-       +--> kiểm thử trên runtime Java 22
-       +--> kiểm thử trên runtime Java 25
-~~~
+       +--> tested on Java 22 runtime
+       +--> tested on Java 25 runtime
+```
 
-Việc compiler chạy bằng JDK 25 không bắt buộc artifact phải nhắm Java 25. Ngược lại, một thuộc tính “Java 22” trong IDE chưa chứng minh lệnh build thực tế đã đặt release đúng.
+Running the compiler with JDK 25 does not force the artifact to target Java 25. Conversely, a “Java 22” setting in an IDE does not prove the actual build command sets the release properly.
 
-Với Maven hoặc Gradle, JVM chạy công cụ build còn có thể khác JDK compiler được toolchain chọn. Vì vậy, nhật ký build nên thể hiện cả toolchain biên dịch và JVM chạy test, thay vì chỉ in `java -version` của terminal.
+With Maven or Gradle, the JVM running the build tool can also differ from the compiler JDK selected by a toolchain. Therefore, build logs should show both the compiler toolchain and the test JVM rather than printing only the terminal's `java -version`.
 
-## 3. --release ràng buộc những gì?
+## 3. What Does --release Constrain?
 
-Với một mức `R` được compiler hỗ trợ, `javac --release R` áp dụng đồng thời:
+For a level `R` supported by the compiler, `javac --release R` enforces simultaneously:
 
-| Thành phần | Ý nghĩa đối với mã được biên dịch |
+| Component | Effect on Compiled Code |
 |---|---|
-| Quy tắc ngôn ngữ | Chỉ chấp nhận cú pháp thuộc mức đích |
-| API nền tảng | Phân giải theo API Java SE/JDK được hỗ trợ của mức đích |
-| Class file đầu ra | Sinh class file nhắm mức phiên bản tương ứng |
+| Language rules | Accepts only syntax belonging to the target level |
+| Platform APIs | Resolves against the supported Java SE/JDK APIs of the target level |
+| Output class files | Emits class files targeting the corresponding format version |
 
-`--release` không được kết hợp với `-source` hoặc `-target` trong cùng lời gọi. Compiler chỉ hỗ trợ release hiện tại và một tập hữu hạn release trước đó; xem `javac --help` của compiler đang dùng. [Đặc tả tùy chọn javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#standard-options).
+`--release` cannot be combined with `-source` or `-target` in the same invocation. A compiler supports only its current release and a finite set of prior releases; check `javac --help` for the compiler in use. [javac options specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#standard-options).
 
-Ví dụ biên dịch thông thường:
+Typical compilation example:
 
-~~~shell
+```shell
 javac --release 22 -encoding UTF-8 -d out Main.java
-~~~
+```
 
-Cách hiểu đúng của lệnh:
+How to read this command accurately:
 
-- `javac` vẫn là compiler đã được chọn bởi đường dẫn hoặc toolchain.
-- `22` là hợp đồng biên dịch của source đầu vào.
-- `out` là nơi nhận class file.
-- Tùy chọn này không cài runtime Java 22 và không tự chạy chương trình bằng runtime đó.
+- `javac` is still whichever compiler was resolved by path or toolchain.
+- `22` is the compilation contract for the input source.
+- `out` is the destination for class files.
+- This option does not install a Java 22 runtime and does not execute the program on that runtime.
 
-Đặc biệt, `--release` không chép implementation của API JDK mới vào artifact. Nếu một phương thức chỉ xuất hiện ở Java 24 thì đặt `--release 22` không tạo ra phương thức tương đương cho runtime Java 22.
+In particular, `--release` does not copy implementations of new JDK APIs into the artifact. If a method appeared only in Java 24, setting `--release 22` will not synthesize an equivalent method for a Java 22 runtime.
 
-Một compiler JDK 22 cũng không thể được biến thành compiler Java 25 bằng `--release 25`. Khi cần một mức đích mới hơn, phải chọn compiler hỗ trợ mức đó.
+A JDK 22 compiler also cannot be turned into a Java 25 compiler via `--release 25`. When a newer target level is needed, you must select a compiler that supports that level.
 
-## 4. Chọn release từ hợp đồng triển khai
+## 4. Choosing Release from the Deployment Contract
 
-### 4.1. Quy trình lựa chọn
+### 4.1. Selection Procedure
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Liệt kê các runtime mà sản phẩm cam kết hỗ trợ.
-2. Xác định runtime thấp nhất trong tập đó.
-3. Kiểm tra tính năng ngôn ngữ và API cần dùng có phù hợp với mức này hay không.
-4. Chọn compiler có hỗ trợ release đích.
-5. Biên dịch và kiểm chứng artifact trên runtime tối thiểu.
+1. List all runtimes the product commits to supporting.
+2. Identify the lowest runtime in that set.
+3. Check whether required language features and APIs fit that level.
+4. Select a compiler that supports the target release.
+5. Compile and verify the artifact on the minimum runtime.
 
-Ví dụ quyết định:
+Decision examples:
 
-| Hợp đồng của sản phẩm | Release thường chọn | Hệ quả |
+| Product Contract | Typical Release Chosen | Consequence |
 |---|---|---|
-| Thư viện dùng chung phải chạy trên Java 21 trở lên | `21` | Phần cơ sở không dùng tính năng chỉ chính thức từ Java 22 |
-| Dịch vụ cần giữ khả năng chạy trên Java 22 | `22` | API bổ sung sau Java 22 chưa được gọi trực tiếp trong phần mã này |
-| Dịch vụ chuyển toàn bộ runtime sang Java 25 | `25` | Có thể dùng API chính thức Java 25 sau khi kiểm tra dependency |
-| Một thư viện có phần cơ sở cho Java 22 và phần tối ưu cho Java mới | Release riêng cho từng phần | Cần thiết kế đóng gói/chọn implementation rõ ràng |
+| Shared library must run on Java 21 and later | `21` | Baseline code avoids features finalized only in Java 22+ |
+| Service must preserve ability to run on Java 22 | `22` | APIs added after Java 22 are not called directly in this codebase |
+| Service migrates entire runtime to Java 25 | `25` | Can use permanent Java 25 APIs after verifying dependencies |
+| Library has a Java 22 baseline plus modern optimizations | Separate release per part | Requires clear packaging/implementation selection design |
 
-Đây là các lựa chọn theo hợp đồng giả định, không phải quy tắc “module Java 22 thì mọi dự án phải dùng release 22”.
+These are decisions for hypothetical contracts, not a rule that “because this is the Java 22 module, every project must use release 22”.
 
-Trong giai đoạn triển khai cuốn chiếu, nếu cùng một artifact vẫn phải chạy trên cả runtime thấp và cao, mức thấp vẫn là ràng buộc. Chỉ nâng release sau khi việc thay đổi phạm vi hỗ trợ đã được quyết định và kiểm chứng.
+During rolling deployments, if the same artifact must still run on both older and newer runtimes, the lower runtime remains the constraint. Raise the release only after the change in supported scope has been decided and verified.
 
-### 4.2. Tính năng ngôn ngữ cũng có mức tối thiểu
+### 4.2. Language Features Also Have Minimum Levels
 
-Unnamed variables là tính năng chính thức từ Java 22. [Các thay đổi ngôn ngữ theo release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
+Unnamed variables are a permanent feature since Java 22. [Language changes by release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
 
-Ví dụ `PortParser.java`:
+Example `PortParser.java`:
 
-~~~java
+```java
 public class PortParser {
     static int parse(String text) {
         try {
@@ -120,44 +120,44 @@ public class PortParser {
         System.out.println(parse("invalid"));
     }
 }
-~~~
+```
 
-Với JDK 25, lệnh sau biên dịch theo cú pháp chính thức Java 22:
+With JDK 25, the following compiles against permanent Java 22 syntax:
 
-~~~shell
+```shell
 javac --release 22 -d out22 PortParser.java
 java -cp out22 PortParser
-~~~
+```
 
-Kết quả mong đợi:
+Expected output:
 
-~~~text
+```text
 8080
 -1
-~~~
+```
 
-Nếu chuyển lệnh thành `--release 21`, ví dụ trên không còn thuộc cú pháp chính thức của mức đích. Khi sản phẩm phải giữ nền Java 21, có thể đổi biến exception thành một tên thông thường như `ignored`. Không dùng compiler mới để bật lại preview của Java 21 nhằm né hợp đồng biên dịch.
+If you change the command to `--release 21`, the example above no longer belongs to the permanent syntax of the target level. When a product must maintain a Java 21 baseline, change the exception variable to a normal name like `ignored`. Do not use a newer compiler to re-enable Java 21 preview to circumvent the compilation contract.
 
-Điểm cần phân biệt: một đoạn mã không gọi API mới vẫn có thể không phù hợp với release thấp hơn vì cú pháp đã thay đổi.
+A key distinction: code that calls no new APIs can still be invalid for a lower release if syntax changed.
 
-## 5. Ví dụ: lớp đã có, phương thức mới chưa có
+## 5. Example: Class Already Exists, New Method Does Not
 
-### 5.1. Kiểm tra Since của đúng phương thức
+### 5.1. Checking Since on the Exact Method
 
-`java.io.Reader` đã tồn tại từ lâu, nhưng phương thức `Reader.of(CharSequence)` chỉ có từ Java 24. `Reader.readAllAsString()` có từ Java 25. Vì vậy, tìm thấy tên lớp trong tài liệu Java 22 chưa đủ để kết luận mọi phương thức của lớp đều dùng được ở mức đó. [Reader.of](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#of(java.lang.CharSequence)), [Reader.readAllAsString](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#readAllAsString()).
+`java.io.Reader` has existed for a long time, yet `Reader.of(CharSequence)` exists only from Java 24, and `Reader.readAllAsString()` exists from Java 25. Thus, finding a class name in Java 22 documentation is not enough to conclude all of its methods are available at that level. [Reader.of](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#of(java.lang.CharSequence)), [Reader.readAllAsString](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#readAllAsString()).
 
-Khi kiểm tra một API, xác định đủ:
+When checking an API, verify all of the following:
 
-- Tên lớp và package.
-- Tên phương thức.
-- Kiểu tham số và kiểu trả về, nhất là khi có overload.
-- Mốc `Since` và trạng thái chính thức/preview của declaration đó.
+- Class name and package.
+- Method name.
+- Parameter types and return type, especially with overloads.
+- `Since` version and permanent/preview status of that declaration.
 
-### 5.2. Mã dùng Reader.of
+### 5.2. Code Using Reader.of
 
-Lưu ví dụ thành `ReaderDemo.java`:
+Save the example as `ReaderDemo.java`:
 
-~~~java
+```java
 import java.io.IOException;
 import java.io.Reader;
 
@@ -172,64 +172,64 @@ public class ReaderDemo {
         }
     }
 }
-~~~
+```
 
-Dùng compiler JDK 25 và nhắm Java 25:
+Use a JDK 25 compiler and target Java 25:
 
-~~~shell
+```shell
 javac --release 25 -d out25 ReaderDemo.java
 java -cp out25 ReaderDemo
-~~~
+```
 
-Khi lệnh `java` là runtime Java 25, kết quả mong đợi là:
+When `java` is a Java 25 runtime, the expected output is:
 
-~~~text
+```text
 J
-~~~
+```
 
-Giữ nguyên source và đổi mức đích:
+Keep the source unchanged and switch the target level:
 
-~~~shell
+```shell
 javac --release 22 -d out22 ReaderDemo.java
-~~~
+```
 
-Lệnh này phải bị từ chối ở lời gọi `Reader.of` vì API Java 22 không có phương thức đó. Lỗi thường thuộc nhóm `cannot find symbol`; hình thức thông báo cụ thể phụ thuộc compiler.
+This command must be rejected at the `Reader.of` call because the Java 22 API has no such method. The error usually falls under `cannot find symbol`; exact wording depends on the compiler.
 
-Trong tình huống này, compiler đang phát hiện một vi phạm hợp đồng sớm. Việc ví dụ chạy được trên máy JDK 25 chỉ chứng minh đường chạy đó phù hợp với runtime 25.
+In this situation, the compiler catches a contract violation early. The fact that the example runs on a JDK 25 machine only proves that code path works on a 25 runtime.
 
-## 6. Vì sao hạ bytecode đơn lẻ chưa đủ?
+## 6. Why Lowering Bytecode Alone Is Insufficient
 
-### 6.1. Cấu hình dễ làm lọt API mới
+### 6.1. A Configuration That Lets New APIs Slip Through
 
-Chỉ để tái hiện lỗi cấu hình, dùng JDK 25 biên dịch `ReaderDemo.java` như sau:
+Solely to reproduce the configuration bug, use JDK 25 to compile `ReaderDemo.java` like this:
 
-~~~shell
+```shell
 javac -source 22 -target 22 -d out-unsafe ReaderDemo.java
-~~~
+```
 
-Nếu không chỉ định bộ platform classes phù hợp, compiler vẫn có thể phân giải `Reader.of` từ JDK đang dùng. Class file đầu ra có thể mang mức Java 22 nhưng còn tham chiếu đến phương thức không tồn tại trên runtime Java 22.
+Without specifying matching platform classes, the compiler can still resolve `Reader.of` from the running JDK. The output class file may carry a Java 22 version while still referencing a method absent on a Java 22 runtime.
 
-Đây là lý do nên dùng `--release` cho hợp đồng cross-compilation thông thường. [Hướng dẫn Maven về targeting Java](https://maven.apache.org/guides/mini/guide-java-target.html), [quy tắc cross-compilation của javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#compiling-for-earlier-releases-of-the-platform).
+This is why `--release` should be used for standard cross-compilation contracts. [Maven guide on targeting Java](https://maven.apache.org/guides/mini/guide-java-target.html), [javac cross-compilation rules](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#compiling-for-earlier-releases-of-the-platform).
 
-Nếu class này được chạy trên Java 22 và thực thi lời gọi `Reader.of`, lỗi cần phân biệt là `NoSuchMethodError`: lớp được tìm thấy nhưng phương thức mà bytecode yêu cầu không có trong định nghĩa lớp tại runtime. [Đặc tả NoSuchMethodError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NoSuchMethodError.html).
+If this class runs on Java 22 and executes the `Reader.of` call, the resulting failure to recognize is `NoSuchMethodError`: the class is found, but the method required by bytecode does not exist in the runtime class definition. [NoSuchMethodError specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NoSuchMethodError.html).
 
-### 6.2. Phân biệt với class file quá mới
+### 6.2. Distinguishing from Too-New Class Files
 
-Nếu biên dịch bằng `--release 25` rồi chạy artifact đó trên Java 22, JVM có thể từ chối ngay khi nạp class vì phiên bản class file quá mới. Đây là nhóm `UnsupportedClassVersionError`. [Đặc tả UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedClassVersionError.html).
+If compiled with `--release 25` and executed on Java 22, the JVM can reject the class immediately upon loading because the class file version is too new. This belongs to `UnsupportedClassVersionError`. [UnsupportedClassVersionError specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedClassVersionError.html).
 
-| Tình huống | Vấn đề |
+| Situation | Problem |
 |---|---|
-| Class file Java 25 được nạp trên Java 22 | Runtime không hỗ trợ định dạng phiên bản đó |
-| Class file Java 22 còn gọi `Reader.of` khi chạy Java 22 | Runtime không có phương thức được tham chiếu |
-| Source gọi `Reader.of` và được compile bằng `--release 22` | Compiler chặn việc dùng API ngoài mức đích |
+| Java 25 class file loaded on Java 22 | Runtime does not support that format version |
+| Java 22 class file still calling `Reader.of` on Java 22 | Runtime lacks the referenced method |
+| Source calling `Reader.of` compiled with `--release 22` | Compiler blocks using an API outside the target level |
 
-Việc giải quyết đúng một lớp lỗi chưa chứng minh lớp lỗi còn lại đã được xử lý.
+Resolving one error class does not prove the other error class has been handled.
 
-### 6.3. Điều kiện kiểm tra phiên bản không thay đổi tập API compile
+### 6.3. Runtime Version Checks Do Not Alter the Compile-Time API Set
 
-Đoạn sau vẫn không biên dịch với `--release 22`:
+The following still fails to compile with `--release 22`:
 
-~~~java
+```java
 import java.io.Reader;
 import java.io.StringReader;
 
@@ -241,27 +241,27 @@ class ReaderFactory {
         return new StringReader(text);
     }
 }
-~~~
+```
 
-`if` là logic lựa chọn ở runtime. Compiler vẫn phải phân giải lời gọi `Reader.of` trong source theo API đích.
+`if` is runtime selection logic. The compiler still has to resolve the `Reader.of` call in the source against the target APIs.
 
-Đừng xem một nhánh điều kiện là cơ chế miễn kiểm tra API. Nếu cần hai implementation theo phiên bản, phải tổ chức chúng bằng một thiết kế có ranh giới biên dịch và nạp lớp phù hợp.
+Do not treat a conditional branch as an exemption from API checking. If you need two version-specific implementations, organize them with a design that has proper compilation and class-loading boundaries.
 
-## 7. Xử lý khi API mong muốn mới hơn release đích
+## 7. Handling Cases Where the Desired API Is Newer Than the Target Release
 
-### 7.1. Nâng nền runtime khi sản phẩm cho phép
+### 7.1. Raising the Runtime Baseline When Permitted by the Product
 
-Nếu ứng dụng đã chuyển sang Java 25 và không còn cam kết chạy ở mức thấp hơn, có thể nâng release đích theo quyết định đó.
+If the application has moved to Java 25 and no longer commits to running at a lower level, you can raise the target release in line with that decision.
 
-Các thay đổi cần đi cùng nhau gồm toolchain, release, runtime của test, runtime triển khai và yêu cầu của dependency. Một thay đổi riêng trong IDE không hoàn tất việc nâng nền.
+Changes that must move together include toolchain, release, test runtime, deployment runtime, and dependency requirements. Changing an IDE setting alone does not complete a baseline upgrade.
 
-Với ví dụ `ReaderDemo`, chọn release 25 là hợp lý khi hợp đồng runtime đã chuyển sang Java 25. Không nâng release chỉ để làm mất thông báo lỗi rồi để artifact chạy trên runtime cũ.
+For the `ReaderDemo` example, choosing release 25 makes sense once the runtime contract has moved to Java 25. Do not raise the release merely to silence compiler errors and then let the artifact run on an older runtime.
 
-### 7.2. Giữ nền và chọn implementation phù hợp
+### 7.2. Keeping the Baseline and Choosing a Suitable Implementation
 
-Nếu đầu vào của ví dụ là một `String`, có thể sửa phương thức `open`:
+If the example's input is a `String`, you can revise `open`:
 
-~~~java
+```java
 import java.io.Reader;
 import java.io.StringReader;
 
@@ -270,107 +270,107 @@ class ReaderFactory {
         return new StringReader(text);
     }
 }
-~~~
+```
 
-`StringReader` là API vẫn áp dụng trong Java hiện đại và cung cấp reader đọc từ chuỗi. [Đặc tả StringReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/StringReader.html).
+`StringReader` remains applicable in modern Java and provides a reader over a string. [StringReader specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/StringReader.html).
 
-Đây là thay đổi implementation cho nhu cầu cụ thể “đọc nội dung của một String”. Nếu nhu cầu thực tế là đọc một `CharSequence` có thể thay đổi, cần xem lại hợp đồng dữ liệu; không mặc định rằng việc gọi `toString()` để chụp nội dung có cùng hành vi với mọi cách đọc nguồn ban đầu.
+This is an implementation change for the specific requirement “read the contents of a String”. If the real requirement is to read a mutable `CharSequence`, re-examine the data contract; do not assume calling `toString()` to snapshot contents behaves identically to every way of reading the original source.
 
-Khi thay API, nên so sánh hành vi ở mức yêu cầu: dữ liệu đọc được, xử lý lỗi, hiệu năng cần thiết và quyền sở hữu tài nguyên. Tuổi đời của một API không tự quyết định nó còn phù hợp hay không.
+When substituting an API, compare behavior at the requirement level: data read, error handling, required performance, and resource ownership. An API's age alone does not determine whether it remains suitable.
 
-### 7.3. Tách implementation khi thật sự cần hỗ trợ nhiều nền
+### 7.3. Separating Implementations When Multi-Baseline Support Is Truly Needed
 
-Một cấu trúc ứng dụng có thể là:
+An application structure might look like:
 
-~~~text
+```text
 text-core
-  interface dùng kiểu dữ liệu thuộc nền chung
-  implementation đáp ứng runtime tối thiểu
+  interface using data types from the common baseline
+  implementation satisfying the minimum runtime
 
 text-modern
-  implementation gọi API JDK mới
-  artifact nhắm runtime mới
+  implementation calling newer JDK APIs
+  artifact targeting the newer runtime
 
 application
-  chọn artifact/implementation theo cấu hình triển khai
-~~~
+  selects artifact/implementation per deployment configuration
+```
 
-Phần cơ sở phải tránh làm lộ các kiểu chỉ có ở JDK mới trong chữ ký mà runtime thấp cần nạp. Việc tách tên module hoặc package chưa đủ nếu artifact mới vẫn bị nạp trên môi trường không phù hợp.
+The baseline module must avoid exposing types exclusive to newer JDKs in signatures that the lower runtime must load. Splitting module or package names is not enough if the newer artifact still gets loaded in an unsuitable environment.
 
-Với thư viện, multi-release JAR là một cơ chế chuyên biệt: phần cơ sở nằm ở gốc JAR, các biến thể nằm trong `META-INF/versions/N` và manifest có `Multi-Release: true`. Runtime chọn biến thể theo quy tắc của định dạng JAR. [Đặc tả multi-release JAR](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#multi-release-jar-files).
+For libraries, a multi-release JAR is a specialized mechanism: baseline classes sit at the JAR root, variants reside under `META-INF/versions/N`, and the manifest includes `Multi-Release: true`. The runtime picks variants according to JAR format rules. [Multi-release JAR specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#multi-release-jar-files).
 
-Cơ chế này cần quy trình build và kiểm chứng cho từng biến thể. Nó không cho phép toàn bộ source cơ sở gọi tùy ý API mới dưới một cấu hình `--release` thấp.
+This mechanism requires build and verification workflows for every variant. It does not let arbitrary baseline source call new APIs under a low `--release` setting.
 
-Reflection hoặc method handle cũng không tạo ra API trên runtime chưa có API đó. Nếu một thiết kế dùng việc dò capability, nó vẫn phải có fallback đúng, ranh giới nạp lớp rõ ràng và xử lý các lỗi tra cứu/gọi phương thức. Chỉ cân nhắc sau khi đã xác định lợi ích so với việc dùng implementation thuộc nền chung.
+Reflection or method handles likewise do not conjure an API on a runtime that lacks it. If a design uses capability probing, it still needs a proper fallback, clear class-loading boundaries, and handling for lookup/invocation failures. Consider this only after establishing its benefit over a common-baseline implementation.
 
-## 8. Giới hạn quan trọng: dependency đã biên dịch sẵn
+## 8. Crucial Limit: Pre-Compiled Dependencies
 
-### 8.1. --release không biên dịch lại JAR trên classpath
+### 8.1. --release Does Not Recompile JARs on the Classpath
 
-Xét artifact có cấu trúc:
+Consider an artifact structured like this:
 
-~~~text
-Application.class       nhắm Java 22
+```text
+Application.class       targets Java 22
         |
         +--> library.jar
-                Library.class nhắm Java 25
-~~~
+                Library.class targets Java 25
+```
 
-Dù source ứng dụng dùng `--release 22`, JAR dependency không tự được hạ xuống Java 22. Compiler JDK mới có thể đọc class file của thư viện và biên dịch source gọi một phương thức của thư viện đó; việc này chưa chứng minh runtime Java 22 nạp được dependency.
+Even though the application source uses `--release 22`, dependency JARs are not automatically downgraded to Java 22. A newer JDK compiler can read the library's class files and compile source calling a method from that library; that does not prove a Java 22 runtime can load the dependency.
 
-Một trường hợp khác:
+Another case:
 
-~~~text
-Application.class       nhắm Java 22
+```text
+Application.class       targets Java 22
         |
         +--> library.jar
-                Class file đủ thấp
-                nhưng implementation gọi API nền tảng mới hơn
-~~~
+                Class file version is low enough
+                yet implementation calls newer platform APIs
+```
 
-Kiểm tra major version của dependency không phát hiện hết trường hợp thứ hai. Vì vậy, đánh giá dependency cần cả mức runtime công bố và kiểm chứng đường chạy thực tế.
+Checking the major version of dependencies alone will not catch all instances of the second case. Therefore, evaluating dependencies requires both checking published runtime requirements and verifying actual execution paths.
 
-`--release` kiểm soát source đang biên dịch với API nền tảng đích; nó không phải công cụ chứng nhận toàn bộ đồ thị dependency.
+`--release` constrains the source being compiled against the target platform APIs; it is not a certification tool for the entire dependency graph.
 
-### 8.2. Những thành phần dễ bị bỏ sót
+### 8.2. Components Easily Overlooked
 
-| Thành phần | Việc cần xác nhận |
+| Component | What Must Be Confirmed |
 |---|---|
-| Dependency trực tiếp | Runtime tối thiểu được nhà phát hành hỗ trợ |
-| Dependency bắc cầu | Phiên bản thực tế được resolve khi build |
-| Plugin hoặc provider nạp động | Runtime thấp có nạp được và thực thi được không |
-| Generated source | Có được biên dịch với cùng release của phần sản phẩm không |
-| Bytecode được sinh bởi công cụ khác | Có tuân thủ mức đích và API nền tảng không |
-| Native library hoặc runtime image tùy biến | Có đáp ứng môi trường triển khai cần thiết không |
+| Direct dependencies | Minimum runtime supported by the publisher |
+| Transitive dependencies | Actual resolved versions during the build |
+| Plugins or dynamically loaded providers | Whether the lower runtime can load and execute them |
+| Generated source | Whether it is compiled with the same release as the product code |
+| Bytecode generated by other tools | Whether it respects the target level and platform APIs |
+| Native libraries or custom runtime images | Whether they satisfy the required deployment environment |
 
-Annotation processor chạy trong môi trường runtime của compiler, còn source mà nó sinh ra được phân tích trong môi trường biên dịch. Hai môi trường này có thể khác mức Java. [Phân biệt môi trường biên dịch và runtime của javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#compilation-environment-and-runtime-environment).
+Annotation processors run in the compiler's runtime environment, whereas the source they generate is analyzed in the compilation environment. These two environments can have different Java levels. [Distinguishing javac compilation and runtime environments](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#compilation-environment-and-runtime-environment).
 
-Ví dụ, processor chạy được trên JDK 25 không làm artifact tự yêu cầu Java 25. Tuy nhiên, generated source dùng API chỉ có ở Java 25 vẫn phải bị xem xét theo release của phần sản phẩm.
+For instance, a processor running on JDK 25 does not automatically make the output artifact require Java 25. However, generated source calling Java 25-only APIs must still be evaluated against the product's release.
 
-## 9. Đặt cấu hình trong build
+## 9. Configuring the Build
 
 ### 9.1. Maven
 
-Với Maven Compiler Plugin hỗ trợ thuộc tính release, đoạn cấu hình trong `pom.xml` có thể là:
+With a Maven Compiler Plugin supporting the `release` property, a snippet in `pom.xml` can be:
 
-~~~xml
+```xml
 <properties>
     <maven.compiler.release>22</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 </properties>
-~~~
+```
 
-Đây là lựa chọn mức đích cho compilation, không phải lựa chọn JDK sẽ chạy Maven hoặc test. Toolchain và cấu hình test runtime cần được xác định riêng.
+This selects the target level for compilation, not the JDK running Maven or tests. Toolchains and test runtime settings must be specified separately.
 
-Tài liệu Maven mô tả cả thuộc tính `maven.compiler.release` lẫn tham số `release` của Compiler Plugin. [Hướng dẫn chọn Java đích trong Maven](https://maven.apache.org/guides/mini/guide-java-target.html).
+Maven documentation covers both the `maven.compiler.release` property and the Compiler Plugin's `release` parameter. [Maven guide to targeting Java](https://maven.apache.org/guides/mini/guide-java-target.html).
 
-Trong dự án nhiều module, kiểm tra cấu hình hiệu lực của từng module và các lần gọi compiler tùy biến. Tránh để một profile vô tình đổi mức đích khi build artifact phát hành.
+In multi-module projects, verify the effective configuration of each module and any custom compiler invocations. Avoid letting a profile accidentally alter the target level when building release artifacts.
 
 ### 9.2. Gradle Kotlin DSL
 
-Ví dụ `build.gradle.kts` dưới đây chọn JDK 25 để compile, release 22 cho các tác vụ `JavaCompile` và Java 22 để chạy các tác vụ `Test`:
+The `build.gradle.kts` example below selects JDK 25 to compile, release 22 for `JavaCompile` tasks, and Java 22 to run `Test` tasks:
 
-~~~kotlin
+```kotlin
 plugins {
     java
 }
@@ -390,130 +390,130 @@ tasks.withType<Test>().configureEach {
         languageVersion.set(JavaLanguageVersion.of(22))
     })
 }
-~~~
+```
 
-Toolchain chọn bộ công cụ, `options.release` đặt hợp đồng biên dịch, còn `javaLauncher` chọn JVM chạy test. Phiên bản Gradle và các JDK được cài/cấp phát phải hỗ trợ cấu hình đã chọn. [Tài liệu Gradle về toolchain, release và launcher](https://docs.gradle.org/current/userguide/toolchains.html).
+Toolchain selects the toolset, `options.release` sets the compilation contract, and `javaLauncher` selects the test JVM. The Gradle version and installed/provisioned JDKs must support the selected configuration. [Gradle documentation on toolchains, release, and launchers](https://docs.gradle.org/current/userguide/toolchains.html).
 
-Ví dụ cấu hình tất cả tác vụ `Test` về runtime tối thiểu. Nếu cần kiểm chứng thêm runtime Java 25, tạo tác vụ hoặc job CI riêng dùng đúng cùng artifact sản phẩm. Các tác vụ `JavaExec` hoặc tác vụ plugin khác cũng cần được kiểm tra theo cách chúng chọn JVM.
+This example sets all `Test` tasks to the minimum runtime. If you also need to verify on a Java 25 runtime, create a dedicated task or CI job using the exact same product artifact. `JavaExec` or other plugin tasks should also be checked for how they pick a JVM.
 
-### 9.3. IDE và CI cần đọc cùng hợp đồng
+### 9.3. IDE and CI Must Read the Same Contract
 
-Một quy trình làm việc nên thống nhất:
+A sound workflow aligns on:
 
-- IDE nhập cấu hình build đã được quản lý trong dự án.
-- Build phát hành ghi nhận compiler thực tế và release hiệu lực.
-- Test trên runtime tối thiểu dùng artifact được build theo cấu hình đó.
-- Image hoặc máy chủ triển khai chọn runtime theo hợp đồng đã công bố.
+- The IDE imports the project-managed build configuration.
+- Release builds record the actual compiler and effective release.
+- Tests on the minimum runtime execute the artifact built with that configuration.
+- Deployment images or hosts select the runtime per the published contract.
 
-Không lấy việc nút Run trong IDE chạy thành công làm bằng chứng duy nhất cho tính tương thích của artifact.
+Do not treat a green IDE Run button as sole proof of artifact compatibility.
 
-## 10. Preview không phải lối vượt qua mức đích
+## 10. Preview Is Not a Bypass Around the Target Level
 
-Bài sử dụng các tính năng chính thức để giữ phạm vi kiến thức áp dụng lâu dài. Tuy vậy, khi nâng cấp mã Java 22, cần nhận diện được ràng buộc preview còn tồn tại trong build.
+This lesson uses permanent features to keep its scope long-lived. Nevertheless, when upgrading Java 22 code, you need to recognize preview constraints remaining in a build.
 
-Với `javac`, bật preview gắn với release hiện tại của compiler; không dùng JDK 25 cùng `--release 22 --enable-preview` để biên dịch lại preview Java 22. Mã đã dùng preview cần được chuyển sang tính năng/API chính thức tương ứng hoặc xử lý trong một kế hoạch nâng cấp riêng.
+With `javac`, enabling preview is tied to the compiler's current release; do not use JDK 25 with `--release 22 --enable-preview` to recompile Java 22 preview code. Code that used preview must be migrated to the corresponding permanent feature/API or handled under a separate upgrade plan.
 
-Ở runtime, class file được đánh dấu phụ thuộc preview của một release không được xem như class file chính thức có thể tự do chuyển sang mọi release cao hơn. Các class file này gắn với đúng release mà chúng phụ thuộc. [Ràng buộc preview trong JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.5.1).
+At runtime, class files marked as preview-dependent for one release cannot be treated like normal class files that freely run on every higher release. Those class files remain tied to the exact release they depend on. [Preview constraints in the JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.5.1).
 
-Ví dụ áp dụng vào module:
+Examples applied to the module:
 
-| Tình huống | Cách đánh giá |
+| Situation | How to Evaluate |
 |---|---|
-| Dùng unnamed variables chính thức Java 22 | Compile ở mức 22 trở lên mà không cần preview cho tính năng này |
-| Dùng API ScopedValue chính thức Java 25 | Phần mã đó phải có nền thích hợp với API chính thức Java 25 |
-| Có source preview được viết cho Java 22 | Đánh giá việc chuyển mã; không chỉ thêm cờ vào compiler mới |
-| Dự án không còn tính năng preview nào | Rà lại cấu hình compile, test và launch để bỏ phụ thuộc cờ không cần thiết |
+| Using permanent Java 22 unnamed variables | Compile at level 22 or higher without needing preview for this feature |
+| Using permanent Java 25 `ScopedValue` API | That code must have a baseline suitable for permanent Java 25 APIs |
+| Having preview source written for Java 22 | Plan a code migration; do not merely add flags to a newer compiler |
+| Project has no remaining preview features | Audit compile, test, and launch configs to remove unnecessary flags |
 
-`ScopedValue` trong API Java 25 được ghi nhận từ phiên bản 25 và không mang trạng thái preview. Điều đó không đưa API chính thức này vào tập API chuẩn của release 22. [ScopedValue Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
+`ScopedValue` in the Java 25 API is documented with `@since 25` and carries no preview status. That does not put this permanent API into the standard API set of release 22. [Java 25 ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
 
-## 11. Kiểm chứng và chẩn đoán
+## 11. Verification and Diagnostics
 
-### 11.1. Xác nhận compiler và runtime thực tế
+### 11.1. Confirming Actual Compiler and Runtime
 
-Trong môi trường thực hành, bắt đầu bằng:
+In a practice environment, start with:
 
-~~~shell
+```shell
 javac -version
 java -version
 javac --help
-~~~
+```
 
-Các lệnh này chỉ cho biết executable được gọi tại thời điểm đó. Khi dự án dùng toolchain, tiếp tục đối chiếu log của build và JVM chạy test.
+These commands show only the executables invoked at that moment. When a project uses toolchains, also check the build log and test JVM.
 
-Để chạy rõ ràng bằng một runtime khác trong PowerShell, có thể dùng đường dẫn đầy đủ. Đường dẫn sau là ví dụ cần thay bằng nơi cài thực tế:
+To run explicitly with another runtime in PowerShell, use the full path. The path below is an example to replace with your actual installation:
 
-~~~powershell
+```powershell
 & 'C:\Java\jdk-22\bin\java.exe' -cp out22 PortParser
-~~~
+```
 
-Lệnh `java --release 22 ...` không phải cách buộc launcher chuyển sang runtime Java 22. Muốn thực thi bằng runtime đó, phải chọn đúng executable hoặc launcher/toolchain.
+`java --release 22 ...` is not a way to force the launcher to switch to a Java 22 runtime. To execute with that runtime, select the corresponding executable or launcher/toolchain.
 
-### 11.2. Xem class file bằng javap
+### 11.2. Inspecting Class Files with javap
 
-Với ví dụ `PortParser` đã được compile:
+For the compiled `PortParser` example:
 
-~~~shell
+```shell
 javap -verbose -classpath out22 PortParser
-~~~
+```
 
-`javap` cho phép xem thông tin bổ sung của class và bytecode. [Tài liệu javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html).
+`javap` displays additional class and bytecode information. [javap documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html).
 
-Các mốc major version hữu ích trong phạm vi bài:
+Useful major version milestones within this lesson's scope:
 
-| Java đích | Major version |
+| Target Java | Major Version |
 |---|---|
 | 21 | `65` |
 | 22 | `66` |
 | 24 | `68` |
 | 25 | `69` |
 
-Các số này mô tả phiên bản class file; class file chính thức thông thường ở các mức này có minor version `0`. Class file phụ thuộc preview có quy tắc riêng. [JVM Specification về phiên bản](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.2), [cấu trúc class file](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.1).
+These numbers describe class file versions; normal permanent class files at these levels have minor version `0`. Preview-dependent class files follow separate rules. [JVM Specification on versions](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.2), [class file structure](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.1).
 
-Sau khi thấy major version đúng, vẫn cần kiểm tra runtime và dependency. Một con số đúng chưa chứng minh mọi lời gọi API đều tồn tại.
+Even after seeing the right major version, you still need to check the runtime and dependencies. One matching number does not prove every API call exists.
 
-### 11.3. Dùng jdeps đúng phạm vi
+### 11.3. Using jdeps Within Its Proper Scope
 
-Ví dụ với một JAR ứng dụng thông thường, không phải multi-release JAR:
+Example for an ordinary application JAR, not a multi-release JAR:
 
-~~~shell
+```shell
 jdeps --recursive --summary app.jar
-~~~
+```
 
-Công cụ giúp xem dependency ở mức package/class và các module liên quan. [Tài liệu jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html).
+The tool inspects package/class-level dependencies and associated modules. [jdeps documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html).
 
-Không diễn giải kết quả đó thành một chứng nhận rằng mọi phương thức được gọi đều đã tồn tại ở Java 22. Đặc biệt, `--multi-release 22` của `jdeps` dùng để chọn cách xử lý biến thể trong multi-release JAR; nó không tương đương `javac --release 22`.
+Do not interpret that output as certification that every invoked method already existed in Java 22. In particular, `jdeps`'s `--multi-release 22` option selects how variants inside a multi-release JAR are handled; it is not equivalent to `javac --release 22`.
 
-### 11.4. Đọc lỗi theo giai đoạn
+### 11.4. Reading Errors by Stage
 
-| Dấu hiệu | Điều cần kiểm tra trước |
+| Indicator | What to Check First |
 |---|---|
-| `release version ... not supported` | Compiler thực tế và danh sách release mà nó hỗ trợ |
-| Lỗi cú pháp khi compile | Tính năng ngôn ngữ đã chính thức ở release đích chưa |
-| `cannot find symbol` với phương thức JDK | Declaration, overload và mốc `Since` của API |
-| `UnsupportedClassVersionError` | Class gây lỗi, major/minor version và runtime đang nạp nó |
-| `NoSuchMethodError` | Định nghĩa lớp được nạp ở runtime có đúng phương thức không |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Classpath/module path, dependency và nguyên nhân gốc trong chuỗi lỗi |
-| Build qua trên JDK mới nhưng thất bại khi triển khai | Artifact thực tế, dependency được đóng gói và runtime của môi trường đích |
+| `release version ... not supported` | Actual compiler and the list of releases it supports |
+| Syntax error at compile time | Whether the language feature is permanent at the target release |
+| `cannot find symbol` on a JDK method | Declaration, overload, and `Since` version of the API |
+| `UnsupportedClassVersionError` | Failing class, its major/minor version, and the runtime loading it |
+| `NoSuchMethodError` | Whether the class definition loaded at runtime contains that exact method |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Classpath/module path, dependencies, and the root cause in the exception chain |
+| Builds on a newer JDK but fails on deployment | Actual artifact, packaged dependencies, and target environment runtime |
 
-`NoClassDefFoundError` còn có thể liên quan đến lỗi khởi tạo lớp; luôn đọc chuỗi `Caused by` thay vì kết luận ngay là “chỉ thiếu file JAR”.
+`NoClassDefFoundError` can also stem from class initialization failures; always read the `Caused by` chain instead of immediately concluding “a JAR file is missing”.
 
-Với lỗi runtime, cần xác định tên class thực sự gây lỗi. Nó có thể thuộc một dependency được nạp muộn, không phải class chứa `main`.
+For runtime errors, identify the exact class causing the failure. It may live inside a lazily loaded dependency rather than the class containing `main`.
 
-## 12. Một quy trình nghiệm thu phù hợp
+## 12. A Suitable Acceptance Workflow
 
-Giả sử nhóm chọn hợp đồng “compile bằng JDK 25, nền Java 22, kiểm chứng trên Java 22 và Java 25”. Quy trình nên tạo ra bằng chứng sau:
+Suppose the team adopts the contract “compile with JDK 25, Java 22 baseline, verified on Java 22 and Java 25”. The workflow should produce this evidence:
 
-| Bước | Bằng chứng cần có |
+| Step | Required Evidence |
 |---|---|
-| Ghi rõ mức hỗ trợ | Tài liệu dự án xác định runtime tối thiểu và runtime được kiểm chứng |
-| Chọn compiler | Log thể hiện toolchain JDK 25 |
-| Đặt release | Lệnh/configuration hiệu lực có `--release 22` |
-| Kiểm tra source | Source và generated source không dùng cú pháp/API vượt mức đích |
-| Kiểm tra dependency | Artifact được resolve và đóng gói phù hợp nền đã công bố |
-| Kiểm chứng runtime tối thiểu | Test và các đường tích hợp quan trọng chạy trên Java 22 |
-| Kiểm chứng runtime cao hơn | Cùng artifact được chạy trên Java 25 |
-| Kiểm tra bản đóng gói | JAR/image phát hành chứa đúng class và dependency đã kiểm chứng |
+| State support level | Project docs specify minimum runtime and verified runtimes |
+| Select compiler | Log showing JDK 25 toolchain |
+| Set release | Effective command/configuration containing `--release 22` |
+| Inspect source | Source and generated source use no syntax/APIs above the target level |
+| Inspect dependencies | Resolved and packaged artifacts match the declared baseline |
+| Verify minimum runtime | Tests and critical integration paths run on Java 22 |
+| Verify higher runtime | The exact same artifact runs on Java 25 |
+| Inspect packaged output | Released JAR/image contains the verified classes and dependencies |
 
-Đối với thay đổi bổ sung một API mới, bản mô tả thay đổi nên ghi rõ API đó có từ phiên bản nào và lựa chọn tương thích là nâng nền, dùng implementation thuộc nền hiện có hay tách phần triển khai.
+For changes introducing a new API, the change description should note which version added that API and whether the compatibility choice is raising the baseline, using a common-baseline implementation, or splitting implementations.
 
-Mục tiêu của việc chọn `--release` là biến hợp đồng runtime thành một ràng buộc có thể kiểm tra trong quá trình build. Phần còn lại của hợp đồng được chứng minh bằng dependency phù hợp và việc thực thi artifact trên các môi trường đã cam kết.
+The goal of choosing `--release` is to turn the runtime contract into a build-time verifiable constraint. The rest of the contract is proven by compatible dependencies and by executing the artifact in the committed environments.

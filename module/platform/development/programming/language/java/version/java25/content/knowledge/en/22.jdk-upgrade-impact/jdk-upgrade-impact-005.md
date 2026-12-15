@@ -1,253 +1,253 @@
-# Đánh giá JNI, native access, agent và thư viện có mã native khi chuyển JDK
+# Evaluating JNI, Native Access, Agents, and Native Libraries When Migrating JDKs
 
-## 1. Vì sao nâng JDK có thể làm lộ vấn đề ở native code?
+## 1. Why Can a JDK Upgrade Expose Issues in Native Code?
 
-Một ứng dụng Java có thể chạy ổn định nhiều năm nhưng vẫn phụ thuộc vào thành phần nằm ngoài JVM: thư viện C/C++, driver, SDK thiết bị, thư viện xử lý ảnh, mã hóa, nén, cơ sở dữ liệu, profiler hoặc agent giám sát. Những thành phần này có vòng đời và điều kiện tương thích khác với bytecode Java. Việc thay JDK không tự biên dịch lại native library, không kiểm tra ABI của nó và không bảo đảm agent cũ hiểu cấu trúc class file mới.
+A Java application may run stably for years while still depending on components outside the JVM: C/C++ libraries, drivers, device SDKs, image-processing libraries, encryption, compression, databases, profilers, or monitoring agents. These components have lifecycles and compatibility conditions distinct from Java bytecode. Changing the JDK does not recompile native libraries, verify their ABI, or guarantee an older agent understands new class-file structures.
 
-Khi chuyển sang Java 25, có một thay đổi cần đưa vào kế hoạch nâng cấp: **JEP 472 — Prepare to Restrict the Use of JNI**. Từ JDK 24, các thao tác JNI có rủi ro như nạp native library và liên kết lần đầu một native method được xếp vào nhóm native access bị hạn chế. Nếu module chưa được cấp native access, JVM mặc định vẫn cho phép thao tác nhưng phát cảnh báo. Mục tiêu là giúp ứng dụng chuẩn bị cho một JDK tương lai có thể từ chối các thao tác đó theo mặc định.
+When moving to Java 25, one change must be included in the upgrade plan: **JEP 472 — Prepare to Restrict the Use of JNI**. Starting in JDK 24, risky JNI operations such as loading a native library and first-time binding of a `native` method are classified under restricted native access. If a module has not been granted native access, the JVM still allows the operation by default while emitting a warning. The goal is to help applications prepare for a future JDK that may deny those operations by default.
 
-Một thay đổi khác cần tách riêng là **JEP 451 — Prepare to Disallow the Dynamic Loading of Agents**. Khi một công cụ nạp Java agent vào JVM đang chạy qua cơ chế attach, HotSpot phát cảnh báo. Việc nạp agent lúc khởi động bằng `-javaagent` có quy trình riêng và không bị thay đổi bởi cảnh báo dynamic attach này.
+Another change to treat separately is **JEP 451 — Prepare to Disallow the Dynamic Loading of Agents**. When a tool loads a Java agent into a running JVM via the attach mechanism, HotSpot emits a warning. Loading an agent at startup with `-javaagent` follows its own workflow and is unaffected by this dynamic attach warning.
 
-Bài **Đánh giá JNI, native access, agent và thư viện có mã native khi chuyển JDK** thuộc chương **Tác động nâng cấp** của học phần **JAVA_VERSION_JAVA25**. Học phần tập trung vào những khả năng Java 25 còn áp dụng trong phát triển hiện đại, như compact source files, module imports, flexible constructor bodies, `ScopedValue`, KDF API, AOT cache và JFR. Bài này giúp lập danh mục phụ thuộc native, dự báo lỗi khi nâng JDK, kiểm thử quyền native access và quyết định phần nào nên tiếp tục dùng JNI, phần nào có thể chuyển dần sang Foreign Function and Memory API (FFM).
+The lesson **Evaluating JNI, Native Access, Agents, and Native Libraries When Migrating JDKs** belongs to the **Upgrade Impact** chapter of the **JAVA_VERSION_JAVA25** course. The course focuses on Java 25 capabilities relevant to modern development, such as compact source files, module imports, flexible constructor bodies, `ScopedValue`, the KDF API, AOT cache, and JFR. This lesson helps you inventory native dependencies, forecast JDK upgrade failures, test native access permissions, and decide which parts should remain on JNI versus gradually migrating to the Foreign Function and Memory API (FFM).
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt JNI, FFM, Java agent và native JVMTI agent.
-2. Nhận diện những thao tác bị native access restrictions tác động trong JDK 24 trở lên.
-3. Dùng `jnativescan` để tìm restricted method và khai báo `native` trong JAR.
-4. Cấu hình `--enable-native-access` theo module và kiểm thử với `--illegal-native-access=deny`.
-5. Kiểm tra tương thích của native library theo OS, CPU architecture, ABI và dependency.
-6. Đánh giá agent khởi chạy cùng JVM và agent được nạp động.
-7. Dùng JFR theo dõi sự kiện nạp/gỡ native library.
-8. Lập kế hoạch kiểm thử, triển khai và rollback khi nâng JDK.
+1. Distinguish JNI, FFM, Java agents, and native JVMTI agents.
+2. Identify operations affected by native access restrictions in JDK 24 and later.
+3. Use `jnativescan` to locate restricted methods and `native` declarations in JARs.
+4. Configure `--enable-native-access` per module and test with `--illegal-native-access=deny`.
+5. Verify native library compatibility by OS, CPU architecture, ABI, and dependencies.
+6. Evaluate startup agents versus dynamically loaded agents.
+7. Use JFR to observe native library load/unload events.
+8. Plan testing, rollout, and rollback when upgrading a JDK.
 
-> **Phạm vi phiên bản:** JEP 472 được đưa vào JDK 24; Java 25 tiếp tục chính sách cảnh báo này. Tài liệu Java 27 hiện hành vẫn ghi `warn` là mặc định và `deny` là chế độ dự kiến cho một JDK tương lai. Không giả định việc nâng từ Java 25 lên Java 26/27 đã tự chuyển mặc định sang `deny`; hãy xác minh bằng tài liệu của đúng vendor/build và chạy thử chế độ `deny` ngay trong pipeline.
+> **Version scope:** JEP 472 was integrated in JDK 24; Java 25 continues this warning policy. Current Java 27 documentation still lists `warn` as the default and `deny` as the mode planned for a future JDK. Do not assume upgrading from Java 25 to Java 26/27 has already switched the default to `deny`; verify against the exact vendor/build documentation and test `deny` mode right in the pipeline.
 
-## 2. Phân biệt các lớp tích hợp native
+## 2. Distinguishing Native Integration Layers
 
-Các khái niệm sau thường bị gọi chung là “native integration”, nhưng cách nạp, quyền và rủi ro khác nhau.
+The concepts below are often grouped under “native integration”, yet their loading mechanisms, permissions, and risks differ.
 
-| Thành phần | Mục đích | Cách khởi chạy/nạp | Thay đổi cần chú ý |
+| Component | Purpose | How It Loads/Starts | Key Change to Watch |
 |---|---|---|---|
-| JNI | Java gọi hàm native và native code gọi lại JVM | `System.loadLibrary`, `System.load`, khai báo `native` | JEP 472 yêu cầu chuẩn bị native access |
-| FFM | Java gọi foreign function và truy cập foreign memory qua API chuẩn | `SymbolLookup`, `Linker`, `Arena` | Restricted methods cũng cần native access |
-| Java agent | Instrument bytecode, theo dõi hoặc thay đổi hành vi ứng dụng | `-javaagent` hoặc attach API | JEP 451 cảnh báo khi nạp agent động |
-| Native JVMTI agent | Theo dõi hoặc can thiệp JVM ở tầng native | `-agentlib` hoặc `-agentpath` | Kiểm tra ABI, phiên bản JVMTI và binary theo nền tảng |
-| Native library thông thường | Cung cấp thuật toán hoặc dịch vụ cho JNI/FFM | Được JNI/FFM hoặc agent nạp | Kiểm tra kiến trúc, ABI, loader và dependency |
+| JNI | Java calls native functions and native code calls back into the JVM | `System.loadLibrary`, `System.load`, `native` declarations | JEP 472 requires preparing native access |
+| FFM | Java calls foreign functions and accesses foreign memory via standard APIs | `SymbolLookup`, `Linker`, `Arena` | Restricted methods also require native access |
+| Java agent | Instruments bytecode, monitors, or alters application behavior | `-javaagent` or Attach API | JEP 451 warns on dynamic agent loading |
+| Native JVMTI agent | Monitors or intercepts the JVM at the native layer | `-agentlib` or `-agentpath` | Check ABI, JVMTI version, and per-platform binaries |
+| Regular native library | Supplies algorithms or services for JNI/FFM | Loaded by JNI/FFM or agents | Check architecture, ABI, loader, and dependencies |
 
-Một ứng dụng có thể dùng nhiều lớp cùng lúc. Ví dụ, agent APM là Java agent, agent đó có thể nạp một native profiler, còn ứng dụng chính dùng JNI để gọi thư viện xử lý ảnh. Khi điều tra lỗi, cần xác định chính xác lớp nào phát sinh warning hoặc load failure.
+An application may use multiple layers simultaneously. For instance, an APM agent is a Java agent, that agent may load a native profiler, and the main application uses JNI to call an image-processing library. When investigating errors, pinpoint which layer produced the warning or load failure.
 
-### 2.1. JNI và FFM
+### 2.1. JNI and FFM
 
-JNI là giao diện tiêu chuẩn lâu đời giữa JVM và mã native. JNI vẫn là một lựa chọn hợp lệ cho hệ thống hiện có, đặc biệt khi thư viện native có nhiều callback vào Java, dùng framework JNI lâu năm hoặc cần tích hợp đã được kiểm thử.
+JNI is the long-standing standard interface between the JVM and native code. JNI remains a valid choice for existing systems, particularly when a native library makes heavy callbacks into Java, relies on a mature JNI framework, or has well-tested integration.
 
-FFM API được hoàn thiện trong JDK 22 (JEP 454). Với phát triển mới, FFM thường là lựa chọn nên đánh giá trước vì cung cấp `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment` và `Arena` mà không cần viết lớp C/C++ trung gian chỉ để gọi hàm C. FFM vẫn có các restricted methods, nên vẫn cần cấp native access đúng module.
+The FFM API was finalized in JDK 22 (JEP 454). For new development, FFM is usually the option to evaluate first because it provides `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment`, and `Arena` without writing intermediate C/C++ glue just to call C functions. FFM still has restricted methods, so it still requires granting native access to the proper modules.
 
-### 2.2. Java agent và native agent
+### 2.2. Java Agents and Native Agents
 
-Java agent chạy bytecode trong JVM và dùng `java.lang.instrument.Instrumentation` để biến đổi class. Native JVMTI agent là thư viện native được JVM nạp và hoạt động qua giao diện JVMTI. Một agent có thể dùng cả hai lớp.
+A Java agent executes bytecode inside the JVM and uses `java.lang.instrument.Instrumentation` to transform classes. A native JVMTI agent is a native library loaded by the JVM operating through the JVMTI interface. One agent product may combine both layers.
 
-`--enable-native-access` và `-XX:+EnableDynamicAgentLoading` giải quyết hai vấn đề khác nhau. Không dùng một cờ để thay thế cờ còn lại.
+`--enable-native-access` and `-XX:+EnableDynamicAgentLoading` address two separate issues. Do not use one flag in place of the other.
 
-## 3. JEP 472: native access thay đổi thế nào?
+## 3. JEP 472: How Does Native Access Change?
 
-### 3.1. Những thao tác JNI bị ảnh hưởng
+### 3.1. Affected JNI Operations
 
-JDK 24 trở lên áp dụng native access restrictions cho JNI trong các trường hợp chính:
+JDK 24 and newer apply native access restrictions to JNI in these primary cases:
 
-- Gọi `System.loadLibrary(String)`.
-- Gọi `System.load(String)`.
-- Gọi `Runtime.loadLibrary(String)`.
-- Gọi `Runtime.load(String)`.
-- Liên kết lần đầu một method được khai báo bằng từ khóa `native`.
+- Calling `System.loadLibrary(String)`.
+- Calling `System.load(String)`.
+- Calling `Runtime.loadLibrary(String)`.
+- Calling `Runtime.load(String)`.
+- First-time binding of a method declared with the `native` keyword.
 
-Nạp library có thể thực thi mã tùy ý ngay trong quá trình khởi tạo thư viện hoặc hàm `JNI_OnLoad`. Liên kết native method cũng là thao tác nhạy cảm vì JVM không thể xác minh native function có đúng chữ ký Java đã khai báo hay không.
+Loading a library can execute arbitrary code immediately during library initialization or inside `JNI_OnLoad`. Linking a native method is also sensitive because the JVM cannot verify that the native function matches the declared Java signature.
 
-Với FFM, các restricted methods gồm những thao tác như `SymbolLookup.libraryLookup(...)`, `Linker.downcallHandle(...)`, `Linker.upcallStub(...)` và `MemorySegment.reinterpret(...)`. Danh sách đầy đủ được mô tả trong tài liệu Restricted Methods của JDK đích.
+For FFM, restricted methods include operations such as `SymbolLookup.libraryLookup(...)`, `Linker.downcallHandle(...)`, `Linker.upcallStub(...)`, and `MemorySegment.reinterpret(...)`. The complete list is documented in the target JDK's Restricted Methods specification.
 
-### 3.2. Cảnh báo xuất hiện khi nào?
+### 3.2. When Do Warnings Appear?
 
-Nếu module thực hiện restricted operation mà chưa được cấp native access, chế độ mặc định `warn` cho phép thao tác tiếp tục và phát warning lần đầu cho module đó. Vì warning được giới hạn theo module, một ứng dụng có thể chỉ thấy một warning dù có nhiều lần gọi sau đó.
+If a module performs a restricted operation without having been granted native access, the default `warn` mode allows the operation to proceed and emits a warning on the first occurrence for that module. Because warnings are capped per module, an application may see only a single warning despite many subsequent calls.
 
-Có hai vị trí cần phân biệt:
+Two sites must be distinguished:
 
-- Với `System.loadLibrary` hoặc `System.load`, warning liên quan đến module chứa code gọi phương thức nạp library.
-- Với `native` method, warning xuất hiện khi native method được bind lần đầu và liên quan đến module khai báo native method.
+- For `System.loadLibrary` or `System.load`, the warning relates to the module containing the code calling the library-loading method.
+- For a `native` method, the warning appears when the native method is bound for the first time and relates to the module declaring the `native` method.
 
-Do đó, nếu một module gọi `System.loadLibrary` và module khác khai báo native method, cần rà soát cả hai module.
+Accordingly, if one module calls `System.loadLibrary` and another module declares the `native` method, both modules must be audited.
 
-### 3.3. Ba chế độ xử lý
+### 3.3. Three Handling Modes
 
-| Giá trị | Hành vi | Cách dùng |
+| Value | Behavior | Usage |
 |---|---|---|
-| `allow` | Cho phép native access trái phép mà không cảnh báo | Chỉ nên dùng như biện pháp chuyển tiếp ngắn hạn khi điều tra |
-| `warn` | Cho phép tiếp tục và cảnh báo lần đầu trong mỗi module | Mặc định của JDK 24, 25 và tài liệu JDK 27 |
-| `deny` | Ném `IllegalCallerException` khi module chưa được cấp quyền thực hiện restricted operation | Chế độ kiểm thử để phát hiện thiếu cấu hình trước khi nâng JDK |
+| `allow` | Allows unauthorized native access without warning | Use only as a short-term transitional measure during investigation |
+| `warn` | Allows execution and warns once per module | Default in JDK 24, 25, and JDK 27 documentation |
+| `deny` | Throws `IllegalCallerException` when an ungranted module performs a restricted operation | Test mode to catch missing configuration before upgrading JDK |
 
-`--illegal-native-access` là công cụ chuyển tiếp để quan sát và chuẩn bị. Tài liệu JDK hiện hành cho biết tùy chọn này sẽ được loại bỏ trong một release tương lai; `deny` được dự kiến trở thành mặc định. Vì vậy, mục tiêu vận hành là cấp quyền tường minh cho đúng module và xác nhận ứng dụng chạy được ở chế độ `deny`.
+`--illegal-native-access` is a transitional tool for observation and preparation. Current JDK documentation notes that this option will be removed in a future release; `deny` is planned to become the default. Therefore, the operational goal is to grant explicit access to the exact modules and confirm the application passes under `deny` mode.
 
-## 4. Tìm điểm sử dụng JNI và FFM bằng `jnativescan`
+## 4. Finding JNI and FFM Usage with `jnativescan`
 
-### 4.1. `jnativescan` làm gì?
+### 4.1. What Does `jnativescan` Do?
 
-JDK cung cấp công cụ `jnativescan` để phân tích tĩnh JAR trên class path hoặc module path. Công cụ có thể báo cáo:
+The JDK provides `jnativescan` to statically analyze JARs on the class path or module path. The tool can report:
 
-- Method tham chiếu tới restricted methods, ví dụ `System.loadLibrary` hoặc FFM restricted methods.
-- Các method được khai báo bằng từ khóa `native`.
-- JAR, class, method và module liên quan.
-- Danh sách module cần được cấp native access qua tùy chọn `--print-native-access`.
+- Methods referencing restricted methods, such as `System.loadLibrary` or FFM restricted methods.
+- Methods declared with the `native` keyword.
+- Associated JARs, classes, methods, and modules.
+- The list of modules requiring native access via `--print-native-access`.
 
-Công cụ này giúp tìm nơi cần rà soát trước khi chạy ứng dụng trên JDK mới.
+This tool helps locate sites to audit before running the application on a new JDK.
 
-### 4.2. Quét JAR trên class path
+### 4.2. Scanning JARs on the Class Path
 
-Ví dụ khi ứng dụng và các dependency nằm trên class path:
+Example when the application and dependencies are on the class path:
 
 ```bash
 jnativescan --class-path "app.jar;lib-a.jar;lib-b.jar" --release 25
 ```
 
-Trên Windows, dấu phân cách class path là dấu chấm phẩy. Trên Linux/macOS, dùng dấu hai chấm:
+On Windows, the class path separator is a semicolon. On Linux/macOS, use a colon:
 
 ```bash
 jnativescan --class-path "app.jar:lib-a.jar:lib-b.jar" --release 25
 ```
 
-`--release 25` yêu cầu scanner xét tập restricted methods và class file phù hợp với runtime mục tiêu. Với multi-release JAR, tùy chọn này cũng quyết định phiên bản class file được quét.
+`--release 25` tells the scanner to evaluate restricted methods and class files matching the target runtime. For multi-release JARs, this option also determines which class-file version is scanned.
 
-Có thể lấy danh sách module cần native access:
+You can retrieve the list of modules needing native access:
 
 ```bash
 jnativescan --class-path "app.jar;lib-a.jar;lib-b.jar" --release 25 --print-native-access
 ```
 
-Nếu kết quả là `ALL-UNNAMED`, có code native functionality nằm trên class path. Điều này chưa có nghĩa toàn bộ dependency đều cần quyền; xem output dạng cây để tìm JAR và method cụ thể.
+If the result is `ALL-UNNAMED`, native functionality exists on the class path. That does not mean every dependency needs permission; inspect the tree output to locate the exact JARs and methods.
 
-### 4.3. Quét module path
+### 4.3. Scanning the Module Path
 
-Với ứng dụng modular:
+For modular applications:
 
 ```bash
 jnativescan --module-path "mods;lib" --add-modules com.example.application --release 25
 ```
 
-Scanner xét root modules được chỉ định cùng các dependency module liên quan. Nếu module dùng service provider, các module cung cấp service đó cũng có thể được đưa vào quá trình quét.
+The scanner examines the specified root modules together with their dependent modules. If modules use service providers, modules supplying those services can also be included in the scan.
 
-Hãy dùng đúng cấu hình module path và root module giống môi trường runtime. Quét thiếu module hoặc dependency sẽ làm báo cáo không đầy đủ.
+Use the exact module path and root module configuration matching the runtime environment. Omitting modules or dependencies yields an incomplete report.
 
-### 4.4. Giới hạn của phân tích tĩnh
+### 4.4. Limitations of Static Analysis
 
-`jnativescan` phân tích bytecode trong JAR. Nó không kiểm tra nội dung của file `.so`, `.dll`, `.dylib`, không xác minh ABI, không xác nhận native library có load được trên máy đích và không thay thế runtime test.
+`jnativescan` analyzes bytecode inside JARs. It does not inspect the contents of `.so`, `.dll`, or `.dylib` files, verify ABIs, confirm whether a native library loads on the target host, or replace runtime testing.
 
-Một số hành vi phụ thuộc cấu hình động, reflection, plugin hoặc class loader có thể chỉ xuất hiện khi ứng dụng chạy. Vì vậy, kết hợp:
+Behaviors driven by dynamic configuration, reflection, plugins, or class loaders may appear only when the application runs. Therefore, combine:
 
-1. `jnativescan` để tìm các tham chiếu tĩnh.
-2. JFR để quan sát library thực tế được nạp/gỡ.
-3. Log ứng dụng và OS loader để chẩn đoán dependency.
-4. Test tích hợp trên từng OS/CPU architecture triển khai.
+1. `jnativescan` to locate static references.
+2. JFR to observe which libraries actually load/unload.
+3. Application logs and OS loader diagnostics to inspect dependencies.
+4. Integration tests on every deployment OS/CPU architecture.
 
-## 5. Cấp native access đúng phạm vi
+## 5. Granting Properly Scoped Native Access
 
-### 5.1. Ứng dụng dùng class path
+### 5.1. Class-Path Applications
 
-Nếu code cần native access nằm trong unnamed module trên class path, dùng:
+If code needing native access resides in the unnamed module on the class path, use:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -jar app.jar
 ```
 
-Cấu hình này cấp native access cho toàn bộ code trên class path. Đây là cách tương thích khi chưa thể modular hóa dependency, nhưng phạm vi quyền khá rộng.
+This configuration grants native access to all code on the class path. It is a compatibility option when dependencies cannot yet be modularized, though its permission scope is broad.
 
-### 5.2. Ứng dụng dùng module path
+### 5.2. Module-Path Applications
 
-Nếu module `com.example.nativebridge` là module gọi restricted methods hoặc khai báo native methods, có thể cấp quyền riêng:
+If module `com.example.nativebridge` calls restricted methods or declares `native` methods, grant permission specifically:
 
 ```bash
 java --enable-native-access=com.example.nativebridge --module-path mods --module com.example.application/com.example.Main
 ```
 
-Có thể chỉ định nhiều module bằng dấu phẩy:
+Multiple modules can be comma-separated:
 
 ```bash
 java --enable-native-access=com.example.nativebridge,com.vendor.codec --module-path mods --module com.example.application/com.example.Main
 ```
 
-Ưu tiên đặt JAR có native access trên module path. JAR không có `module-info.class` vẫn có thể được runtime xem là automatic module, với tên module được suy ra từ tên JAR. Cách này giúp cấp quyền hẹp hơn so với `ALL-UNNAMED`.
+Prefer placing JARs with native access on the module path. Even a JAR without `module-info.class` is treated by the runtime as an automatic module, with its module name derived from the JAR filename. This permits narrower grants than `ALL-UNNAMED`.
 
-### 5.3. Những nơi có thể cấu hình
+### 5.3. Where Configuration Can Be Applied
 
-Ngoài command line, `--enable-native-access` có thể được truyền qua:
+Beyond the command line, `--enable-native-access` can be passed via:
 
-- Biến môi trường `JDK_JAVA_OPTIONS`.
-- Argument file của launcher.
-- Manifest executable JAR với thuộc tính `Enable-Native-Access: ALL-UNNAMED`.
-- Cấu hình `jlink` thông qua plugin `--add-options`.
-- `ModuleLayer.Controller.enableNativeAccess(Module)` khi tạo module layer động, nếu module gọi được phép thực hiện restricted operation.
+- The `JDK_JAVA_OPTIONS` environment variable.
+- Launcher argument files.
+- Executable JAR manifest with the attribute `Enable-Native-Access: ALL-UNNAMED`.
+- `jlink` configuration via the `--add-options` plugin.
+- `ModuleLayer.Controller.enableNativeAccess(Module)` when creating dynamic module layers, provided the calling module is allowed to perform restricted operations.
 
-Không đặt cờ ở một script không được dùng trong production. Kiểm tra command line thực tế của process sau khi deploy để bảo đảm cấu hình đã đến JVM.
+Do not place the flag in a script that is not actually used in production. Verify the running process's actual command line after deployment to confirm the setting reached the JVM.
 
-### 5.4. Vì sao không nên cấp quyền cho tất cả?
+### 5.4. Why Not Grant Access to Everything?
 
-Native code có thể đọc/ghi bộ nhớ ngoài heap, gọi syscall, thay đổi trạng thái process hoặc làm hỏng JVM nếu có lỗi. Cấp `ALL-UNNAMED` cho ứng dụng có nhiều dependency đồng nghĩa nhiều code trên class path có thể thực hiện native access.
+Native code can read/write off-heap memory, make syscalls, alter process state, or crash the JVM on bugs. Granting `ALL-UNNAMED` in an application with many dependencies means any code on the class path can perform native access.
 
-Hãy tạo danh sách module tối thiểu từ `jnativescan`, xác minh runtime, rồi cấp quyền cho các module thực sự cần. Nếu dùng `ALL-UNNAMED` vì ứng dụng chưa modular hóa, ghi nhận đây là quyết định có phạm vi rộng và lên kế hoạch thu hẹp.
+Build a minimal module list from `jnativescan`, verify at runtime, and grant permission only to modules that actually need it. If `ALL-UNNAMED` is used because the application is not yet modularized, document it as a broad-scope decision and plan to narrow it.
 
-### 5.5. Phân biệt native access với quyền truy cập reflection
+### 5.5. Distinguishing Native Access from Reflection Access
 
-`--enable-native-access` không thay thế `--add-opens`, và `--add-opens` cũng không cấp native access. Hai nhóm cờ giải quyết hai cơ chế khác nhau:
+`--enable-native-access` does not replace `--add-opens`, nor does `--add-opens` grant native access. The two flag groups govern distinct mechanisms:
 
-- Native access: nạp/liên kết mã native và gọi restricted methods.
-- Deep reflection: mở package/module để code khác truy cập thành viên không public.
+- Native access: loading/linking native code and calling restricted methods.
+- Deep reflection: opening packages/modules so external code can access non-public members.
 
-Khi lỗi xảy ra, đọc đúng loại exception và warning trước khi thêm JVM option. Không thêm nhiều cờ rộng để che nguyên nhân.
+When a failure occurs, inspect the exact exception type and warning before adding JVM options. Do not stack broad flags to mask the root cause.
 
-## 6. Kiểm thử ứng dụng trong chế độ `deny`
+## 6. Testing the Application in `deny` Mode
 
-### 6.1. Chạy test với quyền đã cấp
+### 6.1. Running Tests with Granted Permissions
 
-Sau khi xác định module cần quyền, chạy test:
+After identifying modules needing permission, run tests:
 
 ```bash
 java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED -jar app.jar
 ```
 
-Nếu ứng dụng chạy được qua các đường chức năng có JNI/FFM, đây là bằng chứng rằng các thao tác đã được cấp quyền đúng trong kịch bản test.
+If the application succeeds across all JNI/FFM functional paths, this provides evidence that operations are properly granted in the test scenario.
 
-### 6.2. Cố ý bỏ quyền để xác nhận test bắt được lỗi
+### 6.2. Intentionally Omitting Permissions to Confirm Tests Catch Failures
 
-Trong môi trường test riêng, chạy lại mà không có `--enable-native-access`:
+In a separate test run, run without `--enable-native-access`:
 
 ```bash
 java --illegal-native-access=deny -jar app.jar
 ```
 
-Nếu code gọi restricted method, JVM sẽ ném `IllegalCallerException`. Đây là cách xác nhận pipeline có thể phát hiện cấu hình native access bị thiếu.
+If code invokes a restricted method, the JVM throws `IllegalCallerException`. This verifies the pipeline can catch missing native access configuration.
 
-Không dùng lần chạy thiếu quyền này làm cấu hình production. Nó là negative test để chứng minh guardrail hoạt động.
+Do not use this ungranted run as a production configuration. It is a negative test proving the guardrail works.
 
-### 6.3. Không dùng `allow` để che warning
+### 6.3. Do Not Use `allow` to Hide Warnings
 
-`--illegal-native-access=allow` khiến thao tác tiếp tục mà không phát warning. Điều đó có thể làm log sạch hơn nhưng không giúp xác định module cần quyền. Trong migration pipeline, ưu tiên `deny` để lộ đầy đủ vấn đề; dùng `warn` khi cần quan sát hành vi mà vẫn cho ứng dụng tiếp tục chạy.
+`--illegal-native-access=allow` lets operations proceed without emitting warnings. That may make logs look cleaner, yet it does not help identify which modules require grants. In a migration pipeline, prefer `deny` to expose every issue; use `warn` when observing behavior while keeping the application running.
 
-## 7. Kiểm tra tương thích JNI ở cấp mã nguồn và binary
+## 7. Checking JNI Compatibility at Source and Binary Levels
 
-### 7.1. JNI API và phiên bản runtime
+### 7.1. JNI API and Runtime Version
 
-Native library được biên dịch từ header `jni.h` và gọi các hàm thông qua `JNIEnv`/`JavaVM`. Khi nâng JDK:
+Native libraries are compiled against `jni.h` and invoke functions via `JNIEnv`/`JavaVM`. When upgrading the JDK:
 
-- Build lại native code với header từ JDK/toolchain mục tiêu nếu có thể.
-- Kiểm tra giá trị JNI version mà `JNI_OnLoad` trả về.
-- Xác nhận native library chỉ dùng các JNI functions có trong phiên bản runtime hỗ trợ.
-- Kiểm tra `JNI_OnLoad` có gọi `GetEnv` với phiên bản phù hợp và trả về lỗi đúng khi không khởi tạo được.
-- Không dựa vào symbol hoặc cấu trúc nội bộ của HotSpot nếu không thuộc API được hỗ trợ.
+- Rebuild native code using headers from the target JDK/toolchain when feasible.
+- Check the JNI version value returned by `JNI_OnLoad`.
+- Confirm the native library uses only JNI functions available in the supported runtime version.
+- Verify `JNI_OnLoad` calls `GetEnv` with an appropriate version and returns an error properly if initialization fails.
+- Do not rely on HotSpot internal symbols or structures outside the supported API.
 
-JNI là giao diện tiêu chuẩn, nhưng điều đó không bảo đảm mọi native binary cũ đều tương thích với OS, CPU, C runtime hoặc dependency mới của môi trường triển khai.
+JNI is a standard interface, yet that does not guarantee old native binaries are compatible with the new OS, CPU, C runtime, or dependencies of the deployment environment.
 
-### 7.2. Tạo header JNI bằng javac
+### 7.2. Generating JNI Headers with `javac`
 
-Với JDK hiện đại, dùng `javac -h` để sinh header từ khai báo native method:
+With modern JDKs, use `javac -h` to generate headers from `native` method declarations:
 
 ```java
 package example;
@@ -265,316 +265,316 @@ public final class NativeCalc {
 }
 ```
 
-Biên dịch và sinh header:
+Compile and generate the header:
 
 ```bash
 javac -h native/include -d out src/example/NativeCalc.java
 ```
 
-Header được tạo ra sẽ chứa khai báo C có đúng tên JNI và chữ ký tương ứng. Hãy dùng header này trong native build để tránh tự gõ sai tên hàm hoặc kiểu tham số.
+The generated header contains C declarations with the exact JNI names and matching signatures. Use this header in the native build instead of hand-typing function names or parameter types.
 
-### 7.3. Quy tắc chữ ký và kiểu dữ liệu
+### 7.3. Signature and Data Type Rules
 
-Các lỗi phổ biến gồm:
+Common mistakes include:
 
-- Tên JNI function không khớp package, class hoặc method.
-- Nhầm `jclass` với `jobject` ở tham số thứ hai của static/instance native method.
-- Sai thứ tự hoặc kiểu tham số.
-- Dùng `jint` cho pointer hoặc địa chỉ có thể vượt miền 32-bit.
-- Lưu `jobject` local reference rồi dùng sau khi native call kết thúc.
-- Giữ `JNIEnv*` rồi truyền sang thread native khác.
+- JNI function name mismatching package, class, or method.
+- Confusing `jclass` and `jobject` as the second parameter of static vs. instance native methods.
+- Wrong parameter order or types.
+- Using `jint` for pointers or addresses that can exceed 32-bit range.
+- Storing a `jobject` local reference and using it after the native call returns.
+- Caching `JNIEnv*` and passing it across native threads.
 
-`JNIEnv*` chỉ hợp lệ trên thread hiện tại. Thread do native code tự tạo cần attach vào JVM trước khi gọi JNI và detach khi hoàn thành. Với object reference cần sống lâu hơn một native call, phải tạo global reference và giải phóng đúng lúc.
+`JNIEnv*` is valid only on the current thread. Threads created directly by native code must attach to the JVM before calling JNI and detach when finished. Object references that must outlive a single native call must be promoted to global references and released properly.
 
-### 7.4. `RegisterNatives` và symbol-based binding
+### 7.4. `RegisterNatives` and Symbol-Based Binding
 
-JNI có thể liên kết native methods theo tên symbol hoặc dùng `RegisterNatives` trong `JNI_OnLoad`. Cả hai đều cần chữ ký chính xác.
+JNI can bind native methods by symbol name or via `RegisterNatives` inside `JNI_OnLoad`. Both require exact signatures.
 
-`RegisterNatives` giúp kiểm soát bảng mapping trong một nơi, nhưng không tự loại bỏ rủi ro sai chữ ký. Hãy kiểm thử từng native entry point và xác minh lỗi được truyền về Java đúng cách.
+`RegisterNatives` centralizes the mapping table in one place, yet does not eliminate signature mismatch risks. Test every native entry point and verify errors propagate back to Java properly.
 
-## 8. Tương thích native library theo OS, CPU và ABI
+## 8. Native Library Compatibility by OS, CPU, and ABI
 
-### 8.1. JDK không thay thế native build
+### 8.1. The JDK Does Not Substitute for a Native Build
 
-Một file native library phải phù hợp với hệ điều hành, CPU architecture và ABI của môi trường đang chạy. Ví dụ, binary Linux x86-64 không thể dùng trực tiếp trên Windows x64 hoặc Linux AArch64.
+A native library file must match the OS, CPU architecture, and ABI of the running environment. For example, a Linux x86-64 binary cannot run directly on Windows x64 or Linux AArch64.
 
-Tạo ma trận artifact tối thiểu:
+Build a minimum artifact matrix:
 
-| Nền tảng | Định dạng phổ biến | Những điều cần xác nhận |
+| Platform | Common Format | Items to Verify |
 |---|---|---|
-| Linux x86-64 | `.so` ELF | glibc/musl, symbol version, C/C++ runtime, RPATH/RUNPATH |
+| Linux x86-64 | `.so` ELF | glibc/musl, symbol versions, C/C++ runtime, RPATH/RUNPATH |
 | Linux AArch64 | `.so` ELF | ARM64 ABI, compiler target, CPU instruction set |
 | Windows x64 | `.dll` PE | MSVC runtime, calling convention, DLL dependencies |
 | macOS arm64/x64 | `.dylib` Mach-O | architecture slice, deployment target, `@rpath`, code signing |
 
-Nếu phát hành một artifact cho nhiều kiến trúc, xác minh mỗi binary slice thực sự có trong file. Không suy luận chỉ từ tên file hoặc tên container image.
+If releasing one artifact for multiple architectures, verify every binary slice is actually present in the file. Do not infer support solely from filenames or container image names.
 
-### 8.2. Kiểm tra dependency bắc cầu
+### 8.2. Checking Transitive Dependencies
 
-Một JNI library có thể tồn tại nhưng vẫn load thất bại vì thiếu dependency mà nó liên kết tới.
+A JNI library may exist yet still fail to load due to a missing dependency it links against.
 
-Kiểm tra:
+Check:
 
 - Linux: `ldd`, `readelf -d`, `objdump -T`.
-- Windows: `dumpbin /DEPENDENTS` hoặc công cụ phân tích PE tương đương.
+- Windows: `dumpbin /DEPENDENTS` or an equivalent PE analysis tool.
 - macOS: `otool -L`, `file`, `lipo -info`.
 
-Các công cụ này giúp kiểm tra định dạng binary, dependency, symbol và architecture. Không chạy `ldd` trên binary không đáng tin cậy vì cách triển khai cụ thể có thể thực thi mã; chỉ dùng với artifact đã được kiểm soát.
+These tools inspect binary format, dependencies, symbols, and architecture. Do not run `ldd` on untrusted binaries because specific implementations can execute code; use it only on controlled artifacts.
 
-### 8.3. Tìm kiếm library và dependency của loader
+### 8.3. Library Lookup and Loader Dependencies
 
-`System.loadLibrary("nativecalc")` nhận tên logic, không có prefix, extension hoặc đường dẫn. `System.load("/absolute/path/libnativecalc.so")` yêu cầu đường dẫn tuyệt đối.
+`System.loadLibrary("nativecalc")` takes a logical name without prefix, extension, or path. `System.load("/absolute/path/libnativecalc.so")` requires an absolute path.
 
-`java.library.path` ảnh hưởng đến việc JVM tìm JNI library. Sau khi library chính được tìm thấy, OS loader còn phải tìm dependency bắc cầu của nó:
+`java.library.path` affects how the JVM locates the primary JNI library. Once the main library is found, the OS loader must still resolve its transitive dependencies:
 
-- Linux: kiểm tra RUNPATH/RPATH và chính sách dynamic loader.
-- Windows: kiểm tra DLL search path và PATH theo cấu hình process.
-- macOS: kiểm tra install name và `@rpath` của dependency.
+- Linux: check `RUNPATH`/`RPATH` and dynamic loader policy.
+- Windows: check DLL search paths and process `PATH`.
+- macOS: check install names and `@rpath` of dependencies.
 
-Đừng chỉ thêm thư mục chứa library chính vào `java.library.path` rồi kết luận mọi dependency đã sẵn sàng. Ghi nhận đường dẫn thực tế và kiểm tra trên image/host production.
+Do not merely add the directory holding the primary library to `java.library.path` and assume all dependencies are ready. Record actual paths and verify on production images/hosts.
 
-### 8.4. C runtime, C++ runtime và thư viện hệ thống
+### 8.4. C Runtime, C++ Runtime, and System Libraries
 
-Native code có thể phụ thuộc vào phiên bản glibc, libstdc++, MSVC runtime, OpenSSL hoặc thư viện hệ thống khác. JDK upgrade thường đi kèm thay đổi base image, OS package hoặc container runtime; chính các thay đổi đó có thể làm binary cũ không load được.
+Native code may depend on versions of glibc, libstdc++, MSVC runtime, OpenSSL, or other system libraries. A JDK upgrade often accompanies a base image, OS package, or container runtime change; those changes themselves can stop old binaries from loading.
 
-Đặc biệt, tránh build native library trên một hệ điều hành mới hơn rồi triển khai lên môi trường có ABI nền thấp hơn nếu binary yêu cầu symbol version mới. Hãy build theo baseline OS được hỗ trợ hoặc dùng toolchain/cross-build được kiểm soát.
+In particular, avoid building native libraries on a newer OS and deploying to an environment with an older base ABI if the binary requires newer symbol versions. Build against the supported baseline OS or use a controlled toolchain/cross-build.
 
-### 8.5. CPU instruction set
+### 8.5. CPU Instruction Sets
 
-Native library có thể được tối ưu cho AVX2, AVX-512, NEON hoặc extension khác. Binary chạy được trên máy build nhưng crash trên instance cũ nếu thực thi instruction không hỗ trợ.
+Native libraries may be optimized for AVX2, AVX-512, NEON, or other extensions. A binary that runs on a build machine can crash on older instances if it executes unsupported instructions.
 
-Nếu library cung cấp nhiều implementation, xác minh cơ chế runtime dispatch. Nếu chỉ có một binary, quy định rõ CPU baseline và kiểm tra fleet production.
+If the library provides multiple implementations, verify runtime dispatch. If only one binary exists, document the CPU baseline and verify the production fleet.
 
-## 9. Đánh giá Java agent và dynamic attach
+## 9. Evaluating Java Agents and Dynamic Attach
 
-### 9.1. Java agent lúc JVM khởi động
+### 9.1. Java Agents at JVM Startup
 
-Java agent được nạp từ command line bằng `-javaagent`:
+A Java agent is loaded from the command line using `-javaagent`:
 
 ```bash
 java -javaagent:observability-agent.jar=service=orders -jar app.jar
 ```
 
-Agent JAR khai báo `Premain-Class` trong manifest và class agent cung cấp method `premain`. JVM gọi `premain` trước khi gọi `main` của ứng dụng.
+The agent JAR declares `Premain-Class` in its manifest, and the agent class provides a `premain` method. The JVM invokes `premain` before calling the application's `main`.
 
-JEP 451 không nhằm cấm cách khởi chạy này. Với agent cần thiết cho production, cấu hình startup rõ ràng giúp deployment tái lập được và tránh phụ thuộc vào attach sau khi JVM đã chạy.
+JEP 451 does not aim to prohibit this startup pattern. For agents needed in production, explicit startup configuration makes deployments reproducible and avoids relying on attaching to an already-running JVM.
 
-### 9.2. Nạp agent động vào JVM đang chạy
+### 9.2. Dynamically Loading Agents into a Running JVM
 
-Một số profiler, APM hoặc công cụ chẩn đoán dùng Attach API để gọi `VirtualMachine.loadAgent(...)`. Agent JAR phải khai báo `Agent-Class` và class agent cung cấp `agentmain`.
+Some profilers, APMs, or diagnostic tools use the Attach API to call `VirtualMachine.loadAgent(...)`. The agent JAR must declare `Agent-Class`, and the agent class provides `agentmain`.
 
-Từ JDK 21, HotSpot cảnh báo khi agent được nạp động vào JVM đang chạy. Cảnh báo này chuẩn bị cho một release tương lai có thể không cho phép dynamic agent loading theo mặc định.
+Since JDK 21, HotSpot emits a warning when an agent is dynamically loaded into a running JVM. This warning prepares for a future release that may disallow dynamic agent loading by default.
 
-HotSpot có tùy chọn `-XX:+EnableDynamicAgentLoading` để opt-in cho dynamic loading và tắt warning tương ứng. Đây là tùy chọn riêng của HotSpot. Không bật nó chỉ để làm mất warning trong lúc kiểm kê; trước tiên hãy xác định công cụ nào đang attach và có thể chuyển sang startup agent hay không.
+HotSpot provides `-XX:+EnableDynamicAgentLoading` to opt in to dynamic loading and silence the warning. This is a HotSpot-specific option. Do not enable it just to suppress warnings during inventory; first identify which tool is attaching and whether it can move to a startup agent.
 
-### 9.3. Phân biệt các cơ chế agent
+### 9.3. Distinguishing Agent Mechanisms
 
-| Cơ chế | Vai trò | Cách kiểm tra |
+| Mechanism | Role | How to Check |
 |---|---|---|
-| `-javaagent:agent.jar` | Java agent khởi động cùng JVM | Manifest `Premain-Class`, log `premain` |
-| Attach API / `loadAgent` | Java agent nạp vào JVM đang chạy | Manifest `Agent-Class`, method `agentmain`, warning JEP 451 |
-| `-agentlib:name` | Nạp native agent theo tên thư viện | Kiểm tra JVMTI, OS loader và native dependencies |
-| `-agentpath:/absolute/path` | Nạp native agent bằng đường dẫn | Kiểm tra file binary, architecture, ABI và dependency |
+| `-javaagent:agent.jar` | Java agent started with the JVM | Manifest `Premain-Class`, `premain` logs |
+| Attach API / `loadAgent` | Java agent loaded into a running JVM | Manifest `Agent-Class`, `agentmain` method, JEP 451 warning |
+| `-agentlib:name` | Loads a native agent by library name | Check JVMTI, OS loader, and native dependencies |
+| `-agentpath:/absolute/path` | Loads a native agent by path | Check binary file, architecture, ABI, and dependencies |
 
-`-XX:+EnableDynamicAgentLoading` không phải `--enable-native-access`. `--enable-native-access` cũng không thay thế việc bật dynamic agent loading.
+`-XX:+EnableDynamicAgentLoading` is not `--enable-native-access`. Likewise, `--enable-native-access` does not substitute for enabling dynamic agent loading.
 
-### 9.4. Lần vết việc sử dụng Instrumentation API
+### 9.4. Tracing `Instrumentation` API Usage
 
-Có thể bật:
+You can enable:
 
 ```bash
 java -Djdk.instrument.traceUsage -jar app.jar
 ```
 
-Thuộc tính `jdk.instrument.traceUsage` giúp lần vết nơi sử dụng API `java.lang.instrument.Instrumentation`. Nó hỗ trợ tìm công cụ hoặc thư viện đang dùng instrumentation trong runtime. Kết quả trace cần được đối chiếu với cấu hình attach của APM/profiler; không giả định mọi lời gọi Instrumentation đều đồng nghĩa một agent vừa được nạp động.
+The `jdk.instrument.traceUsage` property traces usage of the `java.lang.instrument.Instrumentation` API. It helps locate tools or libraries using instrumentation at runtime. Correlate trace output with APM/profiler attach configurations; do not assume every `Instrumentation` call means an agent was just dynamically loaded.
 
-### 9.5. Native JVMTI agent
+### 9.5. Native JVMTI Agents
 
-Native agent thường được nạp lúc JVM khởi động bằng `-agentlib` hoặc `-agentpath`. Agent dùng JVMTI để nhận event, theo dõi thread, class loading, heap hoặc hoạt động khác của VM.
+Native agents are typically loaded at JVM startup via `-agentlib` or `-agentpath`. The agent uses JVMTI to receive events and monitor threads, class loading, heap, or other VM activity.
 
-Khi nâng JDK, xác nhận:
+When upgrading the JDK, confirm:
 
-- Agent build đúng OS/CPU architecture.
-- JVMTI version và capabilities cần thiết còn được hỗ trợ.
-- Native dependencies và symbol tương thích.
-- Vendor của agent hỗ trợ JDK đích.
-- Không có giả định về cấu trúc nội bộ HotSpot không được bảo đảm.
+- The agent is built for the right OS/CPU architecture.
+- Required JVMTI version and capabilities remain supported.
+- Native dependencies and symbols are compatible.
+- The agent vendor supports the target JDK.
+- No unwarranted assumptions are made about HotSpot internal structures.
 
-## 10. Kiểm tra agent có tương thích bytecode và module mới không
+## 10. Checking Agent Compatibility with New Bytecode and Modules
 
-Java agent có thể biến đổi class khi load hoặc retransform class đã được nạp. Khi chuyển JDK, agent cần hiểu class file version, bytecode, attribute, constant pool và hành vi runtime mới.
+Java agents can transform classes at load time or retransform already-loaded classes. When changing JDKs, agents must understand the new class-file version, bytecode, attributes, constant pool entries, and runtime behavior.
 
-Các thư viện nền tảng như ASM, Byte Buddy hoặc Javassist thường được agent dùng để đọc/ghi bytecode. Hãy kiểm tra phiên bản được agent đóng gói; một agent cũ có thể lỗi khi gặp class file mới dù ứng dụng không có JNI.
+Foundational libraries such as ASM, Byte Buddy, or Javassist are commonly bundled by agents to read/write bytecode. Check the version bundled inside the agent; an outdated agent can fail on new class files even when the application uses no JNI.
 
-Cũng cần kiểm tra:
+Also check:
 
-- Agent có dùng reflection vào package nội bộ của JDK hay không.
-- Agent có yêu cầu `--add-opens` hoặc `--add-exports` cụ thể không.
-- Agent có append helper JAR vào bootstrap/system class loader không.
-- Agent có thay đổi module graph hoặc yêu cầu module platform phải được resolve ở startup không.
-- Agent có native component cần `--enable-native-access` riêng không.
+- Does the agent use reflection into JDK-internal packages?
+- Does the agent require specific `--add-opens` or `--add-exports`?
+- Does the agent append helper JARs to the bootstrap/system class loader?
+- Does the agent alter the module graph or require platform modules to be resolved at startup?
+- Does the agent have a native component requiring separate `--enable-native-access`?
 
-Không gộp mọi lỗi agent vào JEP 451. Warning dynamic attach là một vấn đề; lỗi transform bytecode, strong encapsulation, JVMTI hoặc ABI là những vấn đề khác.
+Do not lump every agent error into JEP 451. The dynamic attach warning is one issue; bytecode transformation errors, strong encapsulation, JVMTI, and ABI mismatches are separate issues.
 
-## 11. Khi nào nên chuyển một phần JNI sang FFM?
+## 11. When Should Part of JNI Be Migrated to FFM?
 
-### 11.1. Trường hợp nên đánh giá FFM
+### 11.1. Cases to Evaluate FFM
 
-FFM phù hợp để gọi các hàm có ABI C rõ ràng, truyền primitive/struct/memory segment và quản lý vòng đời foreign memory bằng `Arena`. Nó có thể giảm số lượng wrapper JNI và tránh một phần boilerplate C/C++.
+FFM is well suited for calling functions with clean C ABIs, passing primitives/structs/memory segments, and managing foreign memory lifecycles via `Arena`. It can reduce JNI wrapper code and eliminate some C/C++ boilerplate.
 
-Các abstraction chính:
+Key abstractions:
 
-- `SymbolLookup`: tìm symbol trong native library.
-- `FunctionDescriptor`: mô tả chữ ký hàm native.
-- `Linker`: tạo downcall handle để Java gọi hàm native và upcall stub để native gọi Java.
-- `MemorySegment` và `Arena`: mô hình hóa vùng nhớ native và vòng đời truy cập.
+- `SymbolLookup`: locates symbols in native libraries.
+- `FunctionDescriptor`: describes native function signatures.
+- `Linker`: creates downcall handles for Java to call native functions and upcall stubs for native code to call Java.
+- `MemorySegment` and `Arena`: model native memory regions and access lifetimes.
 
-### 11.2. Khi nào tiếp tục dùng JNI?
+### 11.2. When to Keep Using JNI?
 
-JNI có thể vẫn là lựa chọn hợp lý khi:
+JNI can remain the sensible choice when:
 
-- Đã có native library và wrapper ổn định, được kiểm thử rộng.
-- Framework vendor chỉ cung cấp JNI binding.
-- Tích hợp cần callback phức tạp hoặc hành vi gắn với JNI class loader.
-- Chi phí chuyển đổi lớn hơn lợi ích dự kiến.
-- Native code có hợp đồng JNI đã được duy trì và kiểm định.
+- Stable, thoroughly tested native libraries and wrappers already exist.
+- Framework vendors ship only JNI bindings.
+- Integration requires complex callbacks or behavior tied to JNI class loaders.
+- Migration cost outweighs expected benefits.
+- Native code has a maintained, verified JNI contract.
 
-Không cần viết lại toàn bộ JNI chỉ vì JEP 472. Trước tiên, cấp native access đúng phạm vi, chạy `deny` để kiểm tra, rồi lập kế hoạch chuyển đổi riêng cho phần có lợi ích rõ ràng.
+You do not need to rewrite all JNI solely because of JEP 472. First grant scoped native access, test under `deny`, and plan selective migration only where benefits are clear.
 
-### 11.3. FFM vẫn cần native access
+### 11.3. FFM Still Requires Native Access
 
-FFM là API chuẩn và đã permanent từ JDK 22, nhưng một số thao tác vẫn restricted vì có thể gây crash hoặc memory corruption nếu dùng sai. Ví dụ `SymbolLookup.libraryLookup` nạp native library và `Linker.downcallHandle` liên kết địa chỉ hàm với function descriptor.
+FFM is a standard API finalized in JDK 22, yet several operations remain restricted because misuse can crash the JVM or corrupt memory. For example, `SymbolLookup.libraryLookup` loads native libraries and `Linker.downcallHandle` binds a memory address to a function descriptor.
 
-Do đó, module dùng FFM vẫn cần được cấp native access. Chuyển từ JNI sang FFM không có nghĩa là loại bỏ cấu hình native access; nó thay đổi cách biểu diễn và gọi hàm native.
+Consequently, modules using FFM still need native access granted. Moving from JNI to FFM does not remove native access configuration; it changes how native functions are represented and invoked.
 
-## 12. Quan sát native library trong runtime bằng JFR
+## 12. Observing Native Libraries at Runtime with JFR
 
-### 12.1. Hai event cần biết
+### 12.1. Two Events to Know
 
-JFR cung cấp:
+JFR provides:
 
-- `jdk.NativeLibraryLoad`: thông tin thao tác nạp native library.
-- `jdk.NativeLibraryUnload`: thông tin thao tác gỡ native library.
+- `jdk.NativeLibraryLoad`: details of native library load operations.
+- `jdk.NativeLibraryUnload`: details of native library unload operations.
 
-Các event này giúp biết library nào được nạp/gỡ trong một khoảng recording và hỗ trợ đối chiếu với log startup hoặc class loader.
+These events show which libraries were loaded/unloaded during a recording window and help cross-check startup logs or class loaders.
 
-### 12.2. Tạo recording
+### 12.2. Creating a Recording
 
-Ví dụ ghi một khoảng chạy có kiểm soát:
+Example capturing a controlled run:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -XX:StartFlightRecording=filename=native-audit.jfr,settings=profile,duration=60s -jar app.jar
 ```
 
-Sau đó đọc event:
+Then inspect events:
 
 ```bash
 jfr summary native-audit.jfr
 jfr print --events jdk.NativeLibraryLoad,jdk.NativeLibraryUnload native-audit.jfr
 ```
 
-Nếu event không xuất hiện, kiểm tra recording có chứa event tương ứng và thao tác nạp/gỡ có thực sự xảy ra trong cửa sổ ghi hay không. Không kết luận ứng dụng không dùng native chỉ vì recording ngắn không có event.
+If no events appear, check that the recording includes the corresponding event settings and that loading/unloading actually occurred within the capture window. Do not conclude an application uses no native libraries just because a short recording lacks events.
 
-### 12.3. Kết hợp JFR với `jnativescan`
+### 12.3. Combining JFR with `jnativescan`
 
-`jnativescan` cho biết code có tham chiếu tới restricted methods hoặc khai báo native method. JFR cho biết library nào thực sự được nạp trong lần chạy đã quan sát.
+`jnativescan` shows whether code references restricted methods or declares `native` methods. JFR shows which libraries actually loaded during the observed run.
 
-Đối chiếu hai nguồn:
+Cross-check both sources:
 
-| Kết quả static scan | JFR runtime | Cách diễn giải |
+| Static Scan Result | JFR Runtime | Interpretation |
 |---|---|---|
-| Có native references | Có library load | Có đường native đã chạy trong kịch bản |
-| Có native references | Không có library load | Có thể đường code chưa được kích hoạt hoặc load xảy ra ngoài recording |
-| Không có native references | Có library load | Kiểm tra agent, thư viện gián tiếp, code động hoặc thành phần ngoài JAR đã quét |
-| Không có native references | Không có library load | Chưa thấy native activity trong phạm vi quét và kịch bản test |
+| Native references found | Library load observed | Native path executed during the scenario |
+| Native references found | No library load observed | Code path may not have been triggered or load happened outside recording |
+| No native references found | Library load observed | Check agents, indirect libraries, dynamic code, or components outside scanned JARs |
+| No native references found | No library load observed | No native activity seen within scanned scope and test scenario |
 
-JFR không phải công cụ phân tích mọi lời gọi native function. Dùng thêm OS process diagnostics và log của native component khi cần.
+JFR does not trace every individual native function call. Pair it with OS process diagnostics and native component logs when needed.
 
-## 13. Quy trình nâng cấp có kiểm soát
+## 13. Controlled Upgrade Workflow
 
-Một quy trình tốt nên chạy từ kiểm kê tĩnh đến runtime test và rollout:
+A sound workflow progresses from static inventory to runtime testing and rollout:
 
 ```mermaid
 flowchart TD
-    A[Inventory JAR, agent, native binaries] --> B[jnativescan trên classpath/module path]
-    B --> C[Map module cần native access]
-    C --> D[Run trên JDK đích với warn]
-    D --> E[Thu JFR NativeLibraryLoad/Unload]
-    E --> F[Kiểm tra OS/CPU/ABI và dependencies]
-    F --> G[Run test với illegal-native-access=deny]
-    G --> H[Test Java agent startup và dynamic attach]
-    H --> I{Tất cả platform và workload pass?}
-    I -->|Có| J[Canary và theo dõi production]
-    I -->|Không| K[Update library/agent hoặc thu hẹp phạm vi]
+    A[Inventory JARs, agents, native binaries] --> B[jnativescan on classpath/module path]
+    B --> C[Map modules needing native access]
+    C --> D[Run on target JDK with warn]
+    D --> E[Capture JFR NativeLibraryLoad/Unload]
+    E --> F[Verify OS/CPU/ABI and dependencies]
+    F --> G[Run tests with illegal-native-access=deny]
+    G --> H[Test Java agent startup and dynamic attach]
+    H --> I{All platforms and workloads pass?}
+    I -->|Yes| J[Canary and monitor production]
+    I -->|No| K[Update library/agent or narrow scope]
     K --> B
 ```
 
-### 13.1. Trước khi chạy ứng dụng trên JDK mới
+### 13.1. Before Running the Application on the New JDK
 
-- Lưu danh sách dependency JAR, Java agent, native JVMTI agent và native library.
-- Ghi phiên bản, checksum, vendor và nguồn phát hành của từng binary.
-- Xác định module gọi `System.loadLibrary`/FFM và module khai báo native method.
-- Chạy `jnativescan` với classpath/module path đúng runtime.
-- Kiểm tra native artifacts cho từng OS/CPU architecture.
-- Xác nhận vendor hỗ trợ JDK đích.
+- Save the list of dependency JARs, Java agents, native JVMTI agents, and native libraries.
+- Record version, checksum, vendor, and release source for every binary.
+- Identify modules calling `System.loadLibrary`/FFM and modules declaring `native` methods.
+- Run `jnativescan` with the exact runtime classpath/module path.
+- Inspect native artifacts for each OS/CPU architecture.
+- Confirm vendor support for the target JDK.
 
-### 13.2. Trong giai đoạn test
+### 13.2. During Testing
 
-- Chạy đầy đủ integration test có kích hoạt native path.
-- Ghi warning khi `--illegal-native-access=warn`.
-- Cấu hình native access có chọn lọc rồi chạy `--illegal-native-access=deny`.
-- Thu JFR native library events.
-- Kiểm thử startup agent, dynamic attach nếu sản phẩm thật sự cần và native JVMTI agent.
-- Test load/unload class loader nếu ứng dụng có plugin hoặc nhiều application class loader.
-- Chạy test với container image và OS package giống production.
+- Run full integration tests exercising native code paths.
+- Record warnings under `--illegal-native-access=warn`.
+- Configure selective native access, then run `--illegal-native-access=deny`.
+- Capture JFR native library events.
+- Test startup agents, dynamic attach if genuinely required by the product, and native JVMTI agents.
+- Test class loader load/unload if the application supports plugins or multiple application class loaders.
+- Run tests with container images and OS packages matching production.
 
-### 13.3. Trước rollout
+### 13.3. Before Rollout
 
-- Chốt danh sách module được cấp native access.
-- Chốt cờ startup cho agent và native JVMTI agent.
-- Chốt thư mục native library và dependency search path.
-- Lưu JDK version, JVM arguments, checksum và architecture trong release metadata.
-- Chuẩn bị rollback về JDK/binary pair đã được kiểm thử.
-- Theo dõi warning, `UnsatisfiedLinkError`, `IllegalCallerException`, crash native và event JFR trong canary.
+- Lock the list of modules granted native access.
+- Lock startup flags for Java agents and native JVMTI agents.
+- Lock native library directories and dependency search paths.
+- Record JDK version, JVM arguments, checksums, and architecture in release metadata.
+- Prepare rollback to a previously tested JDK/binary pair.
+- Monitor warnings, `UnsatisfiedLinkError`, `IllegalCallerException`, native crashes, and JFR events during canary.
 
-Không rollout chỉ vì ứng dụng đã khởi động thành công. Nhiều native method chỉ được gọi trong một luồng nghiệp vụ hiếm; phải kiểm thử các chức năng thực sự sử dụng chúng.
+Do not roll out solely because the application started up cleanly. Many native methods run only in rare business flows; test the features that actually invoke them.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Warning restricted method trong `System.loadLibrary` | Module chưa được cấp native access | Xác định module gọi và thêm `--enable-native-access` tối thiểu |
-| `IllegalCallerException` khi chạy `deny` | Module thực hiện restricted operation chưa được enable | Dùng `jnativescan`, xem call stack và cấp quyền đúng module |
-| `UnsatisfiedLinkError: no ... in java.library.path` | Không tìm thấy library chính | Kiểm tra tên library, `java.library.path` và file artifact |
-| `UnsatisfiedLinkError: ... wrong ELF class` | Binary sai kiến trúc hoặc word size | Dùng đúng OS/CPU architecture và ABI |
-| Library chính tìm thấy nhưng load vẫn fail | Thiếu dependency bắc cầu hoặc symbol version | Kiểm tra `ldd`, `readelf`, `dumpbin` hoặc `otool` |
-| `UnsatisfiedLinkError: Native Method ... not found` | JNI symbol hoặc chữ ký không khớp | Sinh lại header bằng `javac -h`, kiểm tra tên và signature |
-| `JNI_OnLoad` trả lỗi hoặc JNI version không hỗ trợ | Khởi tạo native library thất bại | Kiểm tra `GetEnv`, version và log của native library |
-| Native method crash sau nâng JDK | Sai ABI, pointer/lifetime bug hoặc native memory corruption | Chạy native tests, sanitizer và debugger phù hợp |
-| Agent dynamic attach phát warning | Công cụ đang nạp agent vào JVM đang chạy | Chuyển sang `-javaagent` startup nếu có thể; xác minh agent version |
-| Agent không transform class mới | Bytecode library trong agent chưa hỗ trợ class file mới | Cập nhật agent/ASM/Byte Buddy/Javassist |
-| `-javaagent` chạy nhưng ứng dụng fail sớm | `premain` ném exception hoặc agent thiếu dependency | Kiểm tra manifest, class loader và startup log |
-| `-agentpath` không nạp được | Native JVMTI agent sai path/architecture hoặc thiếu dependency | Kiểm tra binary và OS loader |
-| Chỉ lỗi trong plugin class loader | Native library đã được nạp bởi class loader khác hoặc lifecycle không phù hợp | Kiểm tra nơi load library và chiến lược class loader |
-| JFR không có native load event | Không có load trong recording hoặc event chưa được ghi | Kéo dài recording, xác minh event settings và runtime path |
+| Restricted method warning in `System.loadLibrary` | Module not granted native access | Identify calling module and add minimal `--enable-native-access` |
+| `IllegalCallerException` in `deny` mode | Module performed restricted operation without grant | Run `jnativescan`, inspect call stack, grant exact module |
+| `UnsatisfiedLinkError: no ... in java.library.path` | Primary library not found | Check library name, `java.library.path`, and artifact file |
+| `UnsatisfiedLinkError: ... wrong ELF class` | Binary built for wrong architecture or word size | Supply matching OS/CPU architecture and ABI |
+| Primary library found yet load fails | Missing transitive dependency or symbol version | Check with `ldd`, `readelf`, `dumpbin`, or `otool` |
+| `UnsatisfiedLinkError: Native Method ... not found` | JNI symbol or signature mismatch | Regenerate header with `javac -h`, check name and signature |
+| `JNI_OnLoad` fails or unsupported JNI version | Native library initialization failed | Inspect `GetEnv`, version, and native library logs |
+| Native method crashes after JDK upgrade | ABI mismatch, pointer/lifetime bug, or native memory corruption | Run native tests, sanitizers, and appropriate debuggers |
+| Dynamic agent attach warning | Tool attaching agent to running JVM | Switch to `-javaagent` at startup if feasible; check agent version |
+| Agent fails to transform new classes | Bytecode library inside agent does not support new class files | Update agent/ASM/Byte Buddy/Javassist |
+| `-javaagent` fails early | `premain` throws exception or agent lacks dependencies | Check manifest, class loader, and startup logs |
+| `-agentpath` fails to load | Native JVMTI agent wrong path/architecture or missing dependency | Inspect binary and OS loader |
+| Fails only inside plugin class loader | Native library already loaded by another class loader or incompatible lifecycle | Inspect where library loads and class loader strategy |
+| JFR lacks native load events | No load occurred during recording or event not enabled | Extend recording, verify event settings and runtime path |
 
-### 14.1. Phân biệt lỗi quyền với lỗi binary
+### 14.1. Distinguishing Permission Errors from Binary Errors
 
-- `IllegalCallerException` thường chỉ ra module chưa được cấp native access.
-- `UnsatisfiedLinkError` thường chỉ ra library không tìm thấy, không load được hoặc không bind được native method.
-- Crash JVM hoặc memory corruption có thể là lỗi trong native code, sai ABI, pointer lifetime hoặc concurrency.
+- `IllegalCallerException` typically indicates a module has not been granted native access.
+- `UnsatisfiedLinkError` typically indicates a library was not found, could not load, or failed to bind a native method.
+- JVM crashes or memory corruption may stem from bugs in native code, ABI mismatches, pointer lifetimes, or concurrency.
 
-Không sửa `UnsatisfiedLinkError` bằng `--enable-native-access`; cờ này không cài library và không sửa dependency. Tương tự, không giải quyết `IllegalCallerException` bằng cách đổi tên file `.so` hoặc `.dll`.
+Do not try to fix `UnsatisfiedLinkError` with `--enable-native-access`; that flag neither installs libraries nor fixes dependencies. Likewise, do not try to solve `IllegalCallerException` by renaming `.so` or `.dll` files.
 
-## 15. Bài thực hành và checklist nghiệm thu
+## 15. Practical Lab and Acceptance Checklist
 
-### 15.1. Mục tiêu bài lab
+### 15.1. Lab Objective
 
-Tạo một native library C nhỏ, gọi từ Java bằng JNI, quét JAR bằng `jnativescan`, chạy với native access được cấp và kiểm tra hành vi khi quyền bị từ chối.
+Build a small C native library, call it from Java via JNI, scan the JAR with `jnativescan`, run with native access granted, and verify behavior when access is denied.
 
-### 15.2. Tạo lớp Java
+### 15.2. Create the Java Class
 
-Tạo file `src/example/NativeCalc.java`:
+Create `src/example/NativeCalc.java`:
 
 ```java
 package example;
@@ -593,18 +593,18 @@ public final class NativeCalc {
 }
 ```
 
-Sinh class và JNI header:
+Compile the class and generate the JNI header:
 
 ```bash
 mkdir -p native/include out
 javac -h native/include -d out src/example/NativeCalc.java
 ```
 
-Header được tạo trong `native/include`. Mở header để xem đúng tên hàm và chữ ký C mà compiler sinh ra.
+The header is generated inside `native/include`. Open it to inspect the exact C function name and signature produced by the compiler.
 
-### 15.3. Viết native implementation
+### 15.3. Write the Native Implementation
 
-Tạo file `native/nativecalc.c`:
+Create `native/nativecalc.c`:
 
 ```c
 #include "example_NativeCalc.h"
@@ -619,123 +619,122 @@ JNIEXPORT jlong JNICALL Java_example_NativeCalc_add(
 }
 ```
 
-Ví dụ chỉ dùng phép cộng số nguyên 64-bit. Trong native library thật, cần kiểm tra overflow theo hợp đồng nghiệp vụ, kiểm tra lỗi và quản lý mọi tài nguyên native được cấp phát.
+This example performs only 64-bit integer addition. In real native libraries, check overflow per business contract, handle errors, and manage all allocated native resources.
 
-### 15.4. Biên dịch native library
+### 15.4. Compile the Native Library
 
-Ví dụ Linux x86-64/AArch64 với GCC và JDK đã cài:
+Example on Linux x86-64/AArch64 with GCC and an installed JDK:
 
-Đặt biến môi trường `JAVA_HOME` trỏ tới JDK dùng để biên dịch Java và native code.
+Set `JAVA_HOME` pointing to the JDK used to compile Java and native code.
 
 ```bash
 gcc -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -Inative/include native/nativecalc.c -o native/libnativecalc.so
 ```
 
-Trên macOS, dùng thư mục header theo nền tảng `darwin` và tạo dynamic library `.dylib`. Trên Windows, dùng compiler tương ứng như MSVC, header platform `win32` và tạo `.dll`. Tên file, compiler flags và dependency runtime phải phù hợp với OS/CPU đang chạy.
+On macOS, use the `darwin` platform header directory and build a `.dylib` dynamic library. On Windows, use a matching compiler such as MSVC, the `win32` platform headers, and build a `.dll`. Filenames, compiler flags, and runtime dependencies must match the target OS/CPU.
 
-Không copy file `.so` của Linux sang Windows hoặc dùng binary x64 cho ARM64.
+Do not copy a Linux `.so` onto Windows or use an x64 binary on ARM64.
 
-### 15.5. Đóng gói và quét tĩnh
+### 15.5. Package and Statically Scan
 
-Đóng gói class:
+Package the class:
 
 ```bash
 jar --create --file native-demo.jar -C out .
 ```
 
-Quét trên JDK 25:
+Scan on JDK 25:
 
 ```bash
 jnativescan --class-path native-demo.jar --release 25
 jnativescan --class-path native-demo.jar --release 25 --print-native-access
 ```
 
-Kết quả cần nhận diện được `System.loadLibrary` và khai báo native method trong lớp `NativeCalc`. Vì JAR nằm trên class path, module tương ứng là `ALL-UNNAMED`.
+The output should identify `System.loadLibrary` and the `native` method declaration in `NativeCalc`. Because the JAR sits on the class path, the corresponding module is `ALL-UNNAMED`.
 
-### 15.6. Chạy khi đã cấp native access
+### 15.6. Run with Native Access Granted
 
-Trên Linux/macOS, nếu thư viện nằm trong thư mục `native`:
+On Linux/macOS, with the library in the `native` directory:
 
 ```bash
 java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED -Djava.library.path=./native -cp native-demo.jar example.NativeCalc
 ```
 
-Trên Windows, dùng đường dẫn thư mục `native` theo cú pháp của Windows. Kết quả mong đợi:
+On Windows, supply the `native` directory path in Windows syntax. Expected output:
 
 ```text
 20 + 22 = 42
 ```
 
-### 15.7. Chạy negative test
+### 15.7. Run Negative Test
 
-Chạy lại mà không cấp native access:
+Run again without granting native access:
 
 ```bash
 java --illegal-native-access=deny -Djava.library.path=./native -cp native-demo.jar example.NativeCalc
 ```
 
-Kết quả mong đợi là `IllegalCallerException` tại thao tác `System.loadLibrary`, trước khi native function được gọi. Đây là kiểm tra để xác nhận ứng dụng thực sự phụ thuộc vào native access.
+The expected outcome is `IllegalCallerException` at `System.loadLibrary` before the native function is called. This check confirms the application genuinely depends on native access.
 
-### 15.8. Quan sát library load bằng JFR
+### 15.8. Observe Library Loading with JFR
 
-Tạo recording khi chạy ứng dụng với quyền hợp lệ:
+Create a recording while running the application with valid permissions:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -Djava.library.path=./native -XX:StartFlightRecording=filename=native-audit.jfr,settings=profile,duration=60s -cp native-demo.jar example.NativeCalc
 ```
 
-Đọc event:
+Inspect events:
 
 ```bash
 jfr print --events jdk.NativeLibraryLoad,jdk.NativeLibraryUnload native-audit.jfr
 ```
 
-Xác nhận library được ghi nhận trong recording. Nếu ứng dụng kết thúc quá nhanh, tăng thời lượng hoặc tạo workload đủ lâu để việc ghi event được quan sát.
+Confirm the library is recorded in the JFR file. If the application exits too quickly, increase duration or run a workload long enough for event capture to be observed.
 
-### 15.9. Checklist nghiệm thu
+### 15.9. Acceptance Checklist
 
-Trước khi nâng JDK:
+Before upgrading the JDK:
 
-- [ ] Đã liệt kê JNI libraries, FFM calls, Java agents và native JVMTI agents.
-- [ ] Đã ghi version/checksum của binary và vendor hỗ trợ.
-- [ ] Đã quét JAR bằng `jnativescan` theo runtime target.
-- [ ] Đã lập danh sách module cần native access.
-- [ ] Đã kiểm tra OS, CPU architecture, ABI và native dependencies.
-- [ ] Đã cập nhật Java agent và bytecode libraries.
+- [ ] Listed JNI libraries, FFM calls, Java agents, and native JVMTI agents.
+- [ ] Recorded binary versions/checksums and vendor support.
+- [ ] Scanned JARs with `jnativescan` targeting the destination runtime.
+- [ ] Compiled the list of modules needing native access.
+- [ ] Checked OS, CPU architecture, ABI, and native dependencies.
+- [ ] Updated Java agents and bytecode libraries.
 
-Trong CI/staging:
+In CI/staging:
 
-- [ ] Đã chạy ứng dụng với `--illegal-native-access=deny`.
-- [ ] Đã chạy các integration test kích hoạt mọi native path quan trọng.
-- [ ] Đã kiểm tra startup agent và dynamic attach theo nhu cầu thực tế.
-- [ ] Đã ghi JFR native library load/unload events.
-- [ ] Đã kiểm tra native method binding, JNI version và error handling.
-- [ ] Đã thử từng nền tảng/architecture triển khai.
+- [ ] Ran the application with `--illegal-native-access=deny`.
+- [ ] Ran integration tests exercising all critical native paths.
+- [ ] Tested startup agents and dynamic attach according to real product needs.
+- [ ] Recorded JFR native library load/unload events.
+- [ ] Checked native method binding, JNI version, and error handling.
+- [ ] Tested on each deployment platform/architecture.
 
-Trước production:
+Before production:
 
-- [ ] Chỉ cấp native access cho module cần thiết.
-- [ ] Đã xác định rõ startup flags và native library search path.
-- [ ] Không dựa vào `allow` để che warning.
-- [ ] Có artifact JDK/native library tương ứng cho từng platform.
-- [ ] Có canary, metrics, log và phương án rollback.
-- [ ] Có chủ sở hữu và kế hoạch cập nhật cho mỗi native dependency/agent.
+- [ ] Granted native access only to required modules.
+- [ ] Locked startup flags and native library search paths.
+- [ ] Avoided relying on `allow` to hide warnings.
+- [ ] Prepared matching JDK/native library artifacts for every platform.
+- [ ] Prepared canary, metrics, logs, and a rollback plan.
+- [ ] Assigned an owner and update plan for every native dependency/agent.
 
-### 15.10. Tài liệu chính thức
+### 15.10. Official References
 
-- [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access restrictions và warning cho JNI/FFM.
-- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): cảnh báo và kế hoạch hạn chế dynamic agent loading.
-- [JEP 454 — Foreign Function and Memory API](https://openjdk.org/jeps/454): FFM API được hoàn thiện trong JDK 22.
-- [Oracle JDK 25 Migration Guide — Restrictions on and Warnings from Accessing Native Code](https://docs.oracle.com/en/java/javase/25/migrate/jdk-migration-guide.pdf): thao tác JNI bị hạn chế, cách cấp native access và công cụ chẩn đoán.
-- [Oracle JDK 25 — The `jnativescan` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): quét restricted method và native method declarations.
-- [Oracle Java SE 25 — Restricted Methods](https://docs.oracle.com/en/java/javase/25/core/restricted-methods.html): các restricted methods trong FFM và cách cấp native access.
-- [Java SE 25 — Restricted Method List](https://docs.oracle.com/en/java/javase/25/docs/api/restricted-list.html): danh sách restricted methods, gồm JNI loading và FFM.
-- [Java SE 25 — `java.lang.instrument`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agent, dynamic agent và `Instrumentation`.
-- [Java SE 25 — `SymbolLookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/SymbolLookup.html): tìm symbol và nạp library trong FFM.
-- [Java SE 25 — `Linker`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Linker.html): downcall/upcall và ABI.
-- [Java SE 25 — JNI Design Overview](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html): loading, linking, native methods và class loader.
-- [Java SE 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): kiểm tra chính sách native access ở tài liệu JDK 27.
-- [Java SE 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): kiểm tra trạng thái hiện hành của `--enable-native-access` và `--illegal-native-access`.
+- [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access restrictions and warnings for JNI/FFM.
+- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): warnings and plan to restrict dynamic agent loading.
+- [JEP 454 — Foreign Function and Memory API](https://openjdk.org/jeps/454): FFM API finalized in JDK 22.
+- [Oracle JDK 25 Migration Guide — Restrictions on and Warnings from Accessing Native Code](https://docs.oracle.com/en/java/javase/25/migrate/jdk-migration-guide.pdf): restricted JNI operations, granting native access, and diagnostic tools.
+- [Oracle JDK 25 — The `jnativescan` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): scanning restricted methods and native method declarations.
+- [Oracle Java SE 25 — Restricted Methods](https://docs.oracle.com/en/java/javase/25/core/restricted-methods.html): restricted methods in FFM and granting native access.
+- [Java SE 25 — Restricted Method List](https://docs.oracle.com/en/java/javase/25/docs/api/restricted-list.html): list of restricted methods, including JNI loading and FFM.
+- [Java SE 25 — `java.lang.instrument`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agents, dynamic agents, and `Instrumentation`.
+- [Java SE 25 — `SymbolLookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/SymbolLookup.html): symbol lookup and library loading in FFM.
+- [Java SE 25 — `Linker`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Linker.html): downcalls/upcalls and ABI.
+- [Java SE 25 — JNI Design Overview](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html): loading, linking, native methods, and class loaders.
+- [Java SE 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): verify current native access policy in JDK 27 documentation.
+- [Java SE 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): verify current status of `--enable-native-access` and `--illegal-native-access`.
 
-*Phạm vi đối chiếu: 27/11/2026.* Java 25 áp dụng cảnh báo native access theo JEP 472; tài liệu JDK 27 hiện vẫn ghi `warn` là mặc định và `deny` là chế độ dự kiến cho release tương lai. JEP 451 tiếp tục phân biệt agent khởi động cùng JVM với agent nạp động. FFM đã permanent từ JDK 22 và là hướng cần đánh giá cho tích hợp mới, nhưng restricted FFM methods vẫn cần native access. Khi triển khai, xác minh lại đúng JDK vendor/build, OS/CPU architecture, agent và native binary trên môi trường đích.
-
+*Reference scope: 27/11/2026.* Java 25 enforces native access warnings per JEP 472; current JDK 27 documentation still lists `warn` as the default and `deny` as planned for a future release. JEP 451 continues to distinguish JVM-startup agents from dynamically loaded agents. FFM has been permanent since JDK 22 and should be evaluated for new integrations, though restricted FFM methods still require native access. At deployment time, re-verify the exact JDK vendor/build, OS/CPU architecture, agents, and native binaries on the target environment.

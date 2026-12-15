@@ -1,52 +1,52 @@
-# Điều khiển `flush()` của bộ nén khi truyền dữ liệu liên tục
+# Controlling Compressor `flush()` for Continuous Data Streaming
 
-Trong `java.util.zip`, lệnh `write()` đưa dữ liệu vào bộ nén nhưng **không bảo đảm ngay lúc đó đã có đủ byte nén ở luồng đích**. Bộ nén DEFLATE có thể giữ dữ liệu để mã hóa hiệu quả hơn. Khi truyền sự kiện, bản ghi hoặc các phần phản hồi qua một kết nối còn mở, phía nhận đôi khi cần giải nén được những gì đã gửi **trước khi kết thúc toàn bộ luồng**.
+In `java.util.zip`, `write()` feeds data into the compressor, **but does not guarantee that sufficient compressed bytes immediately appear on the destination stream**. The DEFLATE compressor may buffer data to encode more efficiently. When streaming events, records, or response chunks over an open connection, the receiver sometimes needs to decompress what has already been sent **before the entire stream ends**.
 
-Từ Java 7, `DeflaterOutputStream` và `GZIPOutputStream` hỗ trợ tùy chọn `syncFlush` ngay trong constructor. Cơ chế này vẫn có trong Java hiện đại: nếu khởi tạo với `syncFlush = true`, gọi `flush()` sẽ yêu cầu bộ nén thực hiện `Deflater.SYNC_FLUSH` rồi flush luồng đích. Đây là công cụ phù hợp khi phải cân bằng độ trễ và hiệu quả nén.
+Since Java 7, `DeflaterOutputStream` and `GZIPOutputStream` support a `syncFlush` option directly in their constructors. This mechanism remains available in modern Java: when constructed with `syncFlush = true`, calling `flush()` instructs the compressor to perform `Deflater.SYNC_FLUSH` and then flushes the destination stream. This is the right tool when balancing latency against compression efficiency.
 
-## 1. Vì sao `flush()` thông thường có thể chưa đủ?
+## 1. Why Is Plain `flush()` Often Insufficient?
 
-Một đường đi dữ liệu thường có nhiều tầng:
+A data path typically has multiple layers:
 
 ```text
-Dữ liệu ứng dụng -> bộ nén DEFLATE -> luồng đích/đệm I/O -> socket/HTTP -> phía nhận
-                           ^                    ^
-                     có bộ đệm nén        có thể có bộ đệm khác
+Application data -> DEFLATE compressor -> destination stream/I/O buffer -> socket/HTTP -> receiver
+                            ^                    ^
+                    compression buffer     possible extra buffer
 ```
 
-- `write(bytes)`: cung cấp dữ liệu cho bộ nén. Một số byte nén có thể đã được ghi ra, nhưng không có cam kết rằng mỗi lần `write()` tạo thành một phần dữ liệu giải nén được độc lập.
-- `flush()` khi `syncFlush = false` (giá trị mặc định): chỉ flush luồng đích; dữ liệu còn đang chờ **bên trong bộ nén** có thể chưa được đẩy ra.
-- `flush()` khi `syncFlush = true`: yêu cầu bộ nén đưa hết dữ liệu đang chờ ra theo chế độ `SYNC_FLUSH`, sau đó flush luồng đích. Phía nhận có thể tiếp tục giải nén đến điểm đó mà **không cần kết thúc luồng nén**.
-- `finish()`: kết thúc luồng nén và phát những byte cuối cùng của định dạng, nhưng không đóng luồng đích. Không gọi sau từng sự kiện nếu còn muốn ghi tiếp vào cùng luồng nén.
-- `close()`: hoàn tất luồng nén và đóng luồng đích. Dùng khi kết thúc phiên truyền hoặc qua `try-with-resources`.
+- `write(bytes)`: supplies data to the compressor. Some compressed bytes may be emitted, but there is no guarantee that each `write()` call produces an independently decompressible chunk.
+- `flush()` when `syncFlush = false` (the default): flushes only the destination stream; pending data **inside the compressor** may remain buffered.
+- `flush()` when `syncFlush = true`: tells the compressor to emit all pending data using `SYNC_FLUSH`, then flushes the destination stream. The receiver can decompress up to that point **without terminating the compressed stream**.
+- `finish()`: terminates the compressed stream and emits the final format bytes without closing the destination stream. Do not call after every event if you intend to keep writing to the same compressed stream.
+- `close()`: finalizes the compressed stream and closes the destination stream. Use at the end of a transmission session or via `try-with-resources`.
 
-**Phân biệt:** flush ở bộ nén làm dữ liệu nén sẵn sàng cho tầng I/O kế tiếp; nó không tự bảo đảm mạng, HTTP server, proxy hoặc phía nhận sẽ chuyển/đọc ngay từng gói. Độ trễ thực tế còn phụ thuộc các tầng này.
+**Distinction:** flushing at the compressor makes compressed bytes available to the next I/O layer; it does not by itself guarantee that the network, HTTP server, proxy, or receiver will immediately deliver/read each packet. Actual latency also depends on those layers.
 
-## 2. API hiện hành và cách bật đồng bộ flush
+## 2. Current APIs and How to Enable Sync Flush
 
-| Lớp/constructor | Dữ liệu đầu ra | Khi nào sử dụng |
+| Class / Constructor | Output Data | When to Use |
 | --- | --- | --- |
-| `new DeflaterOutputStream(out, true)` | Luồng DEFLATE với lớp bọc zlib mặc định, **không phải tệp .zip** | Truyền dữ liệu nén liên tục giữa hai bên thống nhất định dạng zlib |
-| `new DeflaterOutputStream(out, deflater, bufferSize, true)` | DEFLATE/zlib theo cấu hình `Deflater` | Cần tùy chỉnh mức nén hoặc cấu hình nén, đồng thời chủ động quản lý vòng đời `Deflater` |
-| `new GZIPOutputStream(out, true)` | Luồng GZIP (`.gz`) | Khi giao thức/phía nhận hỗ trợ GZIP và cần truyền tăng dần |
-| `new GZIPOutputStream(out, bufferSize, true)` | GZIP với kích thước bộ đệm chỉ định | Khi cần điều chỉnh bộ đệm nén cho tải thực tế |
-| `new ZipOutputStream(out)` | Kho lưu trữ ZIP gồm các `ZipEntry` | Khi cần tệp ZIP nhiều mục; **không có constructor `syncFlush` công khai** |
+| `new DeflaterOutputStream(out, true)` | DEFLATE stream with default zlib wrapper, **not a .zip file** | Continuous compressed streaming between two sides agreeing on zlib format |
+| `new DeflaterOutputStream(out, deflater, bufferSize, true)` | DEFLATE/zlib configured with `Deflater` | Need custom compression level or settings while explicitly managing `Deflater` lifecycle |
+| `new GZIPOutputStream(out, true)` | GZIP stream (`.gz`) | When the protocol/receiver supports GZIP and incremental delivery is needed |
+| `new GZIPOutputStream(out, bufferSize, true)` | GZIP with explicit buffer size | When tuning compression buffer size for real workloads |
+| `new ZipOutputStream(out)` | ZIP archive containing `ZipEntry` items | When creating multi-entry ZIP files; **no public `syncFlush` constructor** |
 
-Các constructor tương ứng không truyền `true` dùng hành vi `syncFlush = false`. Cờ này được đặt lúc tạo stream, không phải thuộc tính có thể bật/tắt bằng một lời gọi `flush()` sau đó.
+Corresponding constructors without `true` use `syncFlush = false`. This flag is set at stream construction time, not toggled dynamically by a later `flush()` call.
 
-Ở mức thấp, `Deflater.deflate(output, offset, length, Deflater.SYNC_FLUSH)` cũng cho phép tự điều khiển chế độ xả khi trực tiếp sử dụng `Deflater`. Các chế độ cần phân biệt:
+At a lower level, `Deflater.deflate(output, offset, length, Deflater.SYNC_FLUSH)` also lets you control flush modes directly when using `Deflater` manually. The modes to distinguish:
 
-- `NO_FLUSH`: thông thường hiệu quả nén tốt hơn, phù hợp khi chưa cần phía nhận xử lý ngay.
-- `SYNC_FLUSH`: đẩy dữ liệu còn chờ để phía nhận có thể tiếp tục giải nén, vẫn giữ trạng thái/từ điển nén cho phần tiếp theo.
-- `FULL_FLUSH`: ngoài việc xả dữ liệu, còn đặt lại trạng thái nén để hỗ trợ điểm khởi động lại trong một số giao thức; không tương đương `SYNC_FLUSH` và có thể làm tỷ lệ nén giảm mạnh.
+- `NO_FLUSH`: typically yields better compression efficiency, suitable when the receiver does not need immediate processing.
+- `SYNC_FLUSH`: flushes pending data so the receiver can continue decompressing while preserving compression state/dictionary for subsequent data.
+- `FULL_FLUSH`: besides flushing data, resets compression state to support restart points in certain protocols; not equivalent to `SYNC_FLUSH` and can sharply degrade compression ratio.
 
-Khi chỉ cần xả dữ liệu trong `DeflaterOutputStream` hoặc `GZIPOutputStream`, thông thường **chọn constructor `syncFlush = true` rồi gọi `flush()`** thay vì tự viết vòng lặp với `Deflater`.
+When you simply need to flush data in `DeflaterOutputStream` or `GZIPOutputStream`, **choose the `syncFlush = true` constructor and call `flush()`** rather than writing a manual `Deflater` loop.
 
-## 3. Ví dụ chạy được: giải nén dữ liệu ngay sau `flush()`
+## 3. Runnable Example: Decompressing Data Immediately After `flush()`
 
-Ví dụ này sử dụng `ByteArrayOutputStream` để mô phỏng những byte đã được đưa tới tầng truyền tải. Chương trình tạo bộ nén zlib, ghi phần đầu, gọi `flush()` và kiểm tra: phần đầu có thể giải nén ngay, dù dòng nén **chưa kết thúc**. Sau khi đóng bộ nén, toàn bộ thông điệp được giải nén đầy đủ.
+This example uses `ByteArrayOutputStream` to simulate bytes already delivered to the transport layer. The program creates a zlib compressor, writes the first part, calls `flush()`, and verifies that the first part can be decompressed immediately even though the compressed stream **has not finished**. After closing the compressor, the full message is completely decompressed.
 
-Tạo tệp `SyncFlushDemo.java`:
+Create `SyncFlushDemo.java`:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -62,13 +62,13 @@ public class SyncFlushDemo {
         try (DeflaterOutputStream compressed =
                      new DeflaterOutputStream(wire, true)) {
             compressed.write("part-1|".getBytes(StandardCharsets.UTF_8));
-            compressed.flush(); // SYNC_FLUSH, chưa kết thúc luồng nén
+            compressed.flush(); // SYNC_FLUSH, compressed stream not yet finished
 
             byte[] firstSnapshot = wire.toByteArray();
             inspect(firstSnapshot, "After flush: ");
 
             compressed.write("part-2".getBytes(StandardCharsets.UTF_8));
-        } // close(): ghi phần cuối và đóng luồng nén
+        } // close(): writes trailer and closes compressed stream
 
         inspect(wire.toByteArray(), "After close: ");
     }
@@ -91,14 +91,14 @@ public class SyncFlushDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17+:
+Compile and run with Java 17+:
 
 ```bash
 javac SyncFlushDemo.java
 java SyncFlushDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 After flush: part-1|
@@ -107,17 +107,17 @@ After close: part-1|part-2
 Finished: true
 ```
 
-Giải thích:
+Explanation:
 
-1. Sau `flush()`, bộ giải nén có thể lấy ra `part-1|` từ các byte đã có; `Inflater.finished()` vẫn là `false` vì trailer/kết thúc luồng zlib chưa xuất hiện.
-2. Sau `close()`, bộ nén đã hoàn tất luồng; giải nén nhận `part-1|part-2` và `finished()` là `true`.
-3. Hàm `inspect()` cố ý chỉ gọi `inflate()` một lần vì dữ liệu mẫu rất nhỏ; đó là phép kiểm tra minh họa, **không phải bộ giải nén production**. Với luồng thực tế, dùng một `Inflater` xuyên suốt các phần đến, đọc lặp theo trạng thái `needsInput()`/`finished()` và xử lý kết quả giải nén theo các ranh giới thông điệp của giao thức. Không tạo `Inflater` mới cho từng mảnh byte tùy ý.
+1. After `flush()`, the decompressor can extract `part-1|` from the bytes already emitted; `Inflater.finished()` remains `false` because the zlib stream trailer/end has not appeared yet.
+2. After `close()`, the compressor has finalized the stream; decompression yields `part-1|part-2` and `finished()` is `true`.
+3. `inspect()` intentionally calls `inflate()` only once because the sample payload is tiny; that is an illustrative check, **not a production decompressor**. For real streams, reuse a single `Inflater` across incoming chunks, loop according to `needsInput()`/`finished()`, and process decompressed output according to protocol message boundaries. Do not create a new `Inflater` for arbitrary byte chunks.
 
-Đừng dựa vào số byte nén của ví dụ: kích thước có thể phụ thuộc dữ liệu và phiên bản thư viện nén. Điều quan trọng là **nội dung giải nén được và trạng thái chưa/đã kết thúc**.
+Do not rely on the exact compressed byte count in the example: size depends on input data and compression library version. What matters is the **decompressed content and unfinished/finished state**.
 
-## 4. Áp dụng với GZIP cho truyền sự kiện hoặc phản hồi dài
+## 4. Applying GZIP for Streaming Events or Long Responses
 
-Nếu hai bên đã thống nhất nhận luồng **GZIP**, có thể giữ một `GZIPOutputStream` sống trong suốt phiên, ghi từng bản ghi, rồi flush tại các điểm cần người nhận xử lý. Đoạn sau là **mã tích hợp minh họa**, giả định `networkOut` là `OutputStream` đã mở và `events` là tập các chuỗi sự kiện do ứng dụng cung cấp:
+If both sides have agreed on a **GZIP** stream, you can keep one `GZIPOutputStream` open for the session, write each record, and flush at points where the receiver must process data. The snippet below is **illustrative integration code**, assuming `networkOut` is an already-open `OutputStream` and `events` is a collection of event strings supplied by the application:
 
 ```java
 try (GZIPOutputStream gzip =
@@ -125,77 +125,77 @@ try (GZIPOutputStream gzip =
     for (String event : events) {
         byte[] record = (event + "\n").getBytes(StandardCharsets.UTF_8);
         gzip.write(record);
-        gzip.flush(); // đẩy phần GZIP đang chờ, luồng vẫn còn mở
+        gzip.flush(); // push pending GZIP data while keeping the stream open
     }
-} // kết thúc GZIP member và đóng networkOut
+} // terminates GZIP member and closes networkOut
 ```
 
-Trong đoạn mã tích hợp cần import `java.util.zip.GZIPOutputStream` và `java.nio.charset.StandardCharsets`. Nếu `networkOut` là socket hoặc response body do framework quản lý, hãy tuân theo hợp đồng sở hữu/đóng stream của framework: không tự đóng sớm một tài nguyên dùng chung.
+This integration snippet requires importing `java.util.zip.GZIPOutputStream` and `java.nio.charset.StandardCharsets`. If `networkOut` is a socket or framework-managed response body, obey the framework's stream ownership/closing contract: do not prematurely close a shared resource.
 
-**Lưu ý về phía nhận:** một luồng GZIP đang truyền dở chưa có trailer hoàn tất; phía nhận có thể giải nén tăng dần những dữ liệu đã flush, nhưng chỉ kiểm tra được toàn vẹn GZIP cuối cùng khi nhận đủ phần kết thúc. Không coi một snapshot GZIP giữa chừng là tệp `.gz` hoàn chỉnh, và không dùng `readAllBytes()` khi mục tiêu là xử lý tăng dần trên kết nối chưa đóng.
+**Receiver note:** an in-progress GZIP stream does not yet have its terminating trailer; the receiver can incrementally decompress flushed data, but can only verify final GZIP integrity once the end trailer arrives. Never treat a mid-stream GZIP snapshot as a complete `.gz` file, and do not use `readAllBytes()` when the goal is incremental processing over an open connection.
 
-Khi sử dụng HTTP, còn cần thống nhất `Content-Encoding: gzip`/khả năng của client, loại phản hồi và cơ chế stream của máy chủ. Việc bật `syncFlush` **không thay thế** cơ chế flush response, framing sự kiện hoặc chính sách buffer của proxy.
+Over HTTP, you must also agree on `Content-Encoding: gzip`/client capabilities, response type, and server streaming mechanics. Enabling `syncFlush` **does not replace** response flushing, event framing, or proxy buffering policies.
 
-## 5. Phân biệt rõ luồng DEFLATE/GZIP với kho lưu trữ ZIP
+## 5. Clearly Distinguishing DEFLATE/GZIP Streams from ZIP Archives
 
-Dù cùng nằm trong `java.util.zip`, `ZipOutputStream` ghi **định dạng tệp ZIP có các entry và central directory**, khác với `DeflaterOutputStream` hay `GZIPOutputStream` ghi một luồng dữ liệu nén.
+Although in the same `java.util.zip` package, `ZipOutputStream` writes a **ZIP file format with entries and a central directory**, unlike `DeflaterOutputStream` or `GZIPOutputStream` which write a single compressed data stream.
 
-`ZipOutputStream` kế thừa `flush()` nhưng không cung cấp constructor `syncFlush = true`. Vì thế, **không giả định `zip.flush()` sẽ buộc bộ nén của entry hiện tại đẩy hết dữ liệu chưa nén ra**. Cấu trúc thường dùng để tạo ZIP là:
+`ZipOutputStream` inherits `flush()` but provides no `syncFlush = true` constructor. Therefore, **do not assume `zip.flush()` will force the current entry's compressor to push out all uncompressed data**. The standard structure for creating a ZIP is:
 
 ```java
 try (ZipOutputStream zip = new ZipOutputStream(destination)) {
     zip.putNextEntry(new ZipEntry("events.txt"));
     zip.write(content);
-    zip.closeEntry(); // hoàn tất entry hiện tại
-    zip.finish();     // ghi cấu trúc kết thúc ZIP
+    zip.closeEntry(); // finish current entry
+    zip.finish();     // write ZIP terminating structure
 }
 ```
 
-Đây là **đoạn tích hợp**, cần import `ZipOutputStream`/`ZipEntry`; `destination` là luồng đầu ra, `content` là mảng byte của ứng dụng. `closeEntry()` hoàn tất entry hiện tại, còn `finish()` hoàn thiện tệp ZIP (bao gồm central directory). Không dùng `finish()` để đánh dấu kết thúc từng mảnh của cùng một luồng còn mở. Một số trình đọc ZIP hỗ trợ đọc tuần tự theo entry, nhưng nhiều công cụ cần tệp ZIP hoàn chỉnh; vì vậy ZIP archive không phải lựa chọn mặc định cho dữ liệu sự kiện cần giải nén ngay từng phần.
+This is an **integration snippet** requiring `ZipOutputStream`/`ZipEntry` imports; `destination` is the output stream and `content` is an application byte array. `closeEntry()` completes the current entry, whereas `finish()` finalizes the ZIP file (including the central directory). Do not call `finish()` to mark the end of individual chunks on an ongoing open stream. While some ZIP readers support sequential entry reading, many tools require a complete ZIP file; thus a ZIP archive is not the default choice for event data that must be incrementally decompressed chunk by chunk.
 
-Chọn theo mục tiêu:
+Choose based on your goal:
 
-| Yêu cầu | Lựa chọn phù hợp |
+| Requirement | Appropriate Choice |
 | --- | --- |
-| Dữ liệu truyền liên tục, hai bên thống nhất zlib | `DeflaterOutputStream(..., true)` và `Inflater` tương ứng |
-| Truyền liên tục với định dạng GZIP được client hỗ trợ | `GZIPOutputStream(..., true)` và bộ giải nén GZIP dạng streaming |
-| Đóng gói nhiều tệp hoặc entry để tải về | `ZipOutputStream` với `putNextEntry()`, `closeEntry()` và `finish()` |
-| Chỉ lưu tệp sau khi ghi xong, không cần đọc giữa chừng | Thường không cần bật `syncFlush` |
+| Continuous streaming where both sides agree on zlib | `DeflaterOutputStream(..., true)` with matching `Inflater` |
+| Continuous streaming using GZIP supported by the client | `GZIPOutputStream(..., true)` with a streaming GZIP decompressor |
+| Packaging multiple files or entries for download | `ZipOutputStream` with `putNextEntry()`, `closeEntry()`, and `finish()` |
+| Only saving a file after writing finishes, no mid-stream reading needed | Usually no need to enable `syncFlush` |
 
-## 6. Lưu ý khi vận hành
+## 6. Operational Considerations
 
-### Độ trễ, băng thông và tần suất xả
+### Latency, Bandwidth, and Flush Frequency
 
-`SYNC_FLUSH` phải tạo ranh giới để bộ giải nén tiêu thụ dữ liệu hiện có. Mỗi lần flush có thể phát sinh thêm byte điều khiển, giảm cơ hội gộp dữ liệu để nén tốt và tăng số lần ghi I/O. Nếu gọi sau từng ký tự hoặc từng byte, chi phí có thể lớn hơn lợi ích.
+`SYNC_FLUSH` must create a boundary for the decompressor to consume available data. Each flush can emit extra control bytes, reduce opportunities to group data for better compression, and increase I/O write calls. Calling it after every character or byte can cost more than it helps.
 
-Hãy chọn mốc flush theo nhu cầu thực tế: sau mỗi **thông điệp cần hiển thị ngay**, theo một khoảng thời gian có mục tiêu độ trễ rõ ràng, hoặc khi đã gom đủ một nhóm bản ghi. So sánh trên tải thật bằng các chỉ số: độ trễ từ lúc tạo sự kiện đến lúc client giải nén được, tỷ lệ nén, số byte gửi và số lần flush/ghi mạng. Nếu truyền file lớn mà chỉ đọc sau khi hoàn tất, không cần xả liên tục.
+Pick flush points based on actual needs: after each **message that must appear immediately**, on a timer with a clear latency target, or after batching a group of records. Benchmark under realistic load using metrics: latency from event creation to client decompression, compression ratio, bytes sent, and flush/network write counts. When transferring large files read only after completion, continuous flushing is unnecessary.
 
-### Ranh giới thông điệp và vòng đời
+### Message Boundaries and Lifecycle
 
-- `SYNC_FLUSH` chỉ tạo điểm có thể tiếp tục **giải nén**, **không** tạo ranh giới thông điệp nghiệp vụ. Nếu một bản ghi có thể chứa dấu xuống dòng hoặc dữ liệu nhị phân, cần giao thức framing rõ ràng (ví dụ tiền tố độ dài, bản ghi phân cách có quy ước escape, hoặc một định dạng sự kiện phù hợp).
-- Đặt bộ đệm và các bộ chuyển mã đúng thứ tự. Ví dụ với `Writer` bọc phía ngoài `GZIPOutputStream`, phải flush `Writer` để đẩy ký tự còn chờ xuống bộ nén; chỉ flush trực tiếp bộ nén có thể bỏ sót dữ liệu đang đệm trong `Writer`.
-- `flush()` **không** đồng nghĩa xác nhận phía nhận đã nhận/xử lý bản ghi. Với mạng hoặc client chậm, cần chính sách backpressure, timeout, hủy và xử lý lỗi I/O thích hợp.
-- `finish()` và `close()` cần xảy ra khi kết thúc bình thường để ghi phần kết của định dạng nén. Mất kết nối trước thời điểm này có thể khiến phần cuối không hợp lệ; phía nhận phải phân biệt luồng đang chờ thêm dữ liệu với luồng bị cắt cụt.
-- Với `Deflater` tự truyền vào constructor `DeflaterOutputStream`, bên tạo `Deflater` chịu trách nhiệm giải phóng nó sau khi kết thúc stream. Với compressor do constructor mặc định tự tạo, stream quản lý compressor đó.
+- `SYNC_FLUSH` only creates a point where **decompression** can resume; it does **not** create business message boundaries. If a record can contain newlines or binary data, use explicit framing (e.g., length prefixes, delimited records with escaping, or an appropriate event format).
+- Layer buffers and encoders in the right order. For instance, with a `Writer` wrapping `GZIPOutputStream`, flush the `Writer` to push buffered characters down to the compressor; flushing only the compressor directly may miss data buffered inside the `Writer`.
+- `flush()` **does not** acknowledge that the receiver got or processed the record. For slow networks or clients, implement proper backpressure, timeouts, cancellation, and I/O error handling.
+- `finish()` and `close()` must occur on normal completion to emit the compressed format trailer. Disconnecting beforehand can leave an invalid ending; the receiver must distinguish a stream awaiting more data from a truncated stream.
+- When passing a custom `Deflater` into `DeflaterOutputStream`, the creator of the `Deflater` is responsible for releasing it after the stream ends. With a compressor created internally by the default constructor, the stream manages it.
 
-### Lỗi thường gặp
+### Common Mistakes
 
-1. **Dùng constructor mặc định rồi chỉ gọi `flush()`:** chỉ xả đệm phía sau bộ nén; thông điệp nhỏ có thể còn nằm trong DEFLATE.
-2. **Gọi `close()`/`finish()` sau từng bản ghi:** kết thúc luồng nén quá sớm và làm mất lợi ích của một phiên nén liên tục.
-3. **Nhầm `ZipOutputStream` với GZIP/zlib:** API ZIP không có công tắc `syncFlush` tương ứng, còn cấu trúc ZIP khác về entry và metadata.
-4. **Dựa vào một lần `read()` là đủ toàn bộ thông điệp:** mạng và luồng giải nén không bảo đảm ranh giới `read()` trùng ranh giới `write()`; phải có framing và vòng lặp đọc.
-5. **Bật flush quá dày:** tăng overhead và có thể làm tệ tỷ lệ nén; cần đo đạc trước khi chọn tần suất.
-6. **Chỉ kiểm tra đã có byte trên socket:** byte có thể là header hoặc phần nén chưa đủ để giải mã; hãy kiểm tra khả năng giải nén tăng dần bằng bài test có nhiều phần và kiểm tra tính hoàn chỉnh sau khi kết thúc.
+1. **Using the default constructor and just calling `flush()`:** flushes only buffers downstream of the compressor; small messages may remain stuck inside DEFLATE.
+2. **Calling `close()`/`finish()` after every record:** terminates the compressed stream prematurely and loses the benefit of a continuous compression session.
+3. **Confusing `ZipOutputStream` with GZIP/zlib:** the ZIP API has no matching `syncFlush` switch, and ZIP structure differs in entries and metadata.
+4. **Relying on a single `read()` delivering a full message:** networks and decompression streams do not preserve `write()` boundaries in `read()`; use framing and a read loop.
+5. **Flushing too frequently:** increases overhead and can degrade compression ratio; measure before choosing frequency.
+6. **Checking only whether bytes arrived on the socket:** bytes might be headers or an incomplete compressed block; test incremental decompression with multi-part data and verify integrity after stream completion.
 
-## 7. Kiểm thử nên có
+## 7. Tests You Should Have
 
-Với pipeline nén truyền liên tục, tối thiểu kiểm tra ba tình huống: (1) sau `write` + `flush` với `syncFlush=true`, phía nhận giải nén được bản ghi đầu và biết luồng chưa kết thúc; (2) sau các bản ghi tiếp theo và `finish`/`close`, giải nén ra đúng toàn bộ dữ liệu và xác nhận kết thúc; (3) khi mất kết nối hoặc nhận dữ liệu bị cắt, phía nhận không coi dữ liệu dở dang là thành công. Có thể so sánh tần suất flush khác nhau bằng benchmark để chọn điểm cân bằng giữa độ trễ và kích thước dữ liệu.
+For a continuous compressed streaming pipeline, test at least three cases: (1) after `write` + `flush` with `syncFlush=true`, the receiver decompresses the first record and knows the stream has not ended; (2) after subsequent records and `finish`/`close`, the entire payload decompresses accurately and end-of-stream is confirmed; (3) when the connection drops or truncated data arrives, the receiver does not treat partial data as valid. Benchmark different flush frequencies to find the right balance between latency and payload size.
 
-**Ghi nhớ:** Với luồng nén DEFLATE/GZIP phải đọc tăng dần, hãy bật `syncFlush` ngay từ constructor và gọi `flush()` đúng **điểm cần công bố dữ liệu**. Sau cùng vẫn phải `finish()`/`close()` để hoàn thành định dạng; nếu yêu cầu là một tệp ZIP hoàn chỉnh, dùng vòng đời các `ZipEntry` thay vì dựa vào `flush()`.
+**Remember:** For DEFLATE/GZIP streams that must be read incrementally, enable `syncFlush` right in the constructor and call `flush()` at the exact **points where data must be published**. Still call `finish()`/`close()` at the end to complete the format; if a complete ZIP file is required, use the `ZipEntry` lifecycle instead of relying on `flush()`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [DeflaterOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/DeflaterOutputStream.html): constructor `syncFlush`, `flush()`, `finish()` và trách nhiệm đóng compressor.
-- [GZIPOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/GZIPOutputStream.html): ghi GZIP với tùy chọn `syncFlush`.
+- [DeflaterOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/DeflaterOutputStream.html): `syncFlush` constructors, `flush()`, `finish()`, and compressor closing responsibility.
+- [GZIPOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/GZIPOutputStream.html): writing GZIP with the `syncFlush` option.
 - [Deflater — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/Deflater.html): `NO_FLUSH`, `SYNC_FLUSH`, `FULL_FLUSH`.
-- [ZipOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/ZipOutputStream.html): ZIP entry, `closeEntry()`, `finish()` và constructor.
+- [ZipOutputStream — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/ZipOutputStream.html): ZIP entries, `closeEntry()`, `finish()`, and constructors.

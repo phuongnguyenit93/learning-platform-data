@@ -1,109 +1,109 @@
-# Biên dịch ví dụ Java 26 chính thức riêng với preview Java 27
+# Compiling Stable Java 26 Examples Separately from Java 27 Preview Features
 
-> **Mốc cập nhật: 27-11-2026.** JDK 26 và JDK 27 là hai release riêng. Mã dùng API/ngôn ngữ đã ổn định của Java 26 nên được biên dịch theo baseline Java 26 bằng `--release 26`. Mã dùng preview của Java 27 phải được biên dịch bằng compiler JDK 27 với `--enable-preview --release 27` và chạy bằng runtime JDK 27 có `--enable-preview`. Không trộn hai loại class vào cùng output hoặc artifact phát hành.
+> **Updated: 27-11-2026.** JDK 26 and JDK 27 are two separate releases. Code using stable Java 26 APIs and language features should be compiled against the Java 26 baseline with `--release 26`. Code using Java 27 preview features must be compiled with the JDK 27 compiler using `--enable-preview --release 27` and run on the JDK 27 runtime with `--enable-preview`. Do not mix both kinds of class files into the same output directory or release artifact.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Goals and Principles
 
-Một repository học Java 26 có thể chứa nhiều loại ví dụ:
+A Java 26 learning repository may contain several categories of examples:
 
-- Ví dụ dùng API ổn định được bổ sung trong Java 26.
-- Ví dụ dùng tính năng đã trở thành chính thức ở các release trước và vẫn hoạt động trong Java 26.
-- Ví dụ thử nghiệm preview của Java 26.
-- Ví dụ preview mới hoặc được preview lại trong Java 27.
-- Ví dụ dùng incubator module, nếu module đó có trong JDK mục tiêu.
+- Examples using stable APIs introduced in Java 26.
+- Examples using features finalized in earlier releases that continue to work in Java 26.
+- Examples experimenting with Java 26 preview features.
+- Examples testing new or re-previewed features in Java 27.
+- Examples using incubator modules, if present in the target JDK.
 
-Các nhóm này có hợp đồng biên dịch và runtime khác nhau. Chỉ thêm cờ `--enable-preview` vào toàn bộ project không phải cách quản lý phù hợp: cờ này bật preview của đúng release JDK đang dùng, đồng thời khiến class file phụ thuộc release đó.
+These groups have different compilation and runtime contracts. Adding `--enable-preview` across the entire project is poor practice: that flag enables preview features for the exact JDK release in use and binds the resulting class files to that release.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API/language feature ổn định, preview và incubator.
-- Dùng `--release` để khóa cả ngôn ngữ, API nền tảng và bytecode target.
-- Biên dịch ví dụ Java 26 ổn định bằng JDK 26 hoặc JDK 27.
-- Biên dịch preview Java 27 bằng compiler JDK 27 và chạy với runtime JDK 27.
-- Hiểu vì sao preview class file không phải artifact tương thích xuyên release.
-- Tách source set, output directory, module và CI job.
-- Kiểm tra JDK compiler/runtime thực tế, class-file version và lỗi cấu hình thường gặp.
+- Distinguish stable, preview, and incubator APIs/language features.
+- Use `--release` to lock the language rules, platform APIs, and bytecode target together.
+- Compile stable Java 26 examples with either JDK 26 or JDK 27.
+- Compile Java 27 preview examples with the JDK 27 compiler and run them on the JDK 27 runtime.
+- Understand why preview class files are not cross-release compatible artifacts.
+- Separate source sets, output directories, modules, and CI jobs.
+- Verify the active compiler/runtime JDK, class-file versions, and common configuration mistakes.
 
-## 2. Phân biệt ba trạng thái tính năng
+## 2. Distinguishing the Three Feature States
 
-| Trạng thái | Ý nghĩa | Cách biên dịch |
+| State | Meaning | How to Compile |
 |---|---|---|
-| Final / stable | Đã trở thành một phần chính thức của Java SE hoặc JDK API. | Không cần `--enable-preview`; chọn baseline bằng `--release`. |
-| Preview | Đã hoàn thiện để lấy phản hồi nhưng chưa phải cam kết API/ngôn ngữ vĩnh viễn; có thể thay đổi, preview lại hoặc bị rút. | Dùng compiler của đúng release với `--enable-preview` và `--release` cùng số release; runtime cùng release cũng cần `--enable-preview`. |
-| Incubator | API/module thử nghiệm được cung cấp trong một incubator module; module có thể thay đổi hoặc bị loại bỏ. | Ngoài việc chọn release, cần cấu hình module path/`--add-modules` theo tài liệu của module và runtime tương ứng. |
+| Final / stable | An official, permanent part of Java SE or the JDK API. | No `--enable-preview` required; choose the baseline with `--release`. |
+| Preview | Fully specified for feedback, not yet a permanent API/language commitment; may change, re-preview, or be withdrawn. | Use the compiler for that exact release with `--enable-preview` and matching `--release`; runtime of the same release also requires `--enable-preview`. |
+| Incubator | Experimental API/module delivered in an incubator module; may change or be removed. | Besides selecting the release, configure module path / `--add-modules` per the module documentation and target runtime. |
 
-Preview và incubator không phải hai cách gọi cho cùng một trạng thái:
+Preview and incubator are not two names for the same state:
 
-- Preview có thể là language feature, VM feature hoặc preview API trong namespace Java SE.
-- Incubator thường được đóng gói trong một module riêng, chẳng hạn `jdk.incubator.*`; module phải được đưa vào graph của ứng dụng.
-- Một release có thể có cả preview features và incubator modules.
-- Một tính năng preview có thể trở thành stable trong release sau, nhưng mã preview cũ vẫn cần được biên dịch lại theo release mới.
+- Preview can cover language features, VM features, or preview APIs in the Java SE namespace.
+- Incubators are typically packaged in a separate module, such as `jdk.incubator.*`; the module must be added to the application's module graph.
+- A single release can include both preview features and incubator modules.
+- A preview feature may become stable in a later release, but older preview code still needs to be recompiled for the new release.
 
-Không dùng số JDK lớn hơn để suy ra một tính năng đã stable. Luôn kiểm tra release notes, JEP và API documentation của release đang nhắm tới.
+Never infer that a feature is stable simply because a higher JDK number exists. Always check the release notes, JEPs, and API documentation of the target release.
 
-## 3. Java 26 và Java 27: trạng thái ngôn ngữ cần biết
+## 3. Java 26 and Java 27: Language Status You Should Know
 
-Java SE 26 không đưa thêm một ngôn ngữ feature mới thành final trong bảng tổng hợp ngôn ngữ. Tính năng ngôn ngữ mới nổi bật của release này là **Primitive Types in Patterns, `instanceof`, and `switch` — JEP 530, fourth preview**.
+Java SE 26 did not promote a new language feature to final in the language summary table. Its prominent language feature is **Primitive Types in Patterns, `instanceof`, and `switch` — JEP 530, fourth preview**.
 
-Java SE 27 tiếp tục preview tính năng này dưới **JEP 532, fifth preview**. Thiết kế có thể được tinh chỉnh giữa hai release. Vì thế:
+Java SE 27 continues previewing this feature under **JEP 532, fifth preview**. The design may be refined between the two releases. Therefore:
 
-- Ví dụ dùng cú pháp đã final trong Java 26 có thể biên dịch với `--release 26`.
-- Ví dụ dùng primitive type patterns theo JEP 530 phải dùng JDK 26 với preview flags nếu muốn kiểm tra đúng preview của Java 26.
-- Ví dụ dùng JEP 532 phải dùng JDK 27 với preview flags.
-- Không lấy class file preview của JDK 26 rồi kỳ vọng JDK 27 chạy được chỉ vì tính năng cùng tên vẫn đang preview.
+- Examples using syntax finalized by Java 26 can be compiled with `--release 26`.
+- Examples using primitive type patterns per JEP 530 must use JDK 26 with preview flags if you want to verify Java 26 preview semantics.
+- Examples using JEP 532 must use JDK 27 with preview flags.
+- Do not take JDK 26 preview class files and expect JDK 27 to run them just because a feature of the same name is still in preview.
 
-Một số tính năng từng preview trước đây đã trở thành stable, ví dụ module import declarations, compact source files/instance main methods và flexible constructor bodies trong Java 25. Chúng không cần `--enable-preview` khi biên dịch theo Java 26/27. Không nên tiếp tục bật preview chỉ vì một tính năng từng có giai đoạn preview trong lịch sử.
+Several previously previewed features are now stable, such as module import declarations, compact source files/instance main methods, and flexible constructor bodies in Java 25. They do not need `--enable-preview` when compiled for Java 26/27. Do not keep enabling preview simply because a feature had a preview phase in the past.
 
-## 4. Vai trò của --release
+## 4. Role of `--release`
 
-`javac --release N` chọn đồng thời ba phần:
+`javac --release N` sets three aspects at once:
 
-1. Quy tắc ngôn ngữ Java của release N.
-2. Tập API Java SE/JDK được công bố cho release N.
-3. Class-file target tương thích với release N.
+1. Java language rules for release N.
+2. Published Java SE/JDK API surface for release N.
+3. Class-file target compatible with release N.
 
-Đây là lựa chọn nên dùng khi cần một artifact chạy trên một JDK tối thiểu cụ thể.
+This is the preferred option when you need an artifact targeting a specific minimum JDK.
 
-Ví dụ:
+Example:
 
 ~~~text
 javac --release 26 -d out/java26 src/java26/demo/UuidV7Example.java
 ~~~
 
-Nếu lệnh chạy bằng compiler JDK 27, `--release 26` vẫn yêu cầu compiler kiểm tra code theo ngôn ngữ và API của Java 26. Điều này hữu ích khi build server đã cài JDK 27 nhưng ứng dụng vẫn phải hỗ trợ runtime JDK 26.
+Even if invoked from a JDK 27 compiler, `--release 26` tells the compiler to check code against Java 26 language rules and APIs. This is useful when a build server has JDK 27 installed while the application must still support a JDK 26 runtime.
 
-### 4.1. Vì sao không chỉ dùng -source và -target?
+### 4.1. Why Not Use Only `-source` and `-target`?
 
-- `--source 26` chọn cú pháp/ngôn ngữ Java 26.
-- `--target 26` chọn class-file target Java 26.
-- Hai tùy chọn này riêng lẻ không bảo đảm compiler chỉ nhìn thấy API có trong Java 26.
+- `--source 26` selects Java 26 syntax/language rules.
+- `--target 26` selects the Java 26 class-file target.
+- Used alone, these two options do not ensure the compiler sees only APIs present in Java 26.
 
-Ví dụ code có thể biên dịch với JDK 27 vì gọi một API mới của JDK 27, dù class file được tạo ở target cũ. Khi chạy trên JDK 26, ứng dụng có thể gặp `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+For example, code might compile on JDK 27 while calling a new JDK 27 API, even though the class file targets an older version. At runtime on JDK 26, the application can throw `NoSuchMethodError` or `NoClassDefFoundError`.
 
-Với JDK 9 trở lên, ưu tiên:
+On JDK 9 and later, prefer:
 
 ~~~text
 javac --release 26 ...
 ~~~
 
-Không kết hợp `--release` với `--source` hoặc `--target`; javac từ chối tổ hợp này vì `--release` đã bao gồm các thiết lập đó.
+Do not combine `--release` with `--source` or `--target`; `javac` rejects that combination because `--release` already encompasses those settings.
 
-### 4.2. Phạm vi của --release
+### 4.2. Scope of `--release`
 
-`--release 26` không có nghĩa mọi thư viện bên ngoài cũng tương thích Java 26. Tùy chọn này kiểm tra API nền tảng Java/JDK; dependency bên ngoài vẫn phải được kiểm tra riêng:
+`--release 26` does not automatically guarantee that every external library is Java 26 compatible. It validates Java/JDK platform APIs; external dependencies must still be verified separately:
 
-- Phiên bản thư viện có hỗ trợ Java 26 không?
-- Bytecode của dependency có chạy trên runtime mục tiêu không?
-- Dependency có gọi API JDK mới hơn baseline không?
-- Có annotation processor, compiler plugin hoặc agent yêu cầu JDK mới hơn không?
+- Does the library version support Java 26?
+- Does the dependency's bytecode run on the target runtime?
+- Does the dependency call JDK APIs newer than the baseline?
+- Are there annotation processors, compiler plugins, or agents requiring a newer JDK?
 
-`--release` cũng không cho phép dùng các API nội bộ không được công bố cho release đã chọn.
+`--release` also disallows access to internal APIs not exported for the chosen release.
 
-## 5. Ví dụ Java 26 ổn định: UUIDv7
+## 5. Stable Java 26 Example: UUIDv7
 
-`UUID.ofEpochMillis(long)` là API Java SE có từ Java 26 (`Since: 26`). Đây là ví dụ ổn định để kiểm tra compiler có thực sự dùng API baseline Java 26 hay không.
+`UUID.ofEpochMillis(long)` is a Java SE API available since Java 26 (`Since: 26`). It is a stable example for checking whether the compiler truly uses the Java 26 API baseline.
 
-Tạo file `src/java26/demo/UuidV7Example.java`:
+Create `src/java26/demo/UuidV7Example.java`:
 
 ~~~java
 package demo;
@@ -121,9 +121,9 @@ public class UuidV7Example {
 }
 ~~~
 
-### 5.1. Biên dịch bằng JDK 26
+### 5.1. Compiling with JDK 26
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $JDK26 = "C:\Java\jdk-26"
@@ -131,35 +131,35 @@ $JDK26 = "C:\Java\jdk-26"
 & "$JDK26\bin\java.exe" -cp out\java26 demo.UuidV7Example
 ~~~
 
-### 5.2. Biên dịch bằng JDK 27 nhưng giữ baseline Java 26
+### 5.2. Compiling with JDK 27 While Keeping the Java 26 Baseline
 
-Đây là trường hợp thường gặp trên CI có JDK mới hơn runtime production:
+This is common on CI runners carrying a newer JDK than production:
 
 ~~~powershell
 $JDK27 = "C:\Java\jdk-27"
 & "$JDK27\bin\javac.exe" --release 26 -d out\java26 src\java26\demo\UuidV7Example.java
 ~~~
 
-Có thể chạy output này bằng Java 26 hoặc Java 27:
+You can run this output on either Java 26 or Java 27:
 
 ~~~powershell
 & "$JDK26\bin\java.exe" -cp out\java26 demo.UuidV7Example
 & "$JDK27\bin\java.exe" -cp out\java26 demo.UuidV7Example
 ~~~
 
-Cả hai runtime đều có API `UUID.ofEpochMillis()` và hiểu class-file target Java 26.
+Both runtimes provide `UUID.ofEpochMillis()` and support the Java 26 class-file target.
 
-### 5.3. Kiểm tra compiler đã chặn API mới hơn
+### 5.3. Verifying That the Compiler Blocks Newer APIs
 
-Nếu source gọi một method chỉ có từ Java 27, biên dịch với `--release 26` phải thất bại khi method đó không tồn tại trong API Java 26. Đây là kiểm tra có chủ đích: lỗi compile giúp phát hiện code vô tình phụ thuộc JDK mới hơn baseline.
+If source code calls a method introduced only in Java 27, compiling with `--release 26` must fail because that method does not exist in the Java 26 API. This check is intentional: a compile error catches code that accidentally depends on a newer JDK than the baseline.
 
-Không xóa `--release` chỉ để làm cho compilation pass. Hãy quyết định rõ runtime tối thiểu mà ứng dụng phải hỗ trợ rồi điều chỉnh baseline hoặc thay API cho phù hợp.
+Never delete `--release` just to make compilation pass. Decide explicitly on the minimum runtime your application must support, then adjust either the baseline or the API usage accordingly.
 
-## 6. Ví dụ preview Java 27: primitive type patterns
+## 6. Java 27 Preview Example: Primitive Type Patterns
 
-JDK 27 tiếp tục preview primitive types trong pattern matching theo JEP 532. Ví dụ dưới đây dùng primitive `double` làm selector của `switch`, và dùng primitive type pattern trong các case có guard.
+JDK 27 continues previewing primitive types in pattern matching under JEP 532. The example below uses a primitive `double` as a `switch` selector and primitive type patterns in guarded cases.
 
-Tạo file `src/preview27/demo/PrimitivePatternPreview.java`:
+Create `src/preview27/demo/PrimitivePatternPreview.java`:
 
 ~~~java
 package demo;
@@ -186,34 +186,34 @@ public class PrimitivePatternPreview {
 }
 ~~~
 
-Cú pháp `case double d when ...` thuộc preview của Java 27 trong ví dụ này. Không xóa cờ preview chỉ vì source code trông giống cú pháp Java thông thường.
+The `case double d when ...` syntax belongs to Java 27 preview in this example. Do not drop the preview flag simply because the source looks like everyday Java syntax.
 
-### 6.1. Biên dịch preview bằng compiler JDK 27
+### 6.1. Compiling Preview Code with the JDK 27 Compiler
 
 ~~~powershell
 $JDK27 = "C:\Java\jdk-27"
 & "$JDK27\bin\javac.exe" --enable-preview --release 27 -d out\preview27 src\preview27\demo\PrimitivePatternPreview.java
 ~~~
 
-Dùng đúng `javac` từ JDK 27. Tùy chọn `--enable-preview` chỉ bật preview của release compiler đang cung cấp; nó không có nghĩa “bật tất cả preview của mọi JDK”.
+Use the exact `javac` from JDK 27. `--enable-preview` enables preview features only for the release provided by that compiler; it does not mean "enable all previews of every JDK."
 
-### 6.2. Chạy bằng runtime JDK 27
+### 6.2. Running with the JDK 27 Runtime
 
 ~~~powershell
 & "$JDK27\bin\java.exe" --enable-preview -cp out\preview27 demo.PrimitivePatternPreview
 ~~~
 
-Phải bật preview cả khi biên dịch lẫn khi chạy. Chỉ bật ở compile time không đủ.
+Preview must be enabled at both compile time and runtime. Enabling it only at compile time is not enough.
 
-### 6.3. Không dùng compiler JDK 27 để giả lập preview Java 26
+### 6.3. Do Not Use the JDK 27 Compiler to Emulate Java 26 Preview
 
-Tổ hợp sau không phải cách biên dịch preview Java 26:
+The following combination is not a valid way to compile Java 26 preview code:
 
 ~~~text
 javac-from-jdk-27 --enable-preview --release 26 ...
 ~~~
 
-`--enable-preview` gắn với preview của compiler release hiện tại. Nếu cần thử preview JEP 530 của Java 26, dùng `javac` JDK 26 và `java` JDK 26:
+`--enable-preview` is bound to the current compiler release's preview features. To test Java 26 JEP 530 preview, use JDK 26 `javac` and JDK 26 `java`:
 
 ~~~powershell
 $JDK26 = "C:\Java\jdk-26"
@@ -221,11 +221,11 @@ $JDK26 = "C:\Java\jdk-26"
 & "$JDK26\bin\java.exe" --enable-preview -cp out\preview26 demo.PrimitivePatternPreview
 ~~~
 
-Đây là một bài thử riêng với ngôn ngữ preview của Java 26. Khi muốn thử lần preview thứ năm của Java 27, hãy biên dịch source theo JDK 27 và kiểm tra lại những thay đổi trong JEP 532.
+This is a separate exercise targeting the Java 26 preview language. When testing Java 27's fifth preview, compile against JDK 27 and review the changes in JEP 532.
 
-## 7. Quy tắc tương thích class file
+## 7. Class-File Compatibility Rules
 
-Class file chứa major version và minor version. Mỗi release Java có một major version:
+Every class file contains a major version and a minor version. Each Java release has its own major version:
 
 | Java SE | Class-file major version |
 |---|---:|
@@ -233,34 +233,34 @@ Class file chứa major version và minor version. Mỗi release Java có một 
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Class file ổn định được biên dịch theo Java 26 thường có version `70.0`. Class file dùng preview Java 27 có version `71.65535`.
+A stable class file compiled for Java 26 normally has version `70.0`. A class file using Java 27 preview features has version `71.65535`.
 
-Giá trị minor version `65535` đánh dấu class file phụ thuộc preview features của release đó. JVM kiểm tra cả hai phần:
+The minor version `65535` marks the class file as depending on preview features of that release. The JVM enforces both conditions:
 
-- Runtime phải là đúng release đã định nghĩa preview feature.
-- Runtime phải được khởi chạy với `--enable-preview`.
+- The runtime must be the exact release that defined the preview feature.
+- The runtime must be launched with `--enable-preview`.
 
-Một class preview Java 27 không thể chạy trên JDK 26 vì major version cao hơn runtime hỗ trợ. Nó cũng không thể mang sang JDK 28 rồi bật preview để chạy; preview class file bị gắn với release đã tạo ra nó.
+A Java 27 preview class file cannot run on JDK 26 because its major version is higher than the runtime supports. Nor can it be carried forward to JDK 28 and run with `--enable-preview`; preview class files are tied to the release that produced them.
 
-### 7.1. Dùng javap để kiểm tra
+### 7.1. Inspecting with `javap`
 
 ~~~powershell
 & "$JDK27\bin\javap.exe" -verbose -classpath out\java26 demo.UuidV7Example | Select-String "major version|minor version"
 & "$JDK27\bin\javap.exe" -verbose -classpath out\preview27 demo.PrimitivePatternPreview | Select-String "major version|minor version"
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Artifact | Major | Minor | Có phụ thuộc preview? |
+| Artifact | Major | Minor | Preview Dependent? |
 |---|---:|---:|---|
-| `out/java26` | 70 | 0 | Không |
-| `out/preview27` | 71 | 65535 | Có, preview Java 27 |
+| `out/java26` | 70 | 0 | No |
+| `out/preview27` | 71 | 65535 | Yes, Java 27 preview |
 
-Nếu output không như mong đợi, kiểm tra lại compiler được gọi, `--release`, source set và thư mục output.
+If the output does not match expectations, double-check the compiler invoked, `--release`, source set, and output directory.
 
-## 8. Tách source và output ngay từ đầu
+## 8. Separating Sources and Outputs from the Start
 
-Một cấu trúc đơn giản:
+A clean directory layout:
 
 ~~~text
 project/
@@ -280,23 +280,23 @@ project/
     preview27/
 ~~~
 
-Mỗi source set có compiler/runtime và output riêng:
+Each source set has its own compiler/runtime settings and output directory:
 
 | Source set | Compiler | Compile options | Runtime | Output |
 |---|---|---|---|---|
-| `java26` | JDK 26 hoặc 27 | `--release 26` | JDK 26+ | `out/java26` |
+| `java26` | JDK 26 or 27 | `--release 26` | JDK 26+ | `out/java26` |
 | `preview26` | JDK 26 | `--enable-preview --release 26` | JDK 26 + `--enable-preview` | `out/preview26` |
 | `preview27` | JDK 27 | `--enable-preview --release 27` | JDK 27 + `--enable-preview` | `out/preview27` |
 
-Không compile tất cả source vào cùng một `out/classes`. Điều đó dễ khiến class preview bị đưa vào JAR stable, test task không có cờ runtime hoặc artifact phát hành vô tình phụ thuộc JDK 27.
+Do not compile everything into a single `out/classes`. Doing so makes it easy for preview classes to slip into a stable JAR, test tasks to miss runtime flags, or release artifacts to accidentally depend on JDK 27.
 
-Nếu preview example cần dùng class stable Java 26, có thể đặt `out/java26` trên classpath khi compile/run preview module. Chiều ngược lại, không để code stable phụ thuộc class preview.
+If a preview example needs stable Java 26 classes, you can put `out/java26` on the classpath when compiling/running the preview module. Conversely, never let stable code depend on preview classes.
 
-## 9. Kiểm tra đúng JDK đang được sử dụng
+## 9. Verifying Which JDK Is Actually Used
 
-Máy phát triển có thể cài nhiều JDK. Lệnh `java` và `javac` được tìm qua `PATH`, nên compiler và runtime có thể không cùng version.
+Development machines often have multiple JDKs installed. `java` and `javac` are resolved via `PATH`, so the compiler and runtime may differ in version.
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 where.exe java
@@ -305,7 +305,7 @@ java -version
 javac -version
 ~~~
 
-Các lệnh trên cho biết executable được tìm thấy qua `PATH`, nhưng build script nên dùng toolchain hoặc đường dẫn JDK rõ ràng. Ví dụ:
+These commands show which executables are found on `PATH`, but build scripts should use toolchains or explicit JDK paths. For example:
 
 ~~~powershell
 $JDK26 = "C:\Java\jdk-26"
@@ -316,11 +316,11 @@ $JDK27 = "C:\Java\jdk-27"
 & "$JDK27\bin\javac.exe" -version
 ~~~
 
-Kiểm tra cả compiler lẫn runtime. Không suy luận phiên bản `javac` từ `java -version`, hoặc ngược lại.
+Verify both compiler and runtime. Do not infer the `javac` version from `java -version`, or vice versa.
 
-## 10. Quy trình build bằng Maven
+## 10. Maven Build Workflow
 
-Nên đặt ví dụ Java 26 stable và preview Java 27 ở hai Maven module độc lập, ví dụ:
+Place stable Java 26 examples and Java 27 preview examples in separate Maven modules, for example:
 
 ~~~text
 examples/
@@ -332,9 +332,9 @@ examples/
     src/main/java/...
 ~~~
 
-### 10.1. Module stable Java 26
+### 10.1. Stable Java 26 Module
 
-Cấu hình Maven Compiler Plugin để đặt release 26:
+Configure Maven Compiler Plugin to target release 26:
 
 ~~~xml
 <properties>
@@ -343,15 +343,15 @@ Cấu hình Maven Compiler Plugin để đặt release 26:
 </properties>
 ~~~
 
-Build bằng JDK 26 hoặc JDK 27 đều được, miễn compiler plugin sử dụng compiler tương ứng và target release là 26:
+You can build with either JDK 26 or JDK 27 as long as the compiler plugin uses the intended compiler and targets release 26:
 
 ~~~text
 mvn -f examples/java26-stable/pom.xml clean verify
 ~~~
 
-### 10.2. Module preview Java 27
+### 10.2. Java 27 Preview Module
 
-Module preview phải dùng JDK 27 toolchain. Compiler configuration cần:
+The preview module must use a JDK 27 toolchain. Compiler configuration requires:
 
 ~~~xml
 <configuration>
@@ -362,7 +362,7 @@ Module preview phải dùng JDK 27 toolchain. Compiler configuration cần:
 </configuration>
 ~~~
 
-Test runtime cũng cần bật preview. Ví dụ với Maven Surefire:
+The test runtime must also enable preview. For example, with Maven Surefire:
 
 ~~~xml
 <configuration>
@@ -370,21 +370,21 @@ Test runtime cũng cần bật preview. Ví dụ với Maven Surefire:
 </configuration>
 ~~~
 
-Cấu hình trên là phần option minh họa; đặt vào đúng `maven-compiler-plugin` và `maven-surefire-plugin` của module. Hãy dùng phiên bản plugin đang hỗ trợ JDK 27 và cấu hình toolchain để Maven không âm thầm dùng một JDK khác.
+These snippets illustrate the options; place them inside the respective `maven-compiler-plugin` and `maven-surefire-plugin` blocks for that module. Use plugin versions that support JDK 27 and configure toolchains so Maven does not silently pick another JDK.
 
 ~~~text
 mvn -f examples/java27-preview/pom.xml clean verify
 ~~~
 
-Không đưa `--enable-preview` vào cấu hình parent POM dùng chung cho module stable. Nếu parent bắt buộc truyền cờ preview cho tất cả module, module stable cũng trở thành phụ thuộc preview không cần thiết.
+Do not put `--enable-preview` into a shared parent POM used by stable modules. If the parent forces preview flags onto every module, stable modules acquire an unwanted preview dependency.
 
-## 11. Quy trình build bằng Gradle
+## 11. Gradle Build Workflow
 
-Hai Gradle subproject giúp tách toolchain, compiler options và test runtime.
+Separate Gradle subprojects isolate toolchains, compiler options, and test runtimes cleanly.
 
-### 11.1. Project stable Java 26
+### 11.1. Stable Java 26 Project
 
-Ví dụ Kotlin DSL trong `java26-stable/build.gradle.kts`:
+Kotlin DSL example in `java26-stable/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -402,11 +402,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Có thể dùng toolchain 26 thay vì 27. Trường hợp dùng JDK 27 compiler nhưng release 26 giúp kiểm tra API compatibility với Java 26.
+You may use toolchain 26 instead of 27. Using the JDK 27 compiler with release 26 checks API compatibility against Java 26.
 
-### 11.2. Project preview Java 27
+### 11.2. Java 27 Preview Project
 
-Ví dụ `java27-preview/build.gradle.kts`:
+Example `java27-preview/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -433,118 +433,118 @@ tasks.withType<JavaExec>().configureEach {
 }
 ~~~
 
-Trong project preview, cả compile task lẫn test/run task đều phải bật preview. Nếu chỉ cấu hình `JavaCompile`, code có thể compile thành công nhưng test thất bại lúc JVM nạp class.
+In a preview project, compile tasks as well as test and run tasks must enable preview. Configuring only `JavaCompile` allows compilation to succeed while tests fail when the JVM loads the class.
 
-Cấu hình trên chỉ áp dụng cho project preview. Giữ module stable ở baseline 26 và không thêm preview flag toàn cục vào mọi task.
+Apply this configuration strictly to the preview project. Keep stable modules on baseline 26 and avoid adding preview flags globally across all tasks.
 
-## 12. Kiểm thử âm để xác nhận ranh giới
+## 12. Negative Testing to Verify Boundaries
 
-Một pipeline tốt không chỉ kiểm tra lệnh đúng chạy thành công mà còn kiểm tra các lệnh sai bị từ chối.
+A strong pipeline tests not only that valid commands succeed, but also that invalid commands are rejected.
 
-| Ca kiểm thử | Lệnh/điều kiện | Kết quả mong đợi |
+| Test Case | Command / Condition | Expected Result |
 |---|---|---|
-| Stable Java 26 | JDK 27 `javac --release 26` | Compile thành công nếu source chỉ dùng API Java 26 trở xuống. |
-| Gọi API chỉ có ở Java 27 | JDK 27 `javac --release 26` | Compile error vì API không có trong baseline 26. |
-| Preview Java 27 thiếu cờ compile | JDK 27 `javac --release 27` | Compile error khi source dùng preview feature. |
-| Preview Java 27 đúng cờ | JDK 27 `javac --enable-preview --release 27` | Compile thành công. |
-| Preview class chạy không bật preview | JDK 27 `java` | JVM từ chối nạp class preview. |
-| Preview class chạy đúng runtime | JDK 27 `java --enable-preview` | Có thể chạy nếu class và dependencies hợp lệ. |
-| Preview Java 27 trên JDK 26 | JDK 26 runtime | `UnsupportedClassVersionError`. |
-| Preview Java 26 trên JDK 27 | JDK 27 runtime | Không tương thích release preview; phải biên dịch lại source theo preview JDK 27. |
-| Stable Java 26 trên JDK 27 | JDK 27 runtime | Chạy được nếu không phụ thuộc API ngoài baseline. |
-| Stable Java 26 trên JDK 26 | JDK 26 runtime | Chạy được nếu dependency cũng tương thích. |
+| Stable Java 26 | JDK 27 `javac --release 26` | Compiles if source uses only Java 26 APIs or older. |
+| Calling a Java 27-only API | JDK 27 `javac --release 26` | Compile error because the API is absent from baseline 26. |
+| Java 27 preview missing compile flag | JDK 27 `javac --release 27` | Compile error when source uses preview features. |
+| Java 27 preview with proper flags | JDK 27 `javac --enable-preview --release 27` | Compiles successfully. |
+| Preview class run without preview flag | JDK 27 `java` | JVM refuses to load preview class. |
+| Preview class run on matching runtime | JDK 27 `java --enable-preview` | Runs if classes and dependencies are valid. |
+| Java 27 preview on JDK 26 | JDK 26 runtime | `UnsupportedClassVersionError`. |
+| Java 26 preview on JDK 27 | JDK 27 runtime | Preview release mismatch; source must be recompiled for JDK 27 preview. |
+| Stable Java 26 on JDK 27 | JDK 27 runtime | Runs if no out-of-baseline APIs are required. |
+| Stable Java 26 on JDK 26 | JDK 26 runtime | Runs if dependencies are also compatible. |
 
-### 12.1. Các lỗi thường gặp
+### 12.1. Common Errors
 
 **`error: preview features are not enabled`**
 
-Source đang dùng preview nhưng compiler không được bật `--enable-preview`. Kiểm tra release và compiler trước khi thêm cờ.
+Source code uses preview features while the compiler lacks `--enable-preview`. Verify the release and compiler before adding the flag.
 
 **`--enable-preview must be used with either -source or --release`**
 
-Cần chỉ định source/release tương ứng. Với JDK 27, dùng `--enable-preview --release 27`.
+A matching source/release must be specified. On JDK 27, use `--enable-preview --release 27`.
 
-**`invalid source release: 27` hoặc release không được hỗ trợ**
+**`invalid source release: 27` or unsupported release**
 
-Compiler đang chạy không phải JDK 27 hoặc release đó không được compiler hỗ trợ. Kiểm tra đường dẫn `javac` và toolchain.
+The active compiler is not JDK 27, or that release is unsupported by the compiler. Check `javac` path and toolchain configuration.
 
 **`class file has wrong version` / `UnsupportedClassVersionError`**
 
-Runtime quá cũ so với class-file major version, hoặc preview class được chạy ở release không đúng. Kiểm tra bằng `javap -verbose` và chọn đúng runtime.
+The runtime is too old for the class-file major version, or a preview class is running on the wrong release. Inspect with `javap -verbose` and select the proper runtime.
 
-**`NoSuchMethodError` hoặc `NoClassDefFoundError` khi chạy Java 26**
+**`NoSuchMethodError` or `NoClassDefFoundError` on Java 26**
 
-Có thể đã compile bằng API JDK 27 mà không khóa `--release 26`, hoặc dependency yêu cầu API mới hơn runtime. Compile lại theo release đúng và kiểm tra dependency.
+Code may have been compiled against JDK 27 APIs without `--release 26`, or a dependency requires a newer API than the runtime provides. Recompile with the proper release and inspect dependencies.
 
-**Test compile pass nhưng test runtime fail**
+**Test compilation passes but test runtime fails**
 
-Build chỉ bật preview cho compiler. Thêm `--enable-preview` cho test JVM/JavaExec task của module preview.
+The build enabled preview only for compilation. Add `--enable-preview` to the preview module's test JVM/`JavaExec` task.
 
-**Stable JAR chạy được trên máy dev nhưng lỗi ở production**
+**Stable JAR works on developer machine but fails in production**
 
-Máy dev có thể chạy JDK 27 trong khi production là JDK 26; compiler không khóa API baseline hoặc JAR vô tình chứa class preview. Kiểm tra release, dependency và nội dung artifact.
+The developer machine may run JDK 27 while production runs JDK 26; the compiler did not lock the API baseline or the JAR accidentally bundled preview classes. Verify release flags, dependencies, and artifact contents.
 
-## 13. Checklist cho CI/CD
+## 13. CI/CD Checklist
 
-- [ ] Ghi rõ JDK compiler và runtime cho từng source set.
-- [ ] Stable Java 26 dùng `--release 26`.
-- [ ] Preview Java 27 dùng JDK 27 compiler với `--enable-preview --release 27`.
-- [ ] Preview Java 27 runtime cũng dùng JDK 27 với `--enable-preview`.
-- [ ] Preview Java 26 (nếu còn kiểm tra) dùng riêng JDK 26 và `--release 26`.
-- [ ] Tách output directory và artifact stable/preview.
-- [ ] Không đưa class preview vào JAR production stable.
-- [ ] Không dùng `--source`/`--target` thay cho `--release` khi cần khóa API.
-- [ ] Kiểm tra `java -version` và `javac -version` từ toolchain thực tế.
-- [ ] Kiểm tra class-file major/minor bằng `javap -verbose`.
-- [ ] Test negative cases cho preview flags và runtime sai release.
-- [ ] Kiểm tra dependency, annotation processor và plugin có tương thích runtime mục tiêu.
-- [ ] Recompile preview source theo release mới khi JEP được preview lại.
-- [ ] Không bật preview toàn cục cho module stable.
-- [ ] Lưu log build có compiler version, release flag và runtime version.
+- [ ] Specify the JDK compiler and runtime for each source set.
+- [ ] Stable Java 26 uses `--release 26`.
+- [ ] Java 27 preview uses the JDK 27 compiler with `--enable-preview --release 27`.
+- [ ] Java 27 preview runtime also uses JDK 27 with `--enable-preview`.
+- [ ] Java 26 preview (if still tested) uses JDK 26 separately with `--release 26`.
+- [ ] Separate output directories and artifacts between stable and preview.
+- [ ] Never bundle preview classes into a stable production JAR.
+- [ ] Never use `--source`/`--target` instead of `--release` when API locking is required.
+- [ ] Check `java -version` and `javac -version` from the actual toolchain.
+- [ ] Verify class-file major/minor versions using `javap -verbose`.
+- [ ] Test negative cases for preview flags and mismatched runtime releases.
+- [ ] Verify dependencies, annotation processors, and plugins support the target runtime.
+- [ ] Recompile preview sources against the new release whenever a JEP is re-previewed.
+- [ ] Do not enable preview globally on stable modules.
+- [ ] Archive build logs recording compiler version, release flags, and runtime version.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Tạo project stable Java 26 và thêm ví dụ `UUID.ofEpochMillis()`.
-2. Biên dịch bằng JDK 26 với `--release 26`, sau đó chạy bằng JDK 26.
-3. Dùng JDK 27 compiler biên dịch cùng source với `--release 26`.
-4. Chạy class stable được tạo bởi JDK 27 compiler trên JDK 26.
-5. Dùng `javap -verbose` xác nhận class-file major version 70 và minor version 0.
-6. Tạo project preview Java 27 với JEP 532 primitive patterns.
-7. Biên dịch bằng JDK 27 với `--enable-preview --release 27`.
-8. Chạy trên JDK 27 với `--enable-preview`.
-9. Thử chạy preview class mà không bật cờ; ghi lại lỗi.
-10. Thử chạy preview class trên JDK 26; giải thích lỗi version.
-11. Dùng `javap -verbose` xác nhận class-file major 71 và minor 65535.
-12. Tạo một source gọi API Java 27 rồi thử compile với `--release 26`; giải thích vì sao compiler phải từ chối.
-13. Tạo source preview Java 26 riêng và biên dịch bằng JDK 26; so sánh với source preview Java 27.
-14. Cấu hình hai Maven module hoặc Gradle subproject với toolchain và runtime flags độc lập.
-15. Tạo CI job stable và preview riêng; đảm bảo artifact preview không được publish cùng artifact stable.
+1. Create a stable Java 26 project and add the `UUID.ofEpochMillis()` example.
+2. Compile with JDK 26 using `--release 26`, then run on JDK 26.
+3. Use the JDK 27 compiler to compile the same source with `--release 26`.
+4. Run the stable class compiled by JDK 27 on JDK 26.
+5. Use `javap -verbose` to verify class-file major version 70 and minor version 0.
+6. Create a Java 27 preview project using JEP 532 primitive patterns.
+7. Compile with JDK 27 using `--enable-preview --release 27`.
+8. Run on JDK 27 with `--enable-preview`.
+9. Try running the preview class without the preview flag; record the error.
+10. Try running the preview class on JDK 26; explain the version error.
+11. Use `javap -verbose` to verify class-file major version 71 and minor version 65535.
+12. Create a source calling a Java 27 API and attempt to compile with `--release 26`; explain why the compiler must reject it.
+13. Create a separate Java 26 preview source and compile with JDK 26; compare it with the Java 27 preview source.
+14. Configure two Maven modules or Gradle subprojects with independent toolchains and runtime flags.
+15. Create separate stable and preview CI jobs; ensure preview artifacts are not published alongside stable artifacts.
 
-Bảng ghi kết quả:
+Result tracking table:
 
-| Artifact | Compiler | Compile flags | Runtime | Runtime flags | Kết quả |
+| Artifact | Compiler | Compile flags | Runtime | Runtime flags | Result |
 |---|---|---|---|---|---|
-| Java 26 stable | JDK 26 | `--release 26` | JDK 26 | Không | |
-| Java 26 stable | JDK 27 | `--release 26` | JDK 26 | Không | |
-| Java 26 stable | JDK 27 | `--release 26` | JDK 27 | Không | |
+| Java 26 stable | JDK 26 | `--release 26` | JDK 26 | None | |
+| Java 26 stable | JDK 27 | `--release 26` | JDK 26 | None | |
+| Java 26 stable | JDK 27 | `--release 26` | JDK 27 | None | |
 | Java 27 preview | JDK 27 | `--enable-preview --release 27` | JDK 27 | `--enable-preview` | |
-| Java 27 preview | JDK 27 | `--enable-preview --release 27` | JDK 27 | Không | Phải bị từ chối |
-| Java 27 preview | JDK 27 | `--enable-preview --release 27` | JDK 26 | `--enable-preview` | Phải bị từ chối |
+| Java 27 preview | JDK 27 | `--enable-preview --release 27` | JDK 27 | None | Must be rejected |
+| Java 27 preview | JDK 27 | `--enable-preview --release 27` | JDK 26 | `--enable-preview` | Must be rejected |
 
-## 15. Quy tắc chọn cấu hình
+## 15. Configuration Selection Rules
 
-| Mục tiêu | Cấu hình nên chọn |
+| Goal | Recommended Configuration |
 |---|---|
-| Thư viện/ứng dụng production hỗ trợ Java 26 | `javac --release 26`, không bật preview. |
-| Chạy source Java 26 bằng JDK 27 | `javac` JDK 27 + `--release 26`; runtime Java 26 hoặc mới hơn. |
-| Thử JEP 530 preview Java 26 | Compiler và runtime JDK 26; bật preview ở cả hai. |
-| Thử JEP 532 preview Java 27 | Compiler và runtime JDK 27; bật preview ở cả hai. |
-| Dùng incubator module | Theo module name, module path và `--add-modules` của đúng JDK; tách khỏi artifact stable. |
-| Nâng preview sang release tiếp theo | Đọc JEP mới, cập nhật source nếu cần, biên dịch lại bằng JDK mới và chạy test mới. |
+| Production library/application supporting Java 26 | `javac --release 26`, preview disabled. |
+| Running Java 26 source on JDK 27 | JDK 27 `javac` + `--release 26`; Java 26 or newer runtime. |
+| Testing Java 26 JEP 530 preview | JDK 26 compiler and runtime; enable preview on both. |
+| Testing Java 27 JEP 532 preview | JDK 27 compiler and runtime; enable preview on both. |
+| Using an incubator module | Match module name, module path, and `--add-modules` for the target JDK; keep separate from stable artifacts. |
+| Upgrading preview to the next release | Read the new JEP, update source if needed, recompile with the new JDK, and run updated tests. |
 
-Preview là công cụ thử nghiệm và phản hồi thiết kế. Nếu ứng dụng production cần một hành vi lâu dài, ưu tiên API/language feature đã final. Khi phải thử preview, cô lập module và artifact, ghim toolchain/runtime đúng release, đồng thời có kế hoạch loại bỏ hoặc chuyển đổi khi feature thay đổi.
+Preview features are tools for experimentation and design feedback. When a production application needs long-term stability, prefer finalized APIs and language features. Whenever testing previews, isolate modules and artifacts, pin the matching toolchain/runtime release, and maintain a migration or removal plan in case the feature changes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
 - [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
@@ -558,4 +558,3 @@ Preview là công cụ thử nghiệm và phản hồi thiết kế. Nếu ứng
 - [UUID API — Java SE 26, UUID.ofEpochMillis (Since 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html)
 - [JVM Specification — Java SE 27, Preview class-file restrictions and version numbers](https://download.java.net/java/early_access/jdk27/docs/specs/jvms/jvms-1.html)
 - [JEP 12: Preview Language and VM Features](https://openjdk.org/jeps/12)
-

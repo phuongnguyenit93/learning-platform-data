@@ -1,63 +1,63 @@
-# Java 11 — Xử lý lỗi encoding, quyền truy cập và tệp không tồn tại
+# Java 11 — Handling Encoding Errors, Access Permissions, and Missing Files
 
-**Chủ đề:** Java 11 → Tệp văn bản. Bài học giải thích cách chẩn đoán và xử lý đúng ba nhóm sự cố khi đọc/ghi text file: **byte không giải mã được theo charset đã chọn**, **hệ điều hành/tệp từ chối quyền truy cập**, và **đường dẫn không trỏ tới tệp tồn tại**. Những kiến thức được chọn vẫn áp dụng cho Java và hệ thống hiện nay; ví dụ sử dụng API có sẵn trong **Java 11**, không phụ thuộc thư viện ngoài.
+**Topic:** Java 11 → Text files. This lesson explains how to diagnose and properly handle three groups of failures when reading/writing text files: **bytes that cannot be decoded with the chosen charset**, **operating system/filesystem permission denials**, and **paths that do not point to an existing file**. The selected knowledge remains applicable to modern Java and systems; examples use APIs built into **Java 11**, with no external library dependencies.
 
-**Sau bài học, bạn có thể:** chọn UTF-8 có chủ đích, bắt `NoSuchFileException` và `AccessDeniedException`, phân biệt lỗi charset với lỗi đường dẫn, viết mã không che giấu lỗi thật, xử lý file lớn bằng stream, bảo toàn dữ liệu khi ghi, và kiểm thử những trường hợp có thể tái hiện ổn định trên nhiều hệ điều hành.
+**After this lesson, you can:** choose UTF-8 deliberately, catch `NoSuchFileException` and `AccessDeniedException`, distinguish charset errors from path errors, write code that does not mask real errors, process large files via streaming, preserve data when writing, and write tests that reproduce reliably across operating systems.
 
-## 1. Đọc tệp văn bản thực chất gồm những bước nào?
+## 1. What Steps Does Reading a Text File Actually Involve?
 
-Dù dòng code trông rất ngắn:
+Even though a line of code looks very short:
 
 ~~~java
 String content = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-hệ thống phải thực hiện nhiều công việc:
+the system has to perform several tasks:
 
-1. **Đường dẫn (`Path`):** xác định file theo working directory, filesystem, symlink và tên tệp.
-2. **Quyền mở tệp:** hệ điều hành/file provider xác nhận tiến trình được đọc file, thư mục cha có thể truy cập, file không bị chặn bởi cơ chế khác.
-3. **Đọc byte:** dữ liệu phải được đọc từ thiết bị, bộ nhớ đệm, filesystem hoặc mạng.
-4. **Giải mã:** chuỗi byte phải hợp lệ trong **charset** đã chọn, chẳng hạn UTF-8.
-5. **Xử lý nội dung:** kiểm tra cấu trúc dữ liệu, giới hạn độ dài, schema và quy tắc nghiệp vụ.
+1. **Path resolution (`Path`):** locate the file via working directory, filesystem, symlinks, and file name.
+2. **Open permissions:** the OS/file provider confirms the process may read the file, parent directories are traversable, and the file is not blocked by another mechanism.
+3. **Byte reading:** data must be read from device, cache, filesystem, or network.
+4. **Decoding:** the byte sequence must be valid in the chosen **charset**, such as UTF-8.
+5. **Content processing:** validate data structure, length limits, schema, and business rules.
 
-Lỗi ở những bước trên không giống nhau. Ví dụ **file có tồn tại nhưng không đọc được**, **file đọc được thành byte nhưng không giải mã thành UTF-8**, và **file không tồn tại** cần cách khắc phục khác nhau. Không thể chỉ bắt mọi `Exception` rồi trả `""` mà vẫn biết chuyện gì đã xảy ra.
+Errors at those steps are not the same. For example, **the file exists but cannot be read**, **the file can be read as bytes but cannot be decoded as UTF-8**, and **the file does not exist** require different remedies. You cannot simply catch every `Exception` and return `""` and still know what happened.
 
-### 1.1. Chọn API Java 11 phù hợp
+### 1.1. Choosing the right Java 11 API
 
-| Trường hợp | API Java 11 | Lưu ý |
+| Scenario | Java 11 API | Notes |
 | --- | --- | --- |
-| Đọc file text nhỏ/vừa, giữ nguyên dấu xuống dòng | `Files.readString(path, StandardCharsets.UTF_8)` | Đọc toàn bộ vào RAM; có thể lỗi I/O hoặc decoding. |
-| Đọc từng dòng không giữ toàn bộ file | `Files.newBufferedReader(path, StandardCharsets.UTF_8)` | `try-with-resources`; `readLine()` không trả về ký tự kết thúc dòng. |
-| Xử lý dòng theo Stream | `Files.lines(path, StandardCharsets.UTF_8)` | Phải đóng stream; lỗi khi duyệt có thể được bọc thành `UncheckedIOException`. |
-| Ghi text nhỏ/vừa | `Files.writeString(path, text, StandardCharsets.UTF_8)` | Mặc định có thể tạo mới hoặc **ghi đè nội dung** file cũ. |
-| Cần giữ nguyên byte nguồn hoặc xử lý charset bằng tay | `Files.readAllBytes(path)` và `CharsetDecoder` | Chỉ tải toàn bộ byte nếu đã kiểm soát dung lượng. |
+| Read small/medium text file, preserving newlines | `Files.readString(path, StandardCharsets.UTF_8)` | Reads everything into RAM; can fail on I/O or decoding. |
+| Read line by line without holding the whole file | `Files.newBufferedReader(path, StandardCharsets.UTF_8)` | `try-with-resources`; `readLine()` omits line terminators. |
+| Process lines as a Stream | `Files.lines(path, StandardCharsets.UTF_8)` | Must close stream; errors during traversal can be wrapped in `UncheckedIOException`. |
+| Write small/medium text | `Files.writeString(path, text, StandardCharsets.UTF_8)` | Defaults can create new or **overwrite existing** file content. |
+| Preserve raw source bytes or handle charset manually | `Files.readAllBytes(path)` and `CharsetDecoder` | Only load all bytes when size is already bounded. |
 
-`Files.readString` và `Files.writeString` có từ **Java 11**. Các overload không truyền charset của hai hàm này dùng **UTF-8**, nhưng ghi rõ `StandardCharsets.UTF_8` vẫn có ích cho hợp đồng dữ liệu và code review. Đừng suy từ đó rằng mọi API I/O trong Java 11 hoặc mọi file trên máy đều mặc định UTF-8.
+`Files.readString` and `Files.writeString` have existed since **Java 11**. Their overloads without a charset parameter use **UTF-8**, though specifying `StandardCharsets.UTF_8` explicitly still helps the data contract and code reviews. Do not infer from this that every I/O API in Java 11 or every file on disk defaults to UTF-8.
 
-## 2. Lỗi encoding: byte và ký tự không phải một thứ
+## 2. Encoding Errors: Bytes and Characters Are Not the Same Thing
 
-**Encoding/charset** là quy tắc chuyển các ký tự Unicode thành byte khi ghi và chuyển byte thành ký tự khi đọc. Java `String` lưu nội dung ký tự; file trên ổ đĩa là byte. Hai phía phải thống nhất charset, hoặc phải có quy trình chuyển đổi xác định.
+**Encoding/charset** is the rule that converts Unicode characters into bytes when writing and converts bytes back into characters when reading. A Java `String` stores character content; a file on disk stores bytes. Both sides must agree on the charset, or there must be a deterministic conversion process.
 
-Ví dụ “Tiếng Việt” được lưu theo UTF-8 sẽ có nhiều byte cho các ký tự có dấu. Nếu file thực sự là UTF-8 nhưng code đọc với charset khác, kết quả có thể thành **mojibake** (ký tự rác) dù **không ném exception**. Nếu byte không hợp lệ trong charset đã chọn, việc giải mã nghiêm ngặt có thể thất bại.
+For example, "Tiếng Việt" saved as UTF-8 uses multiple bytes for accented characters. If the file is truly UTF-8 yet code reads it with another charset, the result can turn into **mojibake** (garbled characters) even **without throwing an exception**. If the bytes are invalid in the chosen charset, strict decoding can fail.
 
-### 2.1. Những dấu hiệu cần kiểm tra
+### 2.1. Symptoms to check
 
-- Text tiếng Việt bị thành chuỗi ký tự lạ hoặc xuất hiện ký hiệu thay thế `�`: có thể đọc sai charset hoặc dữ liệu nguồn đã hỏng.
-- `MalformedInputException`: byte sequence không hợp lệ với charset đang decode, thường gặp khi coi dữ liệu không phải UTF-8 là UTF-8.
-- `UnmappableCharacterException`: dữ liệu có dạng mã hóa hợp lệ nhưng không ánh xạ được sang ký tự tương ứng, tùy charset/encoder.
-- File có ký tự **BOM** đầu nội dung: BOM có thể là một phần quy ước định dạng; phải xử lý theo hợp đồng file, không xóa mọi ký tự đầu tiên một cách mù quáng.
-- File có chuỗi `\r\n`, `\n`, `\r`: đây là khác biệt **line ending**, không nhất thiết là lỗi charset. Cần giữ nguyên nếu so sánh byte hoặc ký chữ ký số.
+- Vietnamese text turns into strange characters or shows replacement symbols `�`: likely read with the wrong charset or the source data is already corrupted.
+- `MalformedInputException`: a byte sequence is invalid for the charset being decoded, often seen when treating non-UTF-8 data as UTF-8.
+- `UnmappableCharacterException`: data has valid encoded form but cannot be mapped to a corresponding character, depending on charset/encoder.
+- File starts with a **BOM** character: a BOM may be part of a format convention; handle it according to the file contract rather than blindly deleting every first character.
+- File contains `\r\n`, `\n`, `\r`: this is a **line ending** difference, not necessarily a charset error. Keep them intact when comparing bytes or verifying digital signatures.
 
-### 2.2. Đọc UTF-8 và nhận lỗi giải mã
+### 2.2. Reading UTF-8 and catching decoding errors
 
 ~~~java
 Path path = Path.of("data", "input.txt");
 String text = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Đây là **đoạn minh họa trong một phương thức**, yêu cầu import `java.nio.file.Files`, `java.nio.file.Path`, `java.nio.charset.StandardCharsets` và xử lý `IOException`. `Path.of` có sẵn trên JDK 11.
+This is an **illustrative snippet inside a method**, requiring imports for `java.nio.file.Files`, `java.nio.file.Path`, `java.nio.charset.StandardCharsets`, and `IOException` handling. `Path.of` is available on JDK 11.
 
-`Files.readString` ném `IOException` khi đọc thất bại hoặc nội dung có byte malformed/unmappable theo charset. Có thể phân loại các lỗi giải mã thông qua lớp cha `CharacterCodingException`, rồi dùng lớp con cụ thể khi cần báo cáo rõ:
+`Files.readString` throws `IOException` when reading fails or the content contains malformed/unmappable bytes for the charset. You can classify decoding errors via the superclass `CharacterCodingException`, and use specific subclasses when detailed reporting is needed:
 
 ~~~java
 try {
@@ -70,13 +70,13 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, các hàm `process`, `reportInvalidEncoding`, `reportUnmappableCharacter` được ứng dụng định nghĩa; còn phải bắt/khai báo `IOException` cho các lỗi filesystem khác. Hai exception về decoding đều là subclass của `CharacterCodingException`, tiếp đến `IOException`.
+This is an **illustrative snippet**; `process`, `reportInvalidEncoding`, and `reportUnmappableCharacter` are application-defined methods, and you still must catch/declare `IOException` for other filesystem errors. Both decoding exceptions are subclasses of `CharacterCodingException`, which extends `IOException`.
 
-**Không tự động thử hàng loạt charset rồi chọn kết quả “nhìn có vẻ đọc được”.** Nhiều charset một byte có thể giải mã gần như mọi byte nhưng tạo text sai mà không báo lỗi. Khi dữ liệu có hợp đồng nhập, ưu tiên lấy charset từ **đặc tả giao thức/nguồn, metadata đáng tin, cấu hình import được người dùng chọn**, hoặc chuyển toàn bộ pipeline sang UTF-8.
+**Do not automatically try a list of charsets and pick whichever "looks readable."** Many single-byte charsets can decode nearly any byte sequence while producing wrong text without throwing errors. When data has an input contract, get the charset from **the protocol/source specification, trusted metadata, or a user-chosen import configuration**, or standardize the entire pipeline on UTF-8.
 
-### 2.3. CharsetDecoder và chính sách dữ liệu hỏng
+### 2.3. CharsetDecoder and corrupted-data policies
 
-Khi cần kiểm soát cụ thể “dừng lỗi” hoặc “thay thế byte lỗi”, sử dụng `CharsetDecoder`:
+When you need explicit control to "fail on error" or "replace bad bytes", use `CharsetDecoder`:
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -87,38 +87,38 @@ CharBuffer chars = decoder.decode(ByteBuffer.wrap(bytes));
 String result = chars.toString();
 ~~~
 
-Đây là **đoạn minh họa** với `bytes` là `byte[]` đã có; cần import `java.nio.ByteBuffer`, `java.nio.CharBuffer`, `java.nio.charset.CharsetDecoder`, `java.nio.charset.CodingErrorAction`, `java.nio.charset.StandardCharsets` và xử lý `CharacterCodingException`. Cơ chế `REPORT` làm lỗi giải mã được phát hiện. `REPLACE` thay dữ liệu lỗi bằng ký tự thay thế, có thể làm **mất thông tin**; chỉ dùng khi nghiệp vụ cho phép và phải ghi nhận việc thay thế.
+This is an **illustrative snippet** with `bytes` as an existing `byte[]`; it requires importing `java.nio.ByteBuffer`, `java.nio.CharBuffer`, `java.nio.charset.CharsetDecoder`, `java.nio.charset.CodingErrorAction`, `java.nio.charset.StandardCharsets`, and handling `CharacterCodingException`. `REPORT` ensures decoding errors are caught. `REPLACE` substitutes a replacement character for bad data, which can cause **information loss**; use it only when business rules allow and log the substitution.
 
-Ngược lại, một số constructor dạng `new String(bytes, charset)` có chính sách thay thế đầu vào malformed thay vì ném lỗi. Nếu cần import dữ liệu chính xác, đừng mặc định rằng “đọc thành String được” đồng nghĩa file hợp lệ. Với dữ liệu nhỏ, dùng `Files.readString` để nhận lỗi; với luồng lớn, `newBufferedReader` hoặc decoder cho stream để giữ giới hạn bộ nhớ.
+By contrast, constructors like `new String(bytes, charset)` have a policy of replacing malformed input instead of throwing. When accurate data import is required, do not assume "decoding into a String succeeded" means the file was valid. For small data, use `Files.readString` to surface errors; for large streams, use `newBufferedReader` or a streaming decoder to bound memory.
 
-### 2.4. Quy tắc giải quyết lỗi charset
+### 2.4. Rules for resolving charset errors
 
-1. Xác định **file đến từ đâu**, encoding đã được công bố hay chưa, có bị đổi charset giữa các bước không.
-2. Giữ một mẫu byte gốc an toàn cho việc phân tích, tránh log/đăng tải dữ liệu nhạy cảm.
-3. Đọc theo đúng charset nguồn, validate kết quả, sau đó **ghi lại UTF-8** nếu quy trình có bước chuẩn hóa.
-4. Nếu byte hỏng, báo lỗi rõ hoặc đưa bản ghi vào luồng xử lý lỗi; không lặng lẽ gộp dữ liệu hỏng vào dữ liệu đúng.
-5. Kiểm tra độ dài, BOM và line endings theo định dạng thực tế; test với tiếng Việt, emoji, file rỗng và input malformed.
+1. Determine **where the file came from**, whether its encoding was declared, and whether it was re-encoded along the way.
+2. Retain a safe sample of raw bytes for analysis, avoiding logging or uploading sensitive data.
+3. Read using the exact source charset, validate the result, and then **rewrite as UTF-8** if your pipeline normalizes formats.
+4. If bytes are corrupted, report the error clearly or route the record to an error-handling stream; do not silently merge corrupted data into valid data.
+5. Check length, BOM, and line endings per the actual format; test with Vietnamese text, emojis, empty files, and malformed inputs.
 
-**Không thể xác định chính xác mọi charset chỉ từ byte** khi không có metadata/đặc tả đáng tin cậy. Việc “sửa dấu tiếng Việt” phải dựa vào nguồn gốc dữ liệu, tránh làm hỏng file đã đúng.
+**You cannot reliably identify every charset from raw bytes alone** without trustworthy metadata or specifications. "Fixing Vietnamese accents" must rely on the data's true origin to avoid corrupting already valid files.
 
-## 3. Tệp không tồn tại: NoSuchFileException và ngữ nghĩa nghiệp vụ
+## 3. Missing Files: NoSuchFileException and Business Semantics
 
-Java NIO.2 có `java.nio.file.NoSuchFileException`, subclass của `FileSystemException` rồi `IOException`. Nó có thể xuất hiện khi cố mở đường dẫn không tồn tại. Ví dụ:
+Java NIO.2 defines `java.nio.file.NoSuchFileException`, a subclass of `FileSystemException` and `IOException`. It can occur when attempting to open a non-existent path. For example:
 
 ~~~java
 Path path = Path.of("config", "settings.txt");
 String settings = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Lệnh có thể ném `NoSuchFileException` nếu file/đường dẫn cần thiết chưa tồn tại, tên sai hoặc bị xóa trước khi mở. Khi điều tra, xem xét:
+This statement can throw `NoSuchFileException` if the required file/path does not exist yet, has a misspelled name, or was deleted before opening. When investigating, check:
 
-- **Working directory:** `Path.of("config/settings.txt")` là đường dẫn **tương đối** với working directory của tiến trình, không tự động tương đối với thư mục chứa file `.java` hoặc JAR. IDE, CLI, container, service và CI có thể có working directory khác nhau.
-- **Tên file và chữ hoa/chữ thường:** hệ điều hành/filesystem khác nhau về case sensitivity; file `Config.txt` không luôn tương đương `config.txt`.
-- **Đường dẫn cha:** thư mục `config/` có tồn tại không? Một thành phần cha không phải directory cũng có thể gây các lỗi filesystem khác như `NotDirectoryException`.
-- **Symlink:** symbolic link có thể trỏ đến đích đã mất hoặc ra ngoài thư mục dự kiến.
-- **Thời điểm:** file có thể bị di chuyển/xóa giữa lúc bạn kiểm tra và lúc bạn mở.
+- **Working directory:** `Path.of("config/settings.txt")` is **relative** to the process's working directory, not automatically relative to the `.java` or JAR directory. IDEs, CLIs, containers, services, and CI can all have different working directories.
+- **File name and case sensitivity:** operating systems/filesystems differ in case sensitivity; `Config.txt` is not always equivalent to `config.txt`.
+- **Parent path:** does the `config/` directory exist? A parent component that is not a directory can trigger other filesystem errors such as `NotDirectoryException`.
+- **Symlinks:** a symbolic link may point to a missing target or outside the expected directory.
+- **Timing:** the file may be moved or deleted between when you check and when you open it.
 
-### 3.1. Vì sao không chỉ kiểm tra exists trước khi đọc?
+### 3.1. Why not simply check exists before reading?
 
 ~~~java
 if (Files.exists(path)) {
@@ -126,83 +126,83 @@ if (Files.exists(path)) {
 }
 ~~~
 
-Đây là **đoạn minh họa dễ gây lỗi**: file có thể biến mất sau `Files.exists`, nên `readString` vẫn có thể ném exception. `Files.exists`/`Files.notExists` cũng có thể cùng trả `false` nếu trạng thái không xác định do lỗi truy cập hoặc I/O; chúng không phải cơ chế bảo đảm kết quả.
+This is an **error-prone illustrative snippet**: the file can disappear after `Files.exists`, so `readString` can still throw an exception. `Files.exists`/`Files.notExists` can also both return `false` if the status cannot be determined due to access or I/O errors; they are not a guarantee mechanism.
 
-**Cách thực tế:** thực hiện thao tác đọc thật trong `try` rồi xử lý `NoSuchFileException` khi nó phát sinh. Có thể dùng `exists` để hiển thị thông tin giao diện, nhưng nó không thay thế exception handling ở lúc truy cập.
+**Practical approach:** perform the actual read inside a `try` block and handle `NoSuchFileException` if it occurs. You can use `exists` for UI display hints, but it does not replace exception handling at access time.
 
-### 3.2. File tùy chọn hay file bắt buộc?
+### 3.2. Optional file or required file?
 
-Cách phản ứng phụ thuộc hợp đồng:
+How you respond depends on the contract:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling |
 | --- | --- |
-| File cấu hình tùy chọn không có | Sử dụng default được định nghĩa rõ, ghi sự kiện ở mức phù hợp. |
-| File cấu hình bắt buộc không có | Fail fast với thông báo đường dẫn tương đối/tuyệt đối đã kiểm soát, hướng dẫn cung cấp file. |
-| File dữ liệu người dùng không tồn tại | Trả lỗi “không tìm thấy” hoặc yêu cầu chọn file khác; không giả định một file trống. |
-| File log/output chưa có | Có thể được tạo khi ghi **nếu hợp đồng cho phép**; không tạo file đầu vào đang thiếu khi chỉ định đọc. |
-| File bị xóa trong khi xử lý | Xử lý như lỗi I/O tại thao tác thực tế; cân nhắc thử lại khi kịch bản cho phép. |
+| Optional config file is absent | Use a clearly defined default and log the event at an appropriate level. |
+| Required config file is absent | Fail fast with a controlled relative/absolute path message and instructions on providing the file. |
+| User data file does not exist | Return a "not found" error or prompt to select another file; do not assume an empty file. |
+| Log/output file does not exist yet | May be created on write **if the contract allows**; do not create a missing input file when told to read. |
+| File is deleted during processing | Treat as an I/O error on the actual operation; consider retrying when the scenario allows. |
 
-Không nên bắt `NoSuchFileException` rồi tự `Files.writeString(path, "")` cho mọi trường hợp: có thể che giấu lỗi cấu hình hoặc phá hủy luồng xử lý dữ liệu.
+Do not catch `NoSuchFileException` and automatically run `Files.writeString(path, "")` in every situation: that can hide configuration mistakes or corrupt data pipelines.
 
-## 4. Quyền truy cập: AccessDeniedException và hành vi hệ điều hành
+## 4. Access Permissions: AccessDeniedException and OS Behavior
 
-`java.nio.file.AccessDeniedException` là checked exception cho thao tác filesystem bị từ chối, thường vì kiểm tra quyền hoặc cơ chế truy cập khác. Nó không phải là lời khẳng định rằng nguyên nhân **chắc chắn** chỉ là một bit “read-only”.
+`java.nio.file.AccessDeniedException` is a checked exception for a rejected filesystem operation, usually due to permission checks or other access controls. It is not an assertion that the cause is **definitely** just a "read-only" bit.
 
-Những yếu tố hay gặp:
+Common factors:
 
-- Tiến trình chạy dưới user/service account không có quyền đọc file, ghi thư mục hoặc đi qua thư mục cha.
-- Quy tắc **ACL** (access control list), permission của container/volume mount hoặc chính sách bảo mật hệ thống hạn chế truy cập.
-- File/directory hoặc đường dẫn đích đang chịu giới hạn ghi; một số nền tảng có cơ chế khóa/chia sẻ file riêng.
-- Đường dẫn đã được ánh xạ tới tài nguyên mạng hoặc filesystem provider trả về lỗi riêng.
-- Ứng dụng tưởng dùng quyền của người chạy IDE nhưng khi deploy lại dùng identity của service khác.
+- The process runs under a user/service account lacking read permission on the file, write permission on the directory, or traversal permission on parent directories.
+- **ACL** (access control list) rules, container/volume mount permissions, or system security policies restrict access.
+- The file/directory or destination path has write restrictions; some platforms have distinct file-locking/sharing mechanisms.
+- The path maps to a network resource or a filesystem provider returning a provider-specific denial.
+- The application appears to work with the IDE user's permissions, yet runs under a different service identity when deployed.
 
-**AccessDeniedException không bảo đảm là dạng exception duy nhất khi bị từ chối.** Java NIO giao tiếp với nhiều filesystem provider/OS; các lỗi cụ thể khác vẫn có thể là `FileSystemException` hoặc `IOException`. Thông báo từ `getReason()` là thông tin provider cung cấp, có thể rỗng và không ổn định giữa máy.
+**`AccessDeniedException` is not guaranteed to be the only exception type thrown on denial.** Java NIO talks to many filesystem providers/OSes; other specific failures may still be `FileSystemException` or `IOException`. The message from `getReason()` is provider-supplied, may be empty, and is not stable across machines.
 
-### 4.1. Không dùng Files.isReadable như cơ chế cấp quyền
+### 4.1. Do not treat Files.isReadable as an authorization guarantee
 
 ~~~java
 boolean apparentlyReadable = Files.isReadable(path);
 ~~~
 
-`Files.isReadable` là phép kiểm tra khả năng đọc **ở thời điểm đó** và có thể không phản ánh đầy đủ việc mở/đọc thực tế, nhất là khi filesystem hoặc ACL thay đổi. Giá trị `false` không đủ để kết luận “file không tồn tại”; có thể do không đọc được hoặc trạng thái không xác định.
+`Files.isReadable` is a point-in-time check for readability and may not fully reflect actual opening/reading behavior, especially if filesystems or ACLs change. A `false` value is not enough to conclude "the file does not exist"; it could mean unreadable or indeterminate status.
 
-**Hãy thử mở/đọc file và bắt lỗi thao tác thực tế.** Không có API kiểm tra nào đảm bảo một quyền truy cập sẽ còn hợp lệ mãi về sau.
+**Attempt to open/read the file and catch errors on the actual operation.** No pre-check API can guarantee access permissions will remain valid afterward.
 
-### 4.2. Khắc phục đúng nơi có thẩm quyền
+### 4.2. Fix permissions in the proper administrative place
 
-Khi truy cập bị từ chối, kiểm tra path, service account và quyền thực tế trên **file lẫn thư mục cha**; với container, kiểm tra user, volume mount và cách mount read-only. Không tự động nâng quyền tiến trình, đổi toàn bộ thư mục thành world-writable hoặc tắt kiểm soát bảo mật để “làm cho chạy được”.
+When access is denied, inspect the path, service account, and actual permissions on both **the file and parent directories**; in containers, inspect the user, volume mounts, and read-only mount flags. Do not automatically elevate process privileges, make entire directories world-writable, or disable security controls just to "make it work."
 
-Nếu tệp thuộc về một user khác, hành động phù hợp là **yêu cầu cấp quyền hoặc chọn đường dẫn được phép**. Ứng dụng nên trả mã lỗi/hướng dẫn rõ, không in token hoặc file content trong log. Nếu hệ thống hỗ trợ cấu hình lại quyền, thao tác đó thuộc **quy trình vận hành có thẩm quyền**, không nên được thực thi âm thầm từ exception handler.
+If a file belongs to another user, the proper action is to **request permission or choose a permitted path**. The application should return clear error codes/guidance and never print tokens or file contents into logs. If the system supports permission reconfiguration, that belongs in an **authorized operational workflow**, not silently executed from an exception handler.
 
-### 4.3. Phân biệt quyền đọc và quyền ghi
+### 4.3. Distinguishing read permissions and write permissions
 
-Một tiến trình có thể đọc file nhưng không ghi được; hoặc tạo file mới trong thư mục nhưng không sửa được file cụ thể. Các thao tác có yêu cầu khác nhau:
+A process may be able to read a file but not write to it; or create a new file in a directory without being able to modify a specific existing file. Operations have different requirements:
 
-| Thao tác | Điều kiện thường cần |
+| Operation | Typically Required Conditions |
 | --- | --- |
-| `Files.readString(file)` | Quyền đọc file và quyền truy cập đường dẫn cha. |
-| `Files.writeString(existingFile, ...)` | Quyền ghi file; còn phụ thuộc chính sách filesystem. |
-| Tạo file mới | Quyền ghi/tạo trong thư mục cha; tên chưa bị dùng nếu dùng `CREATE_NEW`. |
-| Xóa/di chuyển file | Quyền sửa directory entry hoặc quyền liên quan theo OS/provider. |
-| Đọc directory listing | Quyền đọc/liệt kê thư mục, khác quyền đọc nội dung từng file. |
+| `Files.readString(file)` | File read permission and parent path traversal permission. |
+| `Files.writeString(existingFile, ...)` | File write permission; also depends on filesystem policy. |
+| Create a new file | Write/create permission in the parent directory; name unused when using `CREATE_NEW`. |
+| Delete/move a file | Permission to modify the directory entry or related OS/provider permissions. |
+| Read directory listing | Directory read/list permission, distinct from permission to read individual file contents. |
 
-Không hard-code giả định POSIX chmod sẽ hoạt động trên Windows. Để test quyền bị từ chối, dùng môi trường integration test có quyền/ACL kiểm soát được và xác định nền tảng; không dựa vào test `setReadable(false)` rồi kết luận chắc chắn rằng mọi OS sẽ ném `AccessDeniedException` (nhất là khi test chạy với quyền đặc biệt).
+Do not hardcode assumptions that POSIX chmod works on Windows. To test denied permissions, use an integration test environment with controlled permissions/ACLs for the target platform; do not rely on `setReadable(false)` and expect every OS to always throw `AccessDeniedException` (especially when tests run with elevated privileges).
 
-## 5. Cây exception Java 11 và cách đặt catch
+## 5. Java 11 Exception Hierarchy and Catch Ordering
 
-Những kiểu lỗi cần nhớ:
+Error types to remember:
 
-| Exception | Dạng lỗi | Hành động thường phù hợp |
+| Exception | Error Type | Typically Appropriate Action |
 | --- | --- | --- |
-| `NoSuchFileException` | File hoặc thành phần đường dẫn cần thiết không tồn tại | Kiểm tra path, phân biệt file tùy chọn và bắt buộc. |
-| `AccessDeniedException` | Thao tác bị từ chối | Kiểm tra identity, ACL, thư mục cha, mount; trả lỗi truy cập. |
-| `MalformedInputException` | Byte không hợp lệ cho charset đọc | Sửa hợp đồng encoding/nguồn, từ chối dữ liệu hỏng. |
-| `UnmappableCharacterException` | Dữ liệu không ánh xạ được theo charset/encoder | Đổi charset theo đặc tả hoặc xử lý lỗi chuyển mã. |
-| `FileSystemException` | Một lỗi filesystem có ngữ cảnh file/reason | Đọc thông tin provider và phân loại thêm. |
-| `IOException` | Lỗi I/O còn lại | Không bỏ qua; giữ cause khi báo lên tầng gọi. |
-| `InvalidPathException` | Chuỗi path sai cú pháp ở bước tạo `Path` | Kiểm tra đầu vào; đây là runtime exception, không phải subclass của IOException. |
+| `NoSuchFileException` | Required file or path component does not exist | Inspect path; distinguish optional vs. required file. |
+| `AccessDeniedException` | Operation rejected | Check identity, ACL, parent directories, mounts; report access error. |
+| `MalformedInputException` | Invalid bytes for the reading charset | Fix encoding/source contract, reject corrupted data. |
+| `UnmappableCharacterException` | Data cannot be mapped under the charset/encoder | Switch charset per spec or handle transcoding error. |
+| `FileSystemException` | A filesystem error carrying file/reason context | Inspect provider info and classify further. |
+| `IOException` | Remaining I/O errors | Do not ignore; preserve cause when propagating to caller. |
+| `InvalidPathException` | Syntactically invalid path string when creating `Path` | Validate input; this is a runtime exception, not a subclass of `IOException`. |
 
-`NoSuchFileException` và `AccessDeniedException` đều là `FileSystemException`. `MalformedInputException` và `UnmappableCharacterException` đều thuộc `CharacterCodingException`, tiếp đến `IOException`. **Đặt catch cụ thể trước catch tổng quát**.
+`NoSuchFileException` and `AccessDeniedException` are both `FileSystemException`s. `MalformedInputException` and `UnmappableCharacterException` both extend `CharacterCodingException`, which extends `IOException`. **Place specific catch blocks before general ones**.
 
 ~~~java
 try {
@@ -219,21 +219,21 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**: `path` và các hàm `consume`/`handle...` thuộc ứng dụng. Cần các import `java.io.IOException`, `java.nio.charset.CharacterCodingException`, `java.nio.charset.StandardCharsets` và các class trong `java.nio.file`.
+This is an **illustrative snippet**: `path` and `consume`/`handle...` belong to the application. It requires imports for `java.io.IOException`, `java.nio.charset.CharacterCodingException`, `java.nio.charset.StandardCharsets`, and classes in `java.nio.file`.
 
-Khi lỗi ở tầng thấp không thể xử lý, có thể **ném lại** exception hoặc bọc bằng một exception nghiệp vụ với **cause** và ngữ cảnh không nhạy cảm:
+When an error at a low layer cannot be handled locally, you can **rethrow** the exception or wrap it in a domain-appropriate exception preserving the **cause** and non-sensitive context:
 
 ~~~java
 throw new IOException("Cannot load required settings", e);
 ~~~
 
-Đây là đoạn minh họa bên trong `catch (IOException e)`; không nên mất stack trace bằng cách `throw new IOException(e.getMessage())` không giữ cause, hoặc chỉ `printStackTrace()` rồi tiếp tục như thể đọc thành công.
+This is an illustrative snippet inside `catch (IOException e)`; do not lose the stack trace by doing `throw new IOException(e.getMessage())` without keeping the cause, or by only calling `printStackTrace()` and continuing as if reading succeeded.
 
-## 6. Chương trình Java 11 chạy độc lập để kiểm chứng ba tình huống
+## 6. Standalone Java 11 Program to Verify Three Scenarios
 
-Ví dụ dưới đây tạo file tạm trong thư mục do JDK cấp, viết một file UTF-8 hợp lệ, một file có byte không hợp lệ trong UTF-8 và cố đọc một đường dẫn không tồn tại. Chương trình **không cần Internet hay dependency bên ngoài**, có mã hoàn chỉnh và output ổn định. Nhánh `AccessDeniedException` có trong trình phân loại, nhưng **không giả lập quyền bị từ chối** vì cách đó không portable giữa Windows, Linux, macOS và các filesystem khác.
+The example below creates temporary files inside a JDK-provided directory, writes a valid UTF-8 file, writes a file with invalid UTF-8 bytes, and attempts to read a non-existent path. The program **needs no internet or external dependencies**, is complete, and has deterministic output. The `AccessDeniedException` branch is included in the classifier, but **denied permissions are not simulated** because doing so is not portable across Windows, Linux, macOS, and other filesystems.
 
-Lưu tệp **`TextFileErrorsDemo.java`**:
+Save the file **`TextFileErrorsDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -287,14 +287,14 @@ public final class TextFileErrorsDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 11 trở lên:
+Compile/run with JDK 11 or later:
 
 ~~~bash
 javac -encoding UTF-8 TextFileErrorsDemo.java
 java TextFileErrorsDemo
 ~~~
 
-**Stdout chính xác trong điều kiện file tạm có thể được tạo/đọc/ghi bình thường:**
+**Exact stdout when temporary files can be created/read/written normally:**
 
 ~~~text
 valid=OK:Xin chào | Java 11
@@ -302,20 +302,20 @@ missing=NOT_FOUND
 invalid=BAD_ENCODING
 ~~~
 
-**Tại sao?**
+**Why?**
 
-1. `Files.createTempDirectory` tạo thư mục riêng; chương trình không phụ thuộc file đã có trước khi chạy.
-2. File `valid.txt` chứa UTF-8 hợp lệ, bao gồm một ký tự xuống dòng `\n`. `replace("\n", " | ")` chỉ dùng để tạo output gọn trong ví dụ, không phải bước xử lý charset.
-3. `missing.txt` chưa hề được tạo nên `Files.readString` thông thường ném `NoSuchFileException`. Nhánh này trả `NOT_FOUND`.
-4. Hai byte `0xC3 0x28` **không tạo thành UTF-8 hợp lệ**: `0xC3` đòi byte tiếp diễn, còn `0x28` không phải byte tiếp diễn; decoder nghiêm ngặt ném lỗi coding, được bắt bằng `CharacterCodingException`.
-5. `finally` dọn file tạm. Nếu môi trường không cho phép tạo/xóa file, thao tác quản lý tài nguyên vẫn có thể ném `IOException` — chương trình không cố ngụy trang đó thành một lỗi encoding.
-6. `AccessDeniedException` được xử lý như một kết quả phân loại nhưng không có case stdout cho nó: hệ điều hành và quyền chạy quyết định khi nào xảy ra.
+1. `Files.createTempDirectory` creates an isolated directory; the program does not depend on pre-existing files before running.
+2. `valid.txt` contains valid UTF-8, including a newline `\n`. `replace("\n", " | ")` is only used for compact example output, not as a charset step.
+3. `missing.txt` was never created, so `Files.readString` normally throws `NoSuchFileException`. This branch returns `NOT_FOUND`.
+4. The two bytes `0xC3 0x28` **do not form valid UTF-8**: `0xC3` expects a continuation byte, whereas `0x28` is not a continuation byte; the strict decoder throws a coding error, caught as `CharacterCodingException`.
+5. `finally` cleans up temporary files. If the environment disallows creating/deleting files, resource management can still throw `IOException` — the program does not disguise that as an encoding error.
+6. `AccessDeniedException` is handled as a classification case without a stdout line for it: the OS and execution permissions govern when it occurs.
 
-**Trong sản phẩm:** mẫu trả chuỗi trạng thái là cách dễ minh họa. Không nên “nuốt” mọi `IOException` thành `IO_ERROR` mà không log/giữ cause trong hệ thống thật; thay bằng result type có error category, exception cause, đường dẫn đã kiểm soát, hoặc ném exception lên tầng xử lý. Chỉ cho phép fallback khi nghiệp vụ chấp nhận mất file.
+**In production:** returning status strings is an easy way to illustrate. Do not swallow every `IOException` into `IO_ERROR` without logging or preserving the cause in a real system; instead use a result type with an error category, exception cause, controlled path, or propagate the exception to a handling layer. Allow fallback only when business rules accept a missing file.
 
-## 7. File lớn, streaming và lỗi xuất hiện sau khi mở
+## 7. Large Files, Streaming, and Errors Occurring After Opening
 
-`Files.readString` thích hợp với file nhỏ/vừa; toàn bộ dữ liệu được giữ trong một `String`. Với log hoặc dữ liệu lớn, dùng `BufferedReader` để đọc theo dòng và đóng tài nguyên đúng cách:
+`Files.readString` suits small/medium files; all data is held in a single `String`. For logs or large data, use `BufferedReader` to read line by line and close resources properly:
 
 ~~~java
 try (BufferedReader reader =
@@ -327,9 +327,9 @@ try (BufferedReader reader =
 }
 ~~~
 
-Đây là **đoạn minh họa**, `path` là `Path` đã có, `processLine` là hàm ứng dụng; cần import `java.io.BufferedReader`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, xử lý `IOException`. `readLine` bỏ dấu xuống dòng khỏi phần nội dung trả về; nếu cần giữ nguyên mọi byte/line ending, đọc theo buffer/byte stream thích hợp.
+This is an **illustrative snippet** where `path` is an existing `Path` and `processLine` is an application method; it requires importing `java.io.BufferedReader`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, and handling `IOException`. `readLine` strips line terminators from the returned strings; if you need to preserve every byte/line ending, read with an appropriate buffer/byte stream.
 
-Với `Files.lines`:
+With `Files.lines`:
 
 ~~~java
 try (Stream<String> lines =
@@ -339,7 +339,7 @@ try (Stream<String> lines =
 }
 ~~~
 
-Đây là đoạn minh họa cần import `java.util.stream.Stream` và các lớp `Files/Path/StandardCharsets`. `isBlank()` có từ Java 11. **Đặc biệt:** `Files.lines` có thể mở file thành công nhưng lỗi I/O/decoding phát sinh **trong lúc Stream đang duyệt**; khi đó exception thường được bọc thành `UncheckedIOException`. Vì vậy chỉ catch `IOException` quanh lúc tạo stream có thể bỏ sót lỗi khi chạy terminal operation.
+This is an illustrative snippet requiring importing `java.util.stream.Stream` and `Files/Path/StandardCharsets`. `isBlank()` was introduced in Java 11. **Crucially:** `Files.lines` may open the file successfully while an I/O or decoding error occurs **during Stream traversal**; in that case, the exception is typically wrapped in `UncheckedIOException`. Therefore, catching `IOException` only around stream creation can miss errors thrown when executing the terminal operation.
 
 ~~~java
 try (Stream<String> lines =
@@ -351,15 +351,15 @@ try (Stream<String> lines =
 }
 ~~~
 
-Đây là đoạn minh họa, cần import `java.io.UncheckedIOException` cùng các import tương ứng và vẫn xử lý/khai báo checked `IOException` từ `Files.lines` lúc mở. Với pipeline nhiều bước, hãy ghi nhận **dòng/record nào** lỗi nếu có thể, nhưng không đưa dữ liệu nhạy cảm vào log. Không xử lý parser lẫn I/O trong một catch chung để rồi báo sai nguyên nhân.
+This is an illustrative snippet requiring importing `java.io.UncheckedIOException` alongside the other imports and still handling/declaring checked `IOException` from `Files.lines` on open. In multi-step pipelines, record **which line/record** failed if possible, without putting sensitive data in logs. Do not lump parser errors and I/O errors into one catch block that misreports the cause.
 
-**Chú ý encoding trong luồng:** với `newBufferedReader`, lỗi malformed có thể chỉ xuất hiện ở dòng thứ N, sau khi đã xử lý N-1 dòng. Nếu nghiệp vụ đòi tính **atomic**, đừng commit dữ liệu từng dòng trước khi toàn file được xác thực; cân nhắc staging/transaction, hoặc cách import từng phần có rollback/compensation rõ ràng.
+**Note on streaming encoding:** with `newBufferedReader`, a malformed-byte error may not appear until line N, after N-1 lines have already been processed. If business logic requires **atomicity**, do not commit line-by-line data before the entire file is validated; consider staging/transactions or partial imports with explicit rollback/compensation.
 
-## 8. Ghi tệp: quyền, file mới và tránh mất dữ liệu
+## 8. Writing Files: Permissions, New Files, and Preventing Data Loss
 
-Ghi file cũng có thể thất bại do quyền, thư mục cha thiếu, hết dung lượng, đường dẫn sai, filesystem chỉ đọc hoặc lỗi encoding đầu ra. Với `Files.writeString(path, text, UTF_8)` **không có option**, Java 11 mặc định tương đương `CREATE` + `TRUNCATE_EXISTING` + `WRITE`: nếu file tồn tại, nội dung cũ sẽ bị xóa trước khi ghi mới. Đây là hành vi phải xét kỹ khi file chứa dữ liệu quan trọng.
+Writing files can also fail due to permissions, missing parent directories, full disk, invalid paths, read-only filesystems, or output encoding errors. With `Files.writeString(path, text, UTF_8)` and **no options**, Java 11 defaults to `CREATE` + `TRUNCATE_EXISTING` + `WRITE`: if the file already exists, old content is erased before writing the new content. This behavior must be evaluated carefully when the file holds important data.
 
-### 8.1. Chỉ tạo nếu chưa tồn tại
+### 8.1. Create only if it does not yet exist
 
 ~~~java
 Files.writeString(
@@ -370,9 +370,9 @@ Files.writeString(
     StandardOpenOption.WRITE);
 ~~~
 
-Đây là **đoạn minh họa** với `target` kiểu `Path` và `text` kiểu `String`, cần import `java.nio.file.StandardOpenOption`. `CREATE_NEW` kết hợp kiểm tra không tồn tại và tạo file như một thao tác nguyên tử của filesystem provider; nếu tên đã được sử dụng có thể ném `FileAlreadyExistsException`, giúp tránh ghi đè vô ý. Không dùng riêng `Files.exists` rồi ghi theo chế độ mặc định vì sẽ có race giữa check và write.
+This is an **illustrative snippet** with `Path target` and `String text`, requiring importing `java.nio.file.StandardOpenOption`. `CREATE_NEW` combines checking non-existence and creating the file as an atomic operation of the filesystem provider; if the name is already in use, it can throw `FileAlreadyExistsException`, preventing accidental overwrites. Do not check `Files.exists` separately and then write in default mode, because a race can occur between check and write.
 
-### 8.2. Thư mục cha phải tồn tại khi ghi
+### 8.2. Parent directory must exist when writing
 
 ~~~java
 Path parent = target.getParent();
@@ -384,11 +384,11 @@ Files.writeString(
     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 ~~~
 
-Đây là đoạn minh họa; `createDirectories` có thể ném `IOException` khi không đủ quyền hoặc đường dẫn không hợp lệ theo provider. Chỉ tự tạo thư mục nếu hợp đồng cho phép và path nằm trong khu vực ứng dụng được phép ghi; không tạo tùy ý theo input chưa kiểm soát.
+This is an illustrative snippet; `createDirectories` can throw `IOException` when permissions are lacking or the path is invalid for the provider. Only auto-create directories if the contract allows and the path lies within an application-permitted write area; do not create directories arbitrarily from unvalidated input.
 
-### 8.3. Ghi bản mới trước khi thay bản cũ
+### 8.3. Write the new version before replacing the old one
 
-Với file cấu hình quan trọng, không nên làm mất bản cũ nếu ghi lỗi giữa chừng. Một kỹ thuật là **ghi vào file tạm cùng thư mục → đóng/flush → thay đích bằng move**, kiểm tra chính sách ghi đè và hỗ trợ atomic move:
+For critical configuration files, avoid losing the old version if writing fails partway through. One technique is **write to a temporary file in the same directory → close/flush → replace destination via move**, checking overwrite policies and atomic-move support:
 
 ~~~java
 Path temp = Files.createTempFile(target.getParent(),
@@ -403,9 +403,9 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa** cho file đích `target` có thư mục cha tồn tại và `text` đã được xác thực; cần import `StandardCopyOption`, các lớp `Files/Path` và xử lý `IOException`. `ATOMIC_MOVE` có thể không được filesystem/provider hỗ trợ và ném `AtomicMoveNotSupportedException`; việc thay thế đích đã tồn tại cùng `ATOMIC_MOVE` có khác biệt phụ thuộc provider. Thiết kế fallback có chủ đích, kiểm soát quyền/ACL, quyền ownership và độ bền dữ liệu (fsync) theo yêu cầu thực tế. Không hiểu lệnh trên là bảo đảm tuyệt đối về transaction/durability của mọi OS.
+This is an **illustrative snippet** for a destination `target` whose parent directory exists and whose `text` has been validated; it requires importing `StandardCopyOption`, `Files/Path`, and handling `IOException`. `ATOMIC_MOVE` may be unsupported by the filesystem/provider and throw `AtomicMoveNotSupportedException`; replacing an existing target with `ATOMIC_MOVE` varies by provider. Design an explicit fallback and manage permissions/ACLs, ownership, and durability (fsync) according to real requirements. Do not assume the snippet above guarantees absolute transaction/durability semantics on every OS.
 
-### 8.4. Khi nào cần append?
+### 8.4. When is append needed?
 
 ~~~java
 Files.writeString(
@@ -416,11 +416,11 @@ Files.writeString(
     StandardOpenOption.APPEND);
 ~~~
 
-Đây là đoạn minh họa. `APPEND` không đồng nghĩa một bản ghi text của nhiều thread/process luôn được ghi atomically; khi cần log đồng thời, hãy dùng logging framework và sink phù hợp. Không dùng append để cập nhật cấu hình JSON hoặc dữ liệu đòi schema nguyên khối.
+This is an illustrative snippet. `APPEND` does not mean a text record from multiple threads/processes is always written atomically; when concurrent logging is required, use an appropriate logging framework and sink. Do not use append to update JSON configs or data requiring a monolithic schema.
 
-## 9. Đường dẫn từ người dùng: bảo mật và khả năng di chuyển
+## 9. User-Supplied Paths: Security and Portability
 
-File path lấy từ user/config cần được **giới hạn trong thư mục cho phép** và chuẩn hóa trước khi dùng. Ví dụ ý tưởng:
+File paths coming from users or configs must be **confined to an allowed directory** and normalized before use. Conceptual example:
 
 ~~~java
 Path root = Path.of("data").toAbsolutePath().normalize();
@@ -430,44 +430,44 @@ if (!candidate.startsWith(root)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `userSuppliedName` là dữ liệu chưa tin cậy. Phép `normalize` và `startsWith` chỉ là **bộ lọc cơ bản** chống `..` theo đường dẫn từ vựng, **không phải bảo vệ hoàn chỉnh trước symlink/race**. Với yêu cầu bảo mật cao, cần giải quyết liên kết tượng trưng, actual file identity, truy cập thư mục có thẩm quyền và các kỹ thuật tránh time-of-check/time-of-use theo filesystem. Không cho path từ API quyết định tùy ý nơi đọc/ghi file nhạy cảm.
+This is an **illustrative snippet**, where `userSuppliedName` is untrusted input. Calling `normalize` and `startsWith` is only a **basic lexical filter** against `..` traversal, **not complete protection against symlinks or race conditions**. For high security requirements, resolve symbolic links, check actual file identity, use authorized directory access, and apply filesystem techniques that prevent time-of-check/time-of-use issues. Never let an API path parameter arbitrarily choose where sensitive files are read or written.
 
-- Tránh giả định separator của Windows và Linux giống nhau: dùng `Path.of(...)`, `resolve(...)` và API `Path`.
-- Không hard-code absolute path của máy nhà phát triển; dùng cấu hình, resource đã đóng gói hoặc thư mục dữ liệu ứng dụng đúng ngữ cảnh.
-- Đừng đưa filename chứa PII, đường dẫn home đầy đủ, token hoặc raw file content vào logs/metrics ngoài yêu cầu vận hành được phê duyệt.
-- Kiểm tra file có giới hạn kích thước, tên file, loại dữ liệu và thời gian xử lý; một tệp cực lớn có thể làm `readString` cạn bộ nhớ dù encoding hợp lệ.
-- Không coi `Files.probeContentType` là cách xác định chắc chắn charset; MIME type và charset là hai thuộc tính khác nhau.
+- Avoid assuming Windows and Linux separators are the same: use `Path.of(...)`, `resolve(...)`, and the `Path` API.
+- Do not hardcode developer-machine absolute paths; use configuration, packaged resources, or context-appropriate application data directories.
+- Do not put file names containing PII, full home paths, tokens, or raw file content into logs/metrics outside approved operational requirements.
+- Enforce limits on file size, file name, data type, and processing time; a huge file can exhaust memory in `readString` even with valid encoding.
+- Do not treat `Files.probeContentType` as a reliable way to determine charset; MIME type and charset are two different properties.
 
-## 10. Hợp đồng lỗi ở tầng ứng dụng
+## 10. Error Contracts at the Application Layer
 
-Một tầng xử lý file hữu ích nên tách **phân loại lỗi** khỏi **quyết định nghiệp vụ**:
+A useful file-handling layer separates **error classification** from **business decisions**:
 
 ~~~text
-Đọc file
-  ├─ Thành công: decode → validate → xử lý
-  ├─ NoSuchFileException: tệp tùy chọn? default : báo thiếu đầu vào
-  ├─ AccessDeniedException: báo hạn chế truy cập, kiểm tra identity/ACL
-  ├─ CharacterCodingException: báo encoding không hợp lệ, giữ nguyên dữ liệu nguồn
-  └─ IOException khác: giữ cause và báo lỗi I/O phù hợp
+Read file
+  ├─ Success: decode → validate → process
+  ├─ NoSuchFileException: optional file? default : report missing input
+  ├─ AccessDeniedException: report access restriction, check identity/ACL
+  ├─ CharacterCodingException: report invalid encoding, preserve source data
+  └─ Other IOException: preserve cause and report appropriate I/O error
 ~~~
 
-Sơ đồ trên là **flow minh họa**, không phải mã Java. Quyết định có retry hay không phụ thuộc lỗi:
+The diagram above is an **illustrative flow**, not Java code. Whether to retry depends on the error:
 
-| Lỗi | Retry ngay có hợp lý? |
+| Error | Is Immediate Retry Reasonable? |
 | --- | --- |
-| File bị thiếu theo đúng hợp đồng | Thường không; yêu cầu cung cấp đúng path hoặc dùng default đã quy định. |
-| File chưa xuất hiện do producer bất đồng bộ | Có thể chờ/retry **hữu hạn, có deadline** nếu thiết kế yêu cầu file sẽ đến. |
-| Quyền bị từ chối ổn định | Thường không; cần sửa quyền/identity/config. |
-| Encoding không hợp lệ | Không; byte sai sẽ vẫn sai khi đọc lại không đổi. |
-| Lỗi I/O mạng/thiết bị thoáng qua | Có thể retry có giới hạn, log attempt và deadline. |
+| File missing per contract | Usually no; require providing the right path or use a defined default. |
+| File not yet present due to an asynchronous producer | May wait/retry **boundedly with a deadline** if the design expects the file to arrive. |
+| Persistent permission denial | Usually no; permissions/identity/config must be fixed. |
+| Invalid encoding | No; unchanged bad bytes will still fail when reread. |
+| Transient network/device I/O error | May retry with bounds, logging attempts and deadlines. |
 
-Đối với dịch vụ, phân loại lỗi rõ trong log/metrics: `operation=read_text`, `result=not_found/access_denied/bad_encoding/io_error`, charset mong đợi, thời lượng và tên file **đã chuẩn hóa/an toàn để lộ**; không dùng raw filename tùy ý làm nhãn metrics vì cardinality cao và có thể rò rỉ dữ liệu. Với lỗi có thể trả cho người dùng, dùng thông điệp thân thiện và mã lỗi ổn định; chi tiết stack trace nằm ở logging nội bộ có quyền truy cập phù hợp.
+For services, classify errors clearly in logs/metrics: `operation=read_text`, `result=not_found/access_denied/bad_encoding/io_error`, expected charset, duration, and a **normalized/safe-to-expose** file label; do not use arbitrary raw file names as metric labels due to high cardinality and potential data leaks. For user-facing errors, return friendly messages and stable error codes; keep detailed stack traces in internal logs with proper access controls.
 
-**Không tự động suy diễn:** `NoSuchFileException` không đồng nghĩa “user có lỗi”; `AccessDeniedException` không chắc là “file đang bị khóa”; `CharacterCodingException` không chứng minh file chắc chắn dùng charset nào khác. Chỉ ghi nhận điều Java thực sự phát hiện.
+**Do not jump to unverified conclusions:** `NoSuchFileException` does not automatically mean "user error"; `AccessDeniedException` does not definitely mean "file is locked"; `CharacterCodingException` does not prove which other charset the file uses. Record only what Java actually observed.
 
-## 11. Kiểm thử và tái hiện lỗi
+## 11. Testing and Reproducing Errors
 
-Các bài test nên tạo tài nguyên dưới thư mục tạm, tránh phụ thuộc path ở máy lập trình. Bằng **JUnit Jupiter** bản tương thích JDK 11, `@TempDir` cấp một thư mục test được quản lý tự động:
+Tests should create resources under temporary directories, avoiding dependence on developer machine paths. With **JUnit Jupiter** compatible with JDK 11, `@TempDir` provides an automatically managed test directory:
 
 ~~~java
 import java.io.IOException;
@@ -508,69 +508,69 @@ class TextFileErrorsDemoTest {
 }
 ~~~
 
-Đây là **một lớp unit test hoàn chỉnh khi đặt cùng package với `TextFileErrorsDemo` và đã cấu hình dependency JUnit Jupiter/JUnit Platform**; nó không chạy trực tiếp chỉ với `javac` của JDK 11 vì JUnit không nằm trong Java SE. Cả ba test tạo file/đường dẫn tạm độc lập, có thể chạy trên máy phù hợp. Cấu hình JUnit Jupiter tương thích Java 11 trong Maven/Gradle và chạy bằng test task của build tool; không tuyên bố các test đã thực sự chạy trong tài liệu này.
+This is a **complete unit test class when placed in the same package as `TextFileErrorsDemo` with JUnit Jupiter/JUnit Platform dependencies configured**; it will not compile with plain JDK 11 `javac` alone because JUnit is not part of Java SE. All three tests create isolated temporary files/paths and can run on any suitable machine. Configure a Java 11-compatible JUnit Jupiter version in Maven/Gradle and run via the build tool's test task; this document does not claim these tests were executed here.
 
-**Không kiểm thử quyền bằng chmod trên mọi máy và chờ cùng exception:** Windows dùng ACL, POSIX permission có hành vi riêng, một số tiến trình có quyền bypass. Thay vì unit test flaky, dùng integration test với user/volume permission đã được thiết lập và kiểm tra lỗi I/O theo từng môi trường. Với unit test của code phân loại, có thể tách giao diện đọc tệp để inject một nguồn ném `AccessDeniedException`, tránh phụ thuộc quyền OS thực tế.
+**Do not test permissions with chmod across every machine and expect identical exceptions:** Windows uses ACLs, POSIX permissions have distinct semantics, and some processes have bypass privileges. Instead of flaky unit tests, use integration tests with controlled user/volume permissions and assert I/O errors per environment. For unit-testing classification logic, inject a file-reading abstraction that throws `AccessDeniedException`, avoiding reliance on real OS permissions.
 
-**Checklist test theo tình huống:**
+**Scenario test checklist:**
 
-1. UTF-8 hợp lệ: tiếng Việt, emoji, file rỗng, file có nhiều dòng.
-2. UTF-8 sai: chuỗi byte malformed; xác nhận không bị đọc thành dữ liệu “đúng” im lặng.
-3. File thiếu: tệp bắt buộc phải báo lỗi, tệp tùy chọn mới dùng default.
-4. Tên/đường dẫn sai: relative path, working directory khác nhau, directory thay vì file.
-5. Permission: chỉ chạy trong môi trường đã cấu hình quyền; xác nhận nguyên nhân và thông điệp không lộ dữ liệu.
-6. Ghi file: file đã tồn tại và chế độ `CREATE_NEW`, thư mục cha thiếu, full disk/readonly filesystem khi có fixture phù hợp.
-7. File lớn/giải mã lỗi giữa luồng: tài nguyên được đóng, rollback/partial import được xử lý theo hợp đồng.
+1. Valid UTF-8: Vietnamese text, emojis, empty files, multi-line files.
+2. Invalid UTF-8: malformed byte sequences; verify they are not silently read as "valid" data.
+3. Missing file: required files must fail, while only optional files use defaults.
+4. Bad name/path: relative paths, differing working directories, a directory instead of a file.
+5. Permissions: run only in permission-controlled environments; verify cause and ensure messages leak no sensitive data.
+6. File writing: existing file with `CREATE_NEW`, missing parent directory, full disk/read-only filesystem with suitable fixtures.
+7. Large files/mid-stream decoding failure: resources are closed, and rollback/partial import adheres to the contract.
 
-## 12. Các lỗi lập trình phổ biến
+## 12. Common Programming Mistakes
 
-| Cách làm sai | Hậu quả | Cách sửa |
+| Bad Practice | Consequence | Fix |
 | --- | --- | --- |
-| `catch (Exception e) { return ""; }` | Không phân biệt file rỗng hợp lệ với đọc thất bại. | Bắt loại lỗi cụ thể, giữ cause; chỉ default khi hợp đồng cho phép. |
-| `new String(bytes, UTF_8)` và coi mọi text trả về là hợp lệ | Byte không hợp lệ có thể bị thay thế bằng ký tự khác. | Dùng `Files.readString` hoặc decoder `REPORT`, validate nội dung. |
-| Đọc mọi file theo charset mặc định của máy | Hành vi khác giữa máy và môi trường. | Chọn charset theo đặc tả; ưu tiên UTF-8 cho dữ liệu mới. |
-| `Files.exists` rồi giả định `readString` không còn lỗi | File/quyền có thể thay đổi giữa kiểm tra và mở. | Xử lý exception tại lúc thao tác thực tế. |
-| `Files.isReadable(path) == false` → báo “file không tồn tại” | Sai phân loại access failure. | Phân tích lỗi khi mở/đọc, không dùng một phép check cho mọi kết luận. |
-| Ghi đè bằng `Files.writeString` mặc định | Có thể mất nội dung trước khi ghi xong. | Chọn option rõ ràng; tạo mới bằng `CREATE_NEW` hoặc ghi file tạm rồi move khi phù hợp. |
-| Dùng `Files.readString` cho file rất lớn | Áp lực bộ nhớ, thậm chí OOM. | Streaming theo dòng/khối và giới hạn dữ liệu. |
-| Đóng file chậm hoặc quên đóng stream | Rò rỉ descriptor/lock, lỗi khi rename/xóa. | `try-with-resources` cho reader, writer, stream. |
-| Giải mã lỗi nhưng vẫn commit dữ liệu đã import một phần | Trạng thái không nhất quán. | Transaction/staging hoặc chiến lược partial import được quy định. |
-| Tự đổi permission quá rộng để chữa AccessDenied | Rủi ro bảo mật, che lỗi cấu hình. | Sửa identity/ACL theo quyền tối thiểu và quy trình có thẩm quyền. |
-| Tự động retry lỗi encoding hoặc permission | Tốn thời gian, tải hệ thống không cần thiết. | Retry chỉ lỗi thực sự tạm thời, có giới hạn và deadline. |
-| Bỏ qua symlink/`..` từ tên file người dùng | Có thể đọc/ghi ngoài thư mục cho phép. | Bảo vệ path và kiểm soát filesystem theo mô hình tin cậy. |
+| `catch (Exception e) { return ""; }` | Cannot tell a valid empty file apart from a read failure. | Catch specific exceptions, preserve cause; default only when the contract permits. |
+| `new String(bytes, UTF_8)` and treating all returned text as valid | Invalid bytes may be silently replaced by another character. | Use `Files.readString` or a `REPORT` decoder, and validate content. |
+| Reading every file with the machine's default charset | Behavior varies across machines and environments. | Choose charset per specification; prefer UTF-8 for new data. |
+| Checking `Files.exists` then assuming `readString` cannot fail | File/permissions can change between check and open. | Handle exceptions on the actual I/O operation. |
+| `Files.isReadable(path) == false` → reporting "file does not exist" | Misclassifies an access failure. | Inspect the error on open/read; do not draw all conclusions from one check. |
+| Overwriting via default `Files.writeString` | Can lose old content before writing finishes. | Choose explicit options; create with `CREATE_NEW` or write temp then move when suitable. |
+| Using `Files.readString` on huge files | Memory pressure or even OOM. | Stream by line or chunk and bound data size. |
+| Closing files late or forgetting to close streams | Descriptor/lock leaks, errors on rename/delete. | `try-with-resources` for readers, writers, and streams. |
+| Decoding fails yet partially imported data stays committed | Inconsistent state. | Use transactions/staging or a defined partial-import strategy. |
+| Broadening permissions indiscriminately to fix AccessDenied | Security risk; masks configuration bugs. | Fix identity/ACL using least privilege through authorized workflows. |
+| Auto-retrying encoding or permission errors | Wastes time and adds needless load. | Retry only genuinely transient errors, with limits and deadlines. |
+| Ignoring symlinks/`..` in user-supplied file names | Can read/write outside permitted directories. | Protect paths and enforce filesystem controls per the trust model. |
 
-## 13. Quy trình chẩn đoán thực tế
+## 13. Practical Diagnostic Procedure
 
-Khi người dùng báo “Không đọc được file”:
+When a user reports "Cannot read file":
 
-1. **Xác định thao tác:** đọc, ghi, append, di chuyển hay xóa? File nào theo cấu hình? Đường dẫn có tương đối không?
-2. **Lấy exception cụ thể:** `NoSuchFileException`, `AccessDeniedException`, `CharacterCodingException` hay `IOException` khác? Ghi nhận cause mà không lộ nội dung nhạy cảm.
-3. **Đọc path và quyền đúng môi trường:** process chạy dưới user nào, working directory nào, quyền file/thư mục/mount nào? Không suy từ quyền tài khoản đang đăng nhập IDE.
-4. **Nếu file mở được nhưng nội dung lỗi:** xác định charset theo nguồn; kiểm tra byte/BOM/line ending theo schema; dùng decoder nghiêm ngặt.
-5. **Kiểm tra dung lượng và luồng xử lý:** file quá lớn hay lỗi xuất hiện giữa lúc stream? Có cleanup và chính sách xử lý một phần không?
-6. **Sửa đúng lớp:** cập nhật cấu hình path, quyền hệ thống, đặc tả encoding hoặc logic validate; không sửa bằng default trống cho mọi lỗi.
-7. **Viết test tái hiện:** file thiếu, byte malformed, UTF-8 tiếng Việt và test permission trong môi trường kiểm soát được.
-8. **Đo lại:** khi sửa, xác nhận output, số lỗi theo nhóm, không gây mất nội dung file cũ.
+1. **Identify the operation:** read, write, append, move, or delete? Which file per configuration? Is the path relative?
+2. **Capture the specific exception:** `NoSuchFileException`, `AccessDeniedException`, `CharacterCodingException`, or another `IOException`? Record the cause without exposing sensitive content.
+3. **Inspect path and permissions in the actual environment:** which user runs the process, what is the working directory, and what are file/directory/mount permissions? Do not infer from the user logged into the IDE.
+4. **If the file opens but content is garbled:** determine charset from the source; inspect bytes/BOM/line endings against the schema; use a strict decoder.
+5. **Check size and streaming flow:** is the file too large, or did an error happen mid-stream? Are cleanup and partial-processing policies in place?
+6. **Fix the right layer:** update path config, system permissions, encoding spec, or validation logic; do not paper over all errors with an empty default.
+7. **Write a reproduction test:** missing file, malformed bytes, UTF-8 Vietnamese, and permission tests in a controlled environment.
+8. **Re-verify:** after fixing, confirm outputs, error counts by category, and that existing file contents are not lost.
 
-## 14. Bài tự luyện
+## 14. Self-Study Exercises
 
-**Bài 1 — Encoding:** chạy `TextFileErrorsDemo`, giải thích vì sao `0xC3 0x28` không phải UTF-8 hợp lệ. Thử bỏ một byte và quan sát lỗi. Nếu đổi decoder sang `REPLACE`, giải thích vì sao kết quả không còn nguyên vẹn và khi nào chính sách đó bị cấm.
+**Exercise 1 — Encoding:** run `TextFileErrorsDemo` and explain why `0xC3 0x28` is not valid UTF-8. Try dropping one byte and observe the error. If you switch the decoder to `REPLACE`, explain why integrity is lost and when that policy is unacceptable.
 
-**Bài 2 — Đường dẫn:** giải thích tại sao `Path.of("data/input.txt")` chạy được trong IDE nhưng lỗi khi chạy `java -jar` từ thư mục khác. Đề xuất cách truyền thư mục dữ liệu bằng cấu hình mà không hard-code path cá nhân.
+**Exercise 2 — Paths:** explain why `Path.of("data/input.txt")` works in an IDE yet fails when running `java -jar` from another directory. Propose a way to pass the data directory via configuration without hardcoding a personal path.
 
-**Bài 3 — Permission:** giả sử ứng dụng chạy trong container với volume chỉ đọc. Xác định thao tác nào có thể thành công, thao tác nào có thể bị từ chối và những thông tin cần kiểm tra trong log/config; không giả định exception luôn giống nhau trên mọi OS.
+**Exercise 3 — Permissions:** suppose an application runs in a container with a read-only volume. Identify which operations can succeed, which can be denied, and what information to inspect in logs/config; do not assume exceptions are identical across all OSes.
 
-**Bài 4 — Ghi an toàn:** tạo file `result.txt` bằng `CREATE_NEW`. Ghi lần thứ hai phải thất bại nếu file đã có; giải thích tại sao `Files.exists` + `writeString` mặc định không bảo vệ chống race và mất dữ liệu.
+**Exercise 4 — Safe writing:** create `result.txt` using `CREATE_NEW`. A second write must fail if the file already exists; explain why `Files.exists` + default `writeString` does not protect against races and data loss.
 
-**Bài 5 — Streaming:** chuyển đọc file text lớn từ `Files.readString` sang `BufferedReader`, thêm giới hạn số dòng/kích thước và phân biệt lỗi lúc mở với lỗi ở dòng N. Chọn hành vi rollback hoặc partial import phù hợp nghiệp vụ.
+**Exercise 5 — Streaming:** refactor reading a large text file from `Files.readString` to `BufferedReader`, add line-count/size limits, and distinguish an error on open from an error at line N. Choose rollback or partial-import behavior suited to business logic.
 
-**Bài 6 — Kịch bản tổng hợp:** API nhận một file UTF-8 ở đường dẫn do người dùng cung cấp. Hãy vẽ ba tầng bảo vệ gồm **path được phép → quyền mở file → charset/schema hợp lệ**, phân loại lỗi thành mã trả về có nghĩa và liệt kê những thông tin không được đưa vào log.
+**Exercise 6 — Comprehensive scenario:** an API accepts a UTF-8 file at a user-provided path. Sketch three layers of defense covering **allowed path → file open permissions → valid charset/schema**, classify errors into meaningful return codes, and list details that must never appear in logs.
 
-## 15. Tài liệu chuẩn và ghi nhớ
+## 15. Official References and Takeaways
 
-- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `newBufferedReader`, `lines`, `exists`, `isReadable`, các option đọc/ghi.
-- [Java SE 11 — NoSuchFileException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/NoSuchFileException.html): file không tồn tại.
-- [Java SE 11 — AccessDeniedException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/AccessDeniedException.html): thao tác filesystem bị từ chối.
-- [Java SE 11 — CharsetDecoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html): điều khiển hành vi đối với input malformed/unmappable.
+- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `newBufferedReader`, `lines`, `exists`, `isReadable`, read/write options.
+- [Java SE 11 — NoSuchFileException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/NoSuchFileException.html): file does not exist.
+- [Java SE 11 — AccessDeniedException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/AccessDeniedException.html): filesystem operation denied.
+- [Java SE 11 — CharsetDecoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html): controlling behavior on malformed/unmappable input.
 
-**Ghi nhớ:** Khi text file có lỗi, hãy tách vấn đề **đường dẫn**, **quyền**, **I/O** và **giải mã**. Với Java 11, dùng `Path` và `Files` cùng charset tường minh; bắt exception ở thao tác thực tế, giữ nguyên nguyên nhân, kiểm thử lỗi có thể tái hiện và chỉ fallback khi hợp đồng nghiệp vụ cho phép. Đây là cách xử lý vẫn phù hợp cho ứng dụng Java hiện nay.
+**Remember:** When a text file fails, separate **path**, **permissions**, **I/O**, and **decoding**. With Java 11, use `Path` and `Files` with an explicit charset; catch exceptions on the actual operation, preserve the root cause, test reproducible errors, and fall back only when the business contract permits. This approach remains sound for modern Java applications.
